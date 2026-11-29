@@ -648,7 +648,8 @@ usage:
                     [--wind-band <spec.json>] [--json]
                     [--loop-seam-bar <channel-delta,pixels> --loop-seam-cap <loops>]
       Diagnostic form: rig-parts check --clip-stretch <scene.json>
-      Measures each retained side clip alone and the declared scene idle.
+      Measures played side clips and the declared scene idle. Slider-applied
+      clips have a separate reading over the authored dial range.
       This form takes only the scene path and prints a text diagnostic.
       --json prints the completed check.json object only, with unchanged exit codes.
       The loop seam flags together require a positive idle period. Core selects

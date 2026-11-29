@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **check (planned):** Measure slider-applied clip stretch over independent reset poses across the authored dial range. Stock `check` reports slider failures as warnings and adds an advisory `slider_stretch` block. `check --clip-stretch` opts into a failing exit for a failed or incomplete declared sweep and keeps playback rows for explicitly played takes. Independent dial posing awaits a supported Core sampler. ([#1627](https://github.com/rig-c/parts/issues/1627))
+
 ## 2.67.0 (2026-11-30)
 
 A consumer can now measure stretch on a side clip and on the idle played with the clips its `with_idle` declaration names, before it composes. Every new scene report now says which timelines in each take the scene wrote and which the characters wrote.

@@ -1397,6 +1397,8 @@ inherit a scene-keyed parent, and a constraint can read a scene-keyed input. See
 or missing reading, and 2 on usage errors. It writes no `check.json`,
 `check-run.json`, or scene output. The ordinary check report, verdict and
 compose admission retain their existing meanings.
+The [slider stretch contract](#slider-stretch-diagnostic-issue-1627) describes
+the planned extension to this diagnostic.
 
 Spec `rig-parts-check/1` (issues #1372, #1378) is a stable contract as of
 2.45.0, the first version that writes it.
@@ -1497,6 +1499,43 @@ Compose reads `bar_outcomes` on a report that declares this spec (issue
 #1373); on a report without it, and in the remesh/retune input-check
 readers, the historical interpretation is kept, including for reports
 written before this version.
+
+#### Slider stretch diagnostic (issue #1627)
+
+This additive contract is pending the supported Core reset-pose sampler.
+Stock `check.json` gains `slider_stretch` immediately after `TEXTURE_STRETCH`
+when the rig has a slider, including when its range is undeclared. The block
+has `fps` (the 12 Hz clip frame grid), `limit` (the `TEXTURE_STRETCH` limit),
+and `rows` (one per slider/clip binding, using the rig's local names).
+
+A bone-driven slider declares an inclusive range with explicitly authored,
+finite `from` and `max` values in ascending order or equal. These values
+bound its configured local or world input property. The scene diagnostic
+reads the final bounds in composed units. Either endpoint can be zero.
+An omitted endpoint or a bone-less time slider gives an undeclared range.
+Core's defaults and the clip's duration do not supply an authored bound.
+An invalid or reversed endpoint gives a refusal for the declaration.
+
+| Row fields | Meaning |
+| --- | --- |
+| `slider`, `clip`, `status` | Binding names and the diagnostic outcome, `PASS`, `FAIL`, or `SKIP`. |
+| `range`, `sample_count` | Inclusive authored `[from, max]`, or `null` when undeclared, and the number of dial samples read. A complete sweep reads 13 evenly spaced values including both endpoints, or one for equal endpoints. |
+| `peak` | `severity` (raw), `gate` (rounded), `dial_value`, `sample` (zero-based ordinal), `clip_frame` (integer on the clip grid, `null` off-grid), `clip_time_s` (applied time after wrapping), `slot`, `attachment`, `triangle`, `vertices`, and `edge`. Present when a peak was measured. |
+| `reason` | Explains an unmeasured `SKIP` or an incomplete declared sweep. An undeclared range has zero samples and omits `peak`. A measured failing peak remains a `FAIL` when a different sample is missing. |
+
+The stock console displays measured `FAIL` rows at the existing `WARN` level.
+Slider outcome counts are separate from ordinary bar totals. `slider_stretch`
+has no entry in `bar_outcomes` and does not affect stock `PASS`, exit status,
+or compose admission. The report retains spec `rig-parts-check/1`.
+
+`check --clip-stretch` opts into the same reset-pose measurement on the composed
+rig, with each dial sampled independently and compared with canonical rest
+using the stock stretch metric. It prints `CHECK_SLIDER_STRETCH` rows using
+composed names. Slider-only clips have dial rows. Clips with an explicitly
+declared played role also have `CHECK_CLIP_STRETCH` rows. The diagnostic still
+writes only text. A failed or incomplete declared sweep exits 1. An undeclared
+range reports `SKIP` without changing the exit. Existing played take and idle
+verdicts still apply. See [the authoring guide](AUTHORING.md#slider-applied-clip-stretch-issue-1627).
 
 ### Run stamp (`run.json`, spec `rig-run/1`)
 

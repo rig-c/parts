@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import type { AttachmentRest, Frame } from '@rig-c/core/render-shared';
 import { gateThroughRigc, type Log } from './build.ts';
 import {
-  DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, edgeBonesText, measureTextureStretch, officialRenderer, rigcRanClause,
-  TEXTURE_STRETCH_CEILING, type RigcRunner,
+  DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, edgeBonesText, measureTextureStretch, officialRenderer, readSliderStretch, rigcRanClause,
+  sliderStretchBindings, sliderStretchLine, TEXTURE_STRETCH_CEILING, type RigcRunner, type SliderStretchProvider,
 } from './check.ts';
 import { failLine, PartsError } from './errors.ts';
 import { IDLE_FPS } from './motion.ts';
@@ -56,9 +56,11 @@ export function clipStretchReading(
 }
 
 /** Compose in scratch, gate once, then sample each retained take without rasterizing or emitting a report. */
-export function checkClipStretch(scene: string, scratch: string, rigc: RigcRunner, log: Log): boolean {
+export function checkClipStretch(scene: string, scratch: string, rigc: RigcRunner, log: Log, provide?: SliderStretchProvider): boolean {
   const mode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE };
-  const { rig, motion, images } = readSceneForClipStretch(scene, mode);
+  const { rig, motion, images, explicitlyPlayed } = readSceneForClipStretch(scene, mode);
+  const bindings = sliderStretchBindings({ ...rig });
+  const sliderClips = new Set(bindings.map(binding => binding.clip));
   let passed = true;
   const [gate] = gateThroughRigc(images, [['rig.json', rigJsonText(rig)], ['motion.json', rigJsonText(motion)]], rigc, scratch, mode, build => {
     const api = officialRenderer();
@@ -68,7 +70,8 @@ export function checkClipStretch(scene: string, scratch: string, rigc: RigcRunne
     let object = sceneObject;
     try {
       const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: readFileSync(atlas, 'utf8'), atlasDir: build, label: sceneObject }, { skeleton, atlas }, undefined);
-      const sides = Object.keys(motion.animations).filter(name => name !== 'idle');
+      const sides = Object.keys(motion.animations).filter(name =>
+        name !== 'idle' && (!sliderClips.has(name) || explicitlyPlayed.has(name)));
       for (const name of [...sides, 'idle']) {
         object = `${name === 'idle' ? 'declared idle' : 'side clip'} ${JSON.stringify(name)}`;
         const { value } = api.throughPoser(candidate.choice, poser => {
@@ -84,6 +87,10 @@ export function checkClipStretch(scene: string, scratch: string, rigc: RigcRunne
         });
         for (const line of value.lines) log(line);
         if (!value.passed) passed = false;
+      }
+      for (const row of readSliderStretch(build, bindings, provide)?.rows ?? []) {
+        log(sliderStretchLine(row));
+        if (row.status === 'FAIL') passed = false;
       }
     } catch (err) {
       if (!(err instanceof api.CandidateAtlasError || err instanceof api.CandidatePairError || err instanceof api.CoreInputError ||

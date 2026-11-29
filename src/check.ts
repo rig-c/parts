@@ -96,7 +96,7 @@ import { PHYSICS_CONTRIBUTES_LINE, measurePhysicsContribution, physicsLine, type
 import { jointContactReading, type JointContactReading } from './jointcontact.ts';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { Candidate, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
+import type { AttachmentPose, AttachmentRest, Candidate, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
 import { fillHoles } from './raster/morph.ts';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { argvPathFromOut, diagnosticSegment, diagnosticSiblings, unsafeSegmentReason } from './outputpaths.ts';
@@ -106,7 +106,7 @@ import { type BoneTransform, computeExactFrameTransforms, cropToSpineY, normalis
 import { capBox, inDisc } from './limbs.ts';
 import { motionSeamProblems, type MotionSeamDeclaration } from './motionseams.ts';
 import { seamPoseFrame, seamStaticRange, type SeamPoseAtWorst } from './motionseampose.ts';
-import { coreCompileGuideLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
+import { coreCompileGuideLine, failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { framesInside, IDLE_FPS, TIME_SLACK } from './motion.ts';
 import {
   blinkFigures,
@@ -2983,6 +2983,8 @@ export interface CheckFigures {
   TIP_OVER_ROOT: JudgementLine;
   STILL_REGIONS_DARK: JudgementLine;
   TEXTURE_STRETCH: JudgementLine;
+  /** Texture stretch at the authored slider inputs. Stock check reports these rows as advisories. */
+  slider_stretch?: SliderStretchBlock;
   /** Written whenever motion.json holds an animation, the idle included (issues #320, #333): {@link FoldsLine}. */
   [FOLD_LINE]?: FoldsLine;
   /** Written only where a `footwear` part rides a bone with a parent and motion.json holds an animation (issue #348): {@link LevelLine}. */
@@ -3465,8 +3467,16 @@ export function barsSummary(r: Pick<CheckReport, 'bars'>): string {
 /** The summary's warning clause: each warning line that read something, named, with the warnings they printed together, and `PHYSICS_CONTRIBUTES` (issue #1320) and `SETUP_PAINTING_MOSTLY_UNCOVERED` only when they printed one (issue #1421); empty when none read. */
 export function warningsClause(r: Pick<CheckReport, 'motionSeam' | 'cloth' | 'figures'>): string {
   const read = [...(r.motionSeam.status === 'SKIP' || (r.motionSeam.roots !== undefined && r.motionSeam.pairs.every(p => p.root !== undefined)) ? [] : [{ name: MOTION_SEAM_LINE, n: r.motionSeam.warnings }]), ...(r.cloth.status === 'SKIP' ? [] : [{ name: CLOTH_LINE, n: r.cloth.warnings }]), ...((r.figures[PHYSICS_CONTRIBUTES_LINE]?.warnings ?? 0) === 0 ? [] : [{ name: PHYSICS_CONTRIBUTES_LINE, n: r.figures[PHYSICS_CONTRIBUTES_LINE]?.warnings ?? 0 }]), ...(setupPaintingWarningCount(r.figures[SETUP_PAINTING_LINE]) === 0 ? [] : [{ name: SETUP_PAINTING_UNCOVERED_WARNING, n: setupPaintingWarningCount(r.figures[SETUP_PAINTING_LINE]) }])];
-  if (read.length === 0) return '';
-  return `; ${read.reduce((a, x) => a + x.n, 0)} warning(s) (${read.map((x) => x.name).join(', ')}, not a bar)`;
+  const sliders = r.figures.slider_stretch;
+  let sliderTally = '';
+  if (sliders !== undefined) {
+    const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
+    for (const row of sliders.rows) counts[row.status]++;
+    if (counts.FAIL > 0) read.push({ name: SLIDER_STRETCH_RULE, n: counts.FAIL });
+    sliderTally = `; ${SLIDER_STRETCH_RULE} advisory rows: ${counts.PASS} PASS, ${counts.FAIL} FAIL, ${counts.SKIP} SKIP`;
+  }
+  const warnings = read.length === 0 ? '' : `; ${read.reduce((a, x) => a + x.n, 0)} warning(s) (${read.map((x) => x.name).join(', ')}, not a bar)`;
+  return warnings + sliderTally;
 }
 
 /**
@@ -7411,6 +7421,7 @@ export function runCheck(rigDir: string, outDir: string, rigc: RigcRunner, parts
     stretchFailedWithoutReading = stretch.status === 'SKIP' && problems.length > beforeStretch;
     if (full !== null) still = stillLine(full, idle, geometry, geometryPath, problems, notPlanted, readingSkip('STILL_REGIONS_DARK'));
   }
+  const sliderStretch = readSliderStretch(buildDir, sliderStretchBindings(inp.rig));
 
   // 3c. a sleeve on one chain, its first link turned large (issue #347): a throwaway copy, physics left out, posed by rigc
   let stress: JudgementLine | null = null;
@@ -7959,6 +7970,7 @@ export function runCheck(rigDir: string, outDir: string, rigc: RigcRunner, parts
     TIP_OVER_ROOT: tip,
     STILL_REGIONS_DARK: still,
     TEXTURE_STRETCH: stretch,
+    ...(sliderStretch === undefined ? {} : { slider_stretch: sliderStretch }),
     ...(folds === null ? {} : { [FOLD_LINE]: folds }),
     ...(level === null ? {} : { [LEVEL_LINE]: level }),
     ...(stress === null ? {} : { [STRESS_LINE]: stress }),
@@ -10282,6 +10294,275 @@ export function measureTextureStretch(meshes: readonly MeshRest[], frames: reado
     const rounded = round3(raw);
     return { mesh, peak: { at, raw, rounded, exceeds: rounded > TEXTURE_STRETCH_CEILING } };
   });
+}
+
+const SLIDER_STRETCH_RULE = 'CHECK_SLIDER_STRETCH';
+const SLIDER_STRETCH_SAMPLES = 13;
+
+export interface SliderStretchBinding {
+  slider: string;
+  clip: string;
+  bone?: unknown;
+  from?: unknown;
+  max?: unknown;
+}
+
+export type SliderStretchProvider = (candidate: Candidate, binding: SliderStretchBinding, dial: number) => {
+  attachments: readonly AttachmentPose[];
+  time: number;
+};
+
+export interface SliderStretchPeak {
+  severity: number;
+  gate: number;
+  dial_value: number;
+  sample: number;
+  clip_frame: number | null;
+  clip_time_s: number;
+  slot: string;
+  attachment: string;
+  triangle: number;
+  vertices: StretchAt['vertices'];
+  edge: StretchAt['edge'];
+}
+
+export interface SliderStretchRow {
+  slider: string;
+  clip: string;
+  status: 'PASS' | 'FAIL' | 'SKIP';
+  range: [number, number] | null;
+  sample_count: number;
+  peak?: SliderStretchPeak;
+  reason?: string;
+}
+
+export interface SliderStretchBlock {
+  fps: number;
+  limit: number;
+  rows: SliderStretchRow[];
+}
+
+/** Read authored endpoints before the compiler fills in defaults. */
+export function sliderStretchBindings(rig: Record<string, unknown>): SliderStretchBinding[] {
+  const bindings: SliderStretchBinding[] = [];
+  if (!Array.isArray(rig.constraints)) return bindings;
+  for (const c of rig.constraints) {
+    if (!isRecord(c) || c.type !== 'slider' || typeof c.name !== 'string' || typeof c.animation !== 'string') continue;
+    bindings.push({ slider: c.name, clip: c.animation,
+      ...(Object.hasOwn(c, 'bone') ? { bone: c.bone } : {}),
+      ...(Object.hasOwn(c, 'from') ? { from: c.from } : {}),
+      ...(Object.hasOwn(c, 'max') ? { max: c.max } : {}) });
+  }
+  return bindings;
+}
+
+function sliderStretchObject(binding: Pick<SliderStretchBinding, 'slider' | 'clip'>): string {
+  return `slider-applied clip ${JSON.stringify(binding.clip)} via dial ${JSON.stringify(binding.slider)}`;
+}
+
+export function poseSliderStretch(_candidate: Candidate, binding: SliderStretchBinding, _dial: number): ReturnType<SliderStretchProvider> {
+  throw new PartsError([{ code: SLIDER_STRETCH_RULE, object: sliderStretchObject(binding), detail: 'core dial-pose export not yet available' }]);
+}
+
+function sliderStretchRefusal(api: OfficialRenderer, err: unknown): string {
+  if (err instanceof PartsError) {
+    const [first] = err.problems;
+    return err.problems.length === 1 && first?.code === SLIDER_STRETCH_RULE ? first.detail : err.message;
+  }
+  if (err instanceof api.CandidateAtlasError || err instanceof api.CandidatePairError || err instanceof api.CoreInputError ||
+    err instanceof api.PoserChoiceError || err instanceof api.SlotSubsetError || err instanceof api.SpineRuntimeError) return err.message;
+  throw err;
+}
+
+function sliderSampleLabel(sample: number, dial: number): string {
+  return `sample ${sample}, dial ${dial}`;
+}
+
+function finiteSliderNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function sliderDialGrid([from, max]: [number, number]): number[] {
+  if (from === max) return [from];
+  const span = max - from;
+  return Array.from({ length: SLIDER_STRETCH_SAMPLES }, (_, i) => {
+    const last = SLIDER_STRETCH_SAMPLES - 1;
+    if (i === 0) return from;
+    if (i === last) return max;
+    const t = i / last;
+    return Number.isFinite(span) ? from + span * t : from * (1 - t) + max * t;
+  });
+}
+
+type SliderPose = ReturnType<SliderStretchProvider> & { sample: number; dial: number };
+
+function sliderMeshGeometry(mesh: AttachmentRest, pose: AttachmentPose): string | undefined {
+  const { vertices, triangles } = mesh;
+  if (!numberArray(vertices) || vertices.length % 2 !== 0 || vertices.length !== pose.vertices.length ||
+    !numberArray(triangles) || triangles.length % 3 !== 0 || !triangles.every(i => Number.isInteger(i) && i >= 0 && 2 * i < vertices.length)) {
+    return 'requires finite setup vertices matching the posed vertex count and triangle triplets indexing those vertices';
+  }
+  // Finite vertices can still yield an overflowing length. The shared extrema
+  // alone cannot detect a NaN ratio between finite readings of other edges.
+  for (let i = 0; i < triangles.length; i += 3) {
+    const triangle = triangles.slice(i, i + 3);
+    for (let edge = 0; edge < 3; edge++) {
+      const a = triangle[edge], b = triangle[(edge + 1) % 3];
+      if ([vertices, pose.vertices].some(v => !Number.isFinite(edgeLength(v[2 * a] - v[2 * b], v[2 * a + 1] - v[2 * b + 1])))) {
+        return `triangle ${i / 3} edge ${a}-${b} has a non-finite setup or posed length`;
+      }
+    }
+  }
+}
+
+function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, binding: SliderStretchBinding, range: [number, number], provide: SliderStretchProvider): SliderStretchRow {
+  const dials = sliderDialGrid(range);
+  const base = { slider: binding.slider, clip: binding.clip, range };
+  const poses: SliderPose[] = [];
+  const missed = new Set<number>();
+  let incomplete: { sample: number; reason: string } | undefined;
+  const miss = (sample: number, dial: number, detail: string) => {
+    missed.add(sample);
+    if (incomplete === undefined || sample < incomplete.sample) incomplete = { sample, reason: `${sliderSampleLabel(sample, dial)}: ${detail}` };
+  };
+  for (const [sample, dial] of dials.entries()) {
+    try {
+      const { attachments, time } = provide(candidate, binding, dial);
+      if (!finiteSliderNumber(time) || time < 0) {
+        miss(sample, dial, `applied clip time is ${String(time)}; requires a finite nonnegative time`);
+      } else if (!Array.isArray(attachments) || attachments.some(a => !isRecord(a) || typeof a.slot !== 'string' ||
+        typeof a.attachment !== 'string' || !numberArray(a.vertices) || a.vertices.length === 0 || a.vertices.length % 2 !== 0)) {
+        miss(sample, dial, `clip time ${time} s: requires named attachment geometry with finite x/y vertex pairs`);
+      } else {
+        poses.push({ sample, dial, attachments, time });
+      }
+    } catch (err) {
+      miss(sample, dial, sliderStretchRefusal(api, err));
+    }
+  }
+
+  let peak: SliderStretchPeak | undefined;
+  let worstSeverity = 0;
+  let exceeds = false;
+  if (poses.length > 0) {
+    let rest: AttachmentRest[] = [];
+    try {
+      rest = api.throughPoser(candidate.choice, poser => {
+        const setup = poser.setup(undefined).attachments();
+        return poser.rest(undefined, [setup, ...poses.map(p => [...p.attachments])]);
+      }).value;
+    } catch (err) {
+      const { sample, dial } = poses[0];
+      if (!(err instanceof Error)) throw err;
+      miss(sample, dial, `setup geometry: ${err.message}`);
+    }
+    const byAttachment = new Map(rest.map(mesh => [JSON.stringify([mesh.slot, mesh.attachment]), mesh]));
+    for (const { sample, dial, time, attachments } of poses) {
+      const meshes: MeshRest[] = [];
+      const seen = new Set<string>();
+      const unmeasured = (detail: string) => miss(sample, dial, `clip time ${time} s: ${detail}`);
+      for (const attachment of attachments) {
+        const key = JSON.stringify([attachment.slot, attachment.attachment]);
+        const object = `slot ${JSON.stringify(attachment.slot)} attachment ${JSON.stringify(attachment.attachment)}`;
+        const mesh = byAttachment.get(key);
+        if (seen.has(key) || mesh === undefined) {
+          unmeasured(`${object} ${seen.has(key) ? 'appears more than once' : 'has no setup geometry'}`);
+          continue;
+        }
+        seen.add(key);
+        if (mesh.kind !== 'mesh') continue;
+        const bad = sliderMeshGeometry(mesh, attachment);
+        if (bad !== undefined) unmeasured(`${object}: ${bad}`);
+        else meshes.push(mesh);
+      }
+      let measurable = false;
+      for (const { mesh, peak: hit } of measureTextureStretch(meshes, [{ index: sample, attachments }])) {
+        const object = `mesh ${JSON.stringify(mesh.slot)} attachment ${JSON.stringify(mesh.attachment)}`;
+        const degenerate = mesh.degenerate[0];
+        if (degenerate !== undefined) unmeasured(`${object} triangle ${degenerate.triangle} edge ${degenerate.edge.join('-')} has zero setup length`);
+        if (hit === null) continue;
+        const { at, raw, rounded } = hit;
+        if (!Number.isFinite(raw) || !Number.isFinite(rounded) || !Number.isFinite(at.ratio) || at.ratio <= 0) {
+          unmeasured(`${object} triangle ${at.triangle} edge ${at.edge.join('-')} has no finite stretch severity (ratio ${at.ratio})`);
+          continue;
+        }
+        measurable = true;
+        exceeds ||= hit.exceeds;
+        if (peak !== undefined && raw <= worstSeverity) continue;
+        worstSeverity = raw;
+        const frame = Math.round(time * IDLE_FPS);
+        peak = {
+          severity: round6(raw), gate: rounded, dial_value: dial, sample,
+          clip_frame: Number.isSafeInteger(frame) && Math.abs(time - frame / IDLE_FPS) <= TIME_SLACK ? frame : null,
+          clip_time_s: time, slot: mesh.slot, attachment: mesh.attachment, triangle: at.triangle, vertices: at.vertices, edge: at.edge,
+        };
+      }
+      if (!measurable) unmeasured('no posed mesh triangle edge could be measured');
+    }
+  }
+  return { ...base, status: incomplete !== undefined || exceeds ? 'FAIL' : 'PASS', sample_count: dials.length - missed.size,
+    ...(peak === undefined ? {} : { peak }), ...(incomplete === undefined ? {} : { reason: incomplete.reason }) };
+}
+
+/** Measure each slider binding on the pre-gated build. Stock check never votes these rows into its verdict. */
+export function readSliderStretch(buildDir: string, bindings: readonly SliderStretchBinding[], provide: SliderStretchProvider = poseSliderStretch): SliderStretchBlock | undefined {
+  if (bindings.length === 0) return undefined;
+  const rows: SliderStretchRow[] = [];
+  let source: { api: OfficialRenderer; candidate: Candidate } | { reason: string } | undefined;
+  for (const binding of bindings) {
+    const { slider, clip, bone, from, max } = binding;
+    const base = { slider, clip, range: null, sample_count: 0 };
+    const bad = (['from', 'max'] as const).find(key => Object.hasOwn(binding, key) && !finiteSliderNumber(binding[key]));
+    if (bad !== undefined) {
+      rows.push({ ...base, status: 'FAIL', reason: `declared dial bound ${bad} is ${String(binding[bad])}; requires a finite number` });
+    } else if (finiteSliderNumber(from) && finiteSliderNumber(max) && from > max) {
+      rows.push({ ...base, status: 'FAIL', reason: `declared dial range [${from}, ${max}] is reversed; requires from <= max` });
+    } else if (Object.hasOwn(binding, 'bone') && (typeof bone !== 'string' || bone.length === 0)) {
+      rows.push({ ...base, status: 'FAIL', reason: `declared driving bone is ${String(bone)}; requires a bone name` });
+    } else if (bone === undefined || !finiteSliderNumber(from) || !finiteSliderNumber(max)) {
+      const reason = bone === undefined ? 'no declared dial range; the slider is time-driven' : 'no declared dial range; declare both bounds to measure texture stretch';
+      rows.push({ ...base, status: 'SKIP', reason });
+    } else {
+      const range: [number, number] = [from, max];
+      if (source === undefined) {
+        const api = officialRenderer();
+        const skeleton = join(buildDir, 'skeleton.json'), atlas = join(buildDir, 'skeleton.atlas');
+        if (!existsSync(skeleton)) source = { reason: 'gated skeleton.json is missing' };
+        else {
+          try {
+            const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: existsSync(atlas) ? readFileSync(atlas, 'utf8') : null,
+              atlasDir: buildDir, label: 'slider stretch' }, { skeleton, atlas }, undefined);
+            source = { api, candidate };
+          } catch (err) {
+            source = { reason: sliderStretchRefusal(api, err) };
+          }
+        }
+      }
+      if ('reason' in source) {
+        rows.push({ slider, clip, status: 'FAIL', range, sample_count: 0,
+          reason: `${sliderSampleLabel(0, from)}: ${source.reason}` });
+      } else {
+        rows.push(measureSliderStretch(source.api, source.candidate, binding, range, provide));
+      }
+    }
+  }
+  return { fps: IDLE_FPS, limit: TEXTURE_STRETCH_CEILING, rows };
+}
+
+export function sliderStretchLine(row: SliderStretchRow, advisory = false): string {
+  const object = sliderStretchObject(row);
+  const { peak, range, reason, sample_count: samples } = row;
+  const planned = range?.[0] === range?.[1] ? 1 : SLIDER_STRETCH_SAMPLES;
+  const coverage = samples === planned ? String(samples) : `${samples} of ${planned}`;
+  const grid = range === null ? '' : `${coverage} dial sample${planned === 1 ? '' : 's'} in [${range.join(', ')}]`;
+  const reading = peak === undefined ? grid :
+    `peak ${peak.severity.toFixed(6)}x (gate ${peak.gate.toFixed(3)}x, limit ${TEXTURE_STRETCH_CEILING}x), ${grid}, ` +
+    `dial ${peak.dial_value}, sample ${peak.sample}, clip frame ${peak.clip_frame ?? 'off-grid'} at ${peak.clip_time_s.toFixed(6)} s, ` +
+    `mesh ${JSON.stringify(peak.slot)} attachment ${JSON.stringify(peak.attachment)}, triangle ${peak.triangle} (vertices ${peak.vertices.join(' ')}), edge ${peak.edge.join('-')}`;
+  const detail = [reading, reason].filter(Boolean).join('; ');
+  if (row.status === 'FAIL' && !advisory) return failLine({ code: SLIDER_STRETCH_RULE, object, detail });
+  const level = row.status === 'FAIL' ? 'WARN' : row.status;
+  return `  ${level}  ${SLIDER_STRETCH_RULE}: ${object} — ${detail}`;
 }
 
 /**
