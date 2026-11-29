@@ -31,6 +31,7 @@ import { proposeNeck } from './tools/neck-propose.ts';
 import { parseAltArg } from './tools/alternate-cli.ts';
 import { type AlternateCliInput, assembleStage, build, BUILD_OWNS, BUILD_OWNS_FILES, checkStage, checkWrote, emitFillMasksStage, ERROR_MAP_FILE, loopStage, readRuns, readSource, rigStage, suppliedCheckFlag } from './src/build.ts';
 import { ACCEPTABLE_BARS, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, findRigc, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, PACK_PAGE_SIZE, PACK_SHAPES, rigcRunnerAt, type PackShape, PAGE_EDGES, type PageEdges, parsePageSize, PARTS_HOME_SENTENCE, RIGC_GEOMETRY_VERSION, rigcRanClause, type RigcRunner, NO_PARTS_SENTENCE, SEAM_MEAN_BAR, SOURCE_SENTENCE, SEAM_PX_BAR, SEAM_PX_LEVEL, SPINEBOY_YARDSTICK, TEXTURE_STRETCH_CEILING } from './src/check.ts';
+import { checkClipStretch } from './src/clipstretch.ts';
 import { ComfyClient, resolveHost, runBackground, runMatte, runPainting, runSeeThrough } from './src/comfy/index.ts';
 import { coreCfg, DEFAULT_GROW_PX, runForeground } from './src/plate.ts';
 import { type CharacterConfig, loadClothConfig, loadConfig, loadEarlyConfig, loadPaintConfig } from './src/config.ts';
@@ -646,6 +647,9 @@ usage:
                     [--set <name> | --all-sets] [--environment <schedule.json>]
                     [--wind-band <spec.json>] [--json]
                     [--loop-seam-bar <channel-delta,pixels> --loop-seam-cap <loops>]
+      Diagnostic form: rig-parts check --clip-stretch <scene.json>
+      Measures each retained side clip alone and the declared scene idle.
+      This form takes only the scene path and prints a text diagnostic.
       --json prints the completed check.json object only, with unchanged exit codes.
       The loop seam flags together require a positive idle period. Core selects
       the first whole-loop warm-up from 0 through the cap whose idle wrap meets
@@ -1303,7 +1307,7 @@ const TAKES = {
   rig: { valued: ['--config', '--parts', '--out', '--idle-keys', '--page-edges', '--pack-shape', '--page-size'], switches: ['--help'] },
   propose: { valued: ['--parts', '--source', '--out', '--from-config', '--compare', '--full', '--head', '--canvas', '--keypoints', '--person', '--wrist-snap', '--grid-rule', '--cloth', '--write-config', '--from', '--bust-landmarks', '--no-bust'], switches: ['--head-box', '--no-back-hair', '--only-missing', '--help'] },
   compare: { valued: ['--left', '--right', '--map'], switches: ['--help'] },
-  check: { valued: ['--rig', '--out', '--parts', '--source', '--page-edges', '--pack-shape', '--page-size', '--requirements', '--set', '--environment', '--wind-band', '--loop-seam-bar', '--loop-seam-cap'], switches: ['--seam-pairs', '--keep-stills', '--all-sets', '--no-extremes', '--json', '--help'] },
+  check: { valued: ['--rig', '--out', '--parts', '--source', '--page-edges', '--pack-shape', '--page-size', '--requirements', '--set', '--environment', '--wind-band', '--loop-seam-bar', '--loop-seam-cap', '--clip-stretch'], switches: ['--seam-pairs', '--keep-stills', '--all-sets', '--no-extremes', '--json', '--help'] },
   loop: { valued: ['--frames', '--out'], switches: ['--palette', '--help'] },
   assemble: { valued: ['--source', '--full', '--head', '--config', '--out', '--emit-fill-masks', '--seam', '--project', '--alt', '--write-config', '--requirements'], switches: ['--propose-plan', '--help'] },
   'comfy seethrough': { valued: ['--image', '--out', '--resolution', '--steps', '--seed', '--prefix', '--host', '--wait', '--timeout', '--poll', '--config', '--depth-run'], switches: ['--offload', '--no-offload', '--lama', '--nf4', '--help'] },
@@ -1715,9 +1719,27 @@ function cmdCheck(args: string[]): number {
   const f = flags(
     args.filter((a) => a !== '--seam-pairs' && a !== '--keep-stills' && a !== '--all-sets' && a !== '--no-extremes' && a !== '--json'),
     'check',
-    ['--rig', '--out'],
+    [],
   );
   if (typeof f === 'string') return usage(f);
+  const clipScene = f.get('--clip-stretch');
+  if (clipScene !== undefined) {
+    if (clipScene === '' || clipScene.startsWith('--')) return usage('--clip-stretch needs a scene path');
+    if (args.length !== 2) return usage('--clip-stretch <scene.json> takes no other check flags');
+    try {
+      const bin = findRigc(import.meta.dir, process.env.PATH ?? '');
+      const scratch = mkdtempSync(join(tmpdir(), 'rig-parts-clip-stretch-'));
+      try {
+        return checkClipStretch(clipScene, scratch, rigcRunner(bin), console.log) ? EXIT_OK : EXIT_REFUSED;
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    } catch (err) {
+      return printRefusal(err);
+    }
+  }
+  if (!f.has('--rig')) return usage('check needs --rig <value>');
+  if (!f.has('--out')) return usage('check needs --out <value>');
   if (allSets === 1 && f.has('--set')) return usage('--set and --all-sets are two modes; give one');
   const loopSeam = parseLoopSeamFlags(f);
   if (typeof loopSeam === 'string') return usage(loopSeam);

@@ -2154,6 +2154,9 @@ export function rigStage(input: RigStageInput, rigc: RigcRunner, scratch: string
   for (const [file, img] of rig.images) writePng(join(input.out, 'images', file), img);
   for (const [file, text] of texts) writeFileSync(join(input.out, file), text);
   if (layout !== undefined) writeFileSync(join(input.out, LAYOUT_FILE), rigJsonText(layout));
+  if (Object.keys(rig.motion.animations).some(name => name !== 'idle')) {
+    log('  Side clips have not been measured for texture stretch. Run rig-parts check --clip-stretch <scene.json> to measure them.');
+  }
   log(`rig-parts rig: wrote ${join(input.out, 'rig.json')}, motion.json, mesh_report.json and ${rig.images.length} image(s) under ${join(input.out, 'images')}`);
   return rig;
 }
@@ -2890,6 +2893,7 @@ export const CHECK_FLAGS_IN_BUILD: Readonly<Record<string, CheckFlagInBuild>> = 
   '--wind-band': { as: 'forwarded' },
   '--loop-seam-bar': { as: 'supplied', why: 'run check or compose with --loop-seam-bar and --loop-seam-cap to measure the shipped idle' },
   '--loop-seam-cap': { as: 'supplied', why: 'run check or compose with --loop-seam-bar and --loop-seam-cap to measure the shipped idle' },
+  '--clip-stretch': { as: 'supplied', why: 'run check --clip-stretch <scene.json> to measure the scene declaration' },
   '--json': { as: 'supplied', why: 'build supplies its multi-stage text report; run check --rig <out>/rig --parts <out> --out <dir> --json for the completed check object' },
 };
 

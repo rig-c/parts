@@ -10271,6 +10271,19 @@ export function edgeBonesText(rig: Record<string, unknown>, motion: Record<strin
   return `${parts.join(' and ')}; ${chains}`;
 }
 
+/** The stock bar and the clip diagnostic use the same ratios, peak per mesh, rounding and limit. */
+export function measureTextureStretch(meshes: readonly MeshRest[], frames: readonly GeometryPose[]) {
+  return stretchFigures(meshes, frames).map(mesh => {
+    if (mesh.max === null || mesh.min === null) return { mesh, peak: null };
+    const sMax = stretchSeverity(mesh.max.ratio);
+    const sMin = stretchSeverity(mesh.min.ratio);
+    const at = sMin > sMax ? mesh.min : mesh.max;
+    const raw = Math.max(sMax, sMin);
+    const rounded = round3(raw);
+    return { mesh, peak: { at, raw, rounded, exceeds: rounded > TEXTURE_STRETCH_CEILING } };
+  });
+}
+
 /**
  * (6) No visible texture stretch: for every mesh triangle, each edge's length
  * in each idle frame over its rest length (the setup pose's bones, no deform —
@@ -10285,13 +10298,13 @@ export function edgeBonesText(rig: Record<string, unknown>, motion: Record<strin
 export function stretchLine(geo: IdleGeometry | null, path: string, problems: Problem[], bound?: Pick<CheckInputs, 'rig' | 'motion'> & WeightStepContext, slotParts?: ReadonlyMap<string, string>, skipped: ReadingSkip<'TEXTURE_STRETCH'> = skip): JudgementLine {
   if (geo === null) return skipped(`${path} does not exist; \`rigc render --geometry\` (rig-c ${RIGC_GEOMETRY_VERSION} or later) writes it, and the skinned mesh vertices are read from it`, 'no-reading');
   if (geo.meshes.length === 0) return skipped('the rig draws no mesh attachment (every slot is a region), so there is no triangle to stretch', 'no-meshes');
-  const figures = stretchFigures(geo.meshes, geo.frames);
+  const figures = measureTextureStretch(geo.meshes, geo.frames);
   const rows: Array<Record<string, unknown>> = [];
-  let worst: { mesh: (typeof figures)[number]; at: NonNullable<(typeof figures)[number]['max']>; severity: number } | null = null;
+  let worst: { mesh: (typeof figures)[number]['mesh']; at: StretchAt; severity: number } | null = null;
   let maxAll: number | null = null;
   let minAll: number | null = null;
   let failed = false;
-  for (const m of figures) {
+  for (const { mesh: m, peak } of figures) {
     if (m.degenerate.length > 0) {
       failed = true;
       problems.push({
@@ -10300,19 +10313,16 @@ export function stretchLine(geo: IdleGeometry | null, path: string, problems: Pr
         detail: `${m.degenerate.length} rest edge(s) of length 0, the first triangle ${m.degenerate[0].triangle} edge ${m.degenerate[0].edge.join('-')}; no stretch ratio can be read off an edge with no rest length — two of the mesh's vertices coincide at the setup pose`,
       });
     }
-    if (m.max === null || m.min === null) {
+    if (peak === null || m.max === null || m.min === null) {
       rows.push({ ...checkSlotRow('TEXTURE_STRETCH.per_mesh', false, m.slot, slotParts), slot: m.slot, triangles: m.triangles, unmeasured: 'no idle frame shows this attachment' });
       continue;
     }
-    const sMax = stretchSeverity(m.max.ratio);
-    const sMin = stretchSeverity(m.min.ratio);
-    const at = sMin > sMax ? m.min : m.max;
-    const severity = round3(Math.max(sMax, sMin));
+    const { at, rounded: severity, exceeds } = peak;
     if (worst === null || severity > worst.severity) worst = { mesh: m, at, severity };
     maxAll = maxAll === null ? m.max.ratio : Math.max(maxAll, m.max.ratio);
     minAll = minAll === null ? m.min.ratio : Math.min(minAll, m.min.ratio);
-    rows.push({ ...checkSlotRow('TEXTURE_STRETCH.per_mesh', severity > TEXTURE_STRETCH_CEILING, m.slot, slotParts), slot: m.slot, triangles: m.triangles, max_ratio: round3(m.max.ratio), max_at: stretchAtText(m.max), min_ratio: round3(m.min.ratio), min_at: stretchAtText(m.min), severity });
-    if (severity > TEXTURE_STRETCH_CEILING) {
+    rows.push({ ...checkSlotRow('TEXTURE_STRETCH.per_mesh', exceeds, m.slot, slotParts), slot: m.slot, triangles: m.triangles, max_ratio: round3(m.max.ratio), max_at: stretchAtText(m.max), min_ratio: round3(m.min.ratio), min_at: stretchAtText(m.min), severity });
+    if (exceeds) {
       failed = true;
       const step = bound === undefined ? '' : weightStepText(bound.rig, m.slot, m.attachment, at.edge, bound);
       const band = bound === undefined ? '' : contourBandText(bound.rig, m.slot, m.attachment, at.edge, bound, slotParts);
@@ -10323,11 +10333,11 @@ export function stretchLine(geo: IdleGeometry | null, path: string, problems: Pr
       });
     }
   }
-  if (worst === null) return skipped(`no idle frame shows any of the rig's ${figures.length} mesh(es): ${figures.map((m) => `"${m.slot}"`).join(', ')}`, 'no-visible-meshes');
+  if (worst === null) return skipped(`no idle frame shows any of the rig's ${figures.length} mesh(es): ${figures.map(({ mesh }) => `"${mesh.slot}"`).join(', ')}`, 'no-visible-meshes');
   return {
     status: failed ? 'FAIL' : 'PASS',
     meshes: figures.length,
-    triangles: figures.reduce((n, m) => n + m.triangles, 0),
+    triangles: figures.reduce((n, m) => n + m.mesh.triangles, 0),
     frames: geo.frames.length,
     severity: worst.severity,
     severity_ceiling: TEXTURE_STRETCH_CEILING,

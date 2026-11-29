@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **check:** `--clip-stretch <scene.json>` measures retained side clips and the declared idle before compose, with the same texture-stretch bar as the regular check. Its text names the raw peak, sample and edge influences. `rig` points to the diagnostic when it writes side clips. ([#1623](https://github.com/rig-c/parts/issues/1623))
+
 ## 2.66.0 (2026-11-30)
 
 A consumer can now ask which physics-only clips need a `with_idle` declaration before it composes. The scene report echoes `repeats`, and the duration refusal names the fields to write.

@@ -797,6 +797,8 @@ import { AnimationState, AnimationStateData, AtlasAttachmentLoader, MixFrom, Phy
 import { compareSceneBytes } from './scripts/scene_parity.ts';
 import { sceneOutputFiles, sceneClip, writeCanvasClipSceneFixture, writeSceneClipBuild, sceneCharacterRig, sceneText, writeFlatPlate, writeSceneBuild, writeTurnSceneBuild, sceneTurnFixture, sceneFoldProducerFixture, writeSceneProducerInput, writePlacementPivotProducerInput, writePlacementPivotRootBuild } from './fixtures/scene.ts';
 import { SCENE_WIND, sceneWindBody, writeSceneWindBuild, writeSceneWindFixture } from './fixtures/scene.ts';
+import { writeClipStretchScene } from './fixtures/clipstretch.ts';
+import { checkClipStretch, clipStretchReading } from './src/clipstretch.ts';
 import { physicsOnlyClips } from './src/physics-clips.ts';
 import { localInfluences, regionBandSite, regionWeight } from './src/localweights.ts';
 import { boneHeat as solveBoneHeat, HEAT_MAX_ITERATIONS, HEAT_SOURCE_BAND, HEAT_TOLERANCE, latticeSilhouette } from './src/heat.ts';
@@ -6656,6 +6658,22 @@ function cliCaseGroups(): readonly CliCaseGroup[] {
   }
   }], ...CL26_COMMAND_SETS.map(([letter]): CliCaseGroup => [`usage-${letter.toLowerCase()}`, (say) => runUsageDriftLine(say, letter)]),
   ['check-flags', (say) => {
+    const diagnostic = (args: string[]) => runCli(['check', ...args], undefined, true);
+    const diagCases = [
+      [['--clip-stretch'], '--clip-stretch needs a value'],
+      [['--clip-stretch', '--out'], '--clip-stretch needs a scene path'],
+      [['--clip-stretch', 'scene.json', '--clip-stretch', 'other.json'], '--clip-stretch is given twice'],
+      [['--clip-stretch', 'scene.json', '--json'], '--clip-stretch <scene.json> takes no other check flags'],
+      [['--rig', 'rig', '--clip-stretch', 'scene.json', '--out', 'check'], '--clip-stretch <scene.json> takes no other check flags'],
+    ] as const;
+    const diagUsage = diagCases.map(([args, expected]) => ({ run: diagnostic([...args]), expected }));
+    const diagHelp = diagnostic(['--help']);
+    say('CL1623_CLIP_STRETCH_TAKES_ONE_SCENE_PATH_AND_KEEPS_JSON_A_SEPARATE_MODE',
+      diagHelp.status === 0 && diagHelp.out.includes('rig-parts check --clip-stretch <scene.json>') &&
+        diagUsage.every(({ run, expected }) => run.status === 2 && run.out.split('\n')[0] === `  FAIL  USAGE: ${expected} (see rig-parts guide USAGE)`),
+      `help exit ${diagHelp.status}; usage exits ${diagUsage.map(({ run }) => run.status).join(', ')}`,
+      'issue #1623: the scene diagnostic is text-only and cannot take stock check flags');
+
     // CL166 (issue #257): every flag check takes is forwarded by build, taken by build as its own, or refused by build by
     // name with what build reads instead — read off the two refusals and probed, held to CHECK_FLAGS_IN_BUILD.
     const takenBy = (command: string): string[] => /it takes (.+) \(see rig-parts guide USAGE\)$/m.exec(runCli([command, '--not-a-flag']).out)?.[1].split(', ') ?? [];
@@ -10156,7 +10174,8 @@ function runAnimationsFromCases(say: (name: string, ok: boolean, detail: string,
     const scratch = join(dir, 'scratch');
     const absent = fixture('absent', null);
     const present = fixture('present', { nod, wink: { duration: 0.5, tracks: [] } });
-    rigStage({ config: absent.config, parts: absent.parts, out: absent.out }, green, scratch, () => {});
+    const absentLog: string[] = [];
+    rigStage({ config: absent.config, parts: absent.parts, out: absent.out }, green, scratch, line => absentLog.push(line));
     rigStage({ config: present.config, parts: present.parts, out: present.out }, green, scratch, () => {});
     const idleOnly = rigJsonText(buildRig(rigCfg(), rigParts(), rigImages(), undefined, DEFAULT_IDLE_KEYS).motion);
     const absentSame = read(join(absent.out, 'motion.json')) === idleOnly;
@@ -10189,6 +10208,14 @@ function runAnimationsFromCases(say: (name: string, ok: boolean, detail: string,
       `nod on body -> rig exit ${ok.status}, motion.json animations ${okAnims || 'none'}; "${beside.trim().replace(dir, '<dir>')}"; planted, nod on "tail" -> exit ${red.status}, ${redLine.trim().slice(0, 240)}…; motion.json written: ${existsSync(join(stray.out, 'motion.json'))}`,
       'issue #183: the merge is not a bypass — the animations go through the one gate the idle goes through, so a key on a bone the rig does not have is refused in rigc\'s words and emit-only-after-green holds',
     );
+    const notice = '  Side clips have not been measured for texture stretch. Run rig-parts check --clip-stretch <scene.json> to measure them.';
+    const tail = lastLines(ok.out, 2);
+    const wrote = `rig-parts rig: wrote ${join(gated.out, 'rig.json')}, motion.json, mesh_report.json and ${rigImages().size} image(s) under ${join(gated.out, 'images')}`;
+    say('RG1623_SIDE_CLIP_NOTICE_IS_ON_GREEN_RIG_IMMEDIATELY_BEFORE_THE_EXISTING_WROTE_LINE',
+      ok.status === 0 && tail[0] === notice && tail[1] === wrote && ok.out.split('\n').filter(line => line === notice).length === 1 &&
+        !absentLog.includes(notice) && red.status === 1 && !red.out.includes(notice),
+      `clips exit ${ok.status}, final lines ${JSON.stringify(tail)}; no clips notice ${absentLog.includes(notice)}; refused exit ${red.status}, notice ${red.out.includes(notice)}`,
+      'issue #1623: the existing producer line stays terminal, with a single preceding notice when side clips were written');
 
     // RG74 — check names the others on one line, which says the fold bar reads them and every other bar the idle; a rig of the idle alone prints no such line.
     const chk = runCli(['check', '--rig', gated.out, '--parts', gated.parts, '--out', join(dir, 'gated', 'check')]);
@@ -23662,6 +23689,30 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
 }
 
 function runCheckStretchCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  const makeRest = (slot: string, vertices = [0, 0, 1, 0, 0, 1]) => ({ slot, attachment: slot, kind: 'mesh' as const, vertices, triangles: [0, 1, 2] });
+  const posed = (slot: string, scale: number) => ({ slot, attachment: slot, vertices: [0, 0, scale, 0, 0, scale], color: [1, 1, 1, 1] as [number, number, number, number] });
+  const take = 'side clip "probe"';
+  const meshes = [makeRest('first'), makeRest('greater')];
+  const frame = (scale: number) => ({ index: 0, time: 0, pieces: [], attachments: [posed('first', 1.92645), posed('greater', scale)] });
+  const tieFrame = frame(1.92649);
+  const stock = stretchLine({ meshes, frames: [tieFrame], viewport: null, setupBones: null, frameBones: [], times: [0] }, 'geometry.json', []);
+  const stockWorst = 'worst' in stock ? stock.worst as { slot?: string } | undefined : undefined;
+  const tie: string[] = [], roundedRed: string[] = [], degenerate: string[] = [], empty: string[] = [];
+  const tiePass = clipStretchReading(take, meshes, [tieFrame], {}, {}, line => tie.push(line));
+  const roundedPass = clipStretchReading(take, meshes, [frame(1.92652)], {}, {}, line => roundedRed.push(line));
+  const flatMesh = makeRest('flat', [0, 0, 0, 0, 0, 0]);
+  const emptyFrame = { ...tieFrame, attachments: [] };
+  const flatPass = clipStretchReading(take, [flatMesh], [emptyFrame], {}, {}, line => degenerate.push(line));
+  const emptyPass = clipStretchReading(take, [], [emptyFrame], {}, {}, line => empty.push(line));
+  say('CK1623_CLIP_STRETCH_SELECTS_RAW_PEAK_AND_USES_STOCK_ROUNDING_WITH_UNMEASURED_AND_DEGENERATE_CONTROLS',
+    stock.status === 'PASS' && stockWorst?.slot === 'first' &&
+      tiePass && tie[0]?.includes('peak 1.926490x (gate 1.926x, limit 1.926544x), 1 frame at 12 fps, mesh "greater"') &&
+      !roundedPass && roundedRed[0]?.startsWith('  FAIL  CHECK_CLIP_STRETCH: side clip "probe" — peak 1.926520x (gate 1.927x, limit 1.926544x)') &&
+      !flatPass && degenerate.join('\n') === '  FAIL  CHECK_CLIP_STRETCH: side clip "probe" — mesh "flat" attachment "flat" has 3 rest edge(s) of length 0. First is triangle 0, edge 0-1, with no stretch ratio (see rig-parts guide CHECK_CLIP_STRETCH)' &&
+      !emptyPass && empty.join('\n') === '  SKIP  CHECK_CLIP_STRETCH: side clip "probe" — no sampled frame shows a measurable mesh triangle edge',
+    `rounded tie stock ${JSON.stringify(stockWorst)}; diagnostic ${tie.join(' | ')}; rounded refusal ${roundedRed.join(' | ')}; degenerate ${degenerate.join(' | ')}; empty ${empty.join(' | ')}`,
+    'issue #1623: the new text names the largest unrounded peak, keeps the stock rounded threshold and never returns green for a zero-length rest edge');
+
   const stretchRun = (label: string, by: number): { status: number; out: string; fig: Record<string, unknown> | null; geo: string; checkFile: string } => {
     const r = join(dir, label);
     writeCheckRig(r, { stretchMesh: by });
@@ -30826,6 +30877,12 @@ function runBuildSuite(): number {
       `no flag (exit ${bare.status}) against --idle-keys ctl (exit ${ctl.status}): ${files.length === 0 ? `${treeProductFiles(bare.out).length} file(s) byte-identical` : files.slice(0, 3).join('; ')}, ${bare.lines.length} printed line(s) ${sameLines ? 'identical' : 'DIFFER'} (--out written as <out>); planted, --idle-keys direct (exit ${dir2.status}): ${plantFiles.length} file(s) differ (${plantFiles.slice(0, 2).join('; ')}), ${plantLines} line(s) differ`,
       'issue #95, ruling 2: the flag is new, so where it is not used, or names the default, the build is the one main writes — the first line names the value only when it is not the default — and the plant shows the comparison sees the value when it moves',
     );
+    say('BU1623_DEFAULT_BUILD_AND_ITS_CHECK_PRESERVE_PRODUCT_BYTES_WITHOUT_CLIP_STRETCH',
+      bare.status === 0 && ctl.status === 0 && files.length === 0 &&
+        !bare.lines.some(line => line.includes('CHECK_CLIP_STRETCH') || line.includes('Side clips have not been measured')) &&
+        !treeProductFiles(bare.out).some(file => file.includes('clip-stretch')),
+      `stock exit ${bare.status}; ${treeProductFiles(bare.out).length} files against the explicit default; ${files.length} differences`,
+      'issue #1623: the ordinary build and its stock check stay on the existing default route. BU24 plants an output change the byte comparison must detect');
 
     // Issue #224's follow-up: --lead-in encodes the loop from the last of n + 1 idle periods. On this fixture, which
     // has no physics, every period is the first, so the wrap reads 0 and the loop holds as many frames as the plain
@@ -50642,6 +50699,70 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
     periodGreen && singlePeriodAdvice.ok, singlePeriodAdvice.detail, exportWhy);
 }
 
+function runClipStretchSceneControls(dir: string, say: FixtureCaseReporter): void {
+  const red = writeClipStretchScene(join(dir, 'red'), -7);
+  const near = writeClipStretchScene(join(dir, 'near'), -6.2);
+  const amended = writeClipStretchScene(join(dir, 'amended'), -5);
+  const multi = writeClipStretchScene(join(dir, 'multi'), -7, false, true);
+  const diagnose = (scene: string) => runCli(['check', '--clip-stretch', scene]);
+  const lines = (out: string) => out.split('\n').filter(line => line.includes('  CHECK_CLIP_STRETCH:'));
+  const [r, n, a, m] = [red, near, amended, multi].map(({ scene }) => diagnose(scene));
+  const peakLine = (status: 'PASS' | 'FAIL', take: string, raw: string, gate: string, frame: number): string => {
+    const side = take !== 'idle';
+    const bones = 'vertex 11 is weighted to "figure:hem0" 0.5, "figure:hem1" 0.5 and vertex 4 to "figure:hem1" 0.8, "figure:hem0" 0.2; none of these bones hangs on a chain of the idle';
+    return `  ${status}  CHECK_CLIP_STRETCH: ${side ? 'side clip' : 'declared idle'} "${take}" — peak ${raw}x (gate ${gate}x, limit 1.926544x), ` +
+      `${side ? 73 : 361} frames at 12 fps, mesh "figure:cloth" attachment "figure:cloth", triangle 5 (vertices 2 11 4), ` +
+      `edge 11-4, frame ${frame} at ${(frame / 12).toFixed(6)} s; ${bones}${status === 'FAIL' ? ' (see rig-parts guide CHECK_CLIP_STRETCH)' : ''}`;
+  };
+  say('SC1623_CLIP_STRETCH_MEASURES_THE_NATIVE_SIDE_AND_EXACT_DECLARED_IDLE_BEFORE_CHARACTER_CHECK',
+    r.status === 1 && n.status === 1 && a.status === 0 && [r, n, a].every(result => lines(result.out).length === 2) &&
+      lines(r.out)[0] === peakLine('FAIL', 'figure:wind', '2.055442', '2.055', 39) &&
+      lines(n.out)[0] === peakLine('PASS', 'figure:wind', '1.834198', '1.834', 39) &&
+      lines(n.out)[1] === peakLine('FAIL', 'idle', '1.978336', '1.978', 38) &&
+      lines(a.out)[1] === peakLine('PASS', 'idle', '1.685661', '1.686', 38) &&
+      [red, near, amended].every(({ source }) => !existsSync(join(source, 'check'))),
+    `exits ${r.status}/${n.status}/${a.status}; ${[r, n, a].flatMap(result => lines(result.out)).map(line => line.split('; vertex')[0].trim()).join(' | ')}`,
+    'issue #1623: the #1622 cloth fixture keeps the body and scene eye tracks. A passing side clip can be red folded into the declared idle, and changing the wind peak alone can bring both below the limit');
+
+  const multiLines = lines(m.out);
+  say('SC1623A_CLIP_STRETCH_READS_EACH_ACTORS_RETAINED_TAKE_WITH_FALSE_OUTSIDE_IDLE',
+    m.status === 1 && multiLines.length === 3 && multiLines[0]?.startsWith('  FAIL  CHECK_CLIP_STRETCH: side clip "figure:wind"') &&
+      multiLines[1]?.startsWith('  FAIL  CHECK_CLIP_STRETCH: side clip "other:wind"') &&
+      multiLines[1]?.includes('mesh "other:cloth"') && multiLines[2]?.startsWith('  PASS  CHECK_CLIP_STRETCH: declared idle "idle"'),
+    `exit ${m.status}; ${multiLines.map(line => line.split('; vertex')[0].trim()).join(' | ')}`,
+    'issue #1623: each actor has its own retained clip, and false keeps both clips out of the composed idle');
+
+  const scratch = join(dir, 'gate-plant');
+  const calls: string[][] = [];
+  const emitted: string[] = [];
+  const refused = refusals(() => checkClipStretch(red.scene, scratch, args => {
+    calls.push([...args]);
+    return { status: 1, out: '  FAIL  CORE_PLANT: test gate refusal' };
+  }, line => emitted.push(line)));
+  const stockNeedsCheck = refusals(() => composeFromFiles(red.scene));
+  say('SC1623B_CLIP_STRETCH_USES_ONE_CORE_BUILD_AND_STOCK_COMPOSE_STILL_NEEDS_THE_CHARACTER_CHECK',
+    calls.length === 1 && calls[0][0] === 'build' && calls[0].includes('--pack') && calls[0].includes('rig-play') &&
+      refused?.problems[0]?.code === 'CHECK_CLIP_STRETCH' && refused.problems[0].detail.endsWith('FAIL  CORE_PLANT: test gate refusal') &&
+      emitted.length === 0 && !existsSync(scratch) && stockNeedsCheck?.problems.some(problem => problem.code === 'SCENE_BUILD_PRESENT' && problem.object.includes('check.json')) === true,
+    `Core calls ${calls.length}; diagnostic ${codes(refused)}; ${emitted.length} reading(s); stock compose ${codes(stockNeedsCheck)}`,
+    'issue #1623: the diagnostic stops on a refused packed gate, and only its input reader can proceed before the ordinary character check');
+
+  const checked = runCli(['check', '--rig', join(amended.source, 'rig'), '--parts', amended.source, '--out', join(amended.source, 'check')]);
+  const product = join(dir, 'ordinary-compose');
+  const composed = runCli(['compose', '--scene', amended.scene, '--out', product, '--no-extremes']);
+  const bytes = () => new Map(sceneOutputFiles(dir).map(path => [path, createHash('sha256').update(readFileSync(join(dir, path))).digest('hex')]));
+  const before = bytes();
+  const replay = diagnose(amended.scene);
+  const after = bytes();
+  const untouched = before.size === after.size && [...before].every(([path, digest]) => after.get(path) === digest);
+  const stockStretch = readJsonFile(join(product, 'check', 'check.json'))?.TEXTURE_STRETCH as { severity?: number } | undefined;
+  say('SC1623C_LEGACY_CHECK_AND_COMPOSE_WITHOUT_DIAGNOSTIC_KEEP_THEIR_OUTPUT_BYTES',
+    checked.status === 0 && composed.status === 0 && lines(checked.out + composed.out).length === 0 && stockStretch?.severity === 1.686 &&
+      replay.status === a.status && replay.out === a.out && untouched,
+    `check/compose/diagnostic exits ${checked.status}/${composed.status}/${replay.status}; stock stretch ${stockStretch?.severity}; stable ${untouched} across ${before.size} files`,
+    'issue #1623: stock check and compose emit their ordinary verdict and artifacts. A later diagnostic reads the same declaration without changing any input, report, receipt or product byte');
+}
+
 function runSceneSuite(): number {
   section('scene: finished builds composed into one rig, a plate and a declared order (issue #74)');
   const { say, bad } = counter();
@@ -51917,6 +52038,7 @@ function runSceneSuite(): number {
     runPlacementPivotSceneControls(join(dir, 'placement-pivot'), say);
     runSceneSharedRootControl(join(dir, 'shared-root'), say);
     runSceneRepeatControls(join(dir, 'idle-repeat'), say);
+    runClipStretchSceneControls(join(dir, 'clip-stretch'), say);
     runSceneWindControls(join(dir, 'scene-wind'), say);
 
     // ---- the order -----------------------------------------------------------

@@ -615,7 +615,7 @@ and do not certify visibility. See the
 | `compare` | `--left`, `--right`; optional `--map`, `--help` (`-h`) |
 | `rig` | `--config`, `--parts`, `--out`; optional `--idle-keys` (ctl, direct), `--page-edges` (pot, free), `--pack-shape` (rect, polygon), `--page-size`, `--help` (`-h`) |
 | `check-parts` | `--parts`, `--out`; optional `--json`, `--help` (`-h`) |
-| `check` | `--rig`, `--out`; optional `--parts`, `--source`, `--page-edges`, `--pack-shape`, `--page-size`, `--requirements`, `--seam-pairs`, `--keep-stills`, `--no-extremes` (issue #829), `--set` or `--all-sets` (issue #454), `--environment` (issue #538, additive), `--wind-band` (issue #590, additive), paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--json` (issue #904), `--help` (`-h`) |
+| `check` | `--rig`, `--out`; optional `--parts`, `--source`, `--page-edges`, `--pack-shape`, `--page-size`, `--requirements`, `--seam-pairs`, `--keep-stills`, `--no-extremes` (issue #829), `--set` or `--all-sets` (issue #454), `--environment` (issue #538, additive), `--wind-band` (issue #590, additive), paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--json` (issue #904), `--help` (`-h`). Standalone `--clip-stretch` takes one scene path and prints only text (issue #1623). |
 | `loop` | `--frames`, `--out`; optional `--palette`, `--help` (`-h`) |
 | `build` | `--config`, `--source`, `--full`, `--out`; optional `--head` (as for `assemble`), `--seam`, `--project`, `--page-edges`, `--pack-shape`, `--page-size`, `--loop`, `--lead-in`, `--requirements`, `--idle-keys`, `--seam-pairs`, `--keep-stills`, `--no-extremes` (issue #829), `--alt` (as for `assemble`, issue #454), `--set` or `--all-sets` (as for `check`, issue #454), `--environment` (as for `check`, issue #538, additive), `--wind-band` (as for `check`, issue #590, additive), `--help` (`-h`) |
 | `compose` | `--scene`, `--out`; optional `--requirements`, `--accept`, `--page-size`, paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--output-profile` (`preview`) and `--no-extremes` (issue #1610), `--help` (`-h`) |
@@ -1326,6 +1326,12 @@ name on purpose: they name a file format, not the tool, and a file written befor
 the rename still reads. They do not change at 1.0.
 
 ### Check report (`rig-parts-check/1`)
+
+`check --clip-stretch <scene.json>` has its own text and exit status. It exits
+0 when every take has a measurable passing peak, 1 on a refusal, failing bar
+or missing reading, and 2 on usage errors. It writes no `check.json`,
+`check-run.json`, or scene output. The ordinary check report, verdict and
+compose admission retain their existing meanings.
 
 Spec `rig-parts-check/1` (issues #1372, #1378) is a stable contract as of
 2.45.0, the first version that writes it.
