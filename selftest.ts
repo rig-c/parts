@@ -797,6 +797,7 @@ import { AnimationState, AnimationStateData, AtlasAttachmentLoader, MixFrom, Phy
 import { compareSceneBytes } from './scripts/scene_parity.ts';
 import { sceneOutputFiles, sceneClip, writeCanvasClipSceneFixture, writeSceneClipBuild, sceneCharacterRig, sceneText, writeFlatPlate, writeSceneBuild, writeTurnSceneBuild, sceneTurnFixture, sceneFoldProducerFixture, writeSceneProducerInput, writePlacementPivotProducerInput, writePlacementPivotRootBuild } from './fixtures/scene.ts';
 import { SCENE_WIND, sceneWindBody, writeSceneWindBuild, writeSceneWindFixture } from './fixtures/scene.ts';
+import { physicsOnlyClips } from './src/physics-clips.ts';
 import { localInfluences, regionBandSite, regionWeight } from './src/localweights.ts';
 import { boneHeat as solveBoneHeat, HEAT_MAX_ITERATIONS, HEAT_SOURCE_BAND, HEAT_TOLERANCE, latticeSilhouette } from './src/heat.ts';
 import { influences } from './src/weights.ts';
@@ -50316,7 +50317,8 @@ export function runSceneRepeatControls(dir: string, say: FixtureCaseReporter, ca
   const legacyCharacters = refusals(() => composeFromFiles(legacyCharactersFile))?.problems.find(p => p.code === 'SCENE_DURATION_AGREES');
   say('SC158_NO_REPEAT_PRESERVES_DETERMINISTIC_OUTPUT_BYTES_AND_LEGACY_DURATION_REFUSAL',
     legacy.status === 0 && again.status === 0 && before.size > 0 && parity.stableEqual &&
-      absentReport?.idle_duration === period && absentRow !== undefined && !('idle_repeats' in absentRow) && legacyDuration.ok &&
+      absentReport?.idle_duration === period && !Object.hasOwn(absentReport, 'repeats') &&
+      absentRow !== undefined && !('idle_repeats' in absentRow) && legacyDuration.ok &&
       legacyCharacters?.object === 'scene.characters' && legacyCharacters.detail.includes('"figure" 1 s, "longer" 3 s'),
     `legacy exits ${legacy.status}/${again.status}; ${before.size} files; differences ${JSON.stringify(parity.differences)}; ${legacyDuration.line} | ${legacyCharacters?.detail}`, why);
 
@@ -50431,6 +50433,23 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
 
   const folded = compose(source, 'folded'), period = compose(reference, 'period');
   const foldedGreen = green(folded), periodGreen = green(period);
+  const tiled = tiledBody();
+  const declaredRepeats = { extra: 2, idle: idleRepeats };
+  const noCamera = plant('tiled-report', {
+    ...tiled, camera: undefined, repeats: declaredRepeats,
+    animations: { ...tiled.animations, extra: { ...tiled.animations.idle, duration: 2 * idlePeriod } },
+  });
+  const report = readJsonFile(join(noCamera.dir, SCENE_REPORT_FILE));
+  const cameraReport = readJsonFile(join(folded.dir, SCENE_REPORT_FILE));
+  say('SC1618_REPORT_ECHOES_DECLARED_REPEATS_IN_ORDER_AS_LAST_KEY',
+    green(noCamera) && foldedGreen &&
+      report?.spec === 'spine-parts-scene-report/1' && Object.keys(report).at(-1) === 'repeats' &&
+      isDeepStrictEqual(report.repeats, declaredRepeats) && Object.keys(report.repeats as object).join(',') === 'extra,idle' &&
+      cameraReport?.spec === 'spine-parts-scene-report/2' && Object.keys(cameraReport).at(-1) === 'repeats' &&
+      isDeepStrictEqual(cameraReport.repeats, { idle: idleRepeats }),
+    `base exit ${noCamera.status}, last key ${Object.keys(report ?? {}).at(-1)}, repeats ${JSON.stringify(report?.repeats)}; ` +
+      `camera exit ${folded.status}, last key ${Object.keys(cameraReport ?? {}).at(-1)}, repeats ${JSON.stringify(cameraReport?.repeats)}`,
+    'issue #1618: report the authored repeat map with its order on both report versions');
   const foldedMotion = readMotion(folded), periodMotion = readMotion(period);
   const idle = foldedMotion?.animations.idle;
   const side = foldedMotion?.animations['figure:wind'];
@@ -50494,6 +50513,32 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
   const undeclared = refusal(missing, 'SCENE_PHYSICS_CLIP_DECLARED:', 'figure', 'wind', /\b1 (?:physics )?constraint\b/, 'with_idle', 'false', /repeat|count|integer/i);
   say('SC1615_MISSING_DECLARATION_NAMES_THE_CLIP_DISTINCT_CONSTRAINT_COUNT_AND_BOTH_ANSWERS',
     foldedGreen && periodGreen && undeclared.ok, undeclared.detail, why);
+
+  const exportWhy = 'issue #1618: compose and the installed export classify the same retained motion';
+  const classified = physicsOnlyClips(readJsonAt(join(dir, 'figure', 'rig', 'motion.json')));
+  say('SC1618_EXPORT_READS_THE_SAME_RETAINED_MOTION_AS_THE_REFUSAL',
+    undeclared.ok && isDeepStrictEqual(classified, [{ name: 'wind', duration: windPeriod, constraints: [constraint] }]),
+    `${JSON.stringify(classified)}; ${undeclared.detail}`, exportWhy);
+
+  const toggledBuild = 'source-mixed';
+  writeSceneWindBuild(join(dir, toggledBuild));
+  const toggledPath = join(dir, toggledBuild, 'rig', 'motion.json');
+  const toggled = readJsonAt(toggledPath) as unknown as { animations: Record<string, MotionSpec['animations']['idle']> };
+  toggled.animations.wind.tracks.push(...toggled.animations.nod.tracks);
+  writeFileSync(toggledPath, JSON.stringify(toggled));
+  const empty = physicsOnlyClips(readJsonAt(toggledPath));
+  const noDeclaration = plant('mixed-without-declaration', sceneWindBody({ build: toggledBuild }));
+  const rejectsDeclaration = refusal(plant('mixed-with-declaration', sceneWindBody({ build: toggledBuild, withIdle: { wind: false } })),
+    'SCENE_PHYSICS_CLIP_ONLY:', 'wind', 'other timelines');
+  say('SC1618_MIXED_TRACK_MOVES_EXPORT_AND_BOTH_COMPOSE_CHECKS',
+    undeclared.ok && empty.length === 0 && green(noDeclaration) && rejectsDeclaration.ok,
+    `${JSON.stringify(empty)}; ${describe(noDeclaration)}; ${rejectsDeclaration.detail}`, exportWhy);
+
+  const wrongMotion = refusals(() => physicsOnlyClips({ spec: SCENE_SPEC, animations: {} }));
+  say('SC1618_EXPORT_REFUSES_A_NON_MOTION_BY_NAME',
+    wrongMotion?.problems[0]?.code === 'PHYSICS_CLIPS_MOTION' &&
+      wrongMotion.message.includes(SCENE_SPEC) && wrongMotion.message.includes('rigc-motion/1'),
+    wrongMotion?.message ?? 'accepted', exportWhy);
 
   const scaled = plant('scaled', sceneWindBody({ ...tiledOptions, scale: 0.5 }));
   const scaledDeclaration = refusal(scaled, 'SCENE_SCALE_EXACT:', 'scene.characters[0].with_idle',
@@ -50559,10 +50604,11 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
     'SCENE_REPEAT_DURATION:', 'scene.repeats', 'idle_repeats', atSeconds(3), atSeconds(4));
   writeSceneWindBuild(join(dir, 'source-long'), { idleDuration: duration });
   const sceneWindMismatch = refusal(plant('scene-v-wind', sceneWindBody({ ...tiledOptions, build: 'source-long', idleRepeats: undefined, withIdle: { wind: 3 } })),
-    'SCENE_WITH_IDLE_DURATION:', 'scene.repeats', 'with_idle', 'wind', atSeconds(3), atSeconds(4.5));
+    'SCENE_WITH_IDLE_DURATION:', 'scene.repeats', 'with_idle', 'wind', atSeconds(3), atSeconds(4.5),
+    'Omit idle_repeats and write with_idle.wind: 2 (3 s). Cannot name a scene.repeats count');
   const idleWindMismatch = refusal(plant('idle-v-wind', sceneWindBody({ ...tiledOptions, sceneRepeats: undefined, authoredPeriod: duration, withIdle: { wind: 3 } })),
     'SCENE_WITH_IDLE_DURATION:', 'idle_repeats', 'with_idle', 'wind', atSeconds(3), atSeconds(4.5),
-    /smallest exact counts:\s*idle 3,\s*clip 2\b/i);
+    'Write idle_repeats: 3 and with_idle.wind: 2 (3 s). Cannot name a scene.repeats count because the scene\'s own period is not declared.');
   say('SC1615_EACH_REPEAT_PAIR_NAMES_THE_FIELDS_AND_CONFLICTING_LENGTHS',
     foldedGreen && [sceneIdleMismatch, sceneWindMismatch, idleWindMismatch].every(result => result.ok),
     [sceneIdleMismatch, sceneWindMismatch, idleWindMismatch].map(result => result.detail).join(' | '), why);
@@ -50575,11 +50621,25 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
     return refusal(plant(`${build}-refusal`, { ...body, animations: undefined, camera: undefined }),
       'SCENE_WITH_IDLE_DURATION:', 'with_idle', atSeconds(seconds), atSeconds(windPeriod), ...details);
   };
-  const smallPair = advice('smallest-pair', 5 / 6, /smallest exact counts:\s*idle 9,\s*clip 5\b/i, atSeconds(7.5));
+  const smallPair = advice('smallest-pair', 5 / 6, 'Write idle_repeats: 9 and with_idle.wind: 5 (7.5 s).', atSeconds(7.5));
   const beyondBound = advice('no-bounded-pair', 1 + 2 ** -20, /no (?:exact )?pair within 10,?000 copies of each/i,
     'motion.animations_from', 'motion.duration');
   say('SC1615_LENGTH_REFUSAL_SUGGESTS_THE_SMALLEST_EXACT_PAIR_OR_SOURCE_RETIMING',
     foldedGreen && smallPair.ok && beyondBound.ok, `${smallPair.detail} | ${beyondBound.detail}`, why);
+
+  const untiledAdvice = refusal(plant('untiled-idle-advice', sceneWindBody({ withIdle: { wind: 1 } })),
+    'SCENE_WITH_IDLE_DURATION:', 'Write idle_repeats: 3, with_idle.wind: 2, scene.repeats.idle: 3, and scene.animations.idle.duration: 3 ' +
+    '(composed camera terminal key 3 s, authored terminal key stays at 1 s).');
+  say('SC1618_UNTILED_MATCHING_SCENE_NAMES_EVERY_REPEAT_FIELD_AND_CAMERA_KEY',
+    periodGreen && untiledAdvice.ok, untiledAdvice.detail, exportWhy);
+
+  const singlePeriod = plant('single-period-advice', sceneWindBody({
+    build: 'source-long', duration, authoredPeriod: duration, withIdle: { wind: 1 },
+  }));
+  const singlePeriodAdvice = refusal(singlePeriod, 'SCENE_WITH_IDLE_DURATION:',
+    'Omit idle_repeats and write with_idle.wind: 2 (3 s). Omit scene.repeats.idle and keep scene.animations.idle.duration: 3 (camera terminal key 3 s).');
+  say('SC1618_ONE_IDLE_PERIOD_OMITS_FIELDS_THAT_REQUIRE_TWO_OR_MORE',
+    periodGreen && singlePeriodAdvice.ok, singlePeriodAdvice.detail, exportWhy);
 }
 
 function runSceneSuite(): number {
@@ -53785,6 +53845,21 @@ function sampleScenes(green: ReadonlyMap<string, string>, dir: string, say: (nam
     `nudged copy -> ${plantedDiffs.map((d) => d.slice(0, 60)).join(' | ') || 'nothing named'}; demo alone against sample's build -> ${crossDiffs.length} difference(s)`,
     "The actual identity comparator must reject a changed weight, a changed packed byte and a different source build.",
   );
+  const legacyReportKeys = ['spec', 'scene', 'canvas', 'rig_name', 'pack_mode', 'plate', 'characters', 'order', 'idle_duration'];
+  const reports = [sideOut, interOut, demoAlone, join(sd, 'sample-alone')].map(out => {
+    const path = join(out, SCENE_REPORT_FILE);
+    const row = readJsonFile(path);
+    const expected = row === null ? '' : `${JSON.stringify(Object.fromEntries(legacyReportKeys.map(key => [key, row[key]])), null, 1)}\n`;
+    return {
+      name: basename(out),
+      ok: row !== null && row.spec === 'spine-parts-scene-report/1' &&
+        legacyReportKeys.every(key => Object.hasOwn(row, key)) && !Object.hasOwn(row, 'repeats') &&
+        readFileSync(path, 'utf8') === expected,
+    };
+  });
+  say('CH1618_PUBLIC_SCENE_REPORT_KEEPS_LEGACY_LAYOUT_WITHOUT_REPEATS',
+    reports.every(row => row.ok), reports.map(row => `${row.name} ${row.ok ? 'matches' : 'differs'}`).join(', '),
+    'issue #1618: generated public scene controls hold the prior report keys, order and serialized bytes');
   rmSync(sd, { recursive: true, force: true });
 }
 

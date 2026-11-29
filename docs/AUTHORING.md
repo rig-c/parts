@@ -7227,7 +7227,8 @@ and stay absent).
 | <a id="SCENE_REPEAT_DURATION"></a>`SCENE_REPEAT_DURATION` | the declared idle duration disagrees with a character’s source period times its playback count, or `scene.repeats` names a take without a positive authored duration or with animation keys ending off the period clock | use the exact finite, positive product for every character. Declare the whole take duration and make the latest effective scene animation key end exactly at duration divided by the scene repeat count |
 | <a id="SCENE_PHYSICS_CLIP_DECLARED"></a>`SCENE_PHYSICS_CLIP_DECLARED` | a character’s physics-only clip beside `idle` lacks a declaration. The refusal names the character, clip and distinct keyed constraint count | declare literal `false` in `with_idle` at any scale, or declare a whole-period count at scale 1 |
 | <a id="SCENE_PHYSICS_CLIP_ONLY"></a>`SCENE_PHYSICS_CLIP_ONLY` | a `with_idle` entry names `idle`, an absent clip, a clip with no physics keys or a clip with other timelines | use the source name of a physics-only clip beside `idle`. This applies to counts and to `false` |
-| <a id="SCENE_WITH_IDLE_DURATION"></a>`SCENE_WITH_IDLE_DURATION` | a numeric `with_idle` entry implies a duration different from the played idle. The refusal names the clip and the conflicting lengths. The diagnostic searches up to 10,000 copies of each source. Acceptance depends on exact duration equality regardless of that search bound | use the smallest exact pair of whole-period counts when the diagnostic finds one, retime the source clip supplied through `motion.animations_from`, adjust the source idle with `motion.duration`, or declare `false` |
+| <a id="PHYSICS_CLIPS_MOTION"></a>`PHYSICS_CLIPS_MOTION` | `physicsOnlyClips` receives an invalid motion document | parse the source `motion.json` and supply a valid `rigc-motion/1` document |
+| <a id="SCENE_WITH_IDLE_DURATION"></a>`SCENE_WITH_IDLE_DURATION` | a numeric `with_idle` entry implies a duration different from the played idle. The refusal names the clip and the conflicting lengths. The diagnostic searches up to 10,000 copies of each source. Acceptance depends on exact duration equality regardless of that search bound | use the suggested whole-period counts when available. The diagnostic can also suggest a scene repeat count, total idle duration and camera terminal key when it knows the scene period. Otherwise determine the scene period before setting `scene.repeats.idle`. You can also retime the source clip supplied through `motion.animations_from`, adjust the source idle with `motion.duration`, or declare `false` |
 | <a id="SCENE_REPEAT_SOURCE_LOOP_CLOSES"></a>`SCENE_REPEAT_SOURCE_LOOP_CLOSES` | a repeated source idle has a loop flag other than `true`, or its original gated keyed poses at the start and stored end do not close or cannot be read | use a closed source idle with `loop: true` and correct the named pose channel |
 | <a id="SCENE_REPEAT_KEY_SEAM"></a>`SCENE_REPEAT_KEY_SEAM` | a repeated source timeline cannot be spliced on its effective key clock, for example because of a setup gap, an unequal boundary state or left limit, a reset at the boundary or a period that collapses on the playback clock. Repeated scene animations also refuse timeline families without a defined splice | author a state timeline that starts at effective time zero and closes continuously, with any explicit reset strictly inside the source period and separate on Core's playback clock |
 | <a id="CE_COMPILE_ANIMATION_GROUP_UNKNOWN"></a>`CE_COMPILE_ANIMATION_GROUP_UNKNOWN` | a scene track names no own declared group, including inherited object names such as `constructor` | name an explicitly declared final group; prototype properties are not groups |
@@ -8078,7 +8079,7 @@ the composed idle under `<out>/check/`, at the viewport used for the shipped fra
 | `characters[].with_idle` | map from each source physics-only clip beside `idle` to a safe integer of at least 1 or literal `false` (issue #1615). A count requires character scale 1 and folds whole periods into the played idle. `false` leaves that clip out of the idle at any character scale. Both retain the prefixed side clip, which must pass the character's scale checks. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
 | `characters[].accept` | optional, a list of bar names: the bars this character's own check may have failed and still be composed (issue #203). `compose --accept <bar>[,<bar>…]` is the same list for every character; the two are joined, so the command line applies to every character and a character's list adds to it. Each name is one of the bars `check`'s summary names, less the gate — `loop`, `seam`, `BREATH_VISIBLE`, `BLINK_NO_HOLE`, `CHAIN_LAG`, `TIP_OVER_ROOT`, `STILL_REGIONS_DARK`, `TEXTURE_STRETCH`, `ANIMATIONS_DO_NOT_FOLD` (issue #320), `STRESS_OFF_CHAIN` (issue #347), `SEAM_OVER_MOTION` (the body-root bar, issue #686); anything else is `SCENE_ACCEPT_KNOWN`. When `check/check.json` declares `spec: "rig-parts-check/1"`, `compose` reads its `bar_outcomes` for the bars whose outcome status is `FAIL` in the report's order (issue #1373); without that spec it keeps the legacy `barsNotMet` reading. A build is taken when every bar its `check.json` failed is named; its gate red, a declared requirement not PASS, or a bar not named is `SCENE_BUILD_GREEN` as before. **It is for looking, not for shipping:** the `[compose]` line says which failing bars were accepted, `scene.json` records them as the character's `accepted`, the composed rig's own check measures them again and reports them as it finds them, and the run exits 1 even when that check is PASS (a composed rig has no `parts.json`, so the seam and four judgement lines say SKIP there). A list that accepts nothing — every build green — composes to the bytes a scene without one writes |
 | `animations` | optional map by scene clip name, each value a rigc `MotionAnimation` (`duration`, `tracks`, optional `loop`, `note`, and core timeline collections). Names resolve against the final scene without another prefix or unit conversion: `root`, `plate`, declared named plate bones and `<id>:<bone>`, including generated dials. Keying `root` moves the whole scene. A new name adds a clip. `idle` appends the resulting tracks and timelines to the composed idle, preserving character metadata and physics constraints. Its duration must exactly equal the composed idle (`SCENE_DURATION_AGREES`, or `SCENE_REPEAT_DURATION` when a character opts in to repetition). Imported animation names are reserved (`SCENE_ANIMATION_NAME_FREE`). See `repeats` for period-authored tracks and deforms |
-| `repeats` | optional map from authored take names to safe integers of at least 2 (issue #1615). Repeats the scene-authored tracks, deforms and camera keys on a single period clock. `animations.<take>.duration` is the whole take duration. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
+| `repeats` | optional map from authored take names to safe integers of at least 2 (issue #1615). Repeats the scene-authored tracks, deforms and camera keys on a single period clock. `animations.<take>.duration` is the whole take duration. `scene.json` echoes the map in declared order as its final top-level key after `idle_duration` and omits it when absent. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
 | `camera` | optional keyed view over composed animation names. See [Keyed scene camera](#keyed-scene-camera-issue-1596) for the camera clock, coverage requirements and opt-in report version |
 | `order` | the draw order, back to front: a character id (its slots not named elsewhere, in its own order) or one `<id>:<slot>`. Every slot of every character is drawn exactly once. Interleaving is written by naming slots: `["a", "b:arm_l", "b"]` draws `b`'s left arm between `a` and the rest of `b` |
 
@@ -8402,8 +8403,17 @@ seam evidence after the run. This refusal clears `rig/`, `check/`, `scene.json` 
 #### Physics clips and scene repeats (issue #1615)
 
 A physics-only side clip typically enters a character build through
-`motion.animations_from`. It has at least one track, every track targets a
-physics constraint alone, and it has no other populated timeline collections.
+`motion.animations_from`. It has at least one track, every track targets only
+a named physics constraint, and every other animation payload is empty or
+absent. Clip metadata such as `loop` and `note` is allowed.
+
+To discover the source clip names for `with_idle`, import `physicsOnlyClips`
+from `@rig-c/parts/physics-clips` and pass the parsed `rigc-motion/1` value from
+the character's `motion.json`. `compose` uses the same export. It returns
+`{ name, duration, constraints }` rows in source animation order, excluding
+`idle`. Constraint names are distinct and follow first-keyed order. If no clips
+match, it returns `[]`. Invalid motion raises [`PHYSICS_CLIPS_MOTION`](#PHYSICS_CLIPS_MOTION).
+
 Declare each such clip by its source name in `characters[].with_idle`. A count
 copies that many whole periods into the composed `idle` with the character's
 prefix. Literal `false` plays the idle without that clip. The standalone
@@ -8420,6 +8430,16 @@ idle duration. A count of 1 can fold an equal-duration clip without authoring
 Use `idle_repeats` and an explicit scene idle duration when the character idle
 also needs to fill multiple periods. The counts for the idle and the physics
 clip may differ as long as their products agree exactly.
+
+For example, when the diagnostic finds a shared 3 s duration and the scene's
+own period also fits, it can advise `idle_repeats: 3`, `with_idle.wind: 2`,
+`scene.repeats.idle: 3`, and `scene.animations.idle.duration: 3`. The composed
+camera ends at 3 s and its authored terminal key stays at 1 s. When the
+scene's period is undeclared, the advice gives
+`idle_repeats: 3` and `with_idle.wind: 2` (3 s) and explains that a
+`scene.repeats` count requires the scene's own period. When one source idle
+period is enough, omit `idle_repeats`. For a matching untiled scene, also
+omit `scene.repeats.idle` and keep the current scene duration and camera end.
 
 Set `scene.repeats.<take>` to author the scene animation and any camera track
 for that take over a shared period. Give `scene.animations.<take>.duration`
