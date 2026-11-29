@@ -4,7 +4,7 @@
 
 **Read before upgrading**
 
-* **Compose requires a declaration for each physics-only clip beside a character's idle.** Existing scenes with an undeclared clip now refuse with `SCENE_PHYSICS_CLIP_DECLARED`. On a character entry at scale 1, add `"with_idle": { "wind": 1 }` to carry one equal-duration period, or `"with_idle": { "wind": false }` to play idle without that clip. Both declarations require scale 1. Use the source clip name in place of `wind` and an exact whole-period count for a longer take. The prefixed side clip remains available in both cases. ([#1615](https://github.com/rig-c/parts/issues/1615))
+* **Compose requires a declaration for each physics-only clip beside a character's idle.** Existing scenes with an undeclared clip now refuse with `SCENE_PHYSICS_CLIP_DECLARED`. At any character scale, add `"with_idle": { "wind": false }` to play idle without that clip. At scale 1, add `"with_idle": { "wind": 1 }` to carry one equal-duration period into idle. Use the source clip name in place of `wind` and an exact whole-period count for a longer take at scale 1. Both forms retain the prefixed side clip, which must still pass the character's scale checks. ([#1615](https://github.com/rig-c/parts/issues/1615))
 
 ### Features
 

@@ -82,7 +82,8 @@
  *   `generated`, `unknown`) is copied into `scene.json` and nothing reads it.
  * - **The idle**: one `idle` holding every character's tracks. It can play
  *   whole source periods per character when the scene declares `idle_repeats`.
- *   A physics-only clip needs a `with_idle` count or an explicit `false`.
+ *   A physics-only clip needs a `with_idle` count at scale 1 or an explicit
+ *   `false` at any scale that the character supports.
  *   `scene.repeats` splices scene-authored animation and camera keys.
  * - **A failing bar, by name (issue #203).** A build whose own check is not
  *   green is refused (`SCENE_BUILD_GREEN`) unless every bar it failed is named
@@ -1723,21 +1724,24 @@ export function composeScene(
   const withIdleClockFields: string[] = [];
   for (const [i, c] of scene.characters.entries()) {
     const character = `scene.characters[${i}]`;
-    if (c.with_idle !== undefined && c.scale !== 1) {
+    const declarations = c.with_idle ?? {};
+    if (c.scale !== 1 && Object.values(declarations).some(count => typeof count === 'number')) {
       fail('SCENE_SCALE_EXACT', `${character}.with_idle`, `character ${show(c.id)} has scale ${c.scale}. with_idle applies at scale 1 only`);
     }
     const b = byId.get(c.id);
     if (b === undefined) continue;
     const animations = animationsOf(b.motion);
-    const declarations = c.with_idle ?? {};
     const clips = new Map<string, SceneAnimation>();
     for (const [name, source] of Object.entries(animations)) {
       if (name === 'idle') continue;
       const targets = physicsClipTargets(source);
       if (targets !== undefined && !Object.hasOwn(declarations, name)) {
         const count = targets.size;
+        const advice = c.scale === 1
+          ? 'Declare its whole-period repeat count to carry it into idle or false to play idle without it'
+          : `At scale ${c.scale}, declare false to play idle without it. A repeat count applies at scale 1 only`;
         fail('SCENE_PHYSICS_CLIP_DECLARED', `${character}.with_idle[${JSON.stringify(name)}]`,
-          `character ${show(c.id)} carries physics-only clip ${show(name)} keying ${count} physics constraint${count === 1 ? '' : 's'}. Declare its whole-period repeat count to carry it into idle or false to play idle without it`);
+          `character ${show(c.id)} carries physics-only clip ${show(name)} keying ${count} physics constraint${count === 1 ? '' : 's'}. ${advice}`);
       }
     }
     for (const [name, count] of Object.entries(declarations)) {

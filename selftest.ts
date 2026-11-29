@@ -53516,11 +53516,21 @@ function runSceneSuite(): number {
         const crossComp = compose(physicsPair(a('phys-cross', { wind: false })));
         const unkComp = compose(physicsPair(a('phys-unknown', { wind: false })));
 
-        // Mix and zero wind remain scalable in a mixed side clip. Even false requires scale 1 when declaring with_idle.
+        // Mix and zero wind remain scalable with or without a bone timeline. Only the physics-only clip needs a declaration.
         const scaledForce = compose(physicsPair(a('phys-a', { wind: false }, 0.5)));
         const scaledMixedCalm = compose(physicsPair(a('phys-mixed-calm', undefined, 0.5)));
         const scaledFalse = compose(physicsPair(a('phys-mix-only', { calm: false }, 0.5)));
+        const scaledSilence = compose(physicsPair(a('phys-mix-only', undefined, 0.5)));
         const scaledBadProp = compose(physicsPair(a('phys-bad-prop', { wind: false }, 0.5)));
+        const wantCalm = { duration: 1, loop: false, tracks: calmTracks.map(track => ({ ...track, physics: 'a:hem1_phys' })) };
+        const calmSideMatches = isDeepStrictEqual(scaledFalse.ok?.motion.animations['a:calm'], wantCalm);
+        const calmOutsideIdle = scaledFalse.ok?.motion.animations.idle.tracks.every(track => track.physics !== 'a:hem1_phys');
+        const wantScaledSilence = {
+          code: 'SCENE_PHYSICS_CLIP_DECLARED',
+          object: 'scene.characters[0].with_idle["calm"]',
+          detail: 'character "a" carries physics-only clip "calm" keying 1 physics constraint. ' +
+            'At scale 0.5, declare false to play idle without it. A repeat count applies at scale 1 only',
+        };
 
         // Measure the physics response: play "wind" on standalone phys-a and "a:wind" on the composed build,
         // and compare bone world transforms across all 13 frames (12 fps over 1 s), plus verify "b:hem1" stays at setup when "a:wind" plays.
@@ -53600,15 +53610,21 @@ function runSceneSuite(): number {
             has(crossComp.err, 'SCENE_NAME_PREFIXED', 'names the physics constraint "sway_phys", which character "a" does not declare and "b" does') &&
             has(unkComp.err, 'SCENE_NAME_RESOLVES', 'names the physics constraint "ghost_phys", which no character of the scene declares') &&
             has(scaledForce.err, 'SCENE_SCALE_EXACT', 'physics "hem1_phys" wind') &&
+            !has(scaledForce.err, 'SCENE_SCALE_EXACT', 'scene.characters[0].with_idle') &&
             scaledMixedCalm.err === null &&
-            has(scaledFalse.err, 'SCENE_SCALE_EXACT', 'scene.characters[0].with_idle — character "a" has scale 0.5. with_idle applies at scale 1 only') &&
+            calmSideMatches && calmOutsideIdle === true &&
+            isDeepStrictEqual(scaledSilence.err?.problems, [wantScaledSilence]) &&
             has(scaledBadProp.err, 'SCENE_SCALE_EXACT', 'tracks[0].property') &&
             maxMatrixDiff < 1e-12 &&
             maxDisp > 0.1 &&
             maxBDrift === 0 &&
             wrongCharADisp === 0 &&
             wrongCharBDisp > 0.1,
-          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixedCalm=${codes(scaledMixedCalm.err)}; scaledFalse=${scaledFalse.err?.problems.map(problemLine).join(' | ') ?? 'composes'}`,
+          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; ` +
+            `plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; ` +
+            `cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixedCalm=${codes(scaledMixedCalm.err)}; ` +
+            `scaledFalse=${scaledFalse.err?.problems.map(problemLine).join(' | ') ?? 'composes'}, calmSideMatches=${calmSideMatches}, calmOutsideIdle=${calmOutsideIdle}; ` +
+            `scaledSilence=${scaledSilence.err?.problems.map(problemLine).join(' | ') ?? 'composes'}`,
           'issue #1485: compose prefixes tracks[].physics and places the clip under its character, refuses cross-character or unknown physics constraint targets and nonzero keyed forces at scale !== 1, and reproduces the standalone physics response within float64 translation rounding (< 1e-12 world units)',
         );
       }
