@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.68.0 (2026-11-30)
+
+A consumer can now see whether a clip that a slider applies stretches a mesh anywhere in the dial's declared range, not only along the clip played as a walk. Each dial sample is posed by Core.
+
+**Read before upgrading:**
+
+* **The `@rig-c/core` pin moves from 3.11.0 to 3.12.0.** Core 3.12.0 adds `poseSlider`, which this release calls. It also refuses an undeclared long flag with exit 2 before it reads any input ([rig-c/core#1794](https://github.com/rig-c/core/issues/1794)). A script that calls `rigc` through this package's pin with a misspelt or retired flag now fails by name. ([#1627](https://github.com/rig-c/parts/issues/1627))
+* **Stock `check` reports dial-range stretch and does not gate on it in this version.** On a rig with a slider bound to a clip, `check` prints one `CHECK_SLIDER_STRETCH` row per slider: `PASS`, `SKIP`, or `WARN` for a failed or incomplete sweep. `check.json` gains an optional `slider_stretch` block after `TEXTURE_STRETCH`, and the summary's warning clause counts the rows. The exit code, `check: PASS` and the bar count do not move. A rig with no slider keeps its bytes. ([#1627](https://github.com/rig-c/parts/issues/1627))
+* **`check --clip-stretch` gates on the dial range.** A failed or incomplete dial row exits 1. A clip that only a slider applies is no longer measured as a played walk. A clip the scene also plays keeps both rows and both votes. ([#1627](https://github.com/rig-c/parts/issues/1627))
+* **`SCENE_DIAL_RANGE_DECLARED` admits an omitted `from` and reads it as 0, as Core does.** Its detail text changed: it now ends `declare an ordered range with finite max before keying this dial`. A scene that compose refused only because `from` was omitted now composes. ([#1627](https://github.com/rig-c/parts/issues/1627))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.68.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. No public example's expected file changes since 2.67.0.
+
+### Features
 
 * **check** measures slider-applied clip stretch over independent reset poses across the authored dial range using Core 3.12.0's `poseSlider`. Stock `check` reports slider failures as warnings and adds an advisory `slider_stretch` block. `check --clip-stretch` exits 1 for a failed or incomplete declared sweep and keeps playback rows for explicitly played takes. ([#1627](https://github.com/rig-c/parts/issues/1627))
 
