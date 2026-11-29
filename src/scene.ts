@@ -127,7 +127,13 @@ import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, t
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
 import { pyRound } from './round.ts';
-import { mergeSceneAnimations, readSceneAnimations, readSceneCamera, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type ResolvedSceneCameraTrack, type SceneAnimations, type SceneCamera, type SceneCameraSample, type ScenePlacementPivot } from './sceneclips.ts';
+import {
+  FORCE_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, readSceneAnimations, readSceneCamera, repeatSceneAnimations, resolveSceneCamera,
+  sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems,
+  UNSCALED_PHYSICS_TRACK_PROPERTIES,
+  type ResolvedSceneCamera, type ResolvedSceneCameraTrack, type SceneAnimations, type SceneCamera, type SceneCameraSample,
+  type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot,
+} from './sceneclips.ts';
 import { repeatSceneKeys, type SceneRepeatSeam } from './scenerepeat.ts';
 
 /** The scene file's `spec`. */
@@ -1009,8 +1015,7 @@ export const UNSCALED_TRACK_PROPERTIES: readonly string[] = ['rotate', 'scale', 
  * character cannot be reproduced by a single timeline value when the constraint drives
  * both or when `referenceScale` is shared across characters (issue #1485; see {@link physicsForce}).
  */
-export const UNSCALED_PHYSICS_TRACK_PROPERTIES: readonly string[] = ['inertia', 'strength', 'damping', 'mass', 'mix', 'reset'];
-export const FORCE_PHYSICS_TRACK_PROPERTIES: readonly string[] = ['wind', 'gravity'];
+export { UNSCALED_PHYSICS_TRACK_PROPERTIES, FORCE_PHYSICS_TRACK_PROPERTIES };
 
 /** The two properties a transform constraint or a slider reads or drives in length (`propertyScale` in `SkeletonJson.js`). */
 function lengthProperty(name: string): boolean {
@@ -1396,6 +1401,7 @@ interface SceneReportV1 {
   characters: SceneCharacterReport[];
   order: { declared: string[]; slots: string[]; judged_by: 'nothing' };
   idle_duration: number;
+  scene_driven: Record<string, SceneDrivenTake>;
   repeats?: Record<string, number>;
 }
 
@@ -1412,6 +1418,8 @@ export interface ComposedScene {
   report: SceneReport;
   /** Opt-in declaration retained for pre-emission pose measurement; never serialized. */
   sceneAnimations?: SceneAnimations;
+  /** Ownership verdict awaiting Core's validation. */
+  sceneChannels?: SceneChannelAudit;
   /** Compiled timeline addresses checked at the final gate; never serialized. */
   repeatSeams: SceneRepeatSeam[];
   sceneCamera?: ResolvedSceneCamera;
@@ -1936,10 +1944,9 @@ export function composeScene(
   };
   // A generated pivot must not resolve an undeclared source bone reference.
   // Group members can also be slots or physics constraints, depending on the property.
-  const isBoneProperty = (property: string): boolean => SCALED_TRACK_PROPERTIES.includes(property) || UNSCALED_TRACK_PROPERTIES.includes(property);
   const sceneBoneGroups = new Set<string>();
   if (pivots.size > 0) for (const clip of Object.values(scene.animations ?? {})) for (const track of clip.tracks) {
-    if (track.group !== undefined && isBoneProperty(track.property)) sceneBoneGroups.add(track.group);
+    if (track.group !== undefined && isSceneBoneProperty(track.property)) sceneBoneGroups.add(track.group);
   }
   for (const b of ready) if (pivots.has(b.id) && !bonesOf.get(b.id)?.has(PLACEMENT_BONE)) {
     const check = (name: unknown, where: string): void => {
@@ -1955,7 +1962,7 @@ export function composeScene(
     const boneGroups = new Set(Object.keys(b.motion.groups).filter(group => sceneBoneGroups.has(prefixed(b.id, group))));
     for (const [name, anim] of Object.entries(animationsOf(b.motion))) for (const [i, track] of anim.tracks.entries()) {
       check(track.bone, `motion.json animations.${name}.tracks[${i}].bone`);
-      if (track.group !== undefined && isBoneProperty(track.property)) boneGroups.add(track.group);
+      if (track.group !== undefined && isSceneBoneProperty(track.property)) boneGroups.add(track.group);
     }
     for (const group of boneGroups) {
       if (b.motion.groups[group]?.includes(PLACEMENT_BONE)) check(PLACEMENT_BONE, `motion.json groups.${group}`);
@@ -2313,7 +2320,7 @@ export function composeScene(
     }
     for (const [animation, clip] of Object.entries(scene.animations)) for (const [i, track] of clip.tracks.entries()) {
       const group = track.group;
-      const members = group !== undefined && isBoneProperty(track.property) && Object.hasOwn(groups, group) ? groups[group] : [];
+      const members = group !== undefined && isSceneBoneProperty(track.property) && Object.hasOwn(groups, group) ? groups[group] : [];
       const targets = track.bone === undefined ? members : [track.bone];
       for (const bone of new Set(targets)) {
         const id = undeclaredPivots.get(bone);
@@ -2327,12 +2334,13 @@ export function composeScene(
   }
   let sceneAnimations = scene.animations;
   let sceneCamera: ResolvedSceneCamera | undefined;
+  let sceneChannels: SceneChannelAudit | undefined;
   try {
     if (scene.repeats !== undefined) {
       const repeated = repeatSceneAnimations(scene.animations, motion.groups, scene.repeats, repeatSeams);
       if (scene.animations !== undefined) sceneAnimations = repeated;
     }
-    if (sceneAnimations !== undefined || pivots.size > 0) mergeSceneAnimations(rig, motion, sceneAnimations ?? {}, [...pivots.values()]);
+    if (sceneAnimations !== undefined || pivots.size > 0) sceneChannels = mergeSceneAnimations(rig, motion, sceneAnimations ?? {}, [...pivots.values()]);
     if (scene.camera !== undefined) sceneCamera = resolveSceneCamera(scene.camera, motion, scene.repeats);
   } catch (err) {
     if (!(err instanceof PartsError) || sceneIdleRepeat === undefined || idleClockFields.length === 0) throw err;
@@ -2364,9 +2372,15 @@ export function composeScene(
     characters: rows,
     order: { declared: [...scene.order], slots: slots.map((s) => s.name), judged_by: 'nothing' },
     idle_duration: idleDuration,
+    scene_driven: sceneDrivenTakes(motion, sceneAnimations, sceneCamera),
     ...(scene.repeats === undefined ? {} : { repeats: { ...scene.repeats } }),
   };
-  return { rig, motion, images, report, repeatSeams, ...(sceneAnimations === undefined ? {} : { sceneAnimations }), ...(sceneCamera === undefined ? {} : { sceneCamera }) };
+  return {
+    rig, motion, images, report, repeatSeams,
+    ...(sceneAnimations === undefined ? {} : { sceneAnimations }),
+    ...(sceneCamera === undefined ? {} : { sceneCamera }),
+    ...(sceneChannels === undefined ? {} : { sceneChannels }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2725,8 +2739,9 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   const gated: { camera?: CameraEvidence } = {};
   let gate: ReturnType<typeof gateThroughRigc>;
   try {
-    const { sceneAnimations: clips, repeatSeams } = composed;
+    const { sceneAnimations: clips, repeatSeams, sceneChannels } = composed;
     const checkMotion = (build: string): void => {
+      refuseIfAny(sceneChannels?.problems ?? []);
       if (clips === undefined && repeatSeams.length === 0) return;
       const modelText = readFileSync(join(build, CAMERA_MODEL), 'utf8');
       refuseIfAny(sceneRepeatCurveProblems(modelText, repeatSeams));

@@ -3,6 +3,8 @@
 ## Unreleased
 
 * **check:** `--clip-stretch <scene.json>` measures retained side clips and the declared idle before compose, with the same texture-stretch bar as the regular check. Its text names the raw peak, sample and edge influences. `rig` points to the diagnostic when it writes side clips. ([#1623](https://github.com/rig-c/parts/issues/1623))
+* **Compose reports scene-driven timelines per take.** Every new `scene.json` adds `scene_driven` immediately after `idle_duration`, ahead of `camera` and any final `repeats`. Report specs `/1` and `/2` stay, and older reports omit the field. Scenes accepted before and after this change retain identical packed model bytes. See the [scene-driven report contract](docs/STABILITY.md#scene-driven-timeline-addresses). ([#1621](https://github.com/rig-c/parts/issues/1621))
+* **Compose refuses shared channel writes as `SCENE_CHANNEL_SHARED`.** For a bone axis keyed by both producers through distinct properties in one take, move the scene key to a dedicated bone or leave the axis to one producer. For a character constraint that writes a scene-keyed bone, remove or retarget the constraint write. Compose still refuses character clips that key `drawOrder` when reading the build and lists scene-authored `drawOrder` in the report. See the [repair examples](docs/AUTHORING.md#scene-driven-timelines). ([#1621](https://github.com/rig-c/parts/issues/1621))
 
 ## 2.66.0 (2026-11-30)
 

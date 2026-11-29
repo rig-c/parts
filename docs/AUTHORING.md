@@ -7255,6 +7255,7 @@ and stay absent).
 | <a id="SCENE_ORDER_RESOLVES"></a>`SCENE_ORDER_RESOLVES` | an order entry names no character, or `<id>:<slot>` names a slot that character does not have (its slots listed) | the entry |
 | <a id="SCENE_ORDER_ONCE"></a><a id="SCENE_ORDER_COMPLETE"></a>`SCENE_ORDER_ONCE`, `SCENE_ORDER_COMPLETE` | a slot is drawn twice (a slot entry repeated, or an id listed twice), or never (the character's id is absent and some of its slots are named nowhere — they are listed) | name each slot once, or the id for the slots not named elsewhere |
 | <a id="SCENE_NAME_PREFIXED"></a><a id="SCENE_NAME_RESOLVES"></a>`SCENE_NAME_PREFIXED`, `SCENE_NAME_RESOLVES` | a build's constraint, `stops` entry, `invariants.detached` or physics track names a bone or physics constraint its own character does not declare — one another character does (`…_PREFIXED`, naming the prefixed names it could have meant) or none does (`…_RESOLVES`); or a `--requirements` name (bone, target bone, constraint, slot, attachment, seam part) is a bare name some character holds, which the composed rig holds only prefixed | a bone or physics constraint of the same character; in a requirements file, `<id>:<name>` |
+| <a id="SCENE_CHANNEL_SHARED"></a>`SCENE_CHANNEL_SHARED` | the scene and character key the same bone axis through distinct properties in one take, or a character constraint writes a scene-keyed bone | apply the edit for the named conflict in [Scene-driven timelines](#scene-driven-timelines) |
 | <a id="SCENE_ROOT_SHARED"></a>`SCENE_ROOT_SHARED` | a character's idle keys `root` (a track, or a group holding it), or one of its constraints or `stops` entries names `root`: the root is every character's, so either would move or reach them all | key, constrain or stop a bone of the character's own |
 | <a id="SCENE_INVARIANT_AGREES"></a>`SCENE_INVARIANT_AGREES` | two characters declare `invariants.idleDrivesMeshes` with different `why`s | rebuild with this package's `--idle-keys direct`, whose `why` is one sentence |
 | <a id="SCENE_IMAGE_NAME_FREE"></a>`SCENE_IMAGE_NAME_FREE` | two images compose to one file name (`<id>.<file>`: an id `x` with an image `y.cloth.png`, and an id `x.y` with `cloth.png`) | another id |
@@ -8080,7 +8081,7 @@ the composed idle under `<out>/check/`, at the viewport used for the shipped fra
 | `characters[].with_idle` | map from each source physics-only clip beside `idle` to a safe integer of at least 1 or literal `false` (issue #1615). A count requires character scale 1 and folds whole periods into the played idle. `false` leaves that clip out of the idle at any character scale. Both retain the prefixed side clip, which must pass the character's scale checks. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
 | `characters[].accept` | optional, a list of bar names: the bars this character's own check may have failed and still be composed (issue #203). `compose --accept <bar>[,<bar>…]` is the same list for every character; the two are joined, so the command line applies to every character and a character's list adds to it. Each name is one of the bars `check`'s summary names, less the gate — `loop`, `seam`, `BREATH_VISIBLE`, `BLINK_NO_HOLE`, `CHAIN_LAG`, `TIP_OVER_ROOT`, `STILL_REGIONS_DARK`, `TEXTURE_STRETCH`, `ANIMATIONS_DO_NOT_FOLD` (issue #320), `STRESS_OFF_CHAIN` (issue #347), `SEAM_OVER_MOTION` (the body-root bar, issue #686); anything else is `SCENE_ACCEPT_KNOWN`. When `check/check.json` declares `spec: "rig-parts-check/1"`, `compose` reads its `bar_outcomes` for the bars whose outcome status is `FAIL` in the report's order (issue #1373); without that spec it keeps the legacy `barsNotMet` reading. A build is taken when every bar its `check.json` failed is named; its gate red, a declared requirement not PASS, or a bar not named is `SCENE_BUILD_GREEN` as before. **It is for looking, not for shipping:** the `[compose]` line says which failing bars were accepted, `scene.json` records them as the character's `accepted`, the composed rig's own check measures them again and reports them as it finds them, and the run exits 1 even when that check is PASS (a composed rig has no `parts.json`, so the seam and four judgement lines say SKIP there). A list that accepts nothing — every build green — composes to the bytes a scene without one writes |
 | `animations` | optional map by scene clip name, each value a rigc `MotionAnimation` (`duration`, `tracks`, optional `loop`, `note`, and core timeline collections). Names resolve against the final scene without another prefix or unit conversion: `root`, `plate`, declared named plate bones and `<id>:<bone>`, including generated dials. Keying `root` moves the whole scene. A new name adds a clip. `idle` appends the resulting tracks and timelines to the composed idle, preserving character metadata and physics constraints. Its duration must exactly equal the composed idle (`SCENE_DURATION_AGREES`, or `SCENE_REPEAT_DURATION` when a character opts in to repetition). Imported animation names are reserved (`SCENE_ANIMATION_NAME_FREE`). See `repeats` for period-authored tracks and deforms |
-| `repeats` | optional map from authored take names to safe integers of at least 2 (issue #1615). Repeats the scene-authored tracks, deforms and camera keys on a single period clock. `animations.<take>.duration` is the whole take duration. `scene.json` echoes the map in declared order as its final top-level key after `idle_duration` and omits it when absent. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
+| `repeats` | optional map from authored take names to safe integers of at least 2 (issue #1615). Repeats the scene-authored tracks, deforms and camera keys on a single period clock. `animations.<take>.duration` is the whole take duration. `scene.json` echoes the map in declared order as its final top-level key and omits it when absent. See [Physics clips and scene repeats](#physics-clips-and-scene-repeats-issue-1615) |
 | `camera` | optional keyed view over composed animation names. See [Keyed scene camera](#keyed-scene-camera-issue-1596) for the camera clock, coverage requirements and opt-in report version |
 | `order` | the draw order, back to front: a character id (its slots not named elsewhere, in its own order) or one `<id>:<slot>`. Every slot of every character is drawn exactly once. Interleaving is written by naming slots: `["a", "b:arm_l", "b"]` draws `b`'s left arm between `a` and the rest of `b` |
 
@@ -8099,8 +8100,8 @@ Each named plate's bone is under `root` at `(0, 0)`. Its attachment centre is
 Thus a canvas-sized named plate at `[0, 0]` has the same bone/attachment numbers
 as legacy `plate`. The optional report `plates` array records each name, source
 image, provenance, note, `at`, `opaque_backdrop`, bone, slot, native size and PNG
-SHA-256, with `judged_by: "nothing"` for the pixel-origin declaration. Absent
-`plates` adds no report key and preserves existing output bytes. Plate motion
+SHA-256, with `judged_by: "nothing"` for the pixel-origin declaration. The
+report includes the `plates` array only when the scene declares it. Plate motion
 and depth-derived parallax are not introduced by this declaration.
 
 Scene animation values use rigc's motion units: translations are offsets in the
@@ -8337,7 +8338,7 @@ What is composed:
   (`CHAIN_LAG`, a `range` in degrees) does not move with it, while a requirement's
   px figures and its px bar are canvas px — a character composed at 0.5 shows half
   the px its own `build` measured.
-- **`scene.json`** (`spine-parts-scene-report/1`, written at `<out>/scene.json` —
+- **`scene.json`** (`spine-parts-scene-report/1` or `/2` with a keyed camera, written at `<out>/scene.json` —
   **the same filename as a typical input `--scene scene.json` file**, so write `--out`
   to a separate output directory rather than the directory holding the input scene
   file): the scene file's path as given,
@@ -8353,6 +8354,8 @@ What is composed:
   (the failing bars of its own check that an accept list took, only when there are any), and the
   order —
   as declared and as the slot list it expands to, `judged_by: "nothing"`.
+  After the scene's `idle_duration`, the report writes [`scene_driven`](#scene-driven-timelines),
+  then `camera` if present and `repeats` if declared.
 
 A default scene of one character at offset (0, 0) on a canvas of its own size,
 with no plate, composes to that character's own build renamed only: on both public
@@ -8608,8 +8611,39 @@ pixels. The model hash names the exact packed
 `<out>/check/build/skeleton.model.json` whose poses were measured.
 
 Backdrop raster coverage and figure framing are computed in memory. The
-compose input record keeps `rig-compose-run/1`. Existing scenes without a
-camera retain the report /1 schema and the same output bytes.
+compose input record keeps `rig-compose-run/1`. Scenes without a camera
+write report /1.
+
+#### Scene-driven timelines
+
+Compose writes `scene_driven` for every model take. Each take has a `view`
+flag that is true exactly when `scene.camera.tracks` keys that take.
+`timelines` lists the scene-authored model timelines after repeat splicing,
+including keys on placement pivots and dials. Character idle, `with_idle`
+folds, imported `animations_from` clips, and events are excluded. Compose
+lists scene-authored `drawOrder` and refuses character clips that key
+`drawOrder` when reading the character's build. A take with neither camera
+keys nor scene-authored pose timelines carries
+`{ "view": false, "timelines": [] }`. See the
+[report contract and address grammar](STABILITY.md#scene-driven-timeline-addresses).
+
+A player can hold the listed timelines and the keyed view together while
+the character's own motion keeps playing. The player chooses the hold time
+on its playback clock. Use the presence of `scene_driven` to identify
+reports that carry the declaration. Keep the existing playback behavior
+for older reports with the field absent.
+
+Compose refuses ambiguous writes as [`SCENE_CHANNEL_SHARED`](#SCENE_CHANNEL_SHARED)
+even on takes without a keyed camera.
+
+| Shared write | Repair |
+| --- | --- |
+| The character keys `translate` and the scene keys `translatey` on the same bone in one take. | Remove the scene's `translatey` track to leave the Y axis to the character. |
+| A character constraint writes a scene-keyed bone. | Remove the scene track from the constraint's output bone and key its separate input bone where the rig exposes one. |
+
+A character's life can animate a child of a scene-keyed parent. A constraint
+can also read a scene-keyed input, as a slider does when the scene keys its
+dial.
 
 #### Animate a character's placement (issue #1498)
 
@@ -8679,10 +8713,9 @@ every character in the declared draw order.
 A fully green compose writes `compose-run.json` at the `--out` root, beside
 `scene.json`, with spec `rig-compose-run/1`. It removes a previous record before
 the stage begins, including before stage option validation; a refused input,
-rig-c gate, check or accepted failing character leaves no record. With default
-diagnostics and neither canvas clipping nor a placement pivot declared, the
-existing rig, scene report and check bytes and paths are stable. Core's separate
-`check/build/run.json` retains its own clocks.
+rig-c gate, check or accepted failing character leaves no record. Compose
+uses this path across diagnostic profiles and placement options. Core's
+separate `check/build/run.json` retains its own clocks.
 
 The fixed top-level key order is `spec`, `scene`, `characters`, `plate`, `plates`,
 then `output_profile` when selected.
