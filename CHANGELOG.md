@@ -1,14 +1,19 @@
 # Changelog
 
-## Unreleased
+## 2.66.0 (2026-11-30)
+
+A consumer can now ask which physics-only clips need a `with_idle` declaration before it composes. The scene report echoes `repeats`, and the duration refusal names the fields to write.
 
 **Read before upgrading:**
 
 * **`SCENE_WITH_IDLE_DURATION` names the fields to write.** Where a pair of counts exists, the advice now reads `Write idle_repeats: …, with_idle.<clip>: …` and, when the scene is untiled at the source idle's length, `scene.repeats.<take>`, the scene idle duration and the camera's terminal key. Otherwise it says which it cannot name. A consumer that matches this refusal's text exactly sees the new sentence; the no-pair branch keeps its text. ([#1618](https://github.com/rig-c/parts/issues/1618))
 
+* **The scene report `scene.json` echoes the scene's top-level `repeats` as its last key when the scene declares it.** It is absent otherwise, so reports for scenes without `repeats` keep their bytes. The spec stays `spine-parts-scene-report/1` (`/2` with a camera). ([#1618](https://github.com/rig-c/parts/issues/1618))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.66.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. No public example's expected file changes since 2.65.0.
+
 ### Features
 
-* **physics-clips** adds the stable `@rig-c/parts/physics-clips` export. `physicsOnlyClips` lists the source names, durations and distinct keyed constraints of the physics-only side clips that `compose` requires authors to declare in `with_idle`. ([#1618](https://github.com/rig-c/parts/issues/1618)) ([#1618](https://github.com/rig-c/parts/issues/1618))
+* **physics-clips** adds the stable `@rig-c/parts/physics-clips` export. `physicsOnlyClips` lists the source names, durations and distinct keyed constraints of the physics-only side clips that `compose` requires authors to declare in `with_idle`. ([#1618](https://github.com/rig-c/parts/issues/1618)) ([#1618](https://github.com/rig-c/parts/issues/1618), [#1619](https://github.com/rig-c/parts/pull/1619))
 
 ## 2.65.0 (2026-11-30)
 
