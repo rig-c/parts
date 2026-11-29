@@ -494,6 +494,7 @@ import {
   motionRootDrawOrderReader,
   type RootDrawOrderReader,
   readRigcEntry,
+  readSliderStretch,
   REPORTED_LINES,
   requireRigcVersion,
   RIGC_ENTRY_VERSION,
@@ -514,6 +515,9 @@ import {
   SEAM_NO_ART,
   SEAM_PX_BAR,
   SEAM_PX_LEVEL,
+  sliderStretchBindings,
+  sliderStretchLine,
+  type SliderStretchProvider,
   type SeamFigures,
   seamFigures,
   createSeamPopulation,
@@ -10217,6 +10221,24 @@ function runAnimationsFromCases(say: (name: string, ok: boolean, detail: string,
         !absentLog.includes(notice) && red.status === 1 && !red.out.includes(notice),
       `clips exit ${ok.status}, final lines ${JSON.stringify(tail)}; no clips notice ${absentLog.includes(notice)}; refused exit ${red.status}, notice ${red.out.includes(notice)}`,
       'issue #1623: the existing producer line stays terminal, with a single preceding notice when side clips were written');
+
+    const sliderNotice = '  Slider dial ranges have not been measured for texture stretch. Run rig-parts check on this rig or rig-parts check --clip-stretch <scene.json>.';
+    const dial = writeRigFixture(join(dir, 'dial-notice'), constraintConfig([
+      { type: 'slider', name: 'idle_dial', animation: 'idle', bone: SCENE_TARGET.name, property: 'rotate', local: true, from: 0, max: 12 },
+    ]));
+    const dialInput = { ...dial, out: join(dir, 'dial-notice', 'out') };
+    const dialLog: string[] = [];
+    rigStage(dialInput, green, scratch, line => dialLog.push(line));
+    const refusedDialLog: string[] = [];
+    const refusedDial = refusals(() => rigStage({ ...dialInput, out: join(dir, 'dial-notice', 'refused') },
+      () => ({ status: 1, out: '  FAIL  CORE_PLANT: test gate refusal' }), scratch, line => refusedDialLog.push(line)));
+    say('RG1627_ONLY_A_GREEN_RIG_WITH_A_SLIDER_PRINTS_THE_DIAL_NOTICE',
+      dialLog.at(-2) === sliderNotice && dialLog.at(-1)?.startsWith('rig-parts rig: wrote ') === true &&
+        dialLog.filter(line => line === sliderNotice).length === 1 && !dialLog.includes(notice) &&
+        !absentLog.includes(sliderNotice) && !ok.out.includes(sliderNotice) &&
+        refusedDial?.problems.some(({ code }) => code === 'RIG_RIGC_GREEN') === true && !refusedDialLog.includes(sliderNotice),
+      `green slider tail ${JSON.stringify(dialLog.slice(-2))}; plain and side-only notice ${absentLog.includes(sliderNotice) || ok.out.includes(sliderNotice)}; refused slider ${codes(refusedDial)}`,
+      'issue #1627: a slider declaration triggers the notice on the emitting route even when it binds the idle');
 
     // RG74 — check names the others on one line, which says the fold bar reads them and every other bar the idle; a rig of the idle alone prints no such line.
     const chk = runCli(['check', '--rig', gated.out, '--parts', gated.parts, '--out', join(dir, 'gated', 'check')]);
@@ -30884,6 +30906,13 @@ function runBuildSuite(): number {
         !treeProductFiles(bare.out).some(file => file.includes('clip-stretch')),
       `stock exit ${bare.status}; ${treeProductFiles(bare.out).length} files against the explicit default; ${files.length} differences`,
       'issue #1623: the ordinary build and its stock check stay on the existing default route. BU24 plants an output change the byte comparison must detect');
+    const bareSliderReport = readJsonFile(join(bare.out, 'check', 'check.json'));
+    say('BU1627_NO_SLIDER_BUILD_AND_ITS_STOCK_CHECK_KEEP_THE_DEFAULT_PRODUCT_BYTES',
+      bare.status === 0 && ctl.status === 0 && files.length === 0 && sameLines && bareSliderReport?.PASS === true &&
+        !Object.hasOwn(bareSliderReport, 'slider_stretch') &&
+        !bare.lines.some(line => line.includes('CHECK_SLIDER_STRETCH') || line.includes('Slider dial ranges')) && plantFiles.length > 0,
+      `default build exits ${bare.status}/${ctl.status}, ${files.length} product differences, identical logs ${sameLines}; direct plant ${plantFiles.length} differences`,
+      'issue #1627: the existing default build comparison holds both the rig and its stock check to matching bytes, with no empty slider report or notice');
 
     // Issue #224's follow-up: --lead-in encodes the loop from the last of n + 1 idle periods. On this fixture, which
     // has no physics, every period is the first, so the wrap reads 0 and the loop holds as many frames as the plain
@@ -51080,6 +51109,193 @@ function runClipStretchSceneControls(dir: string, say: FixtureCaseReporter): voi
       replay.status === a.status && replay.out === a.out && untouched,
     `check/compose/diagnostic exits ${checked.status}/${composed.status}/${replay.status}; stock stretch ${stockStretch?.severity}; stable ${untouched} across ${before.size} files`,
     'issue #1623: stock check and compose emit their ordinary verdict and artifacts. A later diagnostic reads the same declaration without changing any input, report, receipt or product byte');
+
+  const plainReports = [join(amended.source, 'check', 'check.json'), join(product, 'check', 'check.json')].map(readJsonFile);
+  say('SC1627_NO_SLIDER_CHECK_AND_COMPOSE_KEEP_THEIR_PRODUCT_BYTES',
+    checked.status === 0 && composed.status === 0 && replay.status === 0 && replay.out === a.out && untouched &&
+      plainReports.every(report => report?.PASS === true && !Object.hasOwn(report, 'slider_stretch')) &&
+      readSliderStretch(join(dir, 'no-gated-slider-build'), sliderStretchBindings({})) === undefined &&
+      ![checked.out, composed.out, replay.out].some(out => out.includes('CHECK_SLIDER_STRETCH') || out.includes('Slider dial ranges')),
+    `check/compose/diagnostic exits ${checked.status}/${composed.status}/${replay.status}; stable ${untouched} across ${before.size} files`,
+    'issue #1627: no slider lines or report keys are added to the existing no-slider stdout and byte comparison');
+
+  runSliderStretchControls(dir, lines(a.out), say);
+}
+
+function runSliderStretchControls(dir: string, playedBaseline: readonly string[], say: FixtureCaseReporter): void {
+  const slider = writeClipStretchScene(join(dir, 'slider'), -5, 5, false, { max: 12 });
+  const runner = rigcRunnerAt(suiteRigc(), spawnRigc);
+  const sliderLines = (out: string) => out.split('\n').filter(line => line.includes('  CHECK_SLIDER_STRETCH:'));
+  const playedLines = (out: string) => out.split('\n').filter(line => line.includes('  CHECK_CLIP_STRETCH:'));
+  const grid = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  // The planted ratio and time are independent of the clip's real dial mapping.
+  // Doubling both axes makes the first triangle's first edge win the exact tie.
+  const instrument = (peak?: number, missing?: number) => {
+    const calls: Array<{ slider: string; clip: string; dial: number }> = [];
+    let firstMesh: { slot: string; attachment: string; triangles: number[] } | undefined;
+    const setup = (candidate: Parameters<SliderStretchProvider>[0]) => {
+      const api = officialRenderer();
+      return api.throughPoser(candidate.choice, poser => {
+        const attachments = poser.setup(undefined).attachments();
+        const mesh = poser.rest(undefined, [attachments]).find(att => att.kind === 'mesh');
+        if (mesh === undefined) throw new Error('the slider stretch fixture has no rest mesh');
+        firstMesh = mesh;
+        return attachments.map(att => att.slot === mesh.slot && att.attachment === mesh.attachment
+          ? { ...att, vertices: mesh.vertices } : att);
+      }).value;
+    };
+    let rest: ReturnType<typeof setup> | undefined;
+    const provide: SliderStretchProvider = (candidate, binding, dial) => {
+      calls.push({ slider: binding.slider, clip: binding.clip, dial });
+      if (dial === missing) {
+        const { CoreInputError } = officialRenderer();
+        throw new CoreInputError('requested property value not reached');
+      }
+      rest ??= setup(candidate);
+      return {
+        time: dial === peak ? 0.625 : 0.5,
+        attachments: rest.map(att => dial === peak && att.slot === firstMesh?.slot && att.attachment === firstMesh?.attachment
+          ? { ...att, vertices: att.vertices.map(value => 2 * value) } : att),
+      };
+    };
+    return { provide, calls, mesh: () => firstMesh };
+  };
+  const sceneCheck = (scene: string, label: string, provide: SliderStretchProvider) => {
+    const log: string[] = [];
+    const passed = checkClipStretch(scene, join(dir, label), runner, line => log.push(line), provide);
+    const output = log.join('\n');
+    return { passed, sliders: sliderLines(output), played: playedLines(output) };
+  };
+  const green = instrument();
+  const red = instrument(12);
+  const g = sceneCheck(slider.scene, 'slider-green-gate', green.provide);
+  const r = sceneCheck(slider.scene, 'slider-red-gate', red.provide);
+  const subject = 'slider-applied clip "figure:squeeze" via dial "figure:squeeze_dial"';
+  const exact = (fake: ReturnType<typeof instrument>, failed: boolean): string => {
+    const mesh = fake.mesh();
+    if (mesh === undefined) return '<no test mesh>';
+    const [a, b, c] = mesh.triangles;
+    const peak = failed ? '2.000000x (gate 2.000x' : '1.000000x (gate 1.000x';
+    return `  ${failed ? 'FAIL' : 'PASS'}  CHECK_SLIDER_STRETCH: ${subject} — peak ${peak}, limit 1.926544x), 13 dial samples in [0, 12], ` +
+      `${failed ? 'dial 12, sample 12, clip frame off-grid at 0.625000 s' : 'dial 0, sample 0, clip frame 6 at 0.500000 s'}, ` +
+      `mesh "${mesh.slot}" attachment "${mesh.attachment}", triangle 0 (vertices ${a} ${b} ${c}), edge ${a}-${b}` +
+      (failed ? ' (see rig-parts guide CHECK_SLIDER_STRETCH)' : '');
+  };
+  say('SC1627_SLIDER_ONLY_CLIP_VOTES_ON_THIRTEEN_DIAL_POSES_AND_REPORTS_THE_PROVIDER_TIME',
+    g.passed && !r.passed && isDeepStrictEqual(g.sliders, [exact(green, false)]) && isDeepStrictEqual(r.sliders, [exact(red, true)]) &&
+      [green, red].every(fake => isDeepStrictEqual(fake.calls, grid.map(dial => ({ slider: 'figure:squeeze_dial', clip: 'figure:squeeze', dial })))) &&
+      [g, r].every(result => isDeepStrictEqual(result.played, playedBaseline)),
+    `green/red votes ${g.passed}/${r.passed}; dial calls ${JSON.stringify(red.calls)}; ${[...g.sliders, ...r.sliders].join(' | ')}`,
+    'issue #1627: the dial-only table uses the closed authored grid, while the ordinary wind and idle rows keep their readings and the last sampled dial can vote red');
+
+  const passingSlider = writeClipStretchScene(join(dir, 'slider-real-green'), -5, 5, false, { max: 4 });
+  const realRed = runCli(['check', '--clip-stretch', slider.scene]);
+  const realGreen = runCli(['check', '--clip-stretch', passingSlider.scene]);
+  const redReading = 'peak 2.666667x (gate 2.667x, limit 1.926544x), 13 dial samples in [0, 12], ' +
+    'dial 12, sample 12, clip frame 18 at 1.500000 s';
+  const sceneMesh = 'mesh "figure:cloth" attachment "figure:cloth", triangle 7 (vertices 10 8 7), edge 8-7';
+  const realRedLine = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${redReading}, ${sceneMesh} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
+  const realGreenLine = `  PASS  CHECK_SLIDER_STRETCH: ${subject} — peak 1.333333x (gate 1.333x, limit 1.926544x), ` +
+    `13 dial samples in [0, 4], dial 4, sample 12, clip frame 6 at 0.500000 s, ${sceneMesh}`;
+  say('SC1627_REAL_DIAL_POSES_VOTE_RED_AND_GREEN_WITH_UNCHANGED_PLAYED_ROWS',
+    realRed.status === 1 && realGreen.status === 0 &&
+      isDeepStrictEqual(sliderLines(realRed.out), [realRedLine]) && isDeepStrictEqual(sliderLines(realGreen.out), [realGreenLine]) &&
+      [realRed, realGreen].every(result => isDeepStrictEqual(playedLines(result.out), playedBaseline)),
+    `real red/green exits ${realRed.status}/${realGreen.status}; ${[realRed, realGreen].flatMap(result =>
+      [...sliderLines(result.out), ...playedLines(result.out)]).join(' | ')}`,
+    'issue #1627: the Core 3.12.0 fixture readings at max 12 and max 4 give opposite dial votes and preserve the wind and idle rows');
+
+  const stockOut = join(dir, 'slider-stock');
+  const sourceRig = join(slider.source, 'rig');
+  const stock = runCli(['check', '--rig', sourceRig, '--parts', slider.source, '--out', stockOut]);
+  const report = readJsonFile(join(stockOut, 'check.json'));
+  const localSubject = 'slider-applied clip "squeeze" via dial "squeeze_dial"';
+  const stockWarning = `  WARN  CHECK_SLIDER_STRETCH: ${localSubject} — ${redReading}, ` +
+    'mesh "cloth" attachment "cloth", triangle 0 (vertices 0 10 1), edge 1-0';
+  const finding = {
+    fps: 12, limit: 1.926544,
+    rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 13,
+      peak: { severity: 2.666667, gate: 2.667, dial_value: 12, sample: 12, clip_frame: 18, clip_time_s: 1.5,
+        slot: 'cloth', attachment: 'cloth', triangle: 0, vertices: [0, 10, 1], edge: [1, 0] },
+      row_scope: 'rig', row_kind: 'finding', row_subjects: [] }],
+  };
+  say('SC1627_STOCK_CHECK_REPORTS_A_MEASURED_DIAL_FAILURE_AS_ADVISORY',
+    stock.status === 0 && report?.PASS === true && isDeepStrictEqual(report.slider_stretch, finding) &&
+      isDeepStrictEqual(sliderLines(stock.out), [stockWarning]) &&
+      typeof report.bar_outcomes === 'object' && report.bar_outcomes !== null && !Object.hasOwn(report.bar_outcomes, 'slider_stretch'),
+    `stock exit ${stock.status}; ${sliderLines(stock.out).join(' | ')}; JSON ${JSON.stringify(report?.slider_stretch)}`,
+    'issue #1627: the Core 3.12.0 stock fixture records a measured WARN and JSON finding using local rig names');
+
+  const raw = readJsonFile(join(sourceRig, 'rig.json'));
+  const authored = (raw?.constraints as Array<Record<string, unknown>>).find(constraint => constraint.type === 'slider')!;
+  const bindings = (constraint: Record<string, unknown>) => sliderStretchBindings({ constraints: [constraint] });
+  const build = join(stockOut, 'build');
+  const { from, max, bone: _bone, property: _property, local: _local, to: _to, scale: _scale, ...timeDriven } = authored;
+  const { max: _omittedMax, ...withoutMax } = authored;
+  const { from: _omittedFrom, ...withoutFrom } = authored;
+  const defaultFrom = instrument();
+  const defaulted = readSliderStretch(build, bindings(withoutFrom), defaultFrom.provide)?.rows[0];
+  say('SC1627_OMITTED_FROM_DEFAULTS_TO_ZERO_AND_SAMPLES_THE_FULL_GRID',
+    defaulted?.status === 'PASS' && isDeepStrictEqual(defaulted.range, [0, 12]) && defaulted.sample_count === 13 &&
+      isDeepStrictEqual(defaultFrom.calls.map(call => call.dial), grid),
+    `defaulted range ${JSON.stringify(defaulted)}; dial calls ${JSON.stringify(defaultFrom.calls)}`,
+    'issue #1627: an explicit max and an omitted from produce a complete sweep starting at zero');
+
+  const unmeasured = instrument();
+  const skips = [
+    { constraint: withoutMax, range: null, reason: 'no declared dial range; declare max to measure texture stretch' },
+    { constraint: { ...timeDriven, time: 0.5 }, range: null, reason: 'no declared dial range; the slider is time-driven' },
+    { constraint: { ...authored, from: 0, max: 0 }, range: [0, 0], reason: 'declared dial range [0, 0] has equal endpoints' },
+    { constraint: { ...authored, from: 4, max: 4 }, range: [4, 4], reason: 'declared dial range [4, 4] has equal endpoints' },
+  ];
+  const skipped = skips.map(({ constraint }) => readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
+  const invalid = [{ ...authored, from: max, max: from }, { ...authored, from: Infinity }, { ...authored, max: '12' }].map(constraint =>
+    readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
+  const invalidReasons = [
+    'declared dial range [12, 0] is reversed; requires from <= max',
+    'declared dial bound from is Infinity; requires a finite number',
+    'declared dial bound max is 12; requires a finite number',
+  ];
+  say('SC1627_MISSING_MAX_TIME_DRIVEN_AND_EQUAL_RANGES_SKIP_AND_INVALID_BOUNDS_FAIL',
+    skipped.every((row, i) => row?.status === 'SKIP' && isDeepStrictEqual(row.range, skips[i].range) &&
+      row.sample_count === 0 && row.peak === undefined && row.reason === skips[i].reason &&
+      sliderStretchLine(row) === `  SKIP  CHECK_SLIDER_STRETCH: ${localSubject} — ${skips[i].reason}`) &&
+      invalid.every((row, i) => row?.status === 'FAIL' && row.range === null && row.sample_count === 0 && row.reason === invalidReasons[i]) &&
+      unmeasured.calls.length === 0,
+    `range classifications ${JSON.stringify([...skipped, ...invalid])}; ${unmeasured.calls.length} provider calls`,
+    'issue #1627: missing max, time-driven sliders and equal bounds skip without posing, while reversed and nonfinite or nonnumeric bounds are invalid');
+
+  const gap = instrument(undefined, 0);
+  const incomplete = readSliderStretch(build, bindings({ ...authored, from: -3, max: 3 }), gap.provide)?.rows[0];
+  say('SC1627_A_REFUSED_DIAL_POSE_CANNOT_PASS',
+    incomplete?.status === 'FAIL' && incomplete.reason === 'sample 6, dial 0: requested property value not reached' &&
+      incomplete.sample_count === 12 && isDeepStrictEqual(gap.calls.map(call => call.dial), [-3, -2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3]),
+    `incomplete ${JSON.stringify(incomplete)}`,
+    'issue #1627: a declared range with a named pose refusal fails closed');
+
+  const dual = writeClipStretchScene(join(dir, 'slider-dual'), -7, false, false, { max: 12 });
+  const dualRigPath = join(dual.source, 'rig', 'rig.json');
+  const dualRig = readJsonFile(dualRigPath)!;
+  const [physics, dial] = dualRig.constraints as Array<Record<string, unknown>>;
+  // with_idle: false declares playback beside the idle. The dial runs before
+  // the driven physics, and its setup value adds zero to the played track.
+  dualRig.constraints = [{ ...dial, animation: 'wind' }, physics];
+  writeFileSync(dualRigPath, rigJsonText(dualRig));
+  const dualMotionPath = join(dual.source, 'rig', 'motion.json');
+  const dualMotion = readJsonFile(dualMotionPath)!;
+  delete (dualMotion.animations as Record<string, unknown>).squeeze;
+  writeFileSync(dualMotionPath, rigJsonText(dualMotion));
+  const dualFake = instrument();
+  const dualResult = sceneCheck(dual.scene, 'slider-dual-gate', dualFake.provide);
+  say('SC1627_AN_EXPLICITLY_PLAYED_SLIDER_CLIP_KEEPS_BOTH_ROWS_AND_BOTH_VOTES',
+    !dualResult.passed && dualResult.sliders.length === 1 && dualResult.played.length === 2 &&
+      dualResult.sliders[0]?.startsWith('  PASS  CHECK_SLIDER_STRETCH: slider-applied clip "figure:wind" via dial "figure:squeeze_dial"') &&
+      dualResult.played[0]?.startsWith('  FAIL  CHECK_CLIP_STRETCH: side clip "figure:wind"') &&
+      dualResult.played[1]?.startsWith('  PASS  CHECK_CLIP_STRETCH: declared idle "idle"') &&
+      isDeepStrictEqual(dualFake.calls.map(call => call.clip), grid.map(() => 'figure:wind')),
+    `scene vote ${dualResult.passed}; ${[...dualResult.played, ...dualResult.sliders].map(line => line.split('; vertex')[0]).join(' | ')}`,
+    'issue #1627: the explicitly played wind keeps its failing played vote alongside its passing dial row');
 }
 
 function runSceneSuite(): number {
@@ -51813,6 +52029,16 @@ function runSceneSuite(): number {
       } });
       const missingRange = compose(body({ take: { duration: 2, tracks: [{ bone: 'a:dial', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 2, v: [0] }] }] } }, missingRangeBuild));
       say('SC82_UNREADABLE_SLIDER_RANGE_REFUSES_WITHOUT_INVENTING_LIMITS', has(missingRange.err, 'SCENE_DIAL_RANGE_DECLARED', 'max undefined') && rangePlants.every(Boolean), codes(missingRange.err), why);
+      const defaultedRangeBuild = writeSceneBuild(join(dir, 'defaulted-dial-range'), 'plain', { rig: r => {
+        (r.bones as Array<Record<string, unknown>>).push({ name: 'dial', parent: 'root' });
+        r.constraints = [{ type: 'slider', name: 'bounded', bone: 'dial', property: 'rotate', animation: 'idle', max: 1 }];
+      } });
+      const keyedRange = (middle: number) => compose(body({ take: { duration: 2, tracks: [{ bone: 'a:dial', property: 'rotate',
+        keys: [{ t: 0, v: [0] }, { t: 1, v: [middle] }, { t: 2, v: [0] }] }] } }, defaultedRangeBuild));
+      const atBounds = keyedRange(1), belowDefault = keyedRange(-1);
+      say('SC1627_SCENE_DIAL_KEYS_ACCEPT_DEFAULTED_FROM_AND_EXPLICIT_MAX',
+        atBounds.ok !== null && has(belowDefault.err, 'SCENE_DIAL_KEY_RANGE', 'value -1 is outside declared range [0, 1]'),
+        `endpoint keys ${diagnosis(atBounds)}; below zero ${diagnosis(belowDefault)}`, 'issue #1627');
       const duplicate = sceneClip(2); duplicate.tracks.push(structuredClone(duplicate.tracks[0]));
       const duplicateRun = runRed('duplicate', { take: duplicate });
       // The producer may key a control parent rather than the mesh bone itself.
@@ -52713,7 +52939,7 @@ function runSceneSuite(): number {
     // (1 / 0.5) -> 6, to y's offset 4 -> 2, its max (absent, Spine's 1) -> 0.5, its scale x->y unchanged (absent);
     // path Fixed position 10 -> 5 and spacing (Length, the default) 6 -> 3, Percent position 0.25 stays; physics limit
     // (absent, Spine's 5000) -> 2500, x and y mixes stay; a slider on bone x: from 8 -> 4, scale (absent, 1) -> 2; one
-    // on rotate: stays.
+    // on rotate: stays. A declared x maximum uses the same units as from.
     const sc = (con: Record<string, unknown>): string => JSON.stringify(scaledConstraint(con, 0.5));
     const conWant: Array<[Record<string, unknown>, Record<string, unknown>]> = [
       [{ type: 'ik', name: 'k', bones: ['a'], target: 't', softness: 3, mix: 0.5 }, { type: 'ik', name: 'k', bones: ['a'], target: 't', softness: 1.5, mix: 0.5 }],
@@ -52725,6 +52951,7 @@ function runSceneSuite(): number {
       [{ type: 'path', name: 'p', bones: ['a'], slot: 'q', position: 0.25, spacingMode: 'percent', spacing: 0.1 }, { type: 'path', name: 'p', bones: ['a'], slot: 'q', position: 0.25, spacingMode: 'percent', spacing: 0.1 }],
       [{ type: 'physics', name: 'f', bone: 'a', x: 0.5, y: 1, strength: 120 }, { type: 'physics', name: 'f', bone: 'a', x: 0.5, y: 1, strength: 120, limit: 2500 }],
       [{ type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'x', from: 8, to: 1 }, { type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'x', from: 4, to: 1, scale: 2 }],
+      [{ type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'x', from: -8, max: 12 }, { type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'x', from: -4, max: 6, scale: 2 }],
       [{ type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'rotate', from: 8 }, { type: 'slider', name: 's', animation: 'n', bone: 'a', property: 'rotate', from: 8 }],
     ];
     const conMiss = conWant.filter(([c, w]) => sc(c) !== JSON.stringify(w)).map(([c]) => `${String(c.type)} ${sc(c)}`);

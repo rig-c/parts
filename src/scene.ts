@@ -1173,6 +1173,7 @@ export function scaledConstraint(con: Record<string, unknown>, s: number): Recor
     case 'slider':
       if (sliderInputIsLength(con)) {
         len('from');
+        len('max');
         out.scale = scaledBy(typeof con.scale === 'number' ? con.scale : SPINE_SLIDER_SCALE_DEFAULT, 1 / s);
       }
       break;
@@ -2591,8 +2592,14 @@ function readSceneComposition(scenePath: string, mode: PackMode, accept: readonl
 }
 
 /** Read the declared composition before character checks. The diagnostic gates its own scratch candidate. */
-export function readSceneForClipStretch(scenePath: string, mode: PackMode): Pick<ComposedScene, 'rig' | 'motion' | 'images'> {
-  return readSceneComposition(scenePath, mode, [], false).composed;
+export function readSceneForClipStretch(scenePath: string, mode: PackMode):
+  Pick<ComposedScene, 'rig' | 'motion' | 'images'> & { explicitlyPlayed: ReadonlySet<string> } {
+  const { scene, composed: { rig, motion, images } } = readSceneComposition(scenePath, mode, [], false);
+  const explicitlyPlayed = new Set([...Object.keys(scene.animations ?? {}), ...Object.keys(scene.camera?.tracks ?? {})]);
+  for (const character of scene.characters) {
+    for (const clip of Object.keys(character.with_idle ?? {})) explicitlyPlayed.add(prefixed(character.id, clip));
+  }
+  return { rig, motion, images, explicitlyPlayed };
 }
 
 /**

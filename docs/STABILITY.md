@@ -1206,7 +1206,7 @@ execution in historical evidence is inferred from a current export.
 | `input-check.json` | `remesh --record-input-check`, `retune --record-input-check` | spec `rig-parts-input-check/1` (issue #617, additive): `versions` (`parts`, `rigc` — `rigc --version`'s whole output), `options` (`page_edges`, `pack_shape`, `page_size` when `--page-size` is given, `requirements` — null, or `path` as resolved and `sha256`), `rig` and `parts` (`dir` as resolved, `files` — `path`, `bytes`, `sha256` per file: every file under `--rig`; `parts.json` and every file under `parts/`), `check` (the input's check side as `remesh.json` carries it); `--input-check` reads it back, and either command's serves the other |
 | composed turn producer inputs | `compose` | issue #1344 intentionally admits previously refused yaw/pitch derive maps, turn deform offsets/transforms, depth-grid generator images, bone inherit modes and producer mesh/fold invariants; every embedded reference is resolved and prefixed except the shared default skin. Mesh-slot ceilings sum and per-mesh triangle ceilings take the maximum, using actual counts only for unbudgeted members. Weighted lengths scale; image-sized depth grids at scale other than 1 are refused by `SCENE_SCALE_EXACT`. Other nested constructs remain refused. Previously passing scene payloads are byte-identical; the existing `check/check.json` requirement is retained, so `rig` plus `rigc build` alone is not a checked character. |
 | named scene plates | `compose` | issue #1345 adds optional `plates[]`: required `name`, `image`, `provenance`, `at: [x, y]`; optional `note`, `editor_receipts`, `opaque_backdrop`. `at` is two finite integers for the image top-left in canvas pixels, y down from the top-left origin; negatives/outside allowed, no scale, native image size including oversize. Each bone/slot/attachment uses its declared name, bone under root at `(0,0)`; attachment centre is `stage.x + at[0] + width/2`, `cropToSpineY(at[1] + height/2, canvas.height)`. Each layer's token is required exactly once in draw order, with duplicate/missing/unknown/collision refusals. Names cannot collide with root, legacy plate, shared idle, character ids or prefixed bones/slots/animations; a plate name already refused by `SCENE_PLATE_NAME_FREE` or `SCENE_PLATE_NAME_UNIQUE` does not also draw a cascaded `SCENE_ORDER_COMPLETE` (issue #1350). Only that layer's explicit `opaque_backdrop: true` exempts it from compose alpha checks; an opaque declared backdrop must additionally meet width >= canvas.width AND height >= canvas.height (the rig stage), matching core 3.8.0 A19 size inference; otherwise SCENE_PLATE_BACKDROP_SIZE refuses before emission (placement coverage of the stage is the scene author's, not checked by the tool). Transparent layers have no size floor. rigc A19 remains enabled. Named images use `scene-plate.<index>.png` (atlas region `scene-plate.<index>`, by declaration index) with collision checks. The `[compose]` header line names composed `plates[]` in declaration order (`<N> named plate(s): <name>, ...`) when `plates[]` is non-empty and prints `no plate` only when neither `plate` nor `plates[]` is present (issue #1350). The report includes its additive `plates` array with declaration, native size and PNG hash when named plates are declared. Omitting the declaration retains fixed first-plate behavior. |
-| scene named animations | `compose` | issue #1346 adds optional `scene.animations`, a name-to-rigc-MotionAnimation map resolved against final scene bones/groups/easings. A scene-authored key on `root` moves the whole scene, including plates and characters. Imported character animations, including `idle`, are refused with `SCENE_ROOT_SHARED` if they key `root` directly or through a group. New names add clips at their own declared durations; `idle` appends timelines while retaining existing character tracks, deforms, metadata and physics. Without `idle_repeats`, idle duration mismatch is `SCENE_DURATION_AGREES`. Issue #1511 adds `characters[].idle_repeats`, a safe integer of at least two requiring an explicit scene idle. Its declared duration equals each source period times its count exactly, with an omitted count playing once. Each repeated source must close at its non-wrapping stored end. Character keys and absolute Bezier time handles repeat on the source clock, with one equivalent key at a shared endpoint and continuous physics across it. Scene timelines append once, prefixed side clips keep their durations, and the gated composed idle also closes at its stored end. `scene.json` retains each source `idle_duration`, adds `idle_repeats` only on opted-in rows, and gives the scene period as top-level `idle_duration`. `compose-run.json` keeps its schema. Imported non-idle names remain reserved. Core owns missing fields, unknown bones/references, duplicate property tracks and bad times. Unknown prefixed bones also name the character ID. Generated names `<id>:yaw_dial`, `<id>:pitch_dial`, and `<id>:<turn.body.slider>` (default `<id>:body_yaw_dial`) are stable; renaming them requires a major version. A dial exists only when generated by its character. Rotation keys use that slider's declared `[from, max]` bounds; out-of-range values are `SCENE_DIAL_KEY_RANGE`, unreadable bounds `SCENE_DIAL_RANGE_DECLARED`, never guessed. Slider-input keys require explicit numeric values; derive inputs are refused as `SCENE_DIAL_KEY_DECLARED`, including derive alongside a raw value. Bounds apply to the matching scalar or paired translate/scale/shear input channel; inherited group names are refused with `CE_COMPILE_ANIMATION_GROUP_UNKNOWN`. Each declared clip's gated posed endpoint values at 0 and duration with physics omitted must agree before emission (`SCENE_ANIMATION_LOOP_CLOSES`); physics-on frames are not measured by this check. Core `check/build/run.json` records fresh `started_at` and `finished_at` clocks. |
+| scene named animations | `compose` | issue #1346 adds optional `scene.animations`, a name-to-rigc-MotionAnimation map resolved against final scene bones/groups/easings. A scene-authored key on `root` moves the whole scene, including plates and characters. Imported character animations, including `idle`, are refused with `SCENE_ROOT_SHARED` if they key `root` directly or through a group. New names add clips at their own declared durations; `idle` appends timelines while retaining existing character tracks, deforms, metadata and physics. Without `idle_repeats`, idle duration mismatch is `SCENE_DURATION_AGREES`. Issue #1511 adds `characters[].idle_repeats`, a safe integer of at least two requiring an explicit scene idle. Its declared duration equals each source period times its count exactly, with an omitted count playing once. Each repeated source must close at its non-wrapping stored end. Character keys and absolute Bezier time handles repeat on the source clock, with one equivalent key at a shared endpoint and continuous physics across it. Scene timelines append once, prefixed side clips keep their durations, and the gated composed idle also closes at its stored end. `scene.json` retains each source `idle_duration`, adds `idle_repeats` only on opted-in rows, and gives the scene period as top-level `idle_duration`. `compose-run.json` keeps its schema. Imported non-idle names remain reserved. Core owns missing fields, unknown bones/references, duplicate property tracks and bad times. Unknown prefixed bones also name the character ID. Generated names `<id>:yaw_dial`, `<id>:pitch_dial`, and `<id>:<turn.body.slider>` (default `<id>:body_yaw_dial`) are stable; renaming them requires a major version. A dial exists only when generated by its character. Rotation keys use that slider's inclusive `[from, max]` bounds. Omitted `from` defaults to zero and `max` must be explicit and finite. Out-of-range values are `SCENE_DIAL_KEY_RANGE`. Missing `max`, malformed bounds and reversed bounds are `SCENE_DIAL_RANGE_DECLARED`. Slider-input keys require explicit numeric values; derive inputs are refused as `SCENE_DIAL_KEY_DECLARED`, including derive alongside a raw value. Bounds apply to the matching scalar or paired translate/scale/shear input channel; inherited group names are refused with `CE_COMPILE_ANIMATION_GROUP_UNKNOWN`. Each declared clip's gated posed endpoint values at 0 and duration with physics omitted must agree before emission (`SCENE_ANIMATION_LOOP_CLOSES`); physics-on frames are not measured by this check. Core `check/build/run.json` records fresh `started_at` and `finished_at` clocks. |
 | scene loop refusal detail | `compose` | Issue #1358 enriches `SCENE_ANIMATION_LOOP_CLOSES` with the first differing bone or slot, channel, start/end values and numeric tolerance 0 (exact equality), and issue #1590 states in the detail that it checks posed endpoint values with physics omitted and does not measure physics-on frames. The existing exact JSON endpoint comparison is unchanged: bones, slots, draw order, drawn geometry, clipping polygons and clipped geometry remain covered. Selection follows that family order, then producer row and field order; geometry-only differences name the slot and geometry channel. Physics is omitted from this posed-value comparison, and the refusal code, acceptance, emitted rig/motion and built scene bytes are unchanged. |
 | scene canvas framing | `compose` | Issue #1491 adds optional `characters[].canvas_clip` to `spine-parts-scene/1`. Literal `true` requires finite placed bounds, overflow past a canvas edge and an intersection with positive width and height. The respective refusals are `SCENE_CHARACTER_CLIP_BOUNDS`, `SCENE_CHARACTER_CLIP_UNUSED` and `SCENE_CHARACTER_CLIP_EMPTY`. Other explicit values are `SCENE_FIELD_TYPE`. Omitting the key retains the exact containment rule and console text for that character. The opted-in character row in `scene.json` adds `canvas_clip: true` and `clipped_bounds` after the original `bounds`. Both boxes are canvas pixels, y down, with exclusive right and bottom edges. The console appends the clipped box only for those rows. The rig-c gate and packed build retain the full art and geometry. For a scene with any opt-in, compose check renders use the stage viewport unless the render specifies its own. Preview size caps and sampling stay in effect. Native-size renders and consumer playback use the authored stage rectangle as described in [Canvas framing for intentional overflow](AUTHORING.md#canvas-framing-for-intentional-overflow-issue-1491). |
 | scene placement pivot | `compose` | Issue #1498 adds optional literal `true` at `characters[].placement_pivot` in `spine-parts-scene/1`. It emits the identity `<id>:placement` under `root` and requires a scene-authored `translate`, `translatex` or `translatey` key in final scene pixels. The existing placement math stays on the original first-level bones, root regions and root weights. Source root bindings use the unkeyed identity `<id>:root` child when needed. `SCENE_FIELD_TYPE` refuses other explicit values, `SCENE_PIVOT_NAME_FREE` a source bone collision, `SCENE_PIVOT_DECLARED` an unresolved pivot targeted directly or through a bone group without an opt-in, `SCENE_PIVOT_UNUSED` an unused declaration and `SCENE_PIVOT_TRACK` a forbidden property or carrier key. `SCENE_PLATE_NAME_FREE` still governs named plate collisions. Core's unknown-bone refusal, rig gate, scene clip timing and endpoint closure still apply. `scene.json` adds `placement_pivot` with the generated name after the bounds fields and counts the generated bones for that character. `compose-run.json` binds the declaration through `scene.sha256` with its existing shape and key order. Omitting the declaration retains shared-root placement. |
@@ -1393,10 +1393,12 @@ inherit a scene-keyed parent, and a constraint can read a scene-keyed input. See
 ### Check report (`rig-parts-check/1`)
 
 `check --clip-stretch <scene.json>` has its own text and exit status. It exits
-0 when every take has a measurable passing peak, 1 on a refusal, failing bar
-or missing reading, and 2 on usage errors. It writes no `check.json`,
-`check-run.json`, or scene output. The ordinary check report, verdict and
-compose admission retain their existing meanings.
+0 when every played take has a measurable passing peak and all dial rows report
+`PASS` or `SKIP`, 1 on a refusal, failing bar or missing required reading, and
+2 on usage errors. It writes no `check.json`, `check-run.json`, or scene output.
+The ordinary check report, verdict and compose admission retain their existing meanings.
+The [slider stretch contract](#slider-stretch-diagnostic-issue-1627) defines
+the dial rows and their effect on the verdict.
 
 Spec `rig-parts-check/1` (issues #1372, #1378) is a stable contract as of
 2.45.0, the first version that writes it.
@@ -1497,6 +1499,47 @@ Compose reads `bar_outcomes` on a report that declares this spec (issue
 #1373); on a report without it, and in the remesh/retune input-check
 readers, the historical interpretation is kept, including for reports
 written before this version.
+
+#### Slider stretch diagnostic (issue #1627)
+
+Stock `check.json` gains `slider_stretch` immediately after `TEXTURE_STRETCH`
+when the rig has a slider, including when its range is undeclared. The block
+has `fps` (the 12 Hz clip frame grid), `limit` (the `TEXTURE_STRETCH` limit),
+and `rows` (one per slider/clip binding, using the rig's local names).
+
+A bone-driven slider's inclusive range bounds its configured local or world
+input property. Omitted `from` defaults to zero. `max` must be explicit, and
+any declared endpoint must be a finite number. The scene diagnostic reads
+the final bounds in composed units. Malformed or reversed bounds fail.
+Missing `max` reports `SKIP` with `no declared dial range; declare max to
+measure texture stretch`. A time-driven slider also reports `SKIP`.
+The authored `max` is editor metadata. Core applies its own mapping and
+clamp or wrap, and the clip supplies no inferred endpoint.
+Equal endpoints keep the resolved range and report `SKIP` with zero samples.
+The console prints only the reason after the binding name, for example
+`declared dial range [0, 0] has equal endpoints`, using the actual endpoints.
+
+| Row fields | Meaning |
+| --- | --- |
+| `slider`, `clip`, `status` | Binding names and the diagnostic outcome, `PASS`, `FAIL`, or `SKIP`. |
+| `range`, `sample_count` | Inclusive resolved `[from, max]`, or `null` when no valid bone-driven range resolves, and the number of dial samples read. A complete sweep reads 13 evenly spaced values including both endpoints. Equal endpoints retain `[from, max]` with zero samples. |
+| `peak` | `severity` (raw), `gate` (rounded), `dial_value`, `sample` (zero-based ordinal), `clip_frame` (integer on the clip grid, `null` off-grid), `clip_time_s` (applied time after wrapping), `slot`, `attachment`, `triangle`, `vertices`, and `edge`. Present when a peak was measured. |
+| `reason` | Explains an unmeasured `SKIP`, refused bounds, or an incomplete sweep. A `SKIP` has zero samples and omits `peak`. A measured failing peak remains a `FAIL` when a different sample is missing. |
+| `row_scope`, `row_kind`, `row_subjects` | Standard check-row metadata. The scope is `rig` with no part subjects. A `FAIL` is an advisory finding. |
+
+The stock console displays measured `FAIL` rows at the existing `WARN` level.
+Slider outcome counts are separate from ordinary bar totals. `slider_stretch`
+has no entry in `bar_outcomes` and does not affect stock `PASS`, exit status,
+or compose admission. The report retains spec `rig-parts-check/1`.
+
+`check --clip-stretch` opts into the same reset-pose measurement on the composed
+rig, with each dial sampled independently and compared with canonical rest
+using the stock stretch metric. It prints `CHECK_SLIDER_STRETCH` rows using
+composed names. Slider-only clips have dial rows. Clips with an explicitly
+declared played role also have `CHECK_CLIP_STRETCH` rows. The diagnostic still
+writes only text. A failed or incomplete declared sweep exits 1. A slider
+`SKIP` leaves the exit unchanged. Existing played take and idle
+verdicts still apply. See [the authoring guide](AUTHORING.md#slider-applied-clip-stretch-issue-1627).
 
 ### Run stamp (`run.json`, spec `rig-run/1`)
 
@@ -1728,8 +1771,9 @@ in the package.
 
 ## rig-c
 
-`dependencies` takes `@rig-c/core` `3.11.0` exactly. Core 3.11.0 supplies the idle
-render's `--loop-seam-bar` and `--loop-seam-cap` support. Bun 1.4 or later
+`dependencies` takes `@rig-c/core` `3.12.0` exactly. Core supplies the idle
+render's `--loop-seam-bar` and `--loop-seam-cap` support and the `poseSlider`
+reading used for independent dial samples. Bun 1.4 or later
 is the declared floor (`engines.bun` `>=1.4.0`; older 1.4 releases are not tested in
 CI, which runs `latest`, and compatibility with an older 1.4 release is handled when
 reported as an issue). What this package relies on in rig-c, every import
@@ -1741,7 +1785,8 @@ read off `src/` and `cli.ts`:
   `skinningEnvelopeBone`, `writeMeshQualityReport` and their types),
   `@rig-c/core/meshcompare` (`compareMeshesInMotion`, `comparePreparedMotion`,
   `prepareMotionReference`), `@rig-c/core/compile` (`f32`), `@rig-c/core/core`
-  (`RUNTIME_PI`), `@rig-c/core/deformgen` (`evaluateDeformTransform`),
+  (`RUNTIME_PI`, `poseSlider`, `readModel`, `underNoSkin`),
+  `@rig-c/core/deformgen` (`evaluateDeformTransform`),
   `@rig-c/core/environment` (`ENVIRONMENT_SPEC`, `EnvironmentError`,
   `environmentResponse`, `readEnvironmentSchedule`), `@rig-c/core/errors`
   (`CompileError`), `@rig-c/core/font5x7` (`GLYPH_H`, `drawText`),
