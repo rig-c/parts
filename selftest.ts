@@ -51252,10 +51252,10 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const dual = writeClipStretchScene(join(dir, 'slider-dual'), -7, false, false, { max: 12 });
   const dualRigPath = join(dual.source, 'rig', 'rig.json');
   const dualRig = readJsonFile(dualRigPath)!;
-  const dualConstraint = (dualRig.constraints as Array<Record<string, unknown>>).find(constraint => constraint.type === 'slider')!;
-  // "with_idle": false explicitly plays the physics take beside idle. Zero mix
-  // leaves that played take free to drive its own wind timeline.
-  Object.assign(dualConstraint, { animation: 'wind', mix: 0 });
+  const [physics, dial] = dualRig.constraints as Array<Record<string, unknown>>;
+  // with_idle: false declares playback beside the idle. The dial runs before
+  // the driven physics, and its setup value adds zero to the played track.
+  dualRig.constraints = [{ ...dial, animation: 'wind' }, physics];
   writeFileSync(dualRigPath, rigJsonText(dualRig));
   const dualMotionPath = join(dual.source, 'rig', 'motion.json');
   const dualMotion = readJsonFile(dualMotionPath)!;
