@@ -50050,11 +50050,15 @@ export function runSceneOwnershipControls(dir: string, say: FixtureCaseReporter)
 
   const duplicate = run('same-property', [axis, keyed('a:eye', 'translatex', [0])]);
   const invalid = run('unknown-property', [axis, keyed('a:eye', 'unmapped_axis', [0])]);
+  const invalidAudit = composeFromFiles(invalid.source).sceneChannels?.problems.filter(p => p.code === 'SCENE_BONE_PROPERTY_UNKNOWN');
   say('SC1621_SHARED_AXES_DO_NOT_MASK_CORE_DUPLICATE_OR_INVALID_PROPERTY',
     [duplicate, invalid].every(result => closed(result) && shared(result).length === 0) &&
       duplicate.out.includes('CE_COMPILE_ANIMATION_TRACK_DUPLICATE') && duplicate.out.includes('has two tracks on a:eye.translatex; merge them into one track') &&
-      invalid.out.includes('CE_COMPILE_BONE_TRACK_PROPERTY_UNKNOWN') && invalid.out.includes('bone "a:eye" has no timeline "unmapped_axis"'),
-    `duplicate ${duplicate.status}, invalid ${invalid.status}; ${[duplicate, invalid].map(r => composeFail(r.out, 'COMPOSE_RIGC_GREEN')).join(' | ')}`, why);
+      invalid.out.includes('CE_COMPILE_BONE_TRACK_PROPERTY_UNKNOWN') && invalid.out.includes('bone "a:eye" has no timeline "unmapped_axis"') &&
+      composeFail(invalid.out, 'SCENE_BONE_PROPERTY_UNKNOWN') === null && invalidAudit?.length === 1 &&
+      invalidAudit[0].object === 'scene.animations.idle bone "a:eye"' && invalidAudit[0].detail.includes('the scene producer keys "unmapped_axis"'),
+    `duplicate ${duplicate.status}, invalid ${invalid.status}; ${[duplicate, invalid].map(r => composeFail(r.out, 'COMPOSE_RIGC_GREEN')).join(' | ')}` +
+      `; read-only audit ${invalidAudit?.map(problemLine).join(' | ') || 'no matching problem'}`, why);
 
   const draw = run('draw-character', [], drawOrder, 'draw');
   const drawReaderProblem: Problem = {

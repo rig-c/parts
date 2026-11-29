@@ -618,7 +618,7 @@ function sharedBoneAxes(name: string, clip: SceneAnimations[string], existing: S
     const object = `scene.animations.${name} bone ${JSON.stringify(bone)}`;
     for (const scene of properties) {
       if (!isSceneBoneProperty(scene)) {
-        problems.push({ code: 'CE_COMPILE_BONE_TRACK_PROPERTY_UNKNOWN', object,
+        problems.push({ code: 'SCENE_BONE_PROPERTY_UNKNOWN', object,
           detail: `the scene producer keys ${JSON.stringify(scene)}; the Spine 4.x axes table covers ${Object.keys(SCENE_BONE_AXES).join(', ')}` });
         continue;
       }
