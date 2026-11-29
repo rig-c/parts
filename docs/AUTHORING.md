@@ -8495,14 +8495,14 @@ frame's pose, with physics stepping through the whole take.
 ##### Compose the generated fixture
 
 From the repository root, generate the fixture, compose its tiled scene and
-single-period reference, then render only `idle` with Core 3.11.0.
+single-period reference, then render only `idle` with Core 3.12.0.
 
 ```sh
 bun fixtures/scene.ts scratch/fixture
 bun cli.ts compose --scene scratch/fixture/scene.json --out scratch/folded
 bun cli.ts compose --scene scratch/fixture/period.json --out scratch/period
 bunx --no-install rigc render --candidate scratch/folded/check/build --animation idle --fps 12 --loop-seam --out scratch/physics-on
-bunx --no-install rigc render --candidate scratch/folded/check/build --animation idle --fps 12 --physics off --out scratch/physics-off
+bunx --no-install rigc render --candidate scratch/folded/check/build --animation idle --fps 12 --physics off --viewport-from scratch/physics-on --out scratch/physics-off
 ```
 
 Both compose runs reported `PASS` on Linux. In
@@ -8516,6 +8516,9 @@ differing pixels and a maximum RGBA channel delta of 95. At 0.75 s, the
 256 × 204 `f0009.png` differs by 253 pixels between the physics-on and
 physics-off renders, with a maximum RGBA channel delta of 128. To compare
 the two frames, use the frame-set directory named in each `frames.json`.
+The physics-off render takes `--viewport-from scratch/physics-on` so that both
+renders draw on one pixel grid. Each render otherwise fits its own box, and
+frames from two different boxes cannot be compared pixel for pixel.
 
 ```sh
 bun - <<'TS'
