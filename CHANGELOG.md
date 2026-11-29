@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.65.0 (2026-11-30)
 
-**Read before upgrading**
+A character's physics-only clip (a wind, for example) can now play inside the composed take. Before, compose shipped it only as a separate animation and said nothing. An undeclared physics-only clip is now refused by name.
+
+**Read before upgrading:**
 
 * **Compose requires a declaration for each physics-only clip beside a character's idle.** Existing scenes with an undeclared clip now refuse with `SCENE_PHYSICS_CLIP_DECLARED`. At any character scale, add `"with_idle": { "wind": false }` to play idle without that clip. At scale 1, add `"with_idle": { "wind": 1 }` to carry one equal-duration period into idle. Use the source clip name in place of `wind` and an exact whole-period count for a longer take at scale 1. Both forms retain the prefixed side clip, which must still pass the character's scale checks. ([#1615](https://github.com/rig-c/parts/issues/1615))
 
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.65.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. No public example's expected file changes since 2.64.0.
+
 ### Features
 
-* **compose** folds declared physics clips into the playable idle and repeats scene-authored animation and camera keys from a shared period using `scene.repeats`. See [Physics clips and scene repeats](docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615).
+* **compose** folds declared physics clips into the playable idle and repeats scene-authored animation and camera keys from a shared period using `scene.repeats`. See [Physics clips and scene repeats](docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615). ([#1615](https://github.com/rig-c/parts/issues/1615), [#1616](https://github.com/rig-c/parts/pull/1616))
 
 ## 2.64.0 (2026-11-28)
 
