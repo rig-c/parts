@@ -39,6 +39,8 @@
  * reads the resulting revision and act binding from disk.
  * A Bun consumer reads and compares assembly config digests through the named
  * `assembly-reading` subpath (issue #1385).
+ * A Bun consumer lists physics-only side clips through the named
+ * `physics-clips` subpath (issue #1618).
  * A consumer reads the data-only `cloth-targets.json` export from the install
  * (issue #1433).
  *
@@ -107,6 +109,8 @@ const ROOT_PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
 const PACKAGE = ROOT_PKG.name;
 const ASSEMBLY_READING_SUBPATH = './assembly-reading';
 const ASSEMBLY_READING_PATH = 'src/assembly-reading.ts';
+const PHYSICS_CLIPS_SUBPATH = './physics-clips';
+const PHYSICS_CLIPS_PATH = 'src/physics-clips.ts';
 const CLOTH_TARGETS_SUBPATH = './cloth-targets.json';
 const CLOTH_TARGETS_PATH = 'src/cloth-targets.json';
 const REMESH_API_PATH = 'src/remesh-api.ts';
@@ -644,6 +648,27 @@ writeFileSync(path, JSON.stringify(config));
 assert.deepEqual(assemblyConfigChanges(path, recorded), ['assemble.rig_scale']);
 assert.deepEqual(assemblyConfigChanges(path, parts), []);
 console.log('RESOLVED ' + import.meta.resolve('${PACKAGE}/assembly-reading'));
+`;
+
+const PHYSICS_CLIPS_PROBE = `import assert from 'node:assert/strict';
+import { physicsOnlyClips } from '${PACKAGE}/physics-clips';
+
+const keys = [{ t: 0, v: [0] }, { t: 1, v: [0] }];
+const wind = { physics: 'sway', property: 'wind', keys };
+const motion = {
+  spec: 'rigc-motion/1',
+  archetype: 'smoke_physics_clips',
+  cut: 'smoke_physics_clips',
+  easings: {},
+  groups: {},
+  animations: {
+    idle: { duration: 1, tracks: [wind] },
+    pose: { duration: 1, tracks: [{ bone: 'root', property: 'translatex', keys }] },
+    gust: { duration: 1, tracks: [wind, { physics: 'hem', property: 'wind', keys }, { physics: 'sway', property: 'mix', keys }] },
+  },
+};
+assert.deepEqual(physicsOnlyClips(motion), [{ name: 'gust', duration: 1, constraints: ['sway', 'hem'] }]);
+console.log('RESOLVED ' + import.meta.resolve('${PACKAGE}/physics-clips'));
 `;
 
 const CLOTH_TARGETS_PROBE = `import assert from 'node:assert/strict';
@@ -1267,6 +1292,24 @@ function runCase(spec: CaseSpec, work: string, keep: boolean, fetchedTgz?: strin
       fault('assembly-reading', `SMOKE_ASSEMBLY_READING_FROM_THE_INSTALL: ${PACKAGE}/assembly-reading must resolve to ${assemblyReadingPath} and pass the digest probe; export ${JSON.stringify(assemblyReadingTarget)}, exit ${probe.status}. ${probe.out.trim().slice(0, 1500)}`);
     } else {
       notes.push(`${PACKAGE}/assembly-reading matched its recorded digest, named the changed assemble.rig_scale field, and accepted a legacy manifest`);
+    }
+  }
+
+  const physicsClipsPath = join(pkgRoot, PHYSICS_CLIPS_PATH);
+  const physicsClipsTarget = installedPkg.exports?.[PHYSICS_CLIPS_SUBPATH];
+  if (spec.plant === 'none' && (spec.source.kind === 'tree' || physicsClipsTarget !== undefined || existsSync(physicsClipsPath))) {
+    const probeFile = join(home, 'physics_clips_probe.ts');
+    writeFileSync(probeFile, PHYSICS_CLIPS_PROBE);
+    const probe = run('bun', [probeFile], home);
+    output += probe.out;
+    const resolved = probe.out.split(/\r?\n/).find(line => line.startsWith('RESOLVED '))?.slice('RESOLVED '.length);
+    const resolvedPath = resolved?.startsWith('file://') ? fileURLToPath(resolved) : resolved;
+    const matchesInstalledEntry = resolvedPath !== undefined && isSmokePathInside(pkgRoot, resolvedPath) &&
+      existsSync(physicsClipsPath) && relative(realpathSync.native(physicsClipsPath), realpathSync.native(resolvedPath)) === '';
+    if (physicsClipsTarget !== `./${PHYSICS_CLIPS_PATH}` || probe.status !== 0 || !matchesInstalledEntry) {
+      fault('physics-clips', `SMOKE_PHYSICS_CLIPS_FROM_THE_INSTALL: ${PACKAGE}/physics-clips must resolve to ${physicsClipsPath} and pass the clip probe; export ${JSON.stringify(physicsClipsTarget)}, exit ${probe.status}. ${probe.out.trim().slice(0, 1500)}`);
+    } else {
+      notes.push(`${PACKAGE}/physics-clips listed the physics-only side clip with distinct constraints in first-keyed order`);
     }
   }
 

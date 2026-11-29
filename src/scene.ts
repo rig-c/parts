@@ -116,6 +116,7 @@ import { ACCEPTABLE_BARS, barsNotMet, CHECK_SPEC, type CheckReport, COMPOSE_PREV
 import { CONSTRAINT_BONE_FIELDS, editorReceiptProblems, ROOT_BONE } from './config.ts';
 import { cropToSpineY } from './coords.ts';
 import { failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
+import { physicsOnlyClips } from './physics-clips.ts';
 import { readParts } from './parts.ts';
 import { missingReceipts, readEditorReceipts, type EditorReceipts } from './editreceipt.ts';
 import { edgeLength } from './length.ts';
@@ -589,18 +590,6 @@ function animationsOf(motion: MotionSpec): Record<string, SceneAnimation> {
   return motion.animations as unknown as Record<string, SceneAnimation>;
 }
 
-function physicsClipTargets(clip: SceneAnimation): ReadonlySet<string> | undefined {
-  if (clip.tracks.length === 0 || Object.entries(clip).some(([key, value]) =>
-    !['duration', 'loop', 'note', 'tracks'].includes(key) && value !== undefined && !(Array.isArray(value) && value.length === 0))) return undefined;
-  const targets = new Set<string>();
-  for (const track of clip.tracks) {
-    if (typeof track.physics !== 'string' || track.physics === '' ||
-      ['bone', 'group', 'slot', 'path', 'slider'].some(key => Object.hasOwn(track, key))) return undefined;
-    targets.add(track.physics);
-  }
-  return targets;
-}
-
 /** Maximum copies of each source searched for a diagnostic hint. Acceptance compares the declared counts directly. */
 const WITH_IDLE_DIAGNOSTIC_COPY_LIMIT = 10_000;
 
@@ -608,7 +597,7 @@ function compareRepeatDurations(left: number, right: number): -1 | 0 | 1 {
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
-function idleRepeatAdvice(idlePeriod: number, clipPeriod: number): string {
+function idleRepeatAdvice(name: string, idlePeriod: number, clipPeriod: number, scenePeriodMatchesIdle: boolean): string {
   if (Number.isFinite(idlePeriod) && idlePeriod > 0 && Number.isFinite(clipPeriod) && clipPeriod > 0) {
     let idleCount = 1;
     let clipCount = 1;
@@ -618,7 +607,21 @@ function idleRepeatAdvice(idlePeriod: number, clipPeriod: number): string {
       if (!Number.isFinite(idleDuration) || !Number.isFinite(clipDuration)) break;
       // Only the smaller product can catch the other, so the first match has the least idle count and then clip count.
       const order = compareRepeatDurations(idleDuration, clipDuration);
-      if (order === 0) return `Smallest exact counts: idle ${idleCount}, clip ${clipCount} (${idleDuration} s).`;
+      if (order === 0) {
+        const clipField = `with_idle.${name}: ${clipCount}`;
+        const unknownScenePeriod = "Cannot name a scene.repeats count because the scene's own period is not declared.";
+        if (idleCount === 1) {
+          const sceneAdvice = scenePeriodMatchesIdle
+            ? `Omit scene.repeats.idle and keep scene.animations.idle.duration: ${idleDuration} (camera terminal key ${idleDuration} s).`
+            : unknownScenePeriod;
+          return `Omit idle_repeats and write ${clipField} (${idleDuration} s). ${sceneAdvice}`;
+        }
+        if (scenePeriodMatchesIdle) {
+          return `Write idle_repeats: ${idleCount}, ${clipField}, scene.repeats.idle: ${idleCount}, and scene.animations.idle.duration: ${idleDuration} ` +
+            `(composed camera terminal key ${idleDuration} s, authored terminal key stays at ${idlePeriod} s).`;
+        }
+        return `Write idle_repeats: ${idleCount} and ${clipField} (${idleDuration} s). ${unknownScenePeriod}`;
+      }
       if (order < 0) idleCount++;
       else clipCount++;
     }
@@ -1731,12 +1734,11 @@ export function composeScene(
     const b = byId.get(c.id);
     if (b === undefined) continue;
     const animations = animationsOf(b.motion);
+    const physicsClips = new Map(physicsOnlyClips(b.motion).map(row => [row.name, row]));
     const clips = new Map<string, SceneAnimation>();
-    for (const [name, source] of Object.entries(animations)) {
-      if (name === 'idle') continue;
-      const targets = physicsClipTargets(source);
-      if (targets !== undefined && !Object.hasOwn(declarations, name)) {
-        const count = targets.size;
+    for (const { name, constraints } of physicsClips.values()) {
+      if (!Object.hasOwn(declarations, name)) {
+        const count = constraints.length;
         const advice = c.scale === 1
           ? 'Declare its whole-period repeat count to carry it into idle or false to play idle without it'
           : `At scale ${c.scale}, declare false to play idle without it. A repeat count applies at scale 1 only`;
@@ -1747,19 +1749,21 @@ export function composeScene(
     for (const [name, count] of Object.entries(declarations)) {
       const object = `${character}.with_idle[${JSON.stringify(name)}]`;
       const source = name !== 'idle' && Object.hasOwn(animations, name) ? animations[name] : undefined;
-      if (source === undefined || physicsClipTargets(source) === undefined) {
+      const physicsClip = physicsClips.get(name);
+      if (source === undefined || physicsClip === undefined) {
         fail('SCENE_PHYSICS_CLIP_ONLY', object, `character ${show(c.id)} ${source === undefined ? 'has no clip beside idle named' : 'has a clip with other timelines or no physics keys named'} ${show(name)}. Name a clip beside idle with only physics-constraint tracks`);
         continue;
       }
       if (count === false || c.scale !== 1) continue;
-      const period = source.duration;
+      const period = physicsClip.duration;
       const foldedDuration = count * period;
       if (Number.isFinite(foldedDuration)) withIdleClockFields.push(`${object} for character ${show(c.id)} implies ${foldedDuration} s (${count} × ${period} s)`);
       const sourceIdle = animations.idle.duration;
       if (!Number.isFinite(foldedDuration) || foldedDuration <= 0 || compareRepeatDurations(idleDuration, foldedDuration) !== 0) {
         const idleField = c.idle_repeats === undefined ? `character ${show(c.id)}'s source idle` : `${character}.idle_repeats: ${c.idle_repeats} (implies ${c.idle_repeats * sourceIdle} s)`;
         const sceneField = clip === undefined ? '' : ` ${sceneIdleClock} declares ${clip.duration} s.`;
-        fail('SCENE_WITH_IDLE_DURATION', object, `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${idleRepeatAdvice(sourceIdle, period)}`);
+        const advice = idleRepeatAdvice(name, sourceIdle, period, sceneIdleRepeat === undefined && clip?.duration === sourceIdle);
+        fail('SCENE_WITH_IDLE_DURATION', object, `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${advice}`);
         continue;
       }
       clips.set(name, source);

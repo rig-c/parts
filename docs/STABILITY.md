@@ -457,6 +457,22 @@ the sorted field names whose presence or digest changed. It returns an empty
 array for matching or legacy manifests. See the workflow in
 [Keeping assembled parts current](AUTHORING.md#keeping-assembled-parts-current).
 
+## Programmatic physics-only clip discovery
+
+The stable named subpath `@rig-c/parts/physics-clips` exports
+`physicsOnlyClips(motion: unknown): Array<{ name: string; duration: number; constraints: string[] }>`.
+Pass a parsed `rigc-motion/1` document. Results follow the document's
+`animations` order, excluding `idle`. A clip qualifies when it has at least one
+track, every track targets only a named physics constraint, and other animation
+payloads are empty or absent. Clip metadata such as `loop` and `note` is allowed.
+Each result carries the source clip name and duration, with distinct constraint
+names in first-keyed order. An input with no qualifying clips returns `[]`.
+Invalid motion is refused with
+`PHYSICS_CLIPS_MOTION`.
+
+`compose` uses the same export to discover clips for `characters[].with_idle`.
+See [Physics clips and scene repeats](AUTHORING.md#physics-clips-and-scene-repeats-issue-1615).
+
 ## Programmatic parts file references
 
 `@rig-c/parts/src/parts.ts` exports `partsFileReferences(dir: string):

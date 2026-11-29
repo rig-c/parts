@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./assembly-reading": "./src/assembly-reading.ts",
+    "./physics-clips": "./src/physics-clips.ts",
     "./cloth-targets.json": "./src/cloth-targets.json",
     "./*": "./*"
   },

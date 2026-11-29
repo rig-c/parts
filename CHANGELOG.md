@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Read before upgrading:**
+
+* **`SCENE_WITH_IDLE_DURATION` names the fields to write.** Where a pair of counts exists, the advice now reads `Write idle_repeats: …, with_idle.<clip>: …` and, when the scene is untiled at the source idle's length, `scene.repeats.<take>`, the scene idle duration and the camera's terminal key. Otherwise it says which it cannot name. A consumer that matches this refusal's text exactly sees the new sentence; the no-pair branch keeps its text. ([#1618](https://github.com/rig-c/parts/issues/1618))
+
+### Features
+
+* **physics-clips** adds the stable `@rig-c/parts/physics-clips` export. `physicsOnlyClips` lists the source names, durations and distinct keyed constraints of the physics-only side clips that `compose` requires authors to declare in `with_idle`. ([#1618](https://github.com/rig-c/parts/issues/1618)) ([#1618](https://github.com/rig-c/parts/issues/1618))
+
 ## 2.65.0 (2026-11-30)
 
 A character's physics-only clip (a wind, for example) can now play inside the composed take. Before, compose shipped it only as a separate animation and said nothing. An undeclared physics-only clip is now refused by name.
