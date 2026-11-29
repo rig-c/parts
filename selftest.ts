@@ -796,6 +796,7 @@ import { poseRawAnimation } from '@rig-c/core/core';
 import { AnimationState, AnimationStateData, AtlasAttachmentLoader, MixFrom, Physics, Skeleton as SpineSkeleton, type SkeletonData, SkeletonJson, TextureAtlas } from '@esotericsoftware/spine-core';
 import { compareSceneBytes } from './scripts/scene_parity.ts';
 import { sceneOutputFiles, sceneClip, writeCanvasClipSceneFixture, writeSceneClipBuild, sceneCharacterRig, sceneText, writeFlatPlate, writeSceneBuild, writeTurnSceneBuild, sceneTurnFixture, sceneFoldProducerFixture, writeSceneProducerInput, writePlacementPivotProducerInput, writePlacementPivotRootBuild } from './fixtures/scene.ts';
+import { SCENE_WIND, sceneWindBody, writeSceneWindBuild, writeSceneWindFixture } from './fixtures/scene.ts';
 import { localInfluences, regionBandSite, regionWeight } from './src/localweights.ts';
 import { boneHeat as solveBoneHeat, HEAT_MAX_ITERATIONS, HEAT_SOURCE_BAND, HEAT_TOLERANCE, latticeSilhouette } from './src/heat.ts';
 import { influences } from './src/weights.ts';
@@ -50395,6 +50396,192 @@ export function runSceneRepeatControls(dir: string, say: FixtureCaseReporter, ca
     `nonwrapping closure errors ${endpoints} px; seam errors ${keyed} px; planted ${wrongKey} px`, why);
 }
 
+function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
+  const why = 'issue #1615: fold declared whole periods on a single idle clock';
+  const { idlePeriod, windPeriod, duration, idleRepeats, windRepeats, constraint } = SCENE_WIND;
+  const { source, reference } = writeSceneWindFixture(dir);
+  const tiledOptions = { duration, sceneRepeats: idleRepeats, idleRepeats, withIdle: { wind: windRepeats } };
+  const tiledBody = () => sceneWindBody(tiledOptions);
+  const compose = (file: string, label: string) => {
+    const out = join(dir, label);
+    return { ...runCli(['compose', '--scene', file, '--out', out]), dir: out };
+  };
+  const plant = (label: string, body: Record<string, unknown>) => {
+    const file = join(dir, `${label}.json`);
+    writeFileSync(file, sceneText(body));
+    return compose(file, label);
+  };
+  const green = (run: ReturnType<typeof compose>): boolean => {
+    const check = readJsonFile(join(run.dir, 'check', 'check.json'));
+    return run.status === 0 && check?.PASS === true && check.gate_spine_html_green === true;
+  };
+  const describe = (run: ReturnType<typeof compose>) => `exit ${run.status}; ${lastLines(run.out, 5).join(' | ')}`;
+  const refusal = (run: ReturnType<typeof compose>, ...parts: Array<string | RegExp>) => {
+    const lines = run.out.split('\n').filter(line => line.startsWith('[compose]   FAIL  '));
+    const line = lines.find(line => parts.every(part => typeof part === 'string' ? line.includes(part) : part.test(line)));
+    const files = sceneOutputFiles(run.dir);
+    return { ok: run.status === 1 && line !== undefined && files.length === 0,
+      detail: `exit ${run.status}, ${files.length} files; ${line ?? (lines.join(' | ') || lastLines(run.out, 5).join(' | '))}` };
+  };
+  const readMotion = (run: ReturnType<typeof compose>) => readJsonFile(join(run.dir, 'rig', 'motion.json')) as unknown as MotionSpec | null;
+  const readCamera = (run: ReturnType<typeof compose>) => {
+    const report = readJsonFile(join(run.dir, SCENE_REPORT_FILE)) as unknown as ComposedScene['report'] | null;
+    return report?.spec === 'spine-parts-scene-report/2' ? report.camera : undefined;
+  };
+
+  const folded = compose(source, 'folded'), period = compose(reference, 'period');
+  const foldedGreen = green(folded), periodGreen = green(period);
+  const foldedMotion = readMotion(folded), periodMotion = readMotion(period);
+  const idle = foldedMotion?.animations.idle;
+  const side = foldedMotion?.animations['figure:wind'];
+  const physics = idle?.tracks.filter(track => track.physics !== undefined);
+  const target = `figure:${constraint}`;
+  const wind = { physics: target, property: 'wind', keys: [
+    { t: 0, v: [0], curve: [0.125, 0, 0.625, 2] }, { t: 0.75, v: [2] }, { t: 1.5, v: [0] },
+  ] };
+  const mix = { physics: target, property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.75, v: [0.875] }, { t: 1.5, v: [1] }] };
+  const sideMatches = isDeepStrictEqual(side, { duration: windPeriod, loop: true, tracks: [wind, mix] });
+  const windKeys = [...wind.keys.slice(0, 2), { t: 1.5, v: [0], curve: [1.625, 0, 2.125, 2] }, { t: 2.25, v: [2] }, { t: 3, v: [0] }];
+  const mixKeys = [...mix.keys, { t: 2.25, v: [0.875] }, { t: 3, v: [1] }];
+  say('SC1615_FOLDED_IDLE_HAS_EXACT_PREFIXED_KEYS_AND_THE_SIDE_CLIP_SURVIVES',
+    foldedGreen && idle?.duration === duration && isDeepStrictEqual(physics, [{ ...wind, keys: windKeys }, { ...mix, keys: mixKeys }]) && sideMatches,
+    `${describe(folded)}; idle ${idle?.duration}; folded ${JSON.stringify(physics)}; unchanged side clip ${sideMatches}`, why);
+  say('SC1615_FALSE_LEAVES_IDLE_WITHOUT_PHYSICS_AND_STILL_SHIPS_WIND',
+    periodGreen && sideMatches && isDeepStrictEqual(periodMotion?.animations['figure:wind'], side) &&
+      periodMotion?.animations.idle.duration === idlePeriod && periodMotion.animations.idle.tracks.every(track => track.physics === undefined),
+    `${describe(period)}; idle ${periodMotion?.animations.idle.duration}; side clip ${JSON.stringify(periodMotion?.animations['figure:wind'])}`, why);
+
+  const backdrop = idle?.tracks.find(track => track.bone === 'backdrop');
+  const deform = (idle as (typeof idle & { deform?: unknown }) | undefined)?.deform;
+  const backdropKeys = [0, 1, 2].flatMap(t => [
+    { t, v: [0], ease: 'stepped' }, { t: t + 0.25, v: [4], ease: 'stepped' }, { t: t + 0.5, v: [0] },
+  ]).concat({ t: 3, v: [0] });
+  const deformKeys = [{ t: 0 }, { t: 0.5, vertices: [0.5, 0] }, { t: 1 }, { t: 1.5, vertices: [0.5, 0] },
+    { t: 2 }, { t: 2.5, vertices: [0.5, 0] }, { t: 3 }];
+  say('SC1615_SCENE_REPEAT_TILES_TRACKS_AND_DEFORMS_ON_THE_SAME_CLOCK',
+    foldedGreen && isDeepStrictEqual(backdrop?.keys, backdropKeys) &&
+      isDeepStrictEqual(deform, [{ slot: 'figure:cloth', attachment: 'figure:cloth', keys: deformKeys }]),
+    `backdrop ${JSON.stringify(backdrop?.keys)}; deform ${JSON.stringify(deform)}`, why);
+
+  const one = readCamera(period), many = readCamera(folded);
+  const oneTrack = one?.tracks.idle, manyTrack = many?.tracks.idle;
+  const oneRows = oneTrack?.frames ?? [], manyRows = manyTrack?.frames ?? [];
+  const ticks = idlePeriod * IDLE_FPS;
+  const cameraColumns = ({ pan, zoom, view, backdrop_quad }: (typeof manyRows)[number]) => ({ pan, zoom, view, backdrop_quad });
+  const phaseRows = manyRows.map((row, i) => ({ row, phase: oneRows[i === ticks * idleRepeats ? ticks : i % ticks] }));
+  const sameCamera = oneRows.length === ticks + 1 && manyRows.length === ticks * idleRepeats + 1 &&
+    phaseRows.every(({ row, phase }) => phase !== undefined && isDeepStrictEqual(cameraColumns(row), cameraColumns(phase)));
+  const clockMatches = (rows: typeof manyRows, end: number) => rows.every((row, i) => row.frame === i && row.authored_time === i / IDLE_FPS &&
+    (i === 0 ? row.compiled_time === 0 : row.compiled_time > rows[i - 1].compiled_time)) && rows.at(-1)?.compiled_time === end;
+  const { width, height } = tiledBody().canvas;
+  const figureRows = phaseRows.flatMap(({ row, phase }) => row.figures.map(figure => ({ figure, phase: phase?.figures.find(f => f.id === figure.id) })));
+  const differentFigures = figureRows.filter(({ figure, phase }) => phase !== undefined && !isDeepStrictEqual(figure, phase)).length;
+  const outsideView = figureRows.filter(({ figure: { bounds } }) =>
+    bounds !== null && (bounds[0] < 0 || bounds[1] < 0 || bounds[2] > width || bounds[3] > height)).length;
+  const clippedFigures = figureRows.filter(({ figure }) => figure.canvas_clipped).length;
+  const hasFigures = figureRows.length === manyRows.length && figureRows.every(({ figure, phase }) => figure.bounds !== null && phase?.bounds != null);
+  const movingCamera = oneRows[0] !== undefined && oneRows.some(row => !isDeepStrictEqual(cameraColumns(row), cameraColumns(oneRows[0])));
+  const sameGuard = one?.coverage.status === 'PASS' && isDeepStrictEqual(one.coverage, many?.coverage);
+  say('SC1615_CAMERA_COVERAGE_REPEATS_BY_PHASE_WITH_LIVE_FIGURE_ROWS',
+    foldedGreen && periodGreen && one?.fps === IDLE_FPS && many?.fps === IDLE_FPS && sameCamera && movingCamera && sameGuard &&
+      clockMatches(oneRows, idlePeriod) && clockMatches(manyRows, duration) && oneTrack?.duration === idlePeriod && manyTrack?.duration === duration &&
+      hasFigures && differentFigures > 0 && outsideView === 0 && clippedFigures === outsideView,
+    `period rows ${oneRows.length}; tiled rows ${manyRows.length}; exact camera columns ${sameCamera}; guard equal ${sameGuard}; ` +
+      `figure rows differing from period phase ${differentFigures}/${figureRows.length}; outside view ${outsideView}; report clipped ${clippedFigures}; ` +
+      `closing frame/time ${manyRows.at(-1)?.frame}/${manyRows.at(-1)?.authored_time}`, why);
+
+  const missing = plant('missing', sceneWindBody({ duration, sceneRepeats: idleRepeats, idleRepeats }));
+  const undeclared = refusal(missing, 'SCENE_PHYSICS_CLIP_DECLARED:', 'figure', 'wind', /\b1 (?:physics )?constraint\b/, 'with_idle', 'false', /repeat|count|integer/i);
+  say('SC1615_MISSING_DECLARATION_NAMES_THE_CLIP_DISTINCT_CONSTRAINT_COUNT_AND_BOTH_ANSWERS',
+    foldedGreen && periodGreen && undeclared.ok, undeclared.detail, why);
+
+  const scaled = plant('scaled', sceneWindBody({ ...tiledOptions, scale: 0.5 }));
+  const scaledDeclaration = refusal(scaled, 'SCENE_SCALE_EXACT:', 'scene.characters[0].with_idle',
+    'character "figure" has scale 0.5. with_idle applies at scale 1 only');
+  const scaledWind = refusal(scaled, 'SCENE_SCALE_EXACT:', 'character "figure" at scale 0.5', 'animations.wind.tracks[0]',
+    `physics "${constraint}" wind`, 'keys wind with a nonzero value');
+  say('SC1615_SCALED_WIND_REFUSES_AND_NAMES_THE_SCALE_ONE_REQUIREMENT',
+    foldedGreen && scaledDeclaration.ok && scaledWind.ok, `${scaledDeclaration.detail} | ${scaledWind.detail}`, why);
+
+  const badClips = [
+    refusal(plant('bone-clip', sceneWindBody({ ...tiledOptions, withIdle: { wind: windRepeats, nod: windRepeats } })),
+      'SCENE_PHYSICS_CLIP_ONLY:', 'figure', 'with_idle', 'nod', 'other timelines'),
+    refusal(plant('bone-clip-false', sceneWindBody({ ...tiledOptions, withIdle: { wind: windRepeats, nod: false } })),
+      'SCENE_PHYSICS_CLIP_ONLY:', 'figure', 'with_idle', 'nod', 'other timelines'),
+    refusal(plant('no-clip', sceneWindBody({ ...tiledOptions, withIdle: { wind: windRepeats, absent: false } })),
+      'SCENE_PHYSICS_CLIP_ONLY:', 'figure', 'with_idle', 'absent', 'has no clip'),
+  ];
+  say('SC1615_DECLARATIONS_REFUSE_NONPHYSICS_AND_UNKNOWN_CLIPS_BY_NAME',
+    foldedGreen && badClips.every(result => result.ok), badClips.map(result => result.detail).join(' | '), why);
+
+  const windSeams = (['open', 'stepped'] as const).map(seam => {
+    const build = `source-${seam}`;
+    writeSceneWindBuild(join(dir, build), { seam });
+    return refusal(plant(seam, sceneWindBody({ ...tiledOptions, build })), 'SCENE_REPEAT_KEY_SEAM:', 'wind', constraint,
+      seam === 'open' ? 'differs from the start' : 'left limit');
+  });
+  const openCamera = tiledBody();
+  openCamera.camera.tracks.idle.at(-1)!.pan[0] = 2 ** -20;
+  const cameraSeam = refusal(plant('open-camera', openCamera), 'SCENE_CAMERA_LOOP_CLOSES:', 'scene.camera.tracks', 'idle', /\b1 s\b/);
+  const openDeform = tiledBody();
+  openDeform.animations.idle.deform[0].keys.at(-1)!.vertices = [2 ** -20, 0];
+  const deformSeam = refusal(plant('open-deform', openDeform), 'SCENE_REPEAT_KEY_SEAM:', 'scene.animations', 'deform', 'figure:cloth');
+  say('SC1615_EXACT_WIND_CAMERA_AND_DEFORM_SEAMS_HAVE_NAMED_REFUSALS',
+    foldedGreen && [...windSeams, cameraSeam, deformSeam].every(result => result.ok),
+    [...windSeams, cameraSeam, deformSeam].map(result => result.detail).join(' | '), why);
+
+  writeSceneWindBuild(join(dir, 'source-bezier'), { seam: 'bezier' });
+  writeSceneWindBuild(join(dir, 'source-bezier-overshoot'), { seam: 'bezier-overshoot' });
+  const terminalBezier = plant('terminal-bezier', sceneWindBody({ ...tiledOptions, build: 'source-bezier' }));
+  const terminalKeys = readMotion(terminalBezier)?.animations.idle.tracks.find(track => track.physics === target && track.property === 'wind')?.keys;
+  const overshoot = refusal(plant('overshooting-bezier', sceneWindBody({ ...tiledOptions, build: 'source-bezier-overshoot' })),
+    'SCENE_REPEAT_KEY_SEAM:', 'with_idle', target, 'wind', 'Bezier channel 0');
+  const sample = /stored time sample ([\d.]+) s at or past the closing key 1\.5 s/.exec(overshoot.detail)?.[1];
+  say('SC1615_COMPILED_WIND_BEZIER_MUST_APPROACH_THE_CLOSING_KEY_FROM_BELOW',
+    green(terminalBezier) && isDeepStrictEqual(terminalKeys?.[1]?.curve, [1, 2, 1.25, 0]) &&
+      isDeepStrictEqual(terminalKeys?.[3]?.curve, [2.5, 2, 2.75, 0]) && overshoot.ok && Number(sample) > windPeriod,
+    `${describe(terminalBezier)}; closing curves ${JSON.stringify([terminalKeys?.[1]?.curve, terminalKeys?.[3]?.curve])}; ${overshoot.detail}`, why);
+
+  const atSeconds = (seconds: number) => new RegExp(`(?:^|[^\\d.])${String(seconds).replace('.', '\\.')}\\s*s(?:econds?)?\\b`);
+  const offByOneUlp = idlePeriod + 2 ** -52;
+  const offClock = tiledBody(), offCameraClock = tiledBody();
+  offClock.animations.idle.tracks[0].keys.at(-1)!.t = offByOneUlp;
+  offCameraClock.camera.tracks.idle.at(-1)!.t = offByOneUlp;
+  const exactPeriod = [
+    refusal(plant('off-period', offClock), 'SCENE_REPEAT_DURATION:', 'scene.repeats', 'scene.animations.idle', atSeconds(idlePeriod), atSeconds(offByOneUlp)),
+    refusal(plant('off-camera-period', offCameraClock), 'SCENE_CAMERA_TRACK:', 'scene.repeats', 'scene.camera.tracks', atSeconds(idlePeriod), atSeconds(offByOneUlp)),
+  ];
+  say('SC1615_AUTHORED_TIMELINES_AND_CAMERA_REQUIRE_EXACT_TERMINAL_TIME',
+    foldedGreen && exactPeriod.every(result => result.ok), exactPeriod.map(result => result.detail).join(' | '), why);
+
+  // Each plant leaves the third repeat declaration out of the length decision.
+  const sceneIdleMismatch = refusal(plant('scene-v-idle', sceneWindBody({ ...tiledOptions, idleRepeats: 4, withIdle: { wind: false } })),
+    'SCENE_REPEAT_DURATION:', 'scene.repeats', 'idle_repeats', atSeconds(3), atSeconds(4));
+  writeSceneWindBuild(join(dir, 'source-long'), { idleDuration: duration });
+  const sceneWindMismatch = refusal(plant('scene-v-wind', sceneWindBody({ ...tiledOptions, build: 'source-long', idleRepeats: undefined, withIdle: { wind: 3 } })),
+    'SCENE_WITH_IDLE_DURATION:', 'scene.repeats', 'with_idle', 'wind', atSeconds(3), atSeconds(4.5));
+  const idleWindMismatch = refusal(plant('idle-v-wind', sceneWindBody({ ...tiledOptions, sceneRepeats: undefined, authoredPeriod: duration, withIdle: { wind: 3 } })),
+    'SCENE_WITH_IDLE_DURATION:', 'idle_repeats', 'with_idle', 'wind', atSeconds(3), atSeconds(4.5),
+    /smallest exact counts:\s*idle 3,\s*clip 2\b/i);
+  say('SC1615_EACH_REPEAT_PAIR_NAMES_THE_FIELDS_AND_CONFLICTING_LENGTHS',
+    foldedGreen && [sceneIdleMismatch, sceneWindMismatch, idleWindMismatch].every(result => result.ok),
+    [sceneIdleMismatch, sceneWindMismatch, idleWindMismatch].map(result => result.detail).join(' | '), why);
+
+  // Use the same fixture wind period with two source idle clocks. Nine copies
+  // of 5/6 s and five copies of 1.5 s meet at 7.5 s on the acceptance clock.
+  const advice = (build: string, seconds: number, ...details: Array<string | RegExp>) => {
+    writeSceneWindBuild(join(dir, build), { idleDuration: seconds });
+    const body = sceneWindBody({ build, withIdle: { wind: 1 } });
+    return refusal(plant(`${build}-refusal`, { ...body, animations: undefined, camera: undefined }),
+      'SCENE_WITH_IDLE_DURATION:', 'with_idle', atSeconds(seconds), atSeconds(windPeriod), ...details);
+  };
+  const smallPair = advice('smallest-pair', 5 / 6, /smallest exact counts:\s*idle 9,\s*clip 5\b/i, atSeconds(7.5));
+  const beyondBound = advice('no-bounded-pair', 1 + 2 ** -20, /no (?:exact )?pair within 10,?000 copies of each/i,
+    'motion.animations_from', 'motion.duration');
+  say('SC1615_LENGTH_REFUSAL_SUGGESTS_THE_SMALLEST_EXACT_PAIR_OR_SOURCE_RETIMING',
+    foldedGreen && smallPair.ok && beyondBound.ok, `${smallPair.detail} | ${beyondBound.detail}`, why);
+}
+
 function runSceneSuite(): number {
   section('scene: finished builds composed into one rig, a plate and a declared order (issue #74)');
   const { say, bad } = counter();
@@ -51670,6 +51857,7 @@ function runSceneSuite(): number {
     runPlacementPivotSceneControls(join(dir, 'placement-pivot'), say);
     runSceneSharedRootControl(join(dir, 'shared-root'), say);
     runSceneRepeatControls(join(dir, 'idle-repeat'), say);
+    runSceneWindControls(join(dir, 'scene-wind'), say);
 
     // ---- the order -----------------------------------------------------------
     const unresolved = compose(two({ order: ['plain', 'reach', 'ghost', 'plain:nose', 'ghost:cloth'] }));
@@ -53220,19 +53408,19 @@ function runSceneSuite(): number {
           rig: (r) => { (r.constraints as Array<Record<string, unknown>>).push(physCon('sway_phys')); },
           motion: (m) => { (m.animations as Record<string, unknown>).gust = windClip('sway_phys', -1.5, 0.9); },
         });
-        writeSceneBuild(join(dir, 'phys-mix-only'), 'plain', {
-          rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
-          motion: (m) => {
-            (m.animations as Record<string, unknown>).calm = {
-              duration: 1,
-              loop: false,
-              tracks: [
-                { physics: 'hem1_phys', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.5, v: [0.5] }, { t: 1, v: [1] }] },
-                { physics: 'hem1_phys', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 1, v: [0] }] },
-              ],
-            };
-          },
-        });
+        const calmTracks = [
+          { physics: 'hem1_phys', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.5, v: [0.5] }, { t: 1, v: [1] }] },
+          { physics: 'hem1_phys', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 1, v: [0] }] },
+        ];
+        const eyeTrack = { bone: 'eye', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 1, v: [2] }] };
+        for (const [build, tracks] of [['phys-mix-only', calmTracks], ['phys-mixed-calm', [...calmTracks, eyeTrack]]] as const) {
+          writeSceneBuild(join(dir, build), 'plain', {
+            rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
+            motion: (m) => {
+              (m.animations as Record<string, unknown>).calm = { duration: 1, loop: false, tracks };
+            },
+          });
+        }
         writeSceneBuild(join(dir, 'phys-cross'), 'plain', {
           rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
           motion: (m) => { (m.animations as Record<string, unknown>).wind = windClip('sway_phys'); },
@@ -53252,13 +53440,16 @@ function runSceneSuite(): number {
           },
         });
 
-        const physBody = two({
+        const a = (build: string, with_idle: Record<string, false> | undefined, scale?: number) => ({ id: 'a', build, offset: [0, 20], with_idle, scale });
+        const b = { id: 'b', build: 'phys-b', offset: [50, 10], with_idle: { gust: false } };
+        const physicsPair = (first: ReturnType<typeof a>) => two({
           characters: [
-            { id: 'a', build: 'phys-a', offset: [0, 20] },
-            { id: 'b', build: 'phys-b', offset: [50, 10] },
+            first,
+            b,
           ],
           order: ['a', 'b'],
         });
+        const physBody = physicsPair(a('phys-a', { wind: false }));
         const physComp = compose(physBody);
         const physOut = join(dir, 'phys-composed');
         const physScene = scene(physBody);
@@ -53322,13 +53513,24 @@ function runSceneSuite(): number {
         const droppedUnpref = droppedMutant === null ? [] : unprefixedNames(droppedMutant.rig, droppedMutant.motion, ['a', 'b'], true);
 
         // Plant 2: character "a" names character "b"'s physics constraint ("sway_phys") or an unknown one ("ghost_phys").
-        const crossComp = compose(two({ characters: [{ id: 'a', build: 'phys-cross', offset: [0, 20] }, { id: 'b', build: 'phys-b', offset: [50, 10] }], order: ['a', 'b'] }));
-        const unkComp = compose(two({ characters: [{ id: 'a', build: 'phys-unknown', offset: [0, 20] }, { id: 'b', build: 'phys-b', offset: [50, 10] }], order: ['a', 'b'] }));
+        const crossComp = compose(physicsPair(a('phys-cross', { wind: false })));
+        const unkComp = compose(physicsPair(a('phys-unknown', { wind: false })));
 
-        // Scale rules on physics tracks: nonzero keyed wind at scale 0.5 is SCENE_SCALE_EXACT; mix-only (and 0 wind) at scale 0.5 composes; unknown physics property at scale 0.5 is SCENE_SCALE_EXACT.
-        const scaledForce = compose(two({ characters: [{ id: 'a', build: 'phys-a', offset: [0, 20], scale: 0.5 }, { id: 'b', build: 'phys-b', offset: [50, 10] }], order: ['a', 'b'] }));
-        const scaledMixOnly = compose(two({ characters: [{ id: 'a', build: 'phys-mix-only', offset: [0, 20], scale: 0.5 }, { id: 'b', build: 'phys-b', offset: [50, 10] }], order: ['a', 'b'] }));
-        const scaledBadProp = compose(two({ characters: [{ id: 'a', build: 'phys-bad-prop', offset: [0, 20], scale: 0.5 }, { id: 'b', build: 'phys-b', offset: [50, 10] }], order: ['a', 'b'] }));
+        // Mix and zero wind remain scalable with or without a bone timeline. Only the physics-only clip needs a declaration.
+        const scaledForce = compose(physicsPair(a('phys-a', { wind: false }, 0.5)));
+        const scaledMixedCalm = compose(physicsPair(a('phys-mixed-calm', undefined, 0.5)));
+        const scaledFalse = compose(physicsPair(a('phys-mix-only', { calm: false }, 0.5)));
+        const scaledSilence = compose(physicsPair(a('phys-mix-only', undefined, 0.5)));
+        const scaledBadProp = compose(physicsPair(a('phys-bad-prop', { wind: false }, 0.5)));
+        const wantCalm = { duration: 1, loop: false, tracks: calmTracks.map(track => ({ ...track, physics: 'a:hem1_phys' })) };
+        const calmSideMatches = isDeepStrictEqual(scaledFalse.ok?.motion.animations['a:calm'], wantCalm);
+        const calmOutsideIdle = scaledFalse.ok?.motion.animations.idle.tracks.every(track => track.physics !== 'a:hem1_phys');
+        const wantScaledSilence = {
+          code: 'SCENE_PHYSICS_CLIP_DECLARED',
+          object: 'scene.characters[0].with_idle["calm"]',
+          detail: 'character "a" carries physics-only clip "calm" keying 1 physics constraint. ' +
+            'At scale 0.5, declare false to play idle without it. A repeat count applies at scale 1 only',
+        };
 
         // Measure the physics response: play "wind" on standalone phys-a and "a:wind" on the composed build,
         // and compare bone world transforms across all 13 frames (12 fps over 1 s), plus verify "b:hem1" stays at setup when "a:wind" plays.
@@ -53408,14 +53610,21 @@ function runSceneSuite(): number {
             has(crossComp.err, 'SCENE_NAME_PREFIXED', 'names the physics constraint "sway_phys", which character "a" does not declare and "b" does') &&
             has(unkComp.err, 'SCENE_NAME_RESOLVES', 'names the physics constraint "ghost_phys", which no character of the scene declares') &&
             has(scaledForce.err, 'SCENE_SCALE_EXACT', 'physics "hem1_phys" wind') &&
-            scaledMixOnly.err === null &&
+            !has(scaledForce.err, 'SCENE_SCALE_EXACT', 'scene.characters[0].with_idle') &&
+            scaledMixedCalm.err === null &&
+            calmSideMatches && calmOutsideIdle === true &&
+            isDeepStrictEqual(scaledSilence.err?.problems, [wantScaledSilence]) &&
             has(scaledBadProp.err, 'SCENE_SCALE_EXACT', 'tracks[0].property') &&
             maxMatrixDiff < 1e-12 &&
             maxDisp > 0.1 &&
             maxBDrift === 0 &&
             wrongCharADisp === 0 &&
             wrongCharBDisp > 0.1,
-          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixOnly=${codes(scaledMixOnly.err)}`,
+          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; ` +
+            `plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; ` +
+            `cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixedCalm=${codes(scaledMixedCalm.err)}; ` +
+            `scaledFalse=${scaledFalse.err?.problems.map(problemLine).join(' | ') ?? 'composes'}, calmSideMatches=${calmSideMatches}, calmOutsideIdle=${calmOutsideIdle}; ` +
+            `scaledSilence=${scaledSilence.err?.problems.map(problemLine).join(' | ') ?? 'composes'}`,
           'issue #1485: compose prefixes tracks[].physics and places the clip under its character, refuses cross-character or unknown physics constraint targets and nonzero keyed forces at scale !== 1, and reproduces the standalone physics response within float64 translation rounding (< 1e-12 world units)',
         );
       }

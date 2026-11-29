@@ -82,6 +82,9 @@
  *   `generated`, `unknown`) is copied into `scene.json` and nothing reads it.
  * - **The idle**: one `idle` holding every character's tracks. It can play
  *   whole source periods per character when the scene declares `idle_repeats`.
+ *   A physics-only clip needs a `with_idle` count at scale 1 or an explicit
+ *   `false` at any scale that the character supports.
+ *   `scene.repeats` splices scene-authored animation and camera keys.
  * - **A failing bar, by name (issue #203).** A build whose own check is not
  *   green is refused (`SCENE_BUILD_GREEN`) unless every bar it failed is named
  *   in `compose --accept` or the character's `accept` — the two lists are
@@ -123,8 +126,8 @@ import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, t
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
 import { pyRound } from './round.ts';
-import { mergeSceneAnimations, readSceneAnimations, readSceneCamera, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type ResolvedSceneCameraTrack, type SceneAnimations, type SceneCamera, type SceneCameraSample, type ScenePlacementPivot } from './sceneclips.ts';
-import { repeatSceneKeys } from './scenerepeat.ts';
+import { mergeSceneAnimations, readSceneAnimations, readSceneCamera, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type ResolvedSceneCameraTrack, type SceneAnimations, type SceneCamera, type SceneCameraSample, type ScenePlacementPivot } from './sceneclips.ts';
+import { repeatSceneKeys, type SceneRepeatSeam } from './scenerepeat.ts';
 
 /** The scene file's `spec`. */
 export const SCENE_SPEC = 'spine-parts-scene/1';
@@ -183,6 +186,8 @@ export interface SceneCharacter {
   placement_pivot?: true;
   /** Total number of source idle periods within the declared scene idle. */
   idle_repeats?: number;
+  /** Physics-only clips carried into idle by whole periods, or explicitly left beside it. */
+  with_idle?: Record<string, number | false>;
   /** The bars this character's own check may have failed and still be taken (issue #203), as the file lists them; empty when it lists none. */
   accept: string[];
 }
@@ -215,6 +220,7 @@ export interface SceneFile {
   plate: ScenePlate | null;
   plates?: NamedScenePlate[];
   animations?: SceneAnimations;
+  repeats?: Record<string, number>;
   camera?: SceneCamera;
   characters: SceneCharacter[];
   order: string[];
@@ -300,7 +306,9 @@ export function loadScene(path: string): SceneFile {
       if (!keys.includes(k) && !freeKey(k, v)) fail('SCENE_KEY_KNOWN', `${where}.${k}`, `is a key ${SCENE_SPEC} does not read; it reads ${keys.join(', ')} (and "note", "…_note" strings and "x-…" records, which nothing reads)`);
     }
   };
-  known(fields, 'scene', ['spec', 'canvas', 'plate', 'plates', 'characters', 'order', 'animations']);
+  const sceneKeys = ['spec', 'canvas', 'plate', 'plates', 'characters', 'order', 'animations'];
+  if ('repeats' in o) sceneKeys.push('repeats');
+  known(fields, 'scene', sceneKeys);
   if (o.spec !== SCENE_SPEC) fail('SCENE_SPEC', 'scene.spec', `is ${show(o.spec)}; "${SCENE_SPEC}" is required`);
 
   // canvas
@@ -388,6 +396,7 @@ export function loadScene(path: string): SceneFile {
       const keys = ['id', 'build', 'offset', 'scale', 'accept', 'canvas_clip'];
       if ('placement_pivot' in c) keys.push('placement_pivot'); // Keep the default unknown-key diagnostic byte-stable.
       if ('idle_repeats' in c) keys.push('idle_repeats');
+      if ('with_idle' in c) keys.push('with_idle');
       known(c, where, keys);
       let ok = true;
       for (const k of ['id', 'build', 'offset']) {
@@ -439,6 +448,23 @@ export function loadScene(path: string): SceneFile {
         fail('SCENE_REPEAT_COUNT', `${where}.idle_repeats`, `is ${show(repeats)}. Declare a safe integer of 2 or more, or omit the field to use one source period`);
         ok = false;
       }
+      let withIdle: SceneCharacter['with_idle'];
+      if ('with_idle' in c) {
+        if (!isRecord(c.with_idle)) {
+          fail('SCENE_FIELD_TYPE', `${where}.with_idle`, `is ${show(c.with_idle)}. An object mapping physics-only clip names to repeat counts or false is required`);
+          ok = false;
+        } else {
+          const entries: Array<[string, number | false]> = [];
+          for (const [clip, count] of Object.entries(c.with_idle)) {
+            if (count === false || (typeof count === 'number' && Number.isSafeInteger(count) && count >= 1)) entries.push([clip, count]);
+            else {
+              fail('SCENE_REPEAT_COUNT', `${where}.with_idle[${show(clip)}]`, `is ${show(count)}. A safe integer of 1 or more, or false, is required`);
+              ok = false;
+            }
+          }
+          withIdle = Object.fromEntries(entries);
+        }
+      }
       const acc = c.accept;
       if ('accept' in c) {
         if (!(Array.isArray(acc) && acc.every((v) => typeof v === 'string'))) {
@@ -460,6 +486,7 @@ export function loadScene(path: string): SceneFile {
         ...(c.canvas_clip === true ? { canvas_clip: true } : {}),
         ...(c.placement_pivot === true ? { placement_pivot: true } : {}),
         ...(typeof repeats === 'number' ? { idle_repeats: repeats } : {}),
+        ...(withIdle === undefined ? {} : { with_idle: withIdle }),
       });
     });
   }
@@ -490,13 +517,26 @@ export function loadScene(path: string): SceneFile {
       problems.push(...err.problems);
     }
   }
+  let repeats: SceneFile['repeats'];
+  if ('repeats' in o) {
+    if (!isRecord(o.repeats)) fail('SCENE_FIELD_TYPE', 'scene.repeats', `is ${show(o.repeats)}. An object mapping take names to repeat counts is required`);
+    else {
+      const entries: Array<[string, number]> = [];
+      for (const [take, count] of Object.entries(o.repeats)) {
+        if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 2) entries.push([take, count]);
+        else fail('SCENE_REPEAT_COUNT', `scene.repeats[${show(take)}]`, `is ${show(count)}. A safe integer of 2 or more is required`);
+      }
+      repeats = Object.fromEntries(entries);
+    }
+  }
   if (!(isRecord(o.animations) && Object.hasOwn(o.animations, 'idle'))) {
     for (const c of characters) if (c.idle_repeats !== undefined) {
       fail('SCENE_REPEAT_IDLE_REQUIRED', 'scene.animations.idle', `is absent for character ${show(c.id)} with idle_repeats ${c.idle_repeats}. Declare the scene idle and its duration`);
     }
   }
   refuseIfAny(problems);
-  return { path: at, sha256, canvas, plate, ...('plates' in o ? { plates } : {}), ...(animations === undefined ? {} : { animations }), ...(camera === undefined ? {} : { camera }), characters, order };
+  return { path: at, sha256, canvas, plate, ...('plates' in o ? { plates } : {}), ...(animations === undefined ? {} : { animations }),
+    ...(repeats === undefined ? {} : { repeats }), ...(camera === undefined ? {} : { camera }), characters, order };
 }
 
 // ---------------------------------------------------------------------------
@@ -547,6 +587,45 @@ type SceneAnimation = { duration: number; loop?: boolean; note?: string; tracks:
 /** Every animation a motion.json holds, the idle first, in its own order. */
 function animationsOf(motion: MotionSpec): Record<string, SceneAnimation> {
   return motion.animations as unknown as Record<string, SceneAnimation>;
+}
+
+function physicsClipTargets(clip: SceneAnimation): ReadonlySet<string> | undefined {
+  if (clip.tracks.length === 0 || Object.entries(clip).some(([key, value]) =>
+    !['duration', 'loop', 'note', 'tracks'].includes(key) && value !== undefined && !(Array.isArray(value) && value.length === 0))) return undefined;
+  const targets = new Set<string>();
+  for (const track of clip.tracks) {
+    if (typeof track.physics !== 'string' || track.physics === '' ||
+      ['bone', 'group', 'slot', 'path', 'slider'].some(key => Object.hasOwn(track, key))) return undefined;
+    targets.add(track.physics);
+  }
+  return targets;
+}
+
+/** Maximum copies of each source searched for a diagnostic hint. Acceptance compares the declared counts directly. */
+const WITH_IDLE_DIAGNOSTIC_COPY_LIMIT = 10_000;
+
+function compareRepeatDurations(left: number, right: number): -1 | 0 | 1 {
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function idleRepeatAdvice(idlePeriod: number, clipPeriod: number): string {
+  if (Number.isFinite(idlePeriod) && idlePeriod > 0 && Number.isFinite(clipPeriod) && clipPeriod > 0) {
+    let idleCount = 1;
+    let clipCount = 1;
+    while (idleCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT && clipCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT) {
+      const idleDuration = idleCount * idlePeriod;
+      const clipDuration = clipCount * clipPeriod;
+      if (!Number.isFinite(idleDuration) || !Number.isFinite(clipDuration)) break;
+      // Only the smaller product can catch the other, so the first match has the least idle count and then clip count.
+      const order = compareRepeatDurations(idleDuration, clipDuration);
+      if (order === 0) return `Smallest exact counts: idle ${idleCount}, clip ${clipCount} (${idleDuration} s).`;
+      if (order < 0) idleCount++;
+      else clipCount++;
+    }
+  }
+  const limit = String(WITH_IDLE_DIAGNOSTIC_COPY_LIMIT).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `No pair within ${limit} copies of each for source idle ${idlePeriod} s and source clip ${clipPeriod} s. ` +
+    'Retime the clip at its source in motion.animations_from, change the source idle\'s motion.duration, or declare false.';
 }
 
 function readJson(path: string, what: string, problems: Problem[], consumed: (bytes: Uint8Array) => void): unknown {
@@ -1296,6 +1375,7 @@ export interface SceneCharacterReport {
   constraints: number;
   idle_duration: number;
   idle_repeats?: number;
+  with_idle?: Record<string, number | false>;
   /** The bars the character's own check failed that `--accept` or its `accept` took (issue #203); written only when there are any, so a scene of green builds writes the bytes it wrote before the field existed. */
   accepted?: string[];
 }
@@ -1327,6 +1407,8 @@ export interface ComposedScene {
   report: SceneReport;
   /** Opt-in declaration retained for pre-emission pose measurement; never serialized. */
   sceneAnimations?: SceneAnimations;
+  /** Compiled timeline addresses checked at the final gate; never serialized. */
+  repeatSeams: SceneRepeatSeam[];
   sceneCamera?: ResolvedSceneCamera;
 }
 
@@ -1406,6 +1488,11 @@ function measureSceneCamera(build: string, composed: ComposedScene, camera: Reso
         // Keep authored ticks exact, including keys on that grid. Both the camera
         // and the packed pose read the same phase at their own clock precision.
         const times = authoredTimes.map(time => time === track.duration ? compiledDuration : time / track.duration * compiledDuration);
+        const { period } = track;
+        const periodTicks = period === undefined ? 0 : Math.round(period * IDLE_FPS);
+        const totalTicks = Math.round(track.duration * IDLE_FPS);
+        const samplePeriod = periodTicks > 0 && periodTicks / IDLE_FPS === period && totalTicks / IDLE_FPS === track.duration &&
+          totalTicks % periodTicks === 0 ? track.samplePeriod : undefined;
         const frames: CameraFrameReport[] = [];
         // The track remains unwrapped through the closing pose, with one
         // physics clock stepping the entire schedule, including a short end step.
@@ -1415,7 +1502,12 @@ function measureSceneCamera(build: string, composed: ComposedScene, camera: Reso
           object = `${field} frame ${index} (t=${time} s, authored ${authored} s)`;
           const fail = (code: string, detail: string): void => { problems.push({ code, object, detail }); };
           let sample: SceneCameraSample;
-          try { sample = track.sample(authored); }
+          try {
+            // The player still reads the global i/fps grid. Exact frame phase
+            // avoids subtracting two rounded global times on each tiled copy.
+            sample = samplePeriod === undefined ? track.sample(authored) :
+              samplePeriod(index === times.length - 1 ? periodTicks / IDLE_FPS : (index % periodTicks) / IDLE_FPS);
+          }
           catch (err) {
             if (!(err instanceof PartsError)) throw err;
             for (const problem of err.problems) fail(problem.code, problem.detail);
@@ -1599,6 +1691,10 @@ export function composeScene(
   const hasRepeats = scene.characters.some(c => c.idle_repeats !== undefined);
   const clip = scene.animations?.idle;
   const idleDuration = hasRepeats ? clip?.duration ?? 0 : durations[0];
+  const sceneIdleRepeat = scene.repeats !== undefined && Object.hasOwn(scene.repeats, 'idle') ? scene.repeats.idle : undefined;
+  const sceneIdleClock = sceneIdleRepeat === undefined ? 'scene.animations.idle.duration' : `scene.animations.idle.duration for scene.repeats["idle"]: ${sceneIdleRepeat}`;
+  const idleClockFields: string[] = [];
+  const importedIdleMismatches: Array<{ field: string; found: number; problem: Problem }> = [];
   if (hasRepeats) scene.characters.forEach((c, i) => {
     if (clip === undefined) {
       if (c.idle_repeats !== undefined) fail('SCENE_REPEAT_IDLE_REQUIRED', 'scene.animations.idle', `is absent for character ${show(c.id)} with idle_repeats ${c.idle_repeats}. Declare the scene idle and its duration`);
@@ -1608,8 +1704,13 @@ export function composeScene(
     if (idle === undefined) return;
     const count = c.idle_repeats ?? 1;
     const period = idle.duration;
-    if (!Number.isFinite(period) || period <= 0 || !Number.isFinite(idleDuration) || idleDuration <= 0 || idleDuration !== count * period) {
-      fail('SCENE_REPEAT_DURATION', 'scene.animations.idle.duration', `is ${idleDuration} s for character ${show(c.id)}. Its ${period} s idle repeated ${count} times requires exactly ${count * period} s (tolerance 0 s)`);
+    const field = `scene.characters[${i}].idle_repeats`;
+    if (c.idle_repeats !== undefined) idleClockFields.push(`${field} for character ${show(c.id)} implies ${count * period} s (${count} × ${period} s)`);
+    if (!Number.isFinite(period) || period <= 0 || !Number.isFinite(idleDuration) || idleDuration <= 0 || compareRepeatDurations(idleDuration, count * period) !== 0) {
+      const problem = { code: 'SCENE_REPEAT_DURATION', object: 'scene.animations.idle.duration',
+        detail: `is ${idleDuration} s for character ${show(c.id)}. Its ${period} s idle repeated ${count} times requires exactly ${count * period} s (tolerance 0 s)` };
+      problems.push(problem);
+      importedIdleMismatches.push({ field, found: count * period, problem });
     }
     if (c.idle_repeats !== undefined && idle.loop !== true) {
       fail('SCENE_REPEAT_SOURCE_LOOP_CLOSES', `scene.characters[${i}] motion.json animations.idle`, `loop is ${show(idle.loop)}; repeating requires a closed source idle with loop: true`);
@@ -1618,6 +1719,61 @@ export function composeScene(
   else if (new Set(durations).size > 1) {
     fail('SCENE_DURATION_AGREES', 'scene.characters', `have idles of ${ready.map((b, i) => `"${b.id}" ${durations[i]} s`).join(', ')}; one idle holds every character's tracks, so one duration is required — rebuild with one motion.duration`);
   }
+
+  const foldedClips = new Map<string, Map<string, SceneAnimation>>();
+  const withIdleClockFields: string[] = [];
+  for (const [i, c] of scene.characters.entries()) {
+    const character = `scene.characters[${i}]`;
+    const declarations = c.with_idle ?? {};
+    if (c.scale !== 1 && Object.values(declarations).some(count => typeof count === 'number')) {
+      fail('SCENE_SCALE_EXACT', `${character}.with_idle`, `character ${show(c.id)} has scale ${c.scale}. with_idle applies at scale 1 only`);
+    }
+    const b = byId.get(c.id);
+    if (b === undefined) continue;
+    const animations = animationsOf(b.motion);
+    const clips = new Map<string, SceneAnimation>();
+    for (const [name, source] of Object.entries(animations)) {
+      if (name === 'idle') continue;
+      const targets = physicsClipTargets(source);
+      if (targets !== undefined && !Object.hasOwn(declarations, name)) {
+        const count = targets.size;
+        const advice = c.scale === 1
+          ? 'Declare its whole-period repeat count to carry it into idle or false to play idle without it'
+          : `At scale ${c.scale}, declare false to play idle without it. A repeat count applies at scale 1 only`;
+        fail('SCENE_PHYSICS_CLIP_DECLARED', `${character}.with_idle[${JSON.stringify(name)}]`,
+          `character ${show(c.id)} carries physics-only clip ${show(name)} keying ${count} physics constraint${count === 1 ? '' : 's'}. ${advice}`);
+      }
+    }
+    for (const [name, count] of Object.entries(declarations)) {
+      const object = `${character}.with_idle[${JSON.stringify(name)}]`;
+      const source = name !== 'idle' && Object.hasOwn(animations, name) ? animations[name] : undefined;
+      if (source === undefined || physicsClipTargets(source) === undefined) {
+        fail('SCENE_PHYSICS_CLIP_ONLY', object, `character ${show(c.id)} ${source === undefined ? 'has no clip beside idle named' : 'has a clip with other timelines or no physics keys named'} ${show(name)}. Name a clip beside idle with only physics-constraint tracks`);
+        continue;
+      }
+      if (count === false || c.scale !== 1) continue;
+      const period = source.duration;
+      const foldedDuration = count * period;
+      if (Number.isFinite(foldedDuration)) withIdleClockFields.push(`${object} for character ${show(c.id)} implies ${foldedDuration} s (${count} × ${period} s)`);
+      const sourceIdle = animations.idle.duration;
+      if (!Number.isFinite(foldedDuration) || foldedDuration <= 0 || compareRepeatDurations(idleDuration, foldedDuration) !== 0) {
+        const idleField = c.idle_repeats === undefined ? `character ${show(c.id)}'s source idle` : `${character}.idle_repeats: ${c.idle_repeats} (implies ${c.idle_repeats * sourceIdle} s)`;
+        const sceneField = clip === undefined ? '' : ` ${sceneIdleClock} declares ${clip.duration} s.`;
+        fail('SCENE_WITH_IDLE_DURATION', object, `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${idleRepeatAdvice(sourceIdle, period)}`);
+        continue;
+      }
+      clips.set(name, source);
+    }
+    foldedClips.set(c.id, clips);
+  }
+  for (const mismatch of importedIdleMismatches) {
+    const opts = [
+      ...(sceneIdleRepeat === undefined ? [] : [`${sceneIdleClock} declares ${idleDuration} s`]),
+      ...withIdleClockFields,
+    ];
+    if (opts.length > 0) mismatch.problem.detail += `. ${mismatch.field} implies ${mismatch.found} s. ${opts.join('. ')}.`;
+  }
+  idleClockFields.push(...withIdleClockFields);
 
   // ---- placed bounds --------------------------------------------------------
   const rows: SceneCharacterReport[] = [];
@@ -1679,6 +1835,7 @@ export function composeScene(
       constraints: b.rig.constraints?.length ?? 0,
       idle_duration: b.motion.animations.idle.duration,
       ...(c.idle_repeats === undefined ? {} : { idle_repeats: c.idle_repeats }),
+      ...(c.with_idle === undefined ? {} : { with_idle: { ...c.with_idle } }),
       ...(b.accepted.length === 0 ? {} : { accepted: [...b.accepted] }),
     });
   });
@@ -2083,8 +2240,9 @@ export function composeScene(
   const groups: MotionSpec['groups'] = {};
   const tracks: MotionSpec['animations']['idle']['tracks'] = [];
   const idleDeform: SceneDeform[] = [];
-  // Every animation beside a character's idle rides along under its character's prefix (issue #183), its tracks
-  // prefixed as the idle's are and nothing else changed: the scene plays the idle, and schedules none of these.
+  const repeatSeams: SceneRepeatSeam[] = [];
+  // Every animation beside a character's idle rides along under its character's prefix (issue #183).
+  // A with_idle count also folds the declared physics clip into the composed idle (#1615).
   const beside: Record<string, SceneAnimation> = {};
   const notes = new Set(ready.map((b) => b.motion.animations.idle.note));
   for (const [i, c] of scene.characters.entries()) {
@@ -2092,7 +2250,7 @@ export function composeScene(
     const id = c.id;
     for (const [k, v] of Object.entries(b.motion.easings)) easings[prefixed(id, k)] = v;
     for (const [k, v] of Object.entries(b.motion.groups)) groups[prefixed(id, k)] = v.map((n) => P(id, n));
-    const prefixTrack = (t: MotionSpec['animations']['idle']['tracks'][number], repeatedIdle = false): MotionSpec['animations']['idle']['tracks'][number] => {
+    const prefixTrack = (t: MotionSpec['animations']['idle']['tracks'][number], literalStepped = false): MotionSpec['animations']['idle']['tracks'][number] => {
       const tr = { ...t } as Record<string, unknown>;
       if (typeof tr.bone === 'string') tr.bone = P(id, tr.bone);
       if (typeof tr.group === 'string') tr.group = prefixed(id, tr.group);
@@ -2100,7 +2258,7 @@ export function composeScene(
       const memberMap = (v: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(v).map(([n, value]) => [P(id, n), value]));
       tr.keys = (t.keys as unknown as Array<Record<string, unknown>>).map((k) => ({
         ...k,
-        ...(typeof k.ease === 'string' && !(repeatedIdle && k.ease === 'stepped') ? { ease: prefixed(id, k.ease) } : {}),
+        ...(typeof k.ease === 'string' && !(literalStepped && k.ease === 'stepped') ? { ease: prefixed(id, k.ease) } : {}),
         ...(isRecord(k.v) ? { v: memberMap(k.v) } : {}),
         ...(isRecord(k.derive) ? { derive: { ...k.derive, ...(isRecord(k.derive.depth) ? { depth: memberMap(k.derive.depth) } : {}) } } : {}),
       }));
@@ -2124,7 +2282,18 @@ export function composeScene(
     }
     for (const t of idle.tracks) tracks.push(scaledTrack(prefixTrack(t, repeats !== undefined), c.scale));
     idleDeform.push(...(deforms(idle, repeats !== undefined).deform ?? []));
-    for (const [n, a] of Object.entries(animations)) if (n !== 'idle') beside[prefixed(id, n)] = { ...a, tracks: a.tracks.map((t) => scaledTrack(prefixTrack(t), c.scale)), ...deforms(a) };
+    for (const [n, a] of Object.entries(animations)) if (n !== 'idle') {
+      const source = foldedClips.get(id)?.get(n);
+      const count = c.with_idle?.[n];
+      const declared = c.with_idle !== undefined && Object.hasOwn(c.with_idle, n);
+      beside[prefixed(id, n)] = { ...a, tracks: a.tracks.map(t => scaledTrack(prefixTrack(t, declared), c.scale)), ...deforms(a) };
+      if (source === undefined || typeof count !== 'number') continue;
+      const object = `scene.characters[${i}].with_idle[${JSON.stringify(n)}]`;
+      const folded = repeatSceneKeys(source, count, idleDuration, b.motion.groups, object, undefined, {
+        take: 'idle', into: repeatSeams, mapTarget: name => prefixed(id, name),
+      });
+      for (const t of folded.tracks) tracks.push(prefixTrack(t, true));
+    }
   }
   const note = notes.size === 1 ? [...notes][0] : ready.map((b) => `${b.id}: ${b.motion.animations.idle.note}`).join(' | ');
   const motion: MotionSpec = { spec: 'rigc-motion/1', archetype: name, cut: name, easings, groups, animations: { idle: { duration: idleDuration, loop: true, note, tracks, ...(idleDeform.length === 0 ? {} : { deform: idleDeform }) }, ...beside } };
@@ -2150,8 +2319,23 @@ export function composeScene(
     }
     refuseIfAny(problems);
   }
-  if (scene.animations !== undefined || pivots.size > 0) mergeSceneAnimations(rig, motion, scene.animations ?? {}, [...pivots.values()]);
-  const sceneCamera = scene.camera === undefined ? undefined : resolveSceneCamera(scene.camera, motion);
+  let sceneAnimations = scene.animations;
+  let sceneCamera: ResolvedSceneCamera | undefined;
+  try {
+    if (scene.repeats !== undefined) {
+      const repeated = repeatSceneAnimations(scene.animations, motion.groups, scene.repeats, repeatSeams);
+      if (scene.animations !== undefined) sceneAnimations = repeated;
+    }
+    if (sceneAnimations !== undefined || pivots.size > 0) mergeSceneAnimations(rig, motion, sceneAnimations ?? {}, [...pivots.values()]);
+    if (scene.camera !== undefined) sceneCamera = resolveSceneCamera(scene.camera, motion, scene.repeats);
+  } catch (err) {
+    if (!(err instanceof PartsError) || sceneIdleRepeat === undefined || idleClockFields.length === 0) throw err;
+    throw new PartsError(err.problems.map(problem => {
+      if (!['SCENE_REPEAT_DURATION', 'SCENE_CAMERA_TRACK', 'SCENE_DURATION_AGREES'].includes(problem.code) ||
+        !['scene.animations.idle', 'scene.animations["idle"]', 'scene.camera.tracks["idle"]', 'scene.repeats["idle"]'].some(field => problem.object.startsWith(field))) return problem;
+      return { ...problem, detail: `${problem.detail} ${idleClockFields.join('. ')}.` };
+    }));
+  }
   if (sceneCamera !== undefined) {
     for (const [name, track] of sceneCamera.tracks) for (const key of track.keys) {
       if (cameraViewport(stage, key) === null) fail('SCENE_CAMERA_TRACK', `scene.camera.tracks[${show(name)}]`,
@@ -2175,7 +2359,7 @@ export function composeScene(
     order: { declared: [...scene.order], slots: slots.map((s) => s.name), judged_by: 'nothing' },
     idle_duration: idleDuration,
   };
-  return { rig, motion, images, report, ...(scene.animations === undefined ? {} : { sceneAnimations: scene.animations }), ...(sceneCamera === undefined ? {} : { sceneCamera }) };
+  return { rig, motion, images, report, repeatSeams, ...(sceneAnimations === undefined ? {} : { sceneAnimations }), ...(sceneCamera === undefined ? {} : { sceneCamera }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -2513,6 +2697,9 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   for (const c of r.characters) {
     const clipped = c.clipped_bounds === undefined ? '' : `; clipped bounds [${c.clipped_bounds.join(', ')}]`;
     say(`  ${c.id}: ${c.build} at offset [${c.offset.join(', ')}], scale ${c.scale ?? 1}, bounds [${c.bounds.join(', ')}], shift [${c.shift.join(', ')}] on ${c.shifted.bones.length} first-level bone(s), ${c.shifted.root_regions.length} region(s) on root and ${c.shifted.root_weights} weight(s) bound to root; ${c.bones} bone(s), ${c.slots} slot(s), ${c.tracks} track(s), ${c.constraints} constraint(s), rig_scale ${c.rig_scale}, idle ${c.idle_duration} s${c.accepted === undefined ? '' : `; its own check FAILED ${c.accepted.join(', ')}, accepted — the scene is for looking, not shipping`}${clipped}`);
+    for (const [clip, count] of Object.entries(c.with_idle ?? {})) {
+      say(`    ${prefixed(c.id, clip)} ${count === false ? 'plays beside idle only (with_idle: false)' : `carried into idle for ${count} source period${count === 1 ? '' : 's'} and retained beside it`}`);
+    }
   }
   say(`  order (declared, judged by nothing): ${r.order.declared.join(', ')} -> ${r.order.slots.length} slot(s), back to front`);
   const texts: Array<[string, string]> = [
@@ -2523,13 +2710,15 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   const gated: { camera?: CameraEvidence } = {};
   let gate: ReturnType<typeof gateThroughRigc>;
   try {
-    const clips = composed.sceneAnimations;
-    const readLoop = (build: string): void => {
-      if (clips === undefined) return;
-      refuseIfAny(sceneClipLoopProblems(readFileSync(join(build, 'skeleton.model.json'), 'utf8'), clips, r.characters.some(c => c.idle_repeats !== undefined)));
+    const { sceneAnimations: clips, repeatSeams } = composed;
+    const checkMotion = (build: string): void => {
+      if (clips === undefined && repeatSeams.length === 0) return;
+      const modelText = readFileSync(join(build, CAMERA_MODEL), 'utf8');
+      refuseIfAny(sceneRepeatCurveProblems(modelText, repeatSeams));
+      if (clips !== undefined) refuseIfAny(sceneClipLoopProblems(modelText, clips, r.characters.some(c => c.idle_repeats !== undefined)));
     };
     if (camera === undefined) {
-      gate = gateThroughRigc(composed.images, texts, run.rig, run.scratch, mode, clips === undefined ? undefined : readLoop);
+      gate = gateThroughRigc(composed.images, texts, run.rig, run.scratch, mode, clips === undefined && repeatSeams.length === 0 ? undefined : checkMotion);
     } else {
       // Core binds the model to skeleton.json, whose image path is relative
       // to the build. Mirror check's rig/ and check/build/ in gate scratch.
@@ -2539,7 +2728,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
       try {
         const packed: RigcRunner = args => run.rig(args.map((arg, i) => args[i - 1] === '--out' ? build : arg));
         gate = gateThroughRigc(composed.images, texts, packed, scratch, mode, () => {
-          readLoop(build);
+          checkMotion(build);
           gated.camera = measureSceneCamera(build, composed, camera);
         });
       } finally {
