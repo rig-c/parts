@@ -1,5 +1,5 @@
 import { refuseStaleAssembly, type AssemblyRules } from './assembly-reading.ts';
-import { checkRow, checkSlotRow, checkSlotParts, serializeCheckRows } from './checkrow.ts';
+import { checkRow, checkSlotRow, checkSlotParts, serializeCheckRows, type CheckRowLabels } from './checkrow.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
 import { readSetupBackdrop } from './setupbackdrop.ts';
 import { COINCIDE_LINE, type SupportReport } from './coincide.ts';
@@ -10339,7 +10339,7 @@ export interface SliderStretchRow {
 export interface SliderStretchBlock {
   fps: number;
   limit: number;
-  rows: SliderStretchRow[];
+  rows: Array<SliderStretchRow & CheckRowLabels>;
 }
 
 /** Read authored endpoints before the compiler fills in defaults. */
@@ -10546,7 +10546,11 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
       }
     }
   }
-  return { fps: IDLE_FPS, limit: TEXTURE_STRETCH_CEILING, rows };
+  return {
+    fps: IDLE_FPS,
+    limit: TEXTURE_STRETCH_CEILING,
+    rows: rows.map(row => ({ ...row, ...checkRow('slider_stretch.rows', 'rig', row.status === 'FAIL', []) })),
+  };
 }
 
 export function sliderStretchLine(row: SliderStretchRow, advisory = false): string {

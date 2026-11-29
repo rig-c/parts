@@ -85,6 +85,7 @@ export const CHECK_ROW_PATHS = {
   'seam_scope.pairs': ['seam_scope.pairs', 'sets.*.seam_scope.pairs'],
   'seam_scope.population.pairs': ['seam_scope.population.pairs', 'sets.*.seam_scope.population.pairs'],
   'seam_scope.population.single_art': ['seam_scope.population.single_art', 'sets.*.seam_scope.population.single_art'],
+  'slider_stretch.rows': ['slider_stretch.rows'],
 } as const;
 export type CheckRowFamily = keyof typeof CHECK_ROW_PATHS;
 /** Enumerable so object spread preserves provenance; JSON never serializes symbols. */

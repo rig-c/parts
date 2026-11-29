@@ -51202,7 +51202,8 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const sceneRefusal = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${unposed} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
   const unsupported = {
     fps: 12, limit: 1.926544,
-    rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 0, reason }],
+    rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 0, reason,
+      row_scope: 'rig', row_kind: 'finding', row_subjects: [] }],
   };
   say('SC1627_THE_DEFAULT_DIAL_PROVIDER_REFUSES_AND_STOCK_CHECK_RECORDS_AN_ADVISORY_FAILURE',
     stock.status === 0 && report?.PASS === true && isDeepStrictEqual(report.slider_stretch, unsupported) &&

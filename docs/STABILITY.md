@@ -1522,6 +1522,7 @@ An invalid or reversed endpoint gives a refusal for the declaration.
 | `range`, `sample_count` | Inclusive authored `[from, max]`, or `null` when undeclared, and the number of dial samples read. A complete sweep reads 13 evenly spaced values including both endpoints, or one for equal endpoints. |
 | `peak` | `severity` (raw), `gate` (rounded), `dial_value`, `sample` (zero-based ordinal), `clip_frame` (integer on the clip grid, `null` off-grid), `clip_time_s` (applied time after wrapping), `slot`, `attachment`, `triangle`, `vertices`, and `edge`. Present when a peak was measured. |
 | `reason` | Explains an unmeasured `SKIP` or an incomplete declared sweep. An undeclared range has zero samples and omits `peak`. A measured failing peak remains a `FAIL` when a different sample is missing. |
+| `row_scope`, `row_kind`, `row_subjects` | Standard check-row metadata. The scope is `rig` with no part subjects. A `FAIL` is an advisory finding. |
 
 The stock console displays measured `FAIL` rows at the existing `WARN` level.
 Slider outcome counts are separate from ordinary bar totals. `slider_stretch`
