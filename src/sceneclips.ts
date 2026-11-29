@@ -43,6 +43,79 @@ export interface ResolvedSceneCamera {
   tracks: ReadonlyMap<string, ResolvedSceneCameraTrack>;
 }
 
+export interface SceneDrivenTake {
+  view: boolean;
+  timelines: string[];
+}
+
+/** Local bone axes written by each Spine 4.x timeline property. */
+export const SCENE_BONE_AXES: Readonly<Record<string, readonly string[]>> = {
+  translate: ['x', 'y'],
+  translatex: ['x'],
+  translatey: ['y'],
+  scale: ['scaleX', 'scaleY'],
+  scalex: ['scaleX'],
+  scaley: ['scaleY'],
+  shear: ['shearX', 'shearY'],
+  shearx: ['shearX'],
+  sheary: ['shearY'],
+  rotate: ['rotation'],
+  inherit: ['inherit'],
+};
+
+export function isSceneBoneProperty(property: string): boolean {
+  return Object.hasOwn(SCENE_BONE_AXES, property);
+}
+
+type SceneTrack = SceneAnimations[string]['tracks'][number];
+
+export const UNSCALED_PHYSICS_TRACK_PROPERTIES: readonly string[] = ['inertia', 'strength', 'damping', 'mass', 'mix', 'reset'];
+export const FORCE_PHYSICS_TRACK_PROPERTIES: readonly string[] = ['wind', 'gravity'];
+
+function trackTargets(track: SceneTrack, groups: MotionSpec['groups']): string[] {
+  const direct = track.bone ?? track.slot ?? track.physics ?? track.path ?? track.slider;
+  if (direct !== undefined) return [direct];
+  return track.group !== undefined && Object.hasOwn(groups, track.group) ? groups[track.group] : [];
+}
+
+function trackFamily(track: SceneTrack): 'bone' | 'slot' | 'physics' | 'path' | 'slider' {
+  if (track.physics !== undefined) return 'physics';
+  if (track.path !== undefined) return 'path';
+  if (track.slider !== undefined) return 'slider';
+  if (track.group !== undefined && (UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(track.property) ||
+    FORCE_PHYSICS_TRACK_PROPERTIES.includes(track.property))) return 'physics';
+  if (track.bone !== undefined) return 'bone';
+  if (isSceneBoneProperty(track.property)) return 'bone';
+  return 'slot'; // Core validates that the property belongs to this family.
+}
+
+function timelineName(name: string): string {
+  return name.replaceAll('%', '%25').replaceAll(' ', '%20').replaceAll('.', '%2E').replaceAll('/', '%2F');
+}
+
+/** Report authored scene addresses on the composed clock. Core validates the targets at the gate. */
+export function sceneDrivenTakes(motion: MotionSpec, clips?: SceneAnimations, camera?: ResolvedSceneCamera): Record<string, SceneDrivenTake> {
+  return Object.fromEntries(Object.keys(motion.animations).sort().map(name => {
+    const clip = clips !== undefined && Object.hasOwn(clips, name) ? clips[name] : undefined;
+    const timelines: string[] = [];
+    for (const track of clip?.tracks ?? []) {
+      const family = trackFamily(track);
+      for (const target of trackTargets(track, motion.groups)) timelines.push(`${family} ${timelineName(target)}.${track.property}`);
+    }
+    for (const family of ['ik', 'transform'] as const) {
+      for (const track of clip?.[family] ?? []) timelines.push(`${family} ${timelineName(track.constraint)}`);
+    }
+    for (const family of ['deform', 'sequence'] as const) {
+      for (const track of clip?.[family] ?? []) {
+        const target = [track.skin ?? 'default', track.slot, track.attachment].map(timelineName).join('/');
+        timelines.push(`${family} ${target}`);
+      }
+    }
+    if (clip?.drawOrder?.length) timelines.push('drawOrder');
+    return [name, { view: camera?.tracks.has(name) ?? false, timelines: timelines.sort() }];
+  }));
+}
+
 const CAMERA_TRACK = 'SCENE_CAMERA_TRACK';
 const CAMERA_LOOP = 'SCENE_CAMERA_LOOP_CLOSES';
 const CAMERA_PAN_CURVE_LENGTH = 8;
@@ -445,8 +518,9 @@ function sliderInputChannel(source: unknown, property: string): number | null {
 }
 
 /** Append timelines without changing existing idle payloads or character physics. */
-export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: SceneAnimations, pivots: readonly ScenePlacementPivot[] = []): void {
+export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: SceneAnimations, pivots: readonly ScenePlacementPivot[] = []): SceneChannelAudit {
   const problems = placementTrackProblems(clips, pivots);
+  const audit: SceneChannelAudit = { problems: [] };
   const animations = motion.animations as unknown as SceneAnimations;
   for (const [name, clip] of Object.entries(clips)) {
     const existing = Object.hasOwn(animations, name) ? animations[name] : undefined;
@@ -466,7 +540,7 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
           detail: `animation "${name}": unknown group "${track.group}"; an own declared group is required` });
         continue;
       }
-      const targets = track.bone === undefined ? (track.group === undefined ? [] : motion.groups[track.group]) : [track.bone];
+      const targets = trackFamily(track) === 'bone' ? trackTargets(track, motion.groups) : [];
       for (const bone of targets) for (const slider of rig.constraints ?? []) {
         if (slider.type !== 'slider' || slider.bone !== bone) continue;
         const channel = sliderInputChannel(slider.property, track.property);
@@ -492,6 +566,7 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
         }
       }
     }
+    audit.problems.push(...sharedBoneAxes(name, clip, existing, motion.groups));
     if (existing === undefined) Object.defineProperty(animations, name, { value: structuredClone(clip), enumerable: true, configurable: true, writable: true });
     else {
       // Core rejects overlapping property claims after expansion, including group/bone collisions.
@@ -503,6 +578,92 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
     }
   }
   refuseIfAny(problems);
+  const writers = characterConstraintWriters(rig, motion.groups, animations);
+  for (const [name, clip] of Object.entries(clips)) {
+    const bones = boneProperties(clip, motion.groups);
+    for (const [bone, properties] of bones) for (const constraint of writers.get(bone) ?? []) {
+      const keys = [...properties].map(p => JSON.stringify(p)).join(', ');
+      audit.problems.push({
+        code: 'SCENE_CHANNEL_SHARED', object: `scene.animations.${name} bone ${JSON.stringify(bone)}`,
+        detail: `the scene producer keys ${keys}; the character producer's ${constraint} writes this bone`,
+      });
+    }
+  }
+  return audit;
+}
+
+/** Check after Core's gate so its existing property and input refusals take precedence. */
+export interface SceneChannelAudit {
+  problems: Problem[];
+}
+
+function boneProperties(clip: SceneAnimations[string] | undefined, groups: MotionSpec['groups']): Map<string, Set<string>> {
+  const bones = new Map<string, Set<string>>();
+  for (const track of clip?.tracks ?? []) {
+    if (trackFamily(track) !== 'bone') continue;
+    for (const bone of trackTargets(track, groups)) {
+      const properties = bones.get(bone) ?? new Set<string>();
+      properties.add(track.property);
+      bones.set(bone, properties);
+    }
+  }
+  return bones;
+}
+
+function sharedBoneAxes(name: string, clip: SceneAnimations[string], existing: SceneAnimations[string] | undefined,
+  groups: MotionSpec['groups']): Problem[] {
+  const problems: Problem[] = [];
+  const character = boneProperties(existing, groups);
+  for (const [bone, properties] of boneProperties(clip, groups)) {
+    const object = `scene.animations.${name} bone ${JSON.stringify(bone)}`;
+    for (const scene of properties) {
+      if (!isSceneBoneProperty(scene)) {
+        problems.push({ code: 'SCENE_BONE_PROPERTY_UNKNOWN', object,
+          detail: `the scene producer keys ${JSON.stringify(scene)}; the Spine 4.x axes table covers ${Object.keys(SCENE_BONE_AXES).join(', ')}` });
+        continue;
+      }
+      for (const other of character.get(bone) ?? []) {
+        if (scene === other || !isSceneBoneProperty(other)) continue;
+        const axes = SCENE_BONE_AXES[scene].filter(axis => SCENE_BONE_AXES[other].includes(axis));
+        if (axes.length > 0) problems.push({
+          code: 'SCENE_CHANNEL_SHARED', object,
+          detail: `the scene producer's ${JSON.stringify(scene)} and the character producer's ${JSON.stringify(other)} both key ${axes.join(', ')}`,
+        });
+      }
+    }
+  }
+  return problems;
+}
+
+function characterConstraintWriters(rig: RigSpec, groups: MotionSpec['groups'], animations: SceneAnimations): Map<string, string[]> {
+  const writers = new Map<string, string[]>();
+  const register = (family: string, name: unknown, bones: readonly unknown[]): void => {
+    for (const bone of bones) {
+      if (typeof bone !== 'string') continue;
+      const constraints = writers.get(bone) ?? [];
+      constraints.push(`${family} constraint ${JSON.stringify(name)}`);
+      writers.set(bone, constraints);
+    }
+  };
+  for (const constraint of rig.constraints ?? []) {
+    switch (constraint.type) {
+      case 'ik': case 'transform': case 'path':
+        if (Array.isArray(constraint.bones)) register(constraint.type, constraint.name, constraint.bones);
+        break;
+      case 'physics':
+        register('physics', constraint.name, [constraint.bone]);
+        break;
+      case 'slider': {
+        // The dial is an input. The slider writes the bones keyed by its referenced animation.
+        const name = constraint.animation;
+        if (typeof name === 'string' && Object.hasOwn(animations, name)) {
+          register('slider', constraint.name, [...boneProperties(animations[name], groups).keys()]);
+        }
+        break;
+      }
+    }
+  }
+  return writers;
 }
 
 /** Add character context to Core's existing unknown-bone sentence, without changing its code. */
