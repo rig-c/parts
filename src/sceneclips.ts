@@ -2,10 +2,11 @@
 import { bezierForChannel, f32 } from '@rig-c/core/compile';
 import { CompileError } from '@rig-c/core/errors';
 import { parseMotionSpec, type MotionSpec as CoreMotion } from '@rig-c/core/motion';
-import { bezierPolyline, CORE_DOCUMENT_SPEC, CoreInputError, poseRawAnimation, readModel, type RawPose } from '@rig-c/core/core';
+import { bezierPolyline, CORE_DOCUMENT_SPEC, CoreInputError, poseRawAnimation, readModel, type CompiledDocument, type RawPose } from '@rig-c/core/core';
 import { PartsError, refuseIfAny, type Problem } from './errors.ts';
 import type { MotionSpec } from './motion.ts';
 import type { RigSpec } from './rig.ts';
+import { repeatSceneKeys, repeatSceneTimeline, type SceneRepeatSeam } from './scenerepeat.ts';
 
 export type SceneAnimations = CoreMotion['animations'];
 
@@ -30,6 +31,9 @@ export interface ResolvedSceneCameraTrack {
   keys: Omit<SceneCameraKey, 'ease'>[];
   duration: number;
   loop: boolean;
+  /** The source clock for exact per-period coverage phases. */
+  period?: number;
+  samplePeriod?(time: number): SceneCameraSample;
   /** Sample on the authored clock, including the unwrapped terminal time. */
   sample(time: number): SceneCameraSample;
 }
@@ -198,7 +202,7 @@ function cameraLoopProblem(first: SceneCameraSample, last: SceneCameraSample, du
 }
 
 /** Resolve only declared tracks, against the final take and easing names. */
-export function resolveSceneCamera(camera: SceneCamera, motion: MotionSpec): ResolvedSceneCamera {
+export function resolveSceneCamera(camera: SceneCamera, motion: MotionSpec, repeats?: Readonly<Record<string, number>>): ResolvedSceneCamera {
   const problems: Problem[] = [];
   const tracks = new Map<string, ResolvedSceneCameraTrack>();
   for (const [name, authored] of Object.entries(camera.tracks)) {
@@ -210,14 +214,21 @@ export function resolveSceneCamera(camera: SceneCamera, motion: MotionSpec): Res
     }
     const { duration } = take;
     const loop = take.loop === true;
+    const count = repeats !== undefined && Object.hasOwn(repeats, name) ? repeats[name] : undefined;
+    const period = count === undefined ? duration : duration / count;
+    const closedPeriod = loop || count !== undefined;
     const first = authored[0], last = authored.at(-1);
-    if (last === undefined || last.t !== duration) {
-      problems.push({ code: CAMERA_TRACK, object, detail: `ends at ${last === undefined ? 'no key' : `${last.t} s`}. Take ${JSON.stringify(name)} declares ${duration} s and the terminal key must match exactly` });
+    if (last === undefined || last.t !== period) {
+      const found = last === undefined ? 'no key' : `${last.t} s`;
+      const detail = count === undefined
+        ? `Take ${JSON.stringify(name)} declares ${duration} s and the terminal key must match exactly`
+        : `Take ${JSON.stringify(name)} declares ${duration} s and scene.repeats[${JSON.stringify(name)}] is ${count}. The terminal key must match the ${period} s period exactly`;
+      problems.push({ code: CAMERA_TRACK, object, detail: `ends at ${found}. ${detail}` });
       continue;
     }
     const before = problems.length;
-    if (loop) {
-      const problem = cameraLoopProblem(first, last, duration, object, 'Authored');
+    if (closedPeriod) {
+      const problem = cameraLoopProblem(first, last, period, object, 'Authored');
       if (problem !== null) problems.push(problem);
     }
 
@@ -256,13 +267,21 @@ export function resolveSceneCamera(camera: SceneCamera, motion: MotionSpec): Res
     let coreStart: SceneCameraSample | undefined, coreEnd: SceneCameraSample | undefined;
     if (eased) {
       try {
-        coreSample = cameraCoreSampler(keys, times, duration, object);
+        coreSample = cameraCoreSampler(keys, times, period, object);
         const storedEnd = Math.fround(times[times.length - 1]);
         coreStart = coreSample(0);
         coreEnd = coreSample(storedEnd);
-        if (loop) {
+        if (closedPeriod) {
           const problem = cameraLoopProblem(coreStart, coreEnd, storedEnd, object, 'Core-evaluated');
           if (problem !== null) problems.push(problem);
+        }
+        if (count !== undefined && problems.length === before) {
+          const penultimate = keys.length - 2;
+          const curve = keys[penultimate]?.curve;
+          if (Array.isArray(curve)) {
+            const problem = curveSeamProblem(curve, times[penultimate], times[times.length - 1], storedEnd, object);
+            if (problem !== null) problems.push(problem);
+          }
         }
       } catch (err) {
         if (err instanceof PartsError) problems.push(...err.problems);
@@ -273,32 +292,55 @@ export function resolveSceneCamera(camera: SceneCamera, motion: MotionSpec): Res
     }
     const easedStart = keys[0].curve !== undefined;
     const easedEnd = keys.at(-2)?.curve !== undefined;
-    const easedSeam = loop && (easedStart || easedEnd);
-    tracks.set(name, {
-      keys, duration, loop,
-      sample(time) {
-        if (!Number.isFinite(time) || time < 0 || time > duration) {
-          throw new PartsError([{ code: CAMERA_TRACK, object, detail: `cannot sample t=${time} s. Authored time in [0, ${duration}] s is required` }]);
-        }
-        // At a curved loop seam use both unwrapped Core reads. The linear-only
-        // seam uses both authored values, so the two ends share a precision.
-        const endpoint = time === 0 && (easedSeam || easedStart) ? coreStart
-          : time === duration && (easedSeam || easedEnd) ? coreEnd : undefined;
-        if (endpoint !== undefined) return { pan: [...endpoint.pan], zoom: endpoint.zoom };
-        let low = 0, high = keys.length - 1;
-        while (low < high) {
-          const mid = Math.ceil((low + high) / 2);
-          if (keys[mid].t <= time) low = mid;
-          else high = mid - 1;
-        }
-        const from = keys[low], to = keys[low + 1];
-        if (from.curve !== undefined && coreSample !== undefined) return coreSample(time);
-        if (from.t === time || to === undefined) return checkCameraSample([...from.pan], from.zoom, time, object);
-        const phase = (time - from.t) / (to.t - from.t);
-        const mix = (a: number, b: number): number => a + (b - a) * phase;
-        return checkCameraSample([mix(from.pan[0], to.pan[0]), mix(from.pan[1], to.pan[1])], 1 / mix(1 / from.zoom, 1 / to.zoom), time, object);
-      },
-    });
+    const easedSeam = closedPeriod && (easedStart || easedEnd);
+    const checkTime = (time: number, end: number): void => {
+      if (!Number.isFinite(time) || time < 0 || time > end) {
+        throw new PartsError([{ code: CAMERA_TRACK, object, detail: `cannot sample t=${time} s. Authored time in [0, ${end}] s is required` }]);
+      }
+    };
+    const samplePeriod = (time: number): SceneCameraSample => {
+      checkTime(time, period);
+      // At a curved loop seam use both unwrapped Core reads. The linear-only
+      // seam uses both authored values, so the two ends share a precision.
+      const endpoint = time === 0 && (easedSeam || easedStart) ? coreStart
+        : time === period && (easedSeam || easedEnd) ? coreEnd : undefined;
+      if (endpoint !== undefined) return { pan: [...endpoint.pan], zoom: endpoint.zoom };
+      let low = 0, high = keys.length - 1;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (keys[mid].t <= time) low = mid;
+        else high = mid - 1;
+      }
+      const from = keys[low], to = keys[low + 1];
+      if (from.curve !== undefined && coreSample !== undefined) return coreSample(time);
+      if (from.t === time || to === undefined) return checkCameraSample([...from.pan], from.zoom, time, object);
+      const phase = (time - from.t) / (to.t - from.t);
+      const mix = (a: number, b: number): number => a + (b - a) * phase;
+      return checkCameraSample([mix(from.pan[0], to.pan[0]), mix(from.pan[1], to.pan[1])], 1 / mix(1 / from.zoom, 1 / to.zoom), time, object);
+    };
+    if (count === undefined) {
+      tracks.set(name, { keys, duration, loop, sample: samplePeriod });
+    } else if (problems.length === before) {
+      try {
+        tracks.set(name, {
+          keys: repeatSceneTimeline(keys, count, period, duration, object), duration, loop,
+          period, samplePeriod,
+          sample(time) {
+            checkTime(time, duration);
+            if (time === duration) return samplePeriod(period);
+            // Locate the splice by its emitted clock, including a quotient
+            // that may round to an adjacent integer at a boundary.
+            let copy = Math.min(Math.floor(time / period), count - 1);
+            if (copy * period > time) copy--;
+            else if (copy + 1 < count && (copy + 1) * period <= time) copy++;
+            return samplePeriod(Math.min(time - copy * period, period));
+          },
+        });
+      } catch (err) {
+        if (!(err instanceof PartsError)) throw err;
+        problems.push(...err.problems);
+      }
+    }
   }
   refuseIfAny(problems);
   return { backdrop: camera.backdrop, tracks };
@@ -353,6 +395,40 @@ export function readSceneAnimations(raw: unknown, where: string): SceneAnimation
     if (!(err instanceof CompileError) || err.code === undefined) throw err;
     throw new PartsError([{ code: err.code, object: 'scene.animations', detail: err.message }]);
   }
+}
+
+/** Expand scene-authored keys on the composed clock before merging timelines. */
+export function repeatSceneAnimations(clips: SceneAnimations | undefined, groups: Readonly<Record<string, string[]>>,
+  repeats?: Readonly<Record<string, number>>, repeatSeams?: SceneRepeatSeam[]): SceneAnimations {
+  const authored = clips ?? {};
+  if (repeats === undefined) return authored;
+  const problems: Problem[] = [];
+  const expanded = { ...authored };
+  for (const [name, count] of Object.entries(repeats)) {
+    const field = `scene.repeats[${JSON.stringify(name)}]`;
+    const object = `scene.animations.${name}`;
+    const clip = Object.hasOwn(authored, name) ? authored[name] : undefined;
+    if (clip === undefined || !(clip.duration > 0)) {
+      problems.push({ code: 'SCENE_REPEAT_DURATION', object: field,
+        detail: `is ${count} and ${object}.duration is ${clip === undefined ? 'absent' : `${clip.duration} s`}. Declare a positive whole take duration` });
+      continue;
+    }
+    const before = problems.length;
+    for (const family of ['ik', 'transform', 'sequence', 'drawOrder', 'events'] as const) {
+      if ((clip[family]?.length ?? 0) > 0) problems.push({ code: 'SCENE_REPEAT_KEY_SEAM', object: `${object}.${family}`,
+        detail: `${field} is ${count}. This declaration splices scene tracks, deforms and camera keys; this timeline has no defined repeat splice` });
+    }
+    if (problems.length !== before) continue;
+    try {
+      const capture = repeatSeams === undefined ? undefined : { take: name, into: repeatSeams };
+      expanded[name] = repeatSceneKeys({ ...clip, duration: clip.duration / count }, count, clip.duration, groups, object, field, capture);
+    } catch (err) {
+      if (!(err instanceof PartsError)) throw err;
+      problems.push(...err.problems);
+    }
+  }
+  refuseIfAny(problems);
+  return expanded;
 }
 
 /** Core slider source properties and the bone timeline channels that feed them. */
@@ -531,6 +607,87 @@ function storedIdleLoopDifference(modelText: string): { difference: string | nul
 interface StoredCurveKey { time: number; curve?: number[] | 'stepped' }
 interface StoredTrackTarget { name: string; timelines: Array<{ name: string; keys: StoredCurveKey[] }> }
 
+function curveSeamProblem(curve: number[], start: number, end: number, duration: number, object: string): Problem | null {
+  for (let i = 0; i < curve.length; i += 4) {
+    const points = bezierPolyline(start, 0, curve[i], 0, curve[i + 2], 0, end, 0);
+    const overlap = points.find((n, j) => j % 2 === 0 && n >= duration);
+    if (overlap !== undefined) return { code: 'SCENE_REPEAT_KEY_SEAM', object,
+      detail: `Bezier channel ${i / 4} has a stored time sample ${overlap} s at or past the closing key ${duration} s. The source channel must splice without changing its keyed motion` };
+  }
+  return null;
+}
+
+type CompiledSceneAnimation = CompiledDocument['animations'][number];
+interface CompiledSeamKey {
+  time: number;
+  stated: number | { time: number };
+  curve: number[] | 'linear' | 'stepped';
+}
+
+function compiledSeamKeys(animation: CompiledSceneAnimation, address: SceneRepeatSeam['timeline']): readonly CompiledSeamKey[] | null | undefined {
+  const { timelines, constraints } = animation;
+  if (address.family === 'deform') {
+    return timelines.attachments.find(a => a.skin === address.skin && a.slot === address.slot && a.attachment === address.attachment)?.deform;
+  }
+  const { family, target, property } = address;
+  if (family === 'path') {
+    const track = constraints.path.find(t => t.name === target);
+    return property === 'position' || property === 'spacing' || property === 'mix' ? track?.[property] : undefined;
+  }
+  if (family === 'slider') {
+    const track = constraints.slider.find(t => t.name === target);
+    return property === 'time' || property === 'mix' ? track?.[property] : undefined;
+  }
+  const bone = family === 'bone' || family === 'group'
+    ? timelines.bones.find(t => t.name === target)?.timelines.find(t => t.kind === property)?.keys : undefined;
+  const slot = family === 'slot' || family === 'group'
+    ? timelines.slots.find(t => t.name === target)?.timelines.find(t => t.kind === property)?.keys : undefined;
+  const physics = family === 'physics' || family === 'group'
+    ? constraints.physicsKeyed?.find(t => t.name === target && t.kind === property)?.keys : undefined;
+  const matches = [bone, slot, physics].filter(keys => keys !== undefined);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Read the final Core model so both raw curves and expanded named easings use
+ * the actual stored handles. Key ordinals identify the splice after quantizing
+ * the clock; a different timeline can have a key at the same time.
+ */
+export function sceneRepeatCurveProblems(modelText: string, seams: readonly SceneRepeatSeam[]): Problem[] {
+  if (seams.length === 0) return [];
+  let doc: CompiledDocument;
+  try { doc = readModel(modelText, 'composed repeat model'); }
+  catch (err) {
+    if (!(err instanceof CoreInputError)) throw err;
+    return [{ code: 'SCENE_REPEAT_KEY_SEAM', object: seams[0].object, detail: err.message }];
+  }
+  const problems: Problem[] = [];
+  const statedTime = (key: CompiledSeamKey): number => typeof key.stated === 'number' ? key.stated : key.stated.time;
+  for (const { take, object, timeline, stride, count } of seams) {
+    const animation = doc.animations.find(a => a.name === take);
+    const keys = animation === undefined ? undefined : compiledSeamKeys(animation, timeline);
+    const timelineName = timeline.family === 'deform' ? `deform ${timeline.skin}/${timeline.slot}/${timeline.attachment}`
+      : `${timeline.family} ${JSON.stringify(timeline.target)} ${timeline.property}`;
+    const where = `${object} (${timelineName} in take ${JSON.stringify(take)})`;
+    const expected = stride * count + 1;
+    if (keys?.length !== expected) {
+      problems.push({ code: 'SCENE_REPEAT_KEY_SEAM', object: where,
+        detail: `compiled timeline has ${keys === undefined || keys === null ? 'no uniquely resolved key list' : `${keys.length} keys`}. The splice requires ${expected} keys to locate its closing segments` });
+      continue;
+    }
+    for (let copy = 1; copy <= count; copy++) {
+      const i = copy * stride;
+      const before = keys[i - 1], end = keys[i];
+      if (!Array.isArray(before.curve)) continue;
+      const problem = curveSeamProblem(before.curve, statedTime(before), statedTime(end), end.time, where);
+      if (problem !== null) {
+        problems.push(problem);
+        break;
+      }
+    }
+  }
+  return problems;
+}
+
 /** At a splice, Core's sampled Bezier must reach the closing key from the left.
  * Check the stored polyline, including curves generated from named easings.
  */
@@ -548,17 +705,10 @@ function sourceCurveSeamProblems(modelText: string, duration: number, object: st
   const check = (keys: StoredCurveKey[], timeline: string, deform = false): void => {
     const before = keys.at(-2), end = keys.at(-1);
     if (end === undefined || Math.fround(end.time) !== duration || !Array.isArray(before?.curve)) return;
-    const curve = before.curve;
-    for (let i = 0; i < curve.length; i += 4) {
-      // Only the time axis is needed. Core's deform polyline uses the stored
-      // float for the leading key time; bone and physics curves use its name.
-      const points = bezierPolyline(deform ? Math.fround(before.time) : before.time, 0, curve[i], 0, curve[i + 2], 0, end.time, 0);
-      const overlap = points.find((n, j) => j % 2 === 0 && n >= duration);
-      if (overlap === undefined) continue;
-      problems.push({ code: 'SCENE_REPEAT_KEY_SEAM', object: `${object}.${timeline}`,
-        detail: `Bezier channel ${i / 4} has a stored time sample ${overlap} s at or past the closing key ${duration} s. The source channel must splice without changing its keyed motion` });
-      break;
-    }
+    // Core's deform polyline uses the stored float for the leading key time;
+    // bone and physics curves use its name.
+    const problem = curveSeamProblem(before.curve, deform ? Math.fround(before.time) : before.time, end.time, duration, `${object}.${timeline}`);
+    if (problem !== null) problems.push(problem);
   };
   for (const [family, targets] of [['bone', idle.bones], ['slot', idle.slots], ['physics', idle.constraints.physics]] as const) {
     for (const target of targets) for (const track of target.timelines) check(track.keys, `${family} ${JSON.stringify(target.name)} ${track.name}`);

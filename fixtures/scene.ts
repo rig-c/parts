@@ -24,6 +24,7 @@
 import { existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseConfig } from '../src/config.ts';
+import type { MotionSpec, MotionTrack } from '../src/motion.ts';
 import { type PartsFile, serializeParts } from '../src/parts.ts';
 import { encodePngBytes } from '../src/raster/png.ts';
 import { newRaster } from '../src/raster/types.ts';
@@ -259,6 +260,101 @@ export function sceneClip(duration: number, bodyDial = 'a:body_yaw_dial') {
     { bone: 'a:yaw_dial', property: 'rotate' as const, keys: [{ t: 0, v: [-4] }, { t: duration / 2, v: [4] }, { t: duration, v: [-4] }] },
     { bone: bodyDial, property: 'rotate' as const, keys: [{ t: 0, v: [-2] }, { t: duration / 2, v: [2] }, { t: duration, v: [-2] }] },
   ] };
+}
+
+// Three 1 s idle/camera periods and two 1.5 s wind periods meet at exactly 3 s.
+export const SCENE_WIND = { idlePeriod: 1, windPeriod: 1.5, duration: 3, idleRepeats: 3, windRepeats: 2, constraint: 'hem_spring' } as const;
+
+export function writeSceneWindBuild(dir: string, options: { idleDuration?: number; seam?: 'open' | 'stepped' | 'bezier' | 'bezier-overshoot' } = {}): string {
+  const { constraint, idlePeriod, windPeriod } = SCENE_WIND;
+  const idleDuration = options.idleDuration ?? idlePeriod;
+  return writeSceneBuild(dir, 'plain', {
+    rig: rig => {
+      rig.constraints = [{ type: 'physics', name: constraint, bone: 'hem1', x: 1, rotate: 1,
+        inertia: 0.5, strength: 50, damping: 0.85, wind: 0, gravity: 0, mass: 1, mix: 1 }];
+    },
+    motion: raw => {
+      const motion = raw as unknown as MotionSpec;
+      const peak: MotionTrack['keys'][number] = { t: 0.75, v: [2] };
+      if (options.seam === 'stepped') peak.ease = 'stepped';
+      if (options.seam === 'bezier') peak.curve = [1, 2, 1.25, 0];
+      // With the second time handle at 2 s, the cubic's u=0.6 time is 1.524 s.
+      if (options.seam === 'bezier-overshoot') peak.curve = [1, 2, 2, 0];
+      const wind: MotionTrack[] = [
+        { physics: constraint, property: 'wind', keys: [
+          { t: 0, v: [0], curve: [0.125, 0, 0.625, 2] },
+          peak,
+          { t: windPeriod, v: [options.seam === 'open' ? 2 ** -20 : 0] },
+        ] },
+        { physics: constraint, property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.75, v: [0.875] }, { t: windPeriod, v: [1] }] },
+      ];
+      const eye = (seconds: number, middle: number): MotionTrack => ({ bone: 'eye', property: 'rotate',
+        keys: [{ t: 0, v: [0] }, { t: seconds / 2, v: [middle] }, { t: seconds, v: [0] }] });
+      motion.animations = {
+        idle: { duration: idleDuration, loop: true, note: 'The idle carries no physics keys', tracks: [eye(idleDuration, 2)] },
+        wind: { duration: windPeriod, loop: true, tracks: wind },
+        nod: { duration: windPeriod, loop: true, tracks: [eye(windPeriod, 4)] },
+      };
+    },
+  });
+}
+
+/** One authored period of the backdrop, camera and cloth deform, on the same clock. */
+export function sceneWindBody(options: {
+  build?: string;
+  duration?: number;
+  authoredPeriod?: number;
+  sceneRepeats?: number;
+  idleRepeats?: number;
+  withIdle?: Record<string, unknown>;
+  scale?: number;
+} = {}) {
+  const { build = 'figure', duration = SCENE_WIND.idlePeriod, authoredPeriod = SCENE_WIND.idlePeriod,
+    sceneRepeats, idleRepeats, withIdle, scale } = options;
+  const firstChange = authoredPeriod / 4;
+  const secondChange = authoredPeriod / 2;
+  return {
+    canvas: { width: 64, height: 48 },
+    characters: [{ id: 'figure', build, offset: [12, 4], scale, idle_repeats: idleRepeats, with_idle: withIdle }],
+    plates: [{ name: 'backdrop', image: 'backdrop.png', provenance: 'generated', at: [-12, -12], opaque_backdrop: true }],
+    order: ['backdrop', 'figure'],
+    ...(sceneRepeats === undefined ? {} : { repeats: { idle: sceneRepeats } }),
+    animations: { idle: { duration, loop: true,
+      tracks: [{ bone: 'backdrop', property: 'translatex', keys: [
+        { t: 0, v: [0], ease: 'stepped' }, { t: firstChange, v: [4], ease: 'stepped' },
+        { t: secondChange, v: [0] }, { t: authoredPeriod, v: [0] },
+      ] }],
+      deform: [{ slot: 'figure:cloth', attachment: 'figure:cloth', keys: [
+        { t: 0 }, { t: secondChange, vertices: [0.5, 0] }, { t: authoredPeriod },
+      ] }],
+    } },
+    camera: { backdrop: 'backdrop', tracks: { idle: [
+      { t: 0, pan: [0, 0], zoom: 1, curve: 'stepped' },
+      { t: firstChange, pan: [4, 0], zoom: 4 / 3, curve: 'stepped' },
+      { t: secondChange, pan: [0, 0], zoom: 1 },
+      { t: authoredPeriod, pan: [0, 0], zoom: 1 },
+    ] } },
+  };
+}
+
+/** Materialize synthetic inputs for the same real compose and render commands used by the controls. */
+export function writeSceneWindFixture(dir: string) {
+  const { duration, idleRepeats, windRepeats } = SCENE_WIND;
+  writeSceneWindBuild(join(dir, 'figure'));
+  writeFlatPlate(join(dir, 'backdrop.png'), 88, 72, [72, 112, 164]);
+  const tiled = sceneWindBody({ duration, sceneRepeats: idleRepeats, idleRepeats, withIdle: { wind: windRepeats } });
+  const period = sceneWindBody({ withIdle: { wind: false } });
+  const source = join(dir, 'scene.json');
+  const reference = join(dir, 'period.json');
+  writeFileSync(source, sceneText(tiled));
+  writeFileSync(reference, sceneText(period));
+  return { source, reference };
+}
+
+if (import.meta.main) {
+  const [out] = process.argv.slice(2);
+  if (out === undefined || process.argv.length !== 3) throw new Error('usage: bun fixtures/scene.ts <output-directory>');
+  writeSceneWindFixture(out);
 }
 
 /** Every emitted path under one fixed output root, for byte parity observations. */

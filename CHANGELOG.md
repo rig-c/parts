@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Read before upgrading**
+
+* **Compose requires a declaration for each physics-only clip beside a character's idle.** Existing scenes with an undeclared clip now refuse with `SCENE_PHYSICS_CLIP_DECLARED`. On a character entry at scale 1, add `"with_idle": { "wind": 1 }` to carry one equal-duration period, or `"with_idle": { "wind": false }` to play idle without that clip. Both declarations require scale 1. Use the source clip name in place of `wind` and an exact whole-period count for a longer take. The prefixed side clip remains available in both cases. ([#1615](https://github.com/rig-c/parts/issues/1615))
+
+### Features
+
+* **compose** folds declared physics clips into the playable idle and repeats scene-authored animation and camera keys from a shared period using `scene.repeats`. See [Physics clips and scene repeats](docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615).
+
 ## 2.64.0 (2026-11-28)
 
 `compose` can now run with a preview output profile. It keeps the packed model, its pages, the take, the scene report and the check verdict, and leaves out the diagnostics a view-only preview does not need, so each compose writes much less.
