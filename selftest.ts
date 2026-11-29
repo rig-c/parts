@@ -50495,8 +50495,13 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
   say('SC1615_MISSING_DECLARATION_NAMES_THE_CLIP_DISTINCT_CONSTRAINT_COUNT_AND_BOTH_ANSWERS',
     foldedGreen && periodGreen && undeclared.ok, undeclared.detail, why);
 
-  const scaled = refusal(plant('scaled', sceneWindBody({ ...tiledOptions, scale: 0.5 })), 'SCENE_SCALE_EXACT:', 'figure', '0.5', 'wind', 'with_idle', 'scale 1');
-  say('SC1615_SCALED_WIND_REFUSES_AND_NAMES_THE_SCALE_ONE_REQUIREMENT', foldedGreen && scaled.ok, scaled.detail, why);
+  const scaled = plant('scaled', sceneWindBody({ ...tiledOptions, scale: 0.5 }));
+  const scaledDeclaration = refusal(scaled, 'SCENE_SCALE_EXACT:', 'scene.characters[0].with_idle',
+    'character "figure" has scale 0.5. with_idle applies at scale 1 only');
+  const scaledWind = refusal(scaled, 'SCENE_SCALE_EXACT:', 'character "figure" at scale 0.5', 'animations.wind.tracks[0]',
+    `physics "${constraint}" wind`, 'keys wind with a nonzero value');
+  say('SC1615_SCALED_WIND_REFUSES_AND_NAMES_THE_SCALE_ONE_REQUIREMENT',
+    foldedGreen && scaledDeclaration.ok && scaledWind.ok, `${scaledDeclaration.detail} | ${scaledWind.detail}`, why);
 
   const badClips = [
     refusal(plant('bone-clip', sceneWindBody({ ...tiledOptions, withIdle: { wind: windRepeats, nod: windRepeats } })),
@@ -53403,19 +53408,19 @@ function runSceneSuite(): number {
           rig: (r) => { (r.constraints as Array<Record<string, unknown>>).push(physCon('sway_phys')); },
           motion: (m) => { (m.animations as Record<string, unknown>).gust = windClip('sway_phys', -1.5, 0.9); },
         });
-        writeSceneBuild(join(dir, 'phys-mix-only'), 'plain', {
-          rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
-          motion: (m) => {
-            (m.animations as Record<string, unknown>).calm = {
-              duration: 1,
-              loop: false,
-              tracks: [
-                { physics: 'hem1_phys', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.5, v: [0.5] }, { t: 1, v: [1] }] },
-                { physics: 'hem1_phys', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 1, v: [0] }] },
-              ],
-            };
-          },
-        });
+        const calmTracks = [
+          { physics: 'hem1_phys', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 0.5, v: [0.5] }, { t: 1, v: [1] }] },
+          { physics: 'hem1_phys', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 1, v: [0] }] },
+        ];
+        const eyeTrack = { bone: 'eye', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 1, v: [2] }] };
+        for (const [build, tracks] of [['phys-mix-only', calmTracks], ['phys-mixed-calm', [...calmTracks, eyeTrack]]] as const) {
+          writeSceneBuild(join(dir, build), 'plain', {
+            rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
+            motion: (m) => {
+              (m.animations as Record<string, unknown>).calm = { duration: 1, loop: false, tracks };
+            },
+          });
+        }
         writeSceneBuild(join(dir, 'phys-cross'), 'plain', {
           rig: (r) => { r.constraints = [physCon('hem1_phys')]; },
           motion: (m) => { (m.animations as Record<string, unknown>).wind = windClip('sway_phys'); },
@@ -53435,7 +53440,7 @@ function runSceneSuite(): number {
           },
         });
 
-        const a = (build: string, with_idle: Record<string, false>, scale?: number) => ({ id: 'a', build, offset: [0, 20], with_idle, scale });
+        const a = (build: string, with_idle: Record<string, false> | undefined, scale?: number) => ({ id: 'a', build, offset: [0, 20], with_idle, scale });
         const b = { id: 'b', build: 'phys-b', offset: [50, 10], with_idle: { gust: false } };
         const physicsPair = (first: ReturnType<typeof a>) => two({
           characters: [
@@ -53511,9 +53516,10 @@ function runSceneSuite(): number {
         const crossComp = compose(physicsPair(a('phys-cross', { wind: false })));
         const unkComp = compose(physicsPair(a('phys-unknown', { wind: false })));
 
-        // Scale rules on physics tracks: nonzero keyed wind at scale 0.5 is SCENE_SCALE_EXACT; mix-only (and 0 wind) at scale 0.5 composes; unknown physics property at scale 0.5 is SCENE_SCALE_EXACT.
+        // Mix and zero wind remain scalable in a mixed side clip. Even false requires scale 1 when declaring with_idle.
         const scaledForce = compose(physicsPair(a('phys-a', { wind: false }, 0.5)));
-        const scaledMixOnly = compose(physicsPair(a('phys-mix-only', { calm: false }, 0.5)));
+        const scaledMixedCalm = compose(physicsPair(a('phys-mixed-calm', undefined, 0.5)));
+        const scaledFalse = compose(physicsPair(a('phys-mix-only', { calm: false }, 0.5)));
         const scaledBadProp = compose(physicsPair(a('phys-bad-prop', { wind: false }, 0.5)));
 
         // Measure the physics response: play "wind" on standalone phys-a and "a:wind" on the composed build,
@@ -53594,14 +53600,15 @@ function runSceneSuite(): number {
             has(crossComp.err, 'SCENE_NAME_PREFIXED', 'names the physics constraint "sway_phys", which character "a" does not declare and "b" does') &&
             has(unkComp.err, 'SCENE_NAME_RESOLVES', 'names the physics constraint "ghost_phys", which no character of the scene declares') &&
             has(scaledForce.err, 'SCENE_SCALE_EXACT', 'physics "hem1_phys" wind') &&
-            scaledMixOnly.err === null &&
+            scaledMixedCalm.err === null &&
+            has(scaledFalse.err, 'SCENE_SCALE_EXACT', 'scene.characters[0].with_idle — character "a" has scale 0.5. with_idle applies at scale 1 only') &&
             has(scaledBadProp.err, 'SCENE_SCALE_EXACT', 'tracks[0].property') &&
             maxMatrixDiff < 1e-12 &&
             maxDisp > 0.1 &&
             maxBDrift === 0 &&
             wrongCharADisp === 0 &&
             wrongCharBDisp > 0.1,
-          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixOnly=${codes(scaledMixOnly.err)}`,
+          `compose exit ${physCli.status}; unprefixed=${physUnpref.length}; maxMatrixDiff=${maxMatrixDiff.toExponential(2)} (< 1e-12), a:hem1 disp=${maxDisp.toFixed(4)} px, b:hem1 drift=${maxBDrift}; plant dropped prefix -> unprefixed=${JSON.stringify(droppedUnpref)}, gateExit=${String(droppedGateStatus)}; plant wrong character -> a:hem1 disp=${wrongCharADisp}, b:hem1 disp=${wrongCharBDisp.toFixed(4)} px; cross=${codes(crossComp.err)}; unknown=${codes(unkComp.err)}; scaledForce=${codes(scaledForce.err)}; scaledMixedCalm=${codes(scaledMixedCalm.err)}; scaledFalse=${scaledFalse.err?.problems.map(problemLine).join(' | ') ?? 'composes'}`,
           'issue #1485: compose prefixes tracks[].physics and places the clip under its character, refuses cross-character or unknown physics constraint targets and nonzero keyed forces at scale !== 1, and reproduces the standalone physics response within float64 translation rounding (< 1e-12 world units)',
         );
       }
