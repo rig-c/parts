@@ -224,6 +224,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
 
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },
   { pattern: 'src/physics-clips.ts', suites: ['scene', 'requirements', 'config', 'chain', 'tree'], why: 'retained clip classification used by compose and its synthetic and sample controls' },
   { pattern: 'src/sceneclips.ts', suites: ['scene', 'tree'], why: 'named scene animation clips owned by scene' },
   { pattern: 'src/scenerepeat.ts', suites: ['scene', 'tree'], why: 'scene character idle repeat compiler owned by scene' },
@@ -384,6 +385,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'fixtures/chain_inherit.ts', suites: ['chain-inherit', 'tree'], why: 'imported by chain-inherit' },
   { pattern: 'fixtures/check_options.ts', suites: ['cli', 'build', 'tree'], why: 'imported by cli and build' },
   { pattern: 'fixtures/checkrig.ts', suites: ['behind-seams', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'check', 'tree'], why: 'check rig fixture helper' },
+  { pattern: 'fixtures/clipstretch.ts', suites: ['scene', 'tree'], why: 'generated cloth and scene for clip stretch controls' },
   { pattern: 'fixtures/classified_plate.ts', suites: ['comfy', 'tree'], why: 'imported by check_classified_plate in comfy' },
   { pattern: 'fixtures/cloth.ts', suites: ['config', 'config-write', 'rig', 'propose', 'influence', 'tree'], why: 'cloth fixture helper' },
   { pattern: 'fixtures/comfyharness.ts', suites: ['comfy', 'tree'], jobs: ['standalone-tools'], why: 'fake ComfyUI server harness' },

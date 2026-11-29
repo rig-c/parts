@@ -679,7 +679,7 @@ export function checkBarsFailed(ck: Readonly<Record<string, unknown>>): string[]
  * from {@link barsNotMet}. Without an accept list the refusal reads as it
  * always did.
  */
-export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accept: readonly string[] = []): CharacterBuild | null {
+export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accept: readonly string[] = [], checkBuild = true): CharacterBuild | null {
   const before = problems.length;
   const dir = c.buildDir;
   const who = `character "${c.id}" (${c.build})`;
@@ -696,10 +696,11 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
   };
   const json = (path: string, what: string): unknown => readJson(join(dir, path), what, problems, bytes => consumed(path, bytes));
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    problems.push({ code: 'SCENE_BUILD_PRESENT', object: who, detail: `${dir} is not a directory; the --out of a green \`rig-parts build\` is required` });
+    const required = checkBuild ? 'the --out of a green `rig-parts build`' : 'a directory holding parts.json and rig/';
+    problems.push({ code: 'SCENE_BUILD_PRESENT', object: who, detail: `${dir} is not a directory; ${required} is required` });
     return null;
   }
-  const check = json('check/check.json', "the build's own check; a build that ran its check writes it");
+  const check = checkBuild ? json('check/check.json', "the build's own check; a build that ran its check writes it") : undefined;
   const joined = new Set([...accept, ...c.accept]);
   let accepted: string[] = [];
   if (check !== undefined) {
@@ -2522,17 +2523,10 @@ export function unprefixedNames(rig: RigSpec, motion: MotionSpec, ids: readonly 
 // the stage
 // ---------------------------------------------------------------------------
 
-/**
- * Everything before the gate, from the files: the scene, every character's
- * build (with `accept`, `compose --accept`, issue #203), the plate and the
- * `--requirements` file, each read with its problems collected, then
- * {@link composeScene} — one refusal naming every problem the
- * files hold. Pure but for the reads.
- */
-export function composeFromFiles(scenePath: string, requirementsPath?: string, mode: PackMode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE }, accept: readonly string[] = [], verifyRepeatSource?: (build: CharacterBuild, object: string) => void): ComposedScene & { runRecord: ComposeRun } {
+function readSceneComposition(scenePath: string, mode: PackMode, accept: readonly string[], checkBuilds: boolean, requirementsPath?: string, verifyRepeatSource?: (build: CharacterBuild, object: string) => void) {
   const scene = loadScene(scenePath);
   const problems: Problem[] = acceptProblems(accept, '--accept');
-  const builds = scene.characters.map((c) => readCharacterBuild(c, problems, accept));
+  const builds = scene.characters.map((c) => readCharacterBuild(c, problems, accept, checkBuilds));
   let plate: PlateImage | null = null;
   if (scene.plate !== null) {
     const ledger = readEditorReceipts(scene.plate.editor_receipts, scene.path, 'scene.plate.editor_receipts', 'scene file');
@@ -2579,6 +2573,21 @@ export function composeFromFiles(scenePath: string, requirementsPath?: string, m
     }
   }
   const composed = composeScene(scene, builds, plate, problems, mode, req, plateLayers, verifyRepeatSource);
+  return { scene, builds, plate, plateLayers, composed };
+}
+
+/** Read the declared composition before character checks. The diagnostic gates its own scratch candidate. */
+export function readSceneForClipStretch(scenePath: string, mode: PackMode): Pick<ComposedScene, 'rig' | 'motion' | 'images'> {
+  return readSceneComposition(scenePath, mode, [], false).composed;
+}
+
+/**
+ * Everything before the compose gate: read the scene, every character's
+ * checked build (with `compose --accept`, issue #203), plates and requirements,
+ * then compose the scene and bind the inputs in the run record.
+ */
+export function composeFromFiles(scenePath: string, requirementsPath?: string, mode: PackMode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE }, accept: readonly string[] = [], verifyRepeatSource?: (build: CharacterBuild, object: string) => void): ComposedScene & { runRecord: ComposeRun } {
+  const { scene, builds, plate, plateLayers, composed } = readSceneComposition(scenePath, mode, accept, true, requirementsPath, verifyRepeatSource);
   const runRecord: ComposeRun = {
     spec: COMPOSE_RUN_SPEC,
     scene: { path: scenePath, sha256: scene.sha256 },
