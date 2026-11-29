@@ -50317,7 +50317,8 @@ export function runSceneRepeatControls(dir: string, say: FixtureCaseReporter, ca
   const legacyCharacters = refusals(() => composeFromFiles(legacyCharactersFile))?.problems.find(p => p.code === 'SCENE_DURATION_AGREES');
   say('SC158_NO_REPEAT_PRESERVES_DETERMINISTIC_OUTPUT_BYTES_AND_LEGACY_DURATION_REFUSAL',
     legacy.status === 0 && again.status === 0 && before.size > 0 && parity.stableEqual &&
-      absentReport?.idle_duration === period && absentRow !== undefined && !('idle_repeats' in absentRow) && legacyDuration.ok &&
+      absentReport?.idle_duration === period && !Object.hasOwn(absentReport, 'repeats') &&
+      absentRow !== undefined && !('idle_repeats' in absentRow) && legacyDuration.ok &&
       legacyCharacters?.object === 'scene.characters' && legacyCharacters.detail.includes('"figure" 1 s, "longer" 3 s'),
     `legacy exits ${legacy.status}/${again.status}; ${before.size} files; differences ${JSON.stringify(parity.differences)}; ${legacyDuration.line} | ${legacyCharacters?.detail}`, why);
 
@@ -50432,6 +50433,23 @@ function runSceneWindControls(dir: string, say: FixtureCaseReporter): void {
 
   const folded = compose(source, 'folded'), period = compose(reference, 'period');
   const foldedGreen = green(folded), periodGreen = green(period);
+  const tiled = tiledBody();
+  const declaredRepeats = { extra: 2, idle: idleRepeats };
+  const noCamera = plant('tiled-report', {
+    ...tiled, camera: undefined, repeats: declaredRepeats,
+    animations: { ...tiled.animations, extra: { ...tiled.animations.idle, duration: 2 * idlePeriod } },
+  });
+  const report = readJsonFile(join(noCamera.dir, SCENE_REPORT_FILE));
+  const cameraReport = readJsonFile(join(folded.dir, SCENE_REPORT_FILE));
+  say('SC1618_REPORT_ECHOES_DECLARED_REPEATS_IN_ORDER_AS_LAST_KEY',
+    green(noCamera) && foldedGreen &&
+      report?.spec === 'spine-parts-scene-report/1' && Object.keys(report).at(-1) === 'repeats' &&
+      isDeepStrictEqual(report.repeats, declaredRepeats) && Object.keys(report.repeats as object).join(',') === 'extra,idle' &&
+      cameraReport?.spec === 'spine-parts-scene-report/2' && Object.keys(cameraReport).at(-1) === 'repeats' &&
+      isDeepStrictEqual(cameraReport.repeats, { idle: idleRepeats }),
+    `base exit ${noCamera.status}, last key ${Object.keys(report ?? {}).at(-1)}, repeats ${JSON.stringify(report?.repeats)}; ` +
+      `camera exit ${folded.status}, last key ${Object.keys(cameraReport ?? {}).at(-1)}, repeats ${JSON.stringify(cameraReport?.repeats)}`,
+    'issue #1618: report the authored repeat map with its order on both report versions');
   const foldedMotion = readMotion(folded), periodMotion = readMotion(period);
   const idle = foldedMotion?.animations.idle;
   const side = foldedMotion?.animations['figure:wind'];
@@ -53827,6 +53845,21 @@ function sampleScenes(green: ReadonlyMap<string, string>, dir: string, say: (nam
     `nudged copy -> ${plantedDiffs.map((d) => d.slice(0, 60)).join(' | ') || 'nothing named'}; demo alone against sample's build -> ${crossDiffs.length} difference(s)`,
     "The actual identity comparator must reject a changed weight, a changed packed byte and a different source build.",
   );
+  const legacyReportKeys = ['spec', 'scene', 'canvas', 'rig_name', 'pack_mode', 'plate', 'characters', 'order', 'idle_duration'];
+  const reports = [sideOut, interOut, demoAlone, join(sd, 'sample-alone')].map(out => {
+    const path = join(out, SCENE_REPORT_FILE);
+    const row = readJsonFile(path);
+    const expected = row === null ? '' : `${JSON.stringify(Object.fromEntries(legacyReportKeys.map(key => [key, row[key]])), null, 1)}\n`;
+    return {
+      name: basename(out),
+      ok: row !== null && row.spec === 'spine-parts-scene-report/1' &&
+        legacyReportKeys.every(key => Object.hasOwn(row, key)) && !Object.hasOwn(row, 'repeats') &&
+        readFileSync(path, 'utf8') === expected,
+    };
+  });
+  say('CH1618_PUBLIC_SCENE_REPORT_KEEPS_LEGACY_LAYOUT_WITHOUT_REPEATS',
+    reports.every(row => row.ok), reports.map(row => `${row.name} ${row.ok ? 'matches' : 'differs'}`).join(', '),
+    'issue #1618: generated public scene controls hold the prior report keys, order and serialized bytes');
   rmSync(sd, { recursive: true, force: true });
 }
 

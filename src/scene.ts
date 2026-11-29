@@ -1395,6 +1395,7 @@ interface SceneReportV1 {
   characters: SceneCharacterReport[];
   order: { declared: string[]; slots: string[]; judged_by: 'nothing' };
   idle_duration: number;
+  repeats?: Record<string, number>;
 }
 
 export type SceneReport = SceneReportV1 | (Omit<SceneReportV1, 'spec'> & {
@@ -2362,6 +2363,7 @@ export function composeScene(
     characters: rows,
     order: { declared: [...scene.order], slots: slots.map((s) => s.name), judged_by: 'nothing' },
     idle_duration: idleDuration,
+    ...(scene.repeats === undefined ? {} : { repeats: { ...scene.repeats } }),
   };
   return { rig, motion, images, report, repeatSeams, ...(sceneAnimations === undefined ? {} : { sceneAnimations }), ...(sceneCamera === undefined ? {} : { sceneCamera }) };
 }
@@ -2799,7 +2801,8 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   }
   const writeCameraReport = (): void => {
     if (evidence === undefined || !cameraBound) return;
-    composed.report = { ...r, spec: SCENE_CAMERA_REPORT_SPEC, camera: evidence.report };
+    const { repeats, ...base } = r;
+    composed.report = { ...base, spec: SCENE_CAMERA_REPORT_SPEC, camera: evidence.report, ...(repeats === undefined ? {} : { repeats }) };
     writeFileSync(reportPath, rigJsonText(composed.report));
     say(`${wroteRig}, and ${reportPath}`);
   };
