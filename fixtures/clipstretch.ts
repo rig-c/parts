@@ -80,13 +80,17 @@ export function writeClipStretchScene(
   return { scene, source };
 }
 
-// #1627 Phase 1, measured on the flat cloth fixture. Direct playback of
-// squeeze peaks at 4.018586x in both scenes. Each dial range selects different poses.
+// #1627 reproduction measured on the flat cloth fixture with Core 3.12.0.
 const REPRODUCTION = [
-  { name: 'red', max: 12, dialPeak: 2.666667, dialStatus: 'FAIL' },
-  { name: 'green', max: 4, dialPeak: 1.333333, dialStatus: 'PASS' },
+  { name: 'red', max: 12, dialPeak: 2.666667, dialStatus: 'FAIL', dialFrame: 18, dialTime: 1.5 },
+  { name: 'green', max: 4, dialPeak: 1.333333, dialStatus: 'PASS', dialFrame: 6, dialTime: 0.5 },
 ] as const;
 const PLAYED_PEAK = '4.018586x';
+const PLAYED_AT = 'frame 24 at 2.000000 s';
+const DIAL_SAMPLE = 12;
+const DIAL_MESH = 'figure:cloth';
+const DIAL_TRIANGLE = 7;
+const DIAL_EDGE = [8, 7] as const;
 
 function generateReproduction(dir: string) {
   mkdirSync(dir, { recursive: true });
@@ -124,7 +128,7 @@ function checkReproduction(expected: string, actual: string, relative = ''): voi
 type Reproduction = ReturnType<typeof generateReproduction>[number];
 
 function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string): boolean {
-  const { name, scene, max, dialPeak, dialStatus } = variant;
+  const { name, scene, max, dialPeak, dialStatus, dialFrame, dialTime } = variant;
   const mode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE };
   const { rig, motion, images } = readSceneForClipStretch(scene, mode);
   const clip = 'figure:squeeze';
@@ -137,7 +141,7 @@ function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string):
     const atlas = join(build, 'skeleton.atlas');
     const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: readFileSync(atlas, 'utf8'),
       atlasDir: build, label: name }, { skeleton, atlas }, undefined);
-    // Select the retained squeeze animation by name to replay the Phase 1 reading.
+    // Select the retained squeeze animation by name for the direct-play reading.
     const { value: playedLines } = api.throughPoser(candidate.choice, poser => {
       const setup = api.sampleSetupPose(poser, { geometry: true })[0];
       const frames = api.sampleAnimation(poser, clip, IDLE_FPS, { geometry: true });
@@ -147,16 +151,22 @@ function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string):
       return lines;
     });
     for (const line of playedLines) console.log(line);
-    const playedMatches = playedLines.some(line => line.startsWith(`  FAIL  CHECK_CLIP_STRETCH: ${take} — peak ${PLAYED_PEAK} (`));
-    if (playedMatches) console.log(`${name}: verified played peak ${PLAYED_PEAK}`);
-    else console.error(`${name}: CHECK_CLIP_STRETCH expected FAIL at exactly ${PLAYED_PEAK}`);
+    const playedMatches = playedLines.some(line =>
+      line.startsWith(`  FAIL  CHECK_CLIP_STRETCH: ${take} — peak ${PLAYED_PEAK} (`) && line.includes(`, ${PLAYED_AT};`));
+    if (playedMatches) console.log(`${name}: verified played peak ${PLAYED_PEAK}, ${PLAYED_AT}`);
+    else console.error(`${name}: CHECK_CLIP_STRETCH expected FAIL at exactly ${PLAYED_PEAK}, ${PLAYED_AT}`);
 
     const row = readSliderStretch(build, sliderStretchBindings({ ...rig }))?.rows.find(row => row.slider === slider && row.clip === clip);
     if (row !== undefined) console.log(sliderStretchLine(row));
+    const peak = row?.peak;
     const dialMatches = row?.status === dialStatus && row.reason === undefined && row.range?.[0] === 0 && row.range[1] === max &&
-      row.peak?.severity === dialPeak;
+      peak?.severity === dialPeak && peak.dial_value === max && peak.sample === DIAL_SAMPLE &&
+      peak.clip_frame === dialFrame && peak.clip_time_s === dialTime && peak.slot === DIAL_MESH && peak.attachment === DIAL_MESH &&
+      peak.triangle === DIAL_TRIANGLE && peak.edge[0] === DIAL_EDGE[0] && peak.edge[1] === DIAL_EDGE[1];
     if (!dialMatches) {
-      console.error(`${name}: CHECK_SLIDER_STRETCH expected ${dialStatus} at exactly ${dialPeak.toFixed(6)}x for ${slider} in [0, ${max}]`);
+      console.error(`${name}: CHECK_SLIDER_STRETCH expected ${dialStatus} at exactly ${dialPeak.toFixed(6)}x for ${slider} in [0, ${max}], ` +
+        `dial ${max}, sample ${DIAL_SAMPLE}, clip frame ${dialFrame} at ${dialTime.toFixed(6)} s, ` +
+        `slot ${DIAL_MESH}, attachment ${DIAL_MESH}, triangle ${DIAL_TRIANGLE}, edge ${DIAL_EDGE.join('-')}`);
     }
     figuresMatch = playedMatches && dialMatches;
   });
@@ -169,10 +179,7 @@ function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string):
 const USAGE = `Usage:
   bun fixtures/clipstretch.ts <directory>          Generate inputs in a new or empty directory.
   bun fixtures/clipstretch.ts --check <directory>  Compare all entries and file bytes with fresh inputs.
-  bun fixtures/clipstretch.ts --figures            Generate and gate fresh inputs in scratch, then assert all three figures.
-
-The dial assertions require the Core dial-pose export. Until the pin lands,
-the played assertion still runs and the dial assertions exit 1 with CHECK_SLIDER_STRETCH.`;
+  bun fixtures/clipstretch.ts --figures            Generate and gate fresh inputs in scratch, then assert all three figures.`;
 
 function main(args: string[]): number {
   const [first, second] = args;

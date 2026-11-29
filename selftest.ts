@@ -51189,34 +51189,48 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
     `green/red votes ${g.passed}/${r.passed}; dial calls ${JSON.stringify(red.calls)}; ${[...g.sliders, ...r.sliders].join(' | ')}`,
     'issue #1627: the dial-only table uses the closed authored grid, while the ordinary wind and idle rows keep their readings and the last sampled dial can vote red');
 
+  const passingSlider = writeClipStretchScene(join(dir, 'slider-real-green'), -5, 5, false, { max: 4 });
+  const realRed = runCli(['check', '--clip-stretch', slider.scene]);
+  const realGreen = runCli(['check', '--clip-stretch', passingSlider.scene]);
+  const redReading = 'peak 2.666667x (gate 2.667x, limit 1.926544x), 13 dial samples in [0, 12], ' +
+    'dial 12, sample 12, clip frame 18 at 1.500000 s';
+  const sceneMesh = 'mesh "figure:cloth" attachment "figure:cloth", triangle 7 (vertices 10 8 7), edge 8-7';
+  const realRedLine = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${redReading}, ${sceneMesh} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
+  const realGreenLine = `  PASS  CHECK_SLIDER_STRETCH: ${subject} — peak 1.333333x (gate 1.333x, limit 1.926544x), ` +
+    `13 dial samples in [0, 4], dial 4, sample 12, clip frame 6 at 0.500000 s, ${sceneMesh}`;
+  say('SC1627_REAL_DIAL_POSES_VOTE_RED_AND_GREEN_WITH_UNCHANGED_PLAYED_ROWS',
+    realRed.status === 1 && realGreen.status === 0 &&
+      isDeepStrictEqual(sliderLines(realRed.out), [realRedLine]) && isDeepStrictEqual(sliderLines(realGreen.out), [realGreenLine]) &&
+      [realRed, realGreen].every(result => isDeepStrictEqual(playedLines(result.out), playedBaseline)),
+    `real red/green exits ${realRed.status}/${realGreen.status}; ${[realRed, realGreen].flatMap(result =>
+      [...sliderLines(result.out), ...playedLines(result.out)]).join(' | ')}`,
+    'issue #1627: the Core 3.12.0 fixture readings at max 12 and max 4 give opposite dial votes and preserve the wind and idle rows');
+
   const stockOut = join(dir, 'slider-stock');
   const sourceRig = join(slider.source, 'rig');
   const stock = runCli(['check', '--rig', sourceRig, '--parts', slider.source, '--out', stockOut]);
-  const diag = runCli(['check', '--clip-stretch', slider.scene]);
   const report = readJsonFile(join(stockOut, 'check.json'));
+  const localSubject = 'slider-applied clip "squeeze" via dial "squeeze_dial"';
+  const stockWarning = `  WARN  CHECK_SLIDER_STRETCH: ${localSubject} — ${redReading}, ` +
+    'mesh "cloth" attachment "cloth", triangle 0 (vertices 0 10 1), edge 1-0';
+  const finding = {
+    fps: 12, limit: 1.926544,
+    rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 13,
+      peak: { severity: 2.666667, gate: 2.667, dial_value: 12, sample: 12, clip_frame: 18, clip_time_s: 1.5,
+        slot: 'cloth', attachment: 'cloth', triangle: 0, vertices: [0, 10, 1], edge: [1, 0] },
+      row_scope: 'rig', row_kind: 'finding', row_subjects: [] }],
+  };
+  say('SC1627_STOCK_CHECK_REPORTS_A_MEASURED_DIAL_FAILURE_AS_ADVISORY',
+    stock.status === 0 && report?.PASS === true && isDeepStrictEqual(report.slider_stretch, finding) &&
+      isDeepStrictEqual(sliderLines(stock.out), [stockWarning]) &&
+      typeof report.bar_outcomes === 'object' && report.bar_outcomes !== null && !Object.hasOwn(report.bar_outcomes, 'slider_stretch'),
+    `stock exit ${stock.status}; ${sliderLines(stock.out).join(' | ')}; JSON ${JSON.stringify(report?.slider_stretch)}`,
+    'issue #1627: the Core 3.12.0 stock fixture records a measured WARN and JSON finding using local rig names');
+
   const raw = readJsonFile(join(sourceRig, 'rig.json'));
   const authored = (raw?.constraints as Array<Record<string, unknown>>).find(constraint => constraint.type === 'slider')!;
   const bindings = (constraint: Record<string, unknown>) => sliderStretchBindings({ constraints: [constraint] });
   const build = join(stockOut, 'build');
-  const local = bindings(authored);
-  const reason = 'sample 0, dial 0: core dial-pose export not yet available';
-  const unposed = `0 of 13 dial samples in [0, 12]; ${reason}`;
-  const stockWarning = `  WARN  CHECK_SLIDER_STRETCH: slider-applied clip "squeeze" via dial "squeeze_dial" — ${unposed}`;
-  const sceneRefusal = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${unposed} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
-  const unsupported = {
-    fps: 12, limit: 1.926544,
-    rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 0, reason,
-      row_scope: 'rig', row_kind: 'finding', row_subjects: [] }],
-  };
-  say('SC1627_THE_DEFAULT_DIAL_PROVIDER_REFUSES_AND_STOCK_CHECK_RECORDS_AN_ADVISORY_FAILURE',
-    stock.status === 0 && report?.PASS === true && isDeepStrictEqual(report.slider_stretch, unsupported) &&
-      isDeepStrictEqual(sliderLines(stock.out), [stockWarning]) &&
-      diag.status === 1 && isDeepStrictEqual(playedLines(diag.out), playedBaseline) &&
-      isDeepStrictEqual(sliderLines(diag.out), [sceneRefusal]) &&
-      typeof report.bar_outcomes === 'object' && report.bar_outcomes !== null && !Object.hasOwn(report.bar_outcomes, 'slider_stretch'),
-    `stock/diagnostic exits ${stock.status}/${diag.status}; ${[...sliderLines(stock.out), ...sliderLines(diag.out)].join(' | ')}; JSON ${JSON.stringify(report?.slider_stretch)}`,
-    'issue #1627: the real unavailable-provider route is an advisory WARN and JSON FAIL in stock check and a failing vote in the scene diagnostic');
-
   const { from, max, bone: _bone, property: _property, local: _local, to: _to, scale: _scale, ...timeDriven } = authored;
   const { max: _omittedMax, ...withoutMax } = authored;
   const { from: _omittedFrom, ...withoutFrom } = authored;
@@ -51238,7 +51252,6 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const skipped = skips.map(({ constraint }) => readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
   const invalid = [{ ...authored, from: max, max: from }, { ...authored, from: Infinity }, { ...authored, max: '12' }].map(constraint =>
     readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
-  const localSubject = 'slider-applied clip "squeeze" via dial "squeeze_dial"';
   const invalidReasons = [
     'declared dial range [12, 0] is reversed; requires from <= max',
     'declared dial bound from is Infinity; requires a finite number',

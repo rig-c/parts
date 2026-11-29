@@ -1393,12 +1393,12 @@ inherit a scene-keyed parent, and a constraint can read a scene-keyed input. See
 ### Check report (`rig-parts-check/1`)
 
 `check --clip-stretch <scene.json>` has its own text and exit status. It exits
-0 when every take has a measurable passing peak, 1 on a refusal, failing bar
-or missing reading, and 2 on usage errors. It writes no `check.json`,
-`check-run.json`, or scene output. The ordinary check report, verdict and
-compose admission retain their existing meanings.
-The [slider stretch contract](#slider-stretch-diagnostic-issue-1627) describes
-the planned extension to this diagnostic.
+0 when every played take has a measurable passing peak and all dial rows report
+`PASS` or `SKIP`, 1 on a refusal, failing bar or missing required reading, and
+2 on usage errors. It writes no `check.json`, `check-run.json`, or scene output.
+The ordinary check report, verdict and compose admission retain their existing meanings.
+The [slider stretch contract](#slider-stretch-diagnostic-issue-1627) defines
+the dial rows and their effect on the verdict.
 
 Spec `rig-parts-check/1` (issues #1372, #1378) is a stable contract as of
 2.45.0, the first version that writes it.
@@ -1502,7 +1502,6 @@ written before this version.
 
 #### Slider stretch diagnostic (issue #1627)
 
-This additive contract is pending the supported Core reset-pose sampler.
 Stock `check.json` gains `slider_stretch` immediately after `TEXTURE_STRETCH`
 when the rig has a slider, including when its range is undeclared. The block
 has `fps` (the 12 Hz clip frame grid), `limit` (the `TEXTURE_STRETCH` limit),
@@ -1772,8 +1771,9 @@ in the package.
 
 ## rig-c
 
-`dependencies` takes `@rig-c/core` `3.11.0` exactly. Core 3.11.0 supplies the idle
-render's `--loop-seam-bar` and `--loop-seam-cap` support. Bun 1.4 or later
+`dependencies` takes `@rig-c/core` `3.12.0` exactly. Core supplies the idle
+render's `--loop-seam-bar` and `--loop-seam-cap` support and the `poseSlider`
+reading used for independent dial samples. Bun 1.4 or later
 is the declared floor (`engines.bun` `>=1.4.0`; older 1.4 releases are not tested in
 CI, which runs `latest`, and compatibility with an older 1.4 release is handled when
 reported as an issue). What this package relies on in rig-c, every import
@@ -1785,7 +1785,8 @@ read off `src/` and `cli.ts`:
   `skinningEnvelopeBone`, `writeMeshQualityReport` and their types),
   `@rig-c/core/meshcompare` (`compareMeshesInMotion`, `comparePreparedMotion`,
   `prepareMotionReference`), `@rig-c/core/compile` (`f32`), `@rig-c/core/core`
-  (`RUNTIME_PI`), `@rig-c/core/deformgen` (`evaluateDeformTransform`),
+  (`RUNTIME_PI`, `poseSlider`, `readModel`, `underNoSkin`),
+  `@rig-c/core/deformgen` (`evaluateDeformTransform`),
   `@rig-c/core/environment` (`ENVIRONMENT_SPEC`, `EnvironmentError`,
   `environmentResponse`, `readEnvironmentSchedule`), `@rig-c/core/errors`
   (`CompileError`), `@rig-c/core/font5x7` (`GLYPH_H`, `drawText`),

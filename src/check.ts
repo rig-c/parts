@@ -96,7 +96,7 @@ import { PHYSICS_CONTRIBUTES_LINE, measurePhysicsContribution, physicsLine, type
 import { jointContactReading, type JointContactReading } from './jointcontact.ts';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readModel, underNoSkin, type CompiledDocument, type RawPose } from '@rig-c/core/core';
+import { poseSlider, readModel, underNoSkin } from '@rig-c/core/core';
 import type { AttachmentPose, AttachmentRest, Candidate, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
 import { fillHoles } from './raster/morph.ts';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
@@ -10361,11 +10361,6 @@ function sliderStretchObject(binding: Pick<SliderStretchBinding, 'slider' | 'cli
   return `slider-applied clip ${JSON.stringify(binding.clip)} via dial ${JSON.stringify(binding.slider)}`;
 }
 
-/** Replace this refusal with the named Core poseSlider call after the dependency pin. */
-export function poseSliderStretch(_doc: CompiledDocument, slider: string, _value: number): { pose: RawPose; appliedTime: number } {
-  throw new PartsError([{ code: SLIDER_STRETCH_RULE, object: `dial ${JSON.stringify(slider)}`, detail: 'core dial-pose export not yet available' }]);
-}
-
 function sliderStretchRefusal(api: OfficialRenderer, err: unknown): string {
   if (err instanceof PartsError) {
     const [first] = err.problems;
@@ -10541,7 +10536,7 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
               const modelPath = join(buildDir, 'skeleton.model.json');
               const doc = underNoSkin(readModel(readFileSync(modelPath, 'utf8'), modelPath));
               provider = (_candidate, target, value) => {
-                const { pose, appliedTime } = poseSliderStretch(doc, target.slider, value);
+                const { pose, appliedTime } = poseSlider(doc, target.slider, value);
                 return {
                   attachments: pose.drawn.map(({ slot, attachment, vertices, colour }) => ({ slot, attachment, vertices, color: colour })),
                   time: appliedTime,

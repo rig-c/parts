@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* **check (planned):** Measure slider-applied clip stretch over independent reset poses across the authored dial range. Stock `check` reports slider failures as warnings and adds an advisory `slider_stretch` block. `check --clip-stretch` opts into a failing exit for a failed or incomplete declared sweep and keeps playback rows for explicitly played takes. Independent dial posing awaits a supported Core sampler. ([#1627](https://github.com/rig-c/parts/issues/1627))
+* **check** measures slider-applied clip stretch over independent reset poses across the authored dial range using Core 3.12.0's `poseSlider`. Stock `check` reports slider failures as warnings and adds an advisory `slider_stretch` block. `check --clip-stretch` exits 1 for a failed or incomplete declared sweep and keeps playback rows for explicitly played takes. ([#1627](https://github.com/rig-c/parts/issues/1627))
 
 ## 2.67.0 (2026-11-30)
 
