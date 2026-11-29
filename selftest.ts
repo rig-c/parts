@@ -54315,7 +54315,7 @@ function sampleScenes(green: ReadonlyMap<string, string>, dir: string, say: (nam
     `nudged copy -> ${plantedDiffs.map((d) => d.slice(0, 60)).join(' | ') || 'nothing named'}; demo alone against sample's build -> ${crossDiffs.length} difference(s)`,
     "The actual identity comparator must reject a changed weight, a changed packed byte and a different source build.",
   );
-  const legacyReportKeys = ['spec', 'scene', 'canvas', 'rig_name', 'pack_mode', 'plate', 'characters', 'order', 'idle_duration'];
+  const legacyReportKeys = ['spec', 'scene', 'canvas', 'rig_name', 'pack_mode', 'plate', 'characters', 'order', 'idle_duration', 'scene_driven'];
   const reports = [sideOut, interOut, demoAlone, join(sd, 'sample-alone')].map(out => {
     const path = join(out, SCENE_REPORT_FILE);
     const row = readJsonFile(path);
@@ -54329,7 +54329,7 @@ function sampleScenes(green: ReadonlyMap<string, string>, dir: string, say: (nam
   });
   say('CH1618_PUBLIC_SCENE_REPORT_KEEPS_LEGACY_LAYOUT_WITHOUT_REPEATS',
     reports.every(row => row.ok), reports.map(row => `${row.name} ${row.ok ? 'matches' : 'differs'}`).join(', '),
-    'issue #1618: generated public scene controls hold the prior report keys, order and serialized bytes');
+    'issue #1618: hold the generated public scene report keys, order and bytes without repeats, including scene_driven after idle_duration from #1621');
   rmSync(sd, { recursive: true, force: true });
 }
 
