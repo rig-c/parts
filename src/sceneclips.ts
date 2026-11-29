@@ -533,7 +533,7 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
       continue;
     }
     // Bounds belong to the actual final slider, never to a guessed dial-name list.
-    // `from` is the declared bottom and `max` the editor's declared top (Core's RigSliderConstraint).
+    // Core resolves an omitted `from` to zero. The editor's `max` is authored.
     for (const track of clip.tracks) {
       if (track.group !== undefined && (!Object.hasOwn(motion.groups, track.group) || !Array.isArray(motion.groups[track.group]))) {
         problems.push({ code: 'CE_COMPILE_ANIMATION_GROUP_UNKNOWN', object: `scene.animations.${name}`,
@@ -545,9 +545,9 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
         if (slider.type !== 'slider' || slider.bone !== bone) continue;
         const channel = sliderInputChannel(slider.property, track.property);
         if (channel === null) continue;
-        const from = slider.from, max = slider.max;
+        const from = slider.from === undefined ? 0 : slider.from, max = slider.max;
         if (typeof from !== 'number' || !Number.isFinite(from) || typeof max !== 'number' || !Number.isFinite(max) || from > max) {
-          problems.push({ code: 'SCENE_DIAL_RANGE_DECLARED', object: `scene.animations.${name} bone "${bone}" slider "${String(slider.name)}"`, detail: `has no readable declared range: from ${String(from)}, max ${String(max)}; declare both bounds before keying this dial` });
+          problems.push({ code: 'SCENE_DIAL_RANGE_DECLARED', object: `scene.animations.${name} bone "${bone}" slider "${String(slider.name)}"`, detail: `has no readable declared range: from ${String(from)}, max ${String(max)}; declare an ordered range with finite max before keying this dial` });
           continue;
         }
         for (const key of track.keys) {

@@ -1,7 +1,17 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { gateThroughRigc } from '../src/build.ts';
+import {
+  DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, officialRenderer, packageRigc,
+  readSliderStretch, sliderStretchBindings, sliderStretchLine, type RigcRunner,
+} from '../src/check.ts';
+import { clipStretchReading } from '../src/clipstretch.ts';
+import { IDLE_FPS } from '../src/motion.ts';
 import { encodePngBytes } from '../src/raster/png.ts';
-import type { RigBone } from '../src/rig.ts';
+import { rigJsonText, type RigBone } from '../src/rig.ts';
+import { readSceneForClipStretch } from '../src/scene.ts';
+import { processRigcRunner } from '../tools/build-process.ts';
 import { rigImages } from './rig.ts';
 import { sceneText, writeSceneBuild } from './scene.ts';
 
@@ -68,4 +78,144 @@ export function writeClipStretchScene(
     ] }]) },
   }));
   return { scene, source };
+}
+
+// #1627 Phase 1, measured on the flat cloth fixture. Direct playback of
+// squeeze peaks at 4.018586x in both scenes. Each dial range selects different poses.
+const REPRODUCTION = [
+  { name: 'red', max: 12, dialPeak: 2.666667, dialStatus: 'FAIL' },
+  { name: 'green', max: 4, dialPeak: 1.333333, dialStatus: 'PASS' },
+] as const;
+const PLAYED_PEAK = '4.018586x';
+
+function generateReproduction(dir: string) {
+  mkdirSync(dir, { recursive: true });
+  if (!lstatSync(dir).isDirectory() || readdirSync(dir).length !== 0) {
+    throw new Error(`CLIP_STRETCH_FIXTURE_OUTPUT: ${dir} must be a new or empty directory`);
+  }
+  for (const { name } of REPRODUCTION) mkdirSync(join(dir, name));
+  return REPRODUCTION.map(variant => ({
+    ...variant,
+    ...writeClipStretchScene(join(dir, variant.name), -5, 5, false, { max: variant.max }),
+  }));
+}
+
+/** Compare directory entries and regular file bytes without following symlinks. */
+function checkReproduction(expected: string, actual: string, relative = ''): void {
+  const generated = readdirSync(join(expected, relative), { withFileTypes: true });
+  const saved = readdirSync(join(actual, relative), { withFileTypes: true });
+  const byName = new Map(saved.map(entry => [entry.name, entry]));
+  for (const entry of generated) {
+    const path = join(relative, entry.name);
+    const prior = byName.get(entry.name);
+    if (prior === undefined) throw new Error(`CLIP_STRETCH_FIXTURE_CHECK: missing ${path}`);
+    byName.delete(entry.name);
+    if (entry.isDirectory() && prior.isDirectory()) checkReproduction(expected, actual, path);
+    else if (!entry.isFile() || !prior.isFile()) throw new Error(`CLIP_STRETCH_FIXTURE_CHECK: different entry type at ${path}`);
+    else if (!readFileSync(join(expected, path)).equals(readFileSync(join(actual, path)))) {
+      throw new Error(`CLIP_STRETCH_FIXTURE_CHECK: different bytes at ${path}`);
+    }
+  }
+  if (byName.size !== 0) {
+    throw new Error(`CLIP_STRETCH_FIXTURE_CHECK: unexpected entries in ${relative || '.'}: ${[...byName.keys()].sort().join(', ')}`);
+  }
+}
+
+type Reproduction = ReturnType<typeof generateReproduction>[number];
+
+function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string): boolean {
+  const { name, scene, max, dialPeak, dialStatus } = variant;
+  const mode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE };
+  const { rig, motion, images } = readSceneForClipStretch(scene, mode);
+  const clip = 'figure:squeeze';
+  const slider = 'figure:squeeze_dial';
+  const take = `side clip ${JSON.stringify(clip)}`;
+  let figuresMatch = false;
+  const [gate] = gateThroughRigc(images, [['rig.json', rigJsonText(rig)], ['motion.json', rigJsonText(motion)]], rigc, scratch, mode, build => {
+    const api = officialRenderer();
+    const skeleton = join(build, 'skeleton.json');
+    const atlas = join(build, 'skeleton.atlas');
+    const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: readFileSync(atlas, 'utf8'),
+      atlasDir: build, label: name }, { skeleton, atlas }, undefined);
+    // Select the retained squeeze animation by name to replay the Phase 1 reading.
+    const { value: playedLines } = api.throughPoser(candidate.choice, poser => {
+      const setup = api.sampleSetupPose(poser, { geometry: true })[0];
+      const frames = api.sampleAnimation(poser, clip, IDLE_FPS, { geometry: true });
+      const rest = poser.rest(undefined, [setup, ...frames].map(frame => frame.attachments ?? []));
+      const lines: string[] = [];
+      clipStretchReading(take, rest, frames, { ...rig }, { ...motion }, line => lines.push(line));
+      return lines;
+    });
+    for (const line of playedLines) console.log(line);
+    const playedMatches = playedLines.some(line => line.startsWith(`  FAIL  CHECK_CLIP_STRETCH: ${take} — peak ${PLAYED_PEAK} (`));
+    if (playedMatches) console.log(`${name}: verified played peak ${PLAYED_PEAK}`);
+    else console.error(`${name}: CHECK_CLIP_STRETCH expected FAIL at exactly ${PLAYED_PEAK}`);
+
+    const row = readSliderStretch(build, sliderStretchBindings({ ...rig }))?.rows.find(row => row.slider === slider && row.clip === clip);
+    if (row !== undefined) console.log(sliderStretchLine(row));
+    const dialMatches = row?.status === dialStatus && row.reason === undefined && row.range?.[0] === 0 && row.range[1] === max &&
+      row.peak?.severity === dialPeak;
+    if (!dialMatches) {
+      console.error(`${name}: CHECK_SLIDER_STRETCH expected ${dialStatus} at exactly ${dialPeak.toFixed(6)}x for ${slider} in [0, ${max}]`);
+    }
+    figuresMatch = playedMatches && dialMatches;
+  });
+  if (gate.status !== 0) {
+    throw new Error(`CHECK_CLIP_STRETCH: ${name} rigc ${gate.label} exited ${gate.status}\n${gate.lines.join('\n')}`);
+  }
+  return figuresMatch;
+}
+
+const USAGE = `Usage:
+  bun fixtures/clipstretch.ts <directory>          Generate inputs in a new or empty directory.
+  bun fixtures/clipstretch.ts --check <directory>  Compare all entries and file bytes with fresh inputs.
+  bun fixtures/clipstretch.ts --figures            Generate and gate fresh inputs in scratch, then assert all three figures.
+
+The dial assertions require the Core dial-pose export. Until the pin lands,
+the played assertion still runs and the dial assertions exit 1 with CHECK_SLIDER_STRETCH.`;
+
+function main(args: string[]): number {
+  const [first, second] = args;
+  const isDirectoryArg = (arg: string | undefined): arg is string => arg !== undefined && arg !== '' && !arg.startsWith('-');
+  if (args.length === 1 && first === '--help') {
+    console.log(USAGE);
+    return 0;
+  }
+  if (args.length === 1 && isDirectoryArg(first)) {
+    const dir = resolve(first);
+    generateReproduction(dir);
+    console.log(`Generated red and green inputs in ${dir}`);
+    return 0;
+  }
+  const prior = args.length === 2 && first === '--check' && isDirectoryArg(second) ? resolve(second) : undefined;
+  const figures = args.length === 1 && first === '--figures';
+  if (prior === undefined && !figures) {
+    console.error(USAGE);
+    return 64;
+  }
+  const scratch = mkdtempSync(join(tmpdir(), 'rig-parts-clip-stretch-repro-'));
+  try {
+    const dir = join(scratch, 'inputs');
+    const variants = generateReproduction(dir);
+    if (prior !== undefined) {
+      if (!lstatSync(prior).isDirectory()) throw new Error(`CLIP_STRETCH_FIXTURE_CHECK: ${prior} must be a directory`);
+      checkReproduction(dir, prior);
+      console.log(`Fixture inventories and file bytes match in ${prior}`);
+      return 0;
+    }
+    const rigc = processRigcRunner(packageRigc(resolve(import.meta.dir, '..')));
+    const results = variants.map(variant => checkFigures(variant, rigc, join(scratch, `${variant.name}-gate`)));
+    return results.every(Boolean) ? 0 : 1;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

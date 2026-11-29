@@ -51148,7 +51148,10 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
     let rest: ReturnType<typeof setup> | undefined;
     const provide: SliderStretchProvider = (candidate, binding, dial) => {
       calls.push({ slider: binding.slider, clip: binding.clip, dial });
-      if (dial === missing) throw new PartsError([{ code: 'CHECK_SLIDER_STRETCH', object: binding.slider, detail: 'planted dial pose refusal' }]);
+      if (dial === missing) {
+        const { CoreInputError } = officialRenderer();
+        throw new CoreInputError('requested property value not reached');
+      }
       rest ??= setup(candidate);
       return {
         time: dial === peak ? 0.625 : 0.5,
@@ -51217,37 +51220,46 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const { from, max, bone: _bone, property: _property, local: _local, to: _to, scale: _scale, ...timeDriven } = authored;
   const { max: _omittedMax, ...withoutMax } = authored;
   const { from: _omittedFrom, ...withoutFrom } = authored;
+  const defaultFrom = instrument();
+  const defaulted = readSliderStretch(build, bindings(withoutFrom), defaultFrom.provide)?.rows[0];
+  say('SC1627_OMITTED_FROM_DEFAULTS_TO_ZERO_AND_SAMPLES_THE_FULL_GRID',
+    defaulted?.status === 'PASS' && isDeepStrictEqual(defaulted.range, [0, 12]) && defaulted.sample_count === 13 &&
+      isDeepStrictEqual(defaultFrom.calls.map(call => call.dial), grid),
+    `defaulted range ${JSON.stringify(defaulted)}; dial calls ${JSON.stringify(defaultFrom.calls)}`,
+    'issue #1627: an explicit max and an omitted from produce a complete sweep starting at zero');
+
   const unmeasured = instrument();
-  const skipped = [withoutFrom, withoutMax, { ...timeDriven, time: 0.5 }].map(constraint =>
-    readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
+  const skips = [
+    { constraint: withoutMax, range: null, reason: 'no declared dial range; declare max to measure texture stretch' },
+    { constraint: { ...timeDriven, time: 0.5 }, range: null, reason: 'no declared dial range; the slider is time-driven' },
+    { constraint: { ...authored, from: 0, max: 0 }, range: [0, 0], reason: 'declared dial range [0, 0] has equal endpoints' },
+    { constraint: { ...authored, from: 4, max: 4 }, range: [4, 4], reason: 'declared dial range [4, 4] has equal endpoints' },
+  ];
+  const skipped = skips.map(({ constraint }) => readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
   const invalid = [{ ...authored, from: max, max: from }, { ...authored, from: Infinity }, { ...authored, max: '12' }].map(constraint =>
     readSliderStretch(build, bindings(constraint), unmeasured.provide)?.rows[0]);
   const localSubject = 'slider-applied clip "squeeze" via dial "squeeze_dial"';
-  const skip = `  SKIP  CHECK_SLIDER_STRETCH: ${localSubject} — no declared dial range;`;
-  const skipReasons = ['declare both bounds to measure texture stretch', 'declare both bounds to measure texture stretch', 'the slider is time-driven'];
   const invalidReasons = [
     'declared dial range [12, 0] is reversed; requires from <= max',
     'declared dial bound from is Infinity; requires a finite number',
     'declared dial bound max is 12; requires a finite number',
   ];
-  say('SC1627_OMITTED_OR_TIME_DRIVEN_RANGES_SKIP_AND_INVALID_AUTHORED_BOUNDS_FAIL',
-    skipped.every((row, i) => row?.status === 'SKIP' && row.range === null && row.sample_count === 0 && sliderStretchLine(row) === `${skip} ${skipReasons[i]}`) &&
+  say('SC1627_MISSING_MAX_TIME_DRIVEN_AND_EQUAL_RANGES_SKIP_AND_INVALID_BOUNDS_FAIL',
+    skipped.every((row, i) => row?.status === 'SKIP' && isDeepStrictEqual(row.range, skips[i].range) &&
+      row.sample_count === 0 && row.peak === undefined && row.reason === skips[i].reason &&
+      sliderStretchLine(row) === `  SKIP  CHECK_SLIDER_STRETCH: ${localSubject} — ${skips[i].reason}`) &&
       invalid.every((row, i) => row?.status === 'FAIL' && row.range === null && row.sample_count === 0 && row.reason === invalidReasons[i]) &&
       unmeasured.calls.length === 0,
     `range classifications ${JSON.stringify([...skipped, ...invalid])}; ${unmeasured.calls.length} provider calls`,
-    'issue #1627: omitted endpoints and a time-driven setup value leave the range unmeasured, while reversed and nonfinite or nonnumeric bounds are invalid');
+    'issue #1627: missing max, time-driven sliders and equal bounds skip without posing, while reversed and nonfinite or nonnumeric bounds are invalid');
 
-  const equal = instrument();
-  const point = readSliderStretch(build, bindings({ ...authored, from: 0, max: 0 }), equal.provide)?.rows[0];
   const gap = instrument(undefined, 0);
   const incomplete = readSliderStretch(build, bindings({ ...authored, from: -3, max: 3 }), gap.provide)?.rows[0];
-  say('SC1627_EQUAL_BOUNDS_SAMPLE_ONCE_AND_A_REFUSED_POSE_CANNOT_PASS',
-    point?.status === 'PASS' && isDeepStrictEqual(point.range, [0, 0]) && point.sample_count === 1 &&
-      isDeepStrictEqual(equal.calls.map(call => call.dial), [0]) && point.peak?.sample === 0 &&
-      incomplete?.status === 'FAIL' && incomplete.reason === 'sample 6, dial 0: planted dial pose refusal' &&
+  say('SC1627_A_REFUSED_DIAL_POSE_CANNOT_PASS',
+    incomplete?.status === 'FAIL' && incomplete.reason === 'sample 6, dial 0: requested property value not reached' &&
       incomplete.sample_count === 12 && isDeepStrictEqual(gap.calls.map(call => call.dial), [-3, -2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3]),
-    `singleton ${JSON.stringify(point)}; incomplete ${JSON.stringify(incomplete)}`,
-    'issue #1627: an explicit zero endpoint stays present and a declared range with a named pose refusal fails closed');
+    `incomplete ${JSON.stringify(incomplete)}`,
+    'issue #1627: a declared range with a named pose refusal fails closed');
 
   const dual = writeClipStretchScene(join(dir, 'slider-dual'), -7, false, false, { max: 12 });
   const dualRigPath = join(dual.source, 'rig', 'rig.json');
@@ -52004,6 +52016,16 @@ function runSceneSuite(): number {
       } });
       const missingRange = compose(body({ take: { duration: 2, tracks: [{ bone: 'a:dial', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 2, v: [0] }] }] } }, missingRangeBuild));
       say('SC82_UNREADABLE_SLIDER_RANGE_REFUSES_WITHOUT_INVENTING_LIMITS', has(missingRange.err, 'SCENE_DIAL_RANGE_DECLARED', 'max undefined') && rangePlants.every(Boolean), codes(missingRange.err), why);
+      const defaultedRangeBuild = writeSceneBuild(join(dir, 'defaulted-dial-range'), 'plain', { rig: r => {
+        (r.bones as Array<Record<string, unknown>>).push({ name: 'dial', parent: 'root' });
+        r.constraints = [{ type: 'slider', name: 'bounded', bone: 'dial', property: 'rotate', animation: 'idle', max: 1 }];
+      } });
+      const keyedRange = (middle: number) => compose(body({ take: { duration: 2, tracks: [{ bone: 'a:dial', property: 'rotate',
+        keys: [{ t: 0, v: [0] }, { t: 1, v: [middle] }, { t: 2, v: [0] }] }] } }, defaultedRangeBuild));
+      const atBounds = keyedRange(1), belowDefault = keyedRange(-1);
+      say('SC1627_SCENE_DIAL_KEYS_ACCEPT_DEFAULTED_FROM_AND_EXPLICIT_MAX',
+        atBounds.ok !== null && has(belowDefault.err, 'SCENE_DIAL_KEY_RANGE', 'value -1 is outside declared range [0, 1]'),
+        `endpoint keys ${diagnosis(atBounds)}; below zero ${diagnosis(belowDefault)}`, 'issue #1627');
       const duplicate = sceneClip(2); duplicate.tracks.push(structuredClone(duplicate.tracks[0]));
       const duplicateRun = runRed('duplicate', { take: duplicate });
       // The producer may key a control parent rather than the mesh bone itself.

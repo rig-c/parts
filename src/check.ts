@@ -96,6 +96,7 @@ import { PHYSICS_CONTRIBUTES_LINE, measurePhysicsContribution, physicsLine, type
 import { jointContactReading, type JointContactReading } from './jointcontact.ts';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { readModel, underNoSkin, type CompiledDocument, type RawPose } from '@rig-c/core/core';
 import type { AttachmentPose, AttachmentRest, Candidate, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
 import { fillHoles } from './raster/morph.ts';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
@@ -10360,8 +10361,9 @@ function sliderStretchObject(binding: Pick<SliderStretchBinding, 'slider' | 'cli
   return `slider-applied clip ${JSON.stringify(binding.clip)} via dial ${JSON.stringify(binding.slider)}`;
 }
 
-export function poseSliderStretch(_candidate: Candidate, binding: SliderStretchBinding, _dial: number): ReturnType<SliderStretchProvider> {
-  throw new PartsError([{ code: SLIDER_STRETCH_RULE, object: sliderStretchObject(binding), detail: 'core dial-pose export not yet available' }]);
+/** Replace this refusal with the named Core poseSlider call after the dependency pin. */
+export function poseSliderStretch(_doc: CompiledDocument, slider: string, _value: number): { pose: RawPose; appliedTime: number } {
+  throw new PartsError([{ code: SLIDER_STRETCH_RULE, object: `dial ${JSON.stringify(slider)}`, detail: 'core dial-pose export not yet available' }]);
 }
 
 function sliderStretchRefusal(api: OfficialRenderer, err: unknown): string {
@@ -10383,7 +10385,6 @@ function finiteSliderNumber(value: unknown): value is number {
 }
 
 function sliderDialGrid([from, max]: [number, number]): number[] {
-  if (from === max) return [from];
   const span = max - from;
   return Array.from({ length: SLIDER_STRETCH_SAMPLES }, (_, i) => {
     const last = SLIDER_STRETCH_SAMPLES - 1;
@@ -10505,23 +10506,26 @@ function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, bindi
 }
 
 /** Measure each slider binding on the pre-gated build. Stock check never votes these rows into its verdict. */
-export function readSliderStretch(buildDir: string, bindings: readonly SliderStretchBinding[], provide: SliderStretchProvider = poseSliderStretch): SliderStretchBlock | undefined {
+export function readSliderStretch(buildDir: string, bindings: readonly SliderStretchBinding[], provide?: SliderStretchProvider): SliderStretchBlock | undefined {
   if (bindings.length === 0) return undefined;
   const rows: SliderStretchRow[] = [];
-  let source: { api: OfficialRenderer; candidate: Candidate } | { reason: string } | undefined;
+  let source: { api: OfficialRenderer; candidate: Candidate; provider: SliderStretchProvider } | { reason: string } | undefined;
   for (const binding of bindings) {
-    const { slider, clip, bone, from, max } = binding;
+    const { slider, clip, bone, max } = binding;
+    const from = finiteSliderNumber(binding.from) ? binding.from : 0;
     const base = { slider, clip, range: null, sample_count: 0 };
     const bad = (['from', 'max'] as const).find(key => Object.hasOwn(binding, key) && !finiteSliderNumber(binding[key]));
     if (bad !== undefined) {
       rows.push({ ...base, status: 'FAIL', reason: `declared dial bound ${bad} is ${String(binding[bad])}; requires a finite number` });
-    } else if (finiteSliderNumber(from) && finiteSliderNumber(max) && from > max) {
+    } else if (finiteSliderNumber(max) && from > max) {
       rows.push({ ...base, status: 'FAIL', reason: `declared dial range [${from}, ${max}] is reversed; requires from <= max` });
     } else if (Object.hasOwn(binding, 'bone') && (typeof bone !== 'string' || bone.length === 0)) {
       rows.push({ ...base, status: 'FAIL', reason: `declared driving bone is ${String(bone)}; requires a bone name` });
-    } else if (bone === undefined || !finiteSliderNumber(from) || !finiteSliderNumber(max)) {
-      const reason = bone === undefined ? 'no declared dial range; the slider is time-driven' : 'no declared dial range; declare both bounds to measure texture stretch';
+    } else if (bone === undefined || !finiteSliderNumber(max)) {
+      const reason = bone === undefined ? 'no declared dial range; the slider is time-driven' : 'no declared dial range; declare max to measure texture stretch';
       rows.push({ ...base, status: 'SKIP', reason });
+    } else if (from === max) {
+      rows.push({ ...base, status: 'SKIP', range: [from, max], reason: `declared dial range [${from}, ${max}] has equal endpoints` });
     } else {
       const range: [number, number] = [from, max];
       if (source === undefined) {
@@ -10532,7 +10536,19 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
           try {
             const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: existsSync(atlas) ? readFileSync(atlas, 'utf8') : null,
               atlasDir: buildDir, label: 'slider stretch' }, { skeleton, atlas }, undefined);
-            source = { api, candidate };
+            let provider = provide;
+            if (provider === undefined) {
+              const modelPath = join(buildDir, 'skeleton.model.json');
+              const doc = underNoSkin(readModel(readFileSync(modelPath, 'utf8'), modelPath));
+              provider = (_candidate, target, value) => {
+                const { pose, appliedTime } = poseSliderStretch(doc, target.slider, value);
+                return {
+                  attachments: pose.drawn.map(({ slot, attachment, vertices, colour }) => ({ slot, attachment, vertices, color: colour })),
+                  time: appliedTime,
+                };
+              };
+            }
+            source = { api, candidate, provider };
           } catch (err) {
             source = { reason: sliderStretchRefusal(api, err) };
           }
@@ -10542,7 +10558,7 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
         rows.push({ slider, clip, status: 'FAIL', range, sample_count: 0,
           reason: `${sliderSampleLabel(0, from)}: ${source.reason}` });
       } else {
-        rows.push(measureSliderStretch(source.api, source.candidate, binding, range, provide));
+        rows.push(measureSliderStretch(source.api, source.candidate, binding, range, source.provider));
       }
     }
   }
@@ -10556,9 +10572,8 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
 export function sliderStretchLine(row: SliderStretchRow, advisory = false): string {
   const object = sliderStretchObject(row);
   const { peak, range, reason, sample_count: samples } = row;
-  const planned = range?.[0] === range?.[1] ? 1 : SLIDER_STRETCH_SAMPLES;
-  const coverage = samples === planned ? String(samples) : `${samples} of ${planned}`;
-  const grid = range === null ? '' : `${coverage} dial sample${planned === 1 ? '' : 's'} in [${range.join(', ')}]`;
+  const coverage = samples === SLIDER_STRETCH_SAMPLES ? String(samples) : `${samples} of ${SLIDER_STRETCH_SAMPLES}`;
+  const grid = range === null || row.status === 'SKIP' ? '' : `${coverage} dial samples in [${range.join(', ')}]`;
   const reading = peak === undefined ? grid :
     `peak ${peak.severity.toFixed(6)}x (gate ${peak.gate.toFixed(3)}x, limit ${TEXTURE_STRETCH_CEILING}x), ${grid}, ` +
     `dial ${peak.dial_value}, sample ${peak.sample}, clip frame ${peak.clip_frame ?? 'off-grid'} at ${peak.clip_time_s.toFixed(6)} s, ` +
