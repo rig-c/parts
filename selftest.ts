@@ -76,6 +76,7 @@ import { runEditedPartChecks, runEditedReferenceCwdChecks } from './tools/check_
 import { readDocument } from './tools/fixtures/read_document.ts';
 import { runOutlineSpeckChecks } from './tools/check_outline_specks.ts';
 import { runExternalReceiptChecks } from './tools/check_external_receipt.ts';
+import { runReplacePartsChecks } from './tools/check_replace_parts.ts';
 import { runBustLandmarkChecks } from './tools/check_bust_landmarks.ts';
 import { runBustMovedChecks } from './tools/check_bust_moved.ts';
 import { runBustShapeChecks } from './tools/check_bust_shape.ts';
@@ -6102,7 +6103,7 @@ const CL26_COMMAND_SETS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['A', ['assemble', 'build', 'bust-landmarks', 'check', 'check-parts', 'compare', 'compose']],
   ['B', ['comfy', 'depth-apply', 'depth-bind', 'depth-map', 'depth-place', 'depth-prepare']],
   ['C', ['diff-components', 'diff-drafts', 'edited-part', 'external-receipt', 'head-crop-preflight', 'inputs', 'layers', 'loop']],
-  ['D', ['mesh-draft', 'mesh-stats', 'painting', 'propose', 'remesh', 'retune', 'rig', 'sheet']],
+  ['D', ['mesh-draft', 'mesh-stats', 'painting', 'propose', 'remesh', 'replace-parts', 'retune', 'rig', 'sheet']],
 ];
 
 /** Every way the declared command sets differ from the commands `cli.ts` dispatches, `guide` aside; empty when each is in exactly one set. */
@@ -64021,6 +64022,9 @@ function runEditorReceiptsSuite(): number {
     let speckIndex = 0;
     runOutlineSpeckChecks(join(dir, 'outline-specks'), (name, pass, detail) => say(`OSR${String(++speckIndex).padStart(2, '0')}_${name}`, pass, detail,
       'issue #1383: hand-placed outline specks on a part edge, removed by a receipted edit; count and 8-connected boxes computed by hand'));
+    const replaceCase = (name: string, pass: boolean, detail: string): void => say(`RPL1635_${name}`, pass, detail,
+      'issue #1635: recorded-set derivation through the shipped CLI with independent file and pixel checks');
+    runReplacePartsChecks(join(dir, 'replace-parts'), runCli, replaceCase);
   }
   finally { rmSync(dir, { recursive: true, force: true }); }
   return bad();

@@ -51,6 +51,41 @@ It binds the files at invocation and cannot prove that inference used that input
 See
 [Per-part provider maps](AUTHORING.md#per-part-provider-maps-897).
 
+## Parts replacement record
+
+`replace-parts` (issue #1635) writes a separate parts set and adds a relative
+POSIX `replacement_record` path to its `parts.json`. The path is
+`.parts-replacements/<source-sha256>.json` within the output set.
+
+| Field | Meaning |
+| --- | --- |
+| `spec` | Literal `rig-parts-replacement/1`. |
+| `source_sha256` | SHA-256 digest of the source set inventory, computed for every replacement. If supplied, `--source-sha256` must match this digest. |
+| `result_sha256` | SHA-256 digest of the result inventory, including `parts.json` and excluding the new replacement record itself. |
+| `rig_size` | The unchanged rig grid `[width, height]` in pixels. |
+| `replaced` | Per-edit entries carrying `part`, `receipt`, `changed_px`, `changed_counted_px`, `changed_excluded_px`, and `removed_opaque_px`. Optional `removed_opaque_regions` describes connected removals. Optional `historical` holds superseded source measurements. A part with scalar depth also carries `depth` with its before and after SHA-256 values (`from_sha256` and `sha256`), `reseeded`, support and measured reading. Reseeding can return an identical sheet. |
+| `copied` | Sorted relative POSIX paths for files copied byte-for-byte. |
+| `rederived` | Sorted relative POSIX paths regenerated for the revised set. |
+| `omitted` | Sorted relative POSIX paths from the source set excluded from the revised set. |
+
+Both digests hash compact UTF-8 JSON with a trailing LF. The inventory is an
+array of `{path, bytes, sha256}` rows for regular files, with relative POSIX
+paths sorted by code unit. The `receipt` carries the edit's author declaration
+and the two encoded PNG hashes. `from_sha256` is required even when the caller
+omits `--source-sha256`. The record binds the revised set to the recorded input
+set. See the [authoring command](AUTHORING.md#replace-parts) for the edit
+file and validation rules.
+
+The stable named entry `@rig-c/parts/replace-parts` exports the following
+without loading the CLI.
+
+| Export | Contract |
+| --- | --- |
+| `replacementTreeDigest(root: string, options?: { result?: boolean }): string` | Returns the lowercase source inventory digest by default. Result mode discovers and excludes the active record through `parts.json` and requires that record to exist. |
+| `REPLACEMENT_RECORD_SPEC` | Literal `rig-parts-replacement/1`. |
+| `readReplacementRecord(bytes: Uint8Array): ReplacementRecord` | Parses the UTF-8 JSON record and reports all detected shape problems together. |
+| `ReplacementRecord` | Type of the record described above. |
+
 ## Parts-stage integrity report
 
 `rig-parts check-parts --parts <assembled-dir> --out <disjoint-report-dir>
@@ -591,6 +626,7 @@ and do not certify visibility. See the
 | command | flags |
 | --- | --- |
 | `edited-part` | `--config`, `--part`, `--file`, `--from`, exactly one of `--editor` or `--producer`; optional `--parts` (`parts.json`), `--rig-config`, `--help` (`-h`) |
+| `replace-parts` | `--parts`, `--edits`, `--out`; optional `--source-sha256`, `--help` (`-h`) (issue #1635, [replacement record](#parts-replacement-record)) |
 | `external-receipt` | `--kind` (mask), `--file`, `--painting`, `--producer`, `--out`; or `--verify`; or `--help` (`-h`) |
 | `diff-components` | `--stack`, `--painting`, `--parts`, `--floor`; optional `--threshold`, `--figure`, `--owners`, `--help` (`-h`); exactly one of `--out`, `--verify` (issues #1005, #1291; exhaustive native error inventory, `rig-parts-diff-components/1` by default and `rig-parts-diff-components/2` with `--owners`, and byte-bound reader for both) |
 | `diff-drafts` | `--left`, `--right`, `--out`; optional `--help` (`-h`) (issue #1369; draft-to-draft assemble comparison, `rig-parts-draft-diff/1`) |

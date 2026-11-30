@@ -274,6 +274,7 @@ Command details and config saving are in the [command reference](docs/AUTHORING.
 | `head-crop-preflight` | [Report what a head box would clip, before the head run](docs/AUTHORING.md#command-reference) |
 | `sheet` | [Make a contact sheet](docs/AUTHORING.md#command-reference) |
 | `assemble` | [Merge layers into measured parts](docs/AUTHORING.md#command-reference) |
+| `replace-parts` | [Apply receipted PNG edits to a recorded parts set](docs/AUTHORING.md#replace-parts) |
 | `check-parts` | [Check assembled parts' integrity and write a report](docs/AUTHORING.md#check-parts) |
 | `diff-components` | [List every place the stacked parts differ from the painting](docs/AUTHORING.md#whole-figure-difference-inventory) |
 | `diff-drafts` | [Compare two assemble outputs](docs/AUTHORING.md#command-reference) |

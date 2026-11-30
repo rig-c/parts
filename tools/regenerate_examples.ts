@@ -41,6 +41,7 @@ import { VALIDATION_VARIANTS, validationBuild, validationHead } from '../fixture
 import { validationCheckText } from '../fixtures/regenerate_validation.ts';
 import type { ValidationVariant } from '../fixtures/validation.ts';
 import { compareExpected, machineClassLine, MACHINE_CLASS_FILE, recordedKeyOrder, show } from './expected_form.ts';
+import { runPublicReplacePartsChecks } from './check_replace_parts.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 
@@ -163,6 +164,18 @@ function main(): number {
         const startedCompose = performance.now();
         composePublicExample(target.label, out, scratch);
         console.log(`composed ${target.label} in ${((performance.now() - startedCompose) / 1000).toFixed(1)} s`);
+        if (target.label === 'demo') {
+          const failures: string[] = [];
+          runPublicReplacePartsChecks(join(scratch, 'replace-demo'), join(ROOT, 'examples', 'demo'), (argv) => {
+            const child = spawnSync(process.execPath, [join(ROOT, 'cli.ts'), ...argv], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+            return { status: child.status ?? 1, out: `${child.stdout ?? ''}${child.stderr ?? ''}` };
+          }, (name, pass, detail) => {
+            const line = `RPL1635_${name}: ${detail}`;
+            console.log(`${pass ? 'PASS' : 'FAIL'}  ${line}`);
+            if (!pass) failures.push(line);
+          }, out);
+          if (failures.length > 0) throw new Error(failures.join('\n'));
+        }
       }
     }
     if (!args.check) {

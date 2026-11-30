@@ -6,6 +6,7 @@
   "exports": {
     "./assembly-reading": "./src/assembly-reading.ts",
     "./physics-clips": "./src/physics-clips.ts",
+    "./replace-parts": "./src/replacementrecord.ts",
     "./cloth-targets.json": "./src/cloth-targets.json",
     "./*": "./*"
   },

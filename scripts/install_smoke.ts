@@ -41,6 +41,8 @@
  * `assembly-reading` subpath (issue #1385).
  * A Bun consumer lists physics-only side clips through the named
  * `physics-clips` subpath (issue #1618).
+ * A Bun consumer hashes a parts tree through the named `replace-parts`
+ * subpath (issue #1635).
  * A consumer reads the data-only `cloth-targets.json` export from the install
  * (issue #1433).
  *
@@ -111,6 +113,8 @@ const ASSEMBLY_READING_SUBPATH = './assembly-reading';
 const ASSEMBLY_READING_PATH = 'src/assembly-reading.ts';
 const PHYSICS_CLIPS_SUBPATH = './physics-clips';
 const PHYSICS_CLIPS_PATH = 'src/physics-clips.ts';
+const REPLACEMENT_SUBPATH = './replace-parts';
+const REPLACEMENT_PATH = 'src/replacementrecord.ts';
 const CLOTH_TARGETS_SUBPATH = './cloth-targets.json';
 const CLOTH_TARGETS_PATH = 'src/cloth-targets.json';
 const REMESH_API_PATH = 'src/remesh-api.ts';
@@ -669,6 +673,18 @@ const motion = {
 };
 assert.deepEqual(physicsOnlyClips(motion), [{ name: 'gust', duration: 1, constraints: ['sway', 'hem'] }]);
 console.log('RESOLVED ' + import.meta.resolve('${PACKAGE}/physics-clips'));
+`;
+
+const REPLACEMENT_PROBE = `import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { replacementTreeDigest, REPLACEMENT_RECORD_SPEC, readReplacementRecord } from '${PACKAGE}/replace-parts';
+
+mkdirSync('empty-parts-tree');
+assert.equal(replacementTreeDigest('empty-parts-tree'), createHash('sha256').update('[]\\n').digest('hex'));
+assert.equal(REPLACEMENT_RECORD_SPEC, 'rig-parts-replacement/1');
+assert.equal(typeof readReplacementRecord, 'function');
+console.log('RESOLVED ' + import.meta.resolve('${PACKAGE}/replace-parts'));
 `;
 
 const CLOTH_TARGETS_PROBE = `import assert from 'node:assert/strict';
@@ -1310,6 +1326,24 @@ function runCase(spec: CaseSpec, work: string, keep: boolean, fetchedTgz?: strin
       fault('physics-clips', `SMOKE_PHYSICS_CLIPS_FROM_THE_INSTALL: ${PACKAGE}/physics-clips must resolve to ${physicsClipsPath} and pass the clip probe; export ${JSON.stringify(physicsClipsTarget)}, exit ${probe.status}. ${probe.out.trim().slice(0, 1500)}`);
     } else {
       notes.push(`${PACKAGE}/physics-clips listed the physics-only side clip with distinct constraints in first-keyed order`);
+    }
+  }
+
+  const replacementPath = join(pkgRoot, REPLACEMENT_PATH);
+  const replacementTarget = installedPkg.exports?.[REPLACEMENT_SUBPATH];
+  if (spec.plant === 'none' && (spec.source.kind === 'tree' || replacementTarget !== undefined || existsSync(replacementPath))) {
+    const probeFile = join(home, 'replacement_probe.ts');
+    writeFileSync(probeFile, REPLACEMENT_PROBE);
+    const probe = run('bun', [probeFile], home);
+    output += probe.out;
+    const resolved = probe.out.split(/\r?\n/).find(line => line.startsWith('RESOLVED '))?.slice('RESOLVED '.length);
+    const resolvedPath = resolved?.startsWith('file://') ? fileURLToPath(resolved) : resolved;
+    const matchesInstalledEntry = resolvedPath !== undefined && isSmokePathInside(pkgRoot, resolvedPath) &&
+      existsSync(replacementPath) && relative(realpathSync.native(replacementPath), realpathSync.native(resolvedPath)) === '';
+    if (replacementTarget !== `./${REPLACEMENT_PATH}` || probe.status !== 0 || !matchesInstalledEntry) {
+      fault('replace-parts', `SMOKE_REPLACEMENT_FROM_THE_INSTALL: ${PACKAGE}/replace-parts must resolve to ${replacementPath} and pass the digest probe; export ${JSON.stringify(replacementTarget)}, exit ${probe.status}. ${probe.out.trim().slice(0, 1500)}`);
+    } else {
+      notes.push(`${PACKAGE}/replace-parts imported in Bun and matched the independently computed empty inventory digest`);
     }
   }
 

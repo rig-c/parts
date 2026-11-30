@@ -111,6 +111,8 @@ const OTHER_STRING_FIELDS = [
   'painting_in_rig.resample',
   'painting_in_rig.sha256',
   'recomposite.holes[].borders[].part',
+  // Local JSON lineage record. Rig verifies it separately from PNG membership.
+  'replacement_record',
   'scene.figure_mask',
 ];
 
