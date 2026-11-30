@@ -8,6 +8,7 @@
 
 ### Features
 
+* **`rig` and `check`** record the source-mode parts tree digest and receipt-relative directory as `parts_input` in standalone `run.json` and `check-run.json`. `check` records the parts set beside `--rig` when it uses that fallback, and omits the field when it runs without a parts set. ([#1636](https://github.com/rig-c/parts/issues/1636))
 * **`replace-parts`** applies hash-bound PNG edits to a recorded parts set on its existing grid and writes a separate set with a `rig-parts-replacement/1` record. The record lists copied, rederived and omitted paths. ([#1635](https://github.com/rig-c/parts/issues/1635))
 * **check:** `CHECK_SLIDER_STRETCH` rows report the peak triangle's setup area share, whether it lies on the mesh hull, and the last passing dial sample on each side of the range midpoint. ([#1632](https://github.com/rig-c/parts/issues/1632))
 

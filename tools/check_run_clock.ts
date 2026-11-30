@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { reportMeasuredCase, RunTally, tallyFaults, TEXT_FILE, treeFiles, treeGuideCase } from '../selftest.ts';
 import { buildRunStamp, type RunStamp } from '../src/runstamp.ts';
+import { replacementTreeDigest } from '../src/replacementrecord.ts';
 import { rigJsonText } from '../src/rig.ts';
 
 const root = join(import.meta.dir, '..');
@@ -27,7 +28,8 @@ function output(out, files) {
   }
 }
 mock.module(modulePath, () => ({ ...real,
-  rigStage: ({out}) => {
+  rigStage: ({out, parts}) => {
+    if (process.env.RIG_PARTS_CLOCK_MUTATE_INPUT === '1') writeFileSync(join(parts, 'late.txt'), 'changed');
     output(out, ['rig.json', 'motion.json', 'mesh_report.json']);
     return { images: [] };
   },
@@ -42,15 +44,20 @@ mock.module(modulePath, () => ({ ...real,
 const config = join(work, 'config.json');
 const source = join(work, 'unused.png');
 const full = join(work, 'unused');
+const parts = join(work, 'parts-input');
 writeFileSync(config, '{}\n');
 writeFileSync(source, 'png\n');
 mkdirSync(full, { recursive: true });
 writeFileSync(join(full, 'layers.json'), '{}\n');
-async function run(command: 'rig' | 'assemble', out: string, epoch?: string): Promise<{ code: number; text: string }> {
+mkdirSync(parts);
+writeFileSync(join(parts, 'parts.json'), '{}\n');
+async function run(command: 'rig' | 'assemble', out: string, epoch?: string, mutateParts = false): Promise<{ code: number; text: string }> {
   const env = { ...process.env };
   delete env.SOURCE_DATE_EPOCH;
+  delete env.RIG_PARTS_CLOCK_MUTATE_INPUT;
   if (epoch !== undefined) env.SOURCE_DATE_EPOCH = epoch;
-  const args = command === 'rig' ? ['--parts', work] : ['--source', source, '--full', full];
+  if (mutateParts) env.RIG_PARTS_CLOCK_MUTATE_INPUT = '1';
+  const args = command === 'rig' ? ['--parts', parts] : ['--source', source, '--full', full];
   const child = Bun.spawn([process.execPath, '--preload', preload, join(root, 'cli.ts'), command,
     '--config', config, '--out', out, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -78,7 +85,8 @@ try {
     const unset = readStamp(out);
     const expected = buildRunStamp({ pkg: unset.stamp.package, command, startedAt: unset.stamp.started_at,
       finishedAt: unset.stamp.finished_at, outDir: out, configPath: config,
-      ...(command === 'assemble' ? { inputs: { source, full } } : {}),
+      ...(command === 'assemble' ? { inputs: { source, full } } :
+        { partsInput: { path: parts, sha256: replacementTreeDigest(parts) } }),
       outputPaths: first.stamp.outputs.map(file => file.path) });
     const blank = (stamp: RunStamp): string => JSON.stringify({ ...stamp, started_at: '', finished_at: '' });
     check(`${command}_UNSET_PARITY`, wall.code === 0 && unset.raw === rigJsonText(expected) && blank(unset.stamp) === blank(first.stamp) &&
@@ -106,6 +114,11 @@ try {
     check(`${command}_REUSED_UNTOUCHED`, rejected.code !== 0 && old.equals(readFileSync(join(out, 'run.json'))) &&
       readdirSync(out).sort().join(',') === members && readFileSync(join(out, 'sentinel'), 'utf8') === 'preserve', `exit=${rejected.code}; members=${members}`);
   }
+  const movedOut = join(work, 'rig-changed-input');
+  const moved = await run('rig', movedOut, '1762560000', true);
+  check('RIG_CHANGED_PARTS_REFUSES_RECEIPT', moved.code === 1 && moved.text.includes('RUN_PARTS_INPUT_CHANGED') &&
+    existsSync(join(parts, 'late.txt')) && !existsSync(join(movedOut, 'run.json')),
+  `exit=${moved.code}; stamp absent=${!existsSync(join(movedOut, 'run.json'))}`);
   const tally = new RunTally();
   const log = console.log;
   console.log = (...values: unknown[]) => { const line = values.map(String).join(' '); tally.observe(line); log(line); };

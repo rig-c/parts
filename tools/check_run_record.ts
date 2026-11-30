@@ -6,6 +6,7 @@
  * the original `--out`, at the same depth, so every recorded relative path names the same file.
  */
 import { pngChunk } from '@rig-c/core/plate';
+import { replacementTreeDigest } from '@rig-c/parts/replace-parts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -21,6 +22,7 @@ type Say = (name: string, ok: boolean, detail: string, why: string) => void;
 const ROOT = resolve(import.meta.dir, '..');
 /** The record keys in write order. */
 export const RECORD_KEYS_CHECK = ['spec', 'package', 'command', 'started_at', 'finished_at', 'outputs', 'argv'];
+const RECORD_KEYS_CHECK_WITH_PARTS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'parts_input', 'outputs', 'argv'];
 export const RECORD_KEYS_BUILD = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs', 'argv'];
 const FIXED_EPOCH = '1762560000';
 const FIXED_TIME = '2025-11-08T00:00:00.000Z';
@@ -219,11 +221,32 @@ export function runRunRecordCliChecks(dir: string, out: string, say: Say): void 
     `replay exit ${replay.status}; check.json equal but config.path ${untyped(first) === untyped(second)}; config.path typed ${JSON.stringify(typed(first))} then ${JSON.stringify(typed(second))} (the recorded --config ${JSON.stringify(configArg)}); records equal but for the times and check/check.json's digest ${recordAside(again) === recordAside(built)}${replay.status === 0 ? '' : `; ${replay.out.trim().split('\n').slice(-3).join(' | ')}`}`,
     'issue #1541: these arguments reproduce the check with the same package version, run from the --out directory; the one key that records a path as typed records the replay\'s spelling');
 
-  // A standalone check of the build, from dir with relative paths, and its replay from a sibling at the same depth.
-  const checked = cli(['check', '--rig', 'out/rig', '--out', 'check-1541', '--parts', 'out', '--no-extremes'], dir, FIXED_EPOCH);
+  // Rig from A, with its output below A to test the inventory before the stage writes.
+  const partsA = join(dir, 'parts-1636');
+  cpSync(out, partsA, { recursive: true, filter: path => path !== join(out, 'rig') && path !== join(out, 'check') });
+  const digestA = replacementTreeDigest(partsA);
+  const rigArg = 'parts-1636/stages/rig';
+  const rigDir = join(dir, rigArg);
+  const rigged = cli(['rig', '--config', 'config.json', '--parts', 'parts-1636', '--out', rigArg], dir, FIXED_EPOCH);
+  const stampPath = join(rigDir, RUN_STAMP_FILE);
+  const stamp = existsSync(stampPath) ? JSON.parse(readFileSync(stampPath, 'utf8')) as RunStamp : null;
+  const postRigDigestA = replacementTreeDigest(partsA);
+
+  // Check the standalone rig before adding parts, at a fixed clock for the legacy byte control.
+  const noPartsOut = join(dir, 'check-1636-no-parts');
+  const noParts = cli(['check', '--rig', rigArg, '--out', 'check-1636-no-parts', '--no-extremes'], dir, FIXED_EPOCH);
+
+  // B is the colocated parts set check will actually read. Change its manifest bytes without changing its meaning.
+  cpSync(join(partsA, 'parts'), join(rigDir, 'parts'), { recursive: true });
+  for (const file of ['painting_in_rig.png', 'figure_rig.png']) {
+    if (existsSync(join(partsA, file))) cpSync(join(partsA, file), join(rigDir, file));
+  }
+  writeFileSync(join(rigDir, 'parts.json'), `${readFileSync(join(partsA, 'parts.json'), 'utf8')}\n`);
+  const digestB = replacementTreeDigest(rigDir);
+  const checked = cli(['check', '--rig', rigArg, '--out', 'check-1541', '--no-extremes'], dir, FIXED_EPOCH);
   const checkOut = join(dir, 'check-1541');
   const rec = readRecord(join(checkOut, CHECK_RUN_FILE));
-  const checkWant = ['check', '--rig', '../out/rig', '--out', '.', '--parts', '../out', '--no-extremes'];
+  const checkWant = ['check', '--rig', `../${rigArg}`, '--out', '.', '--no-extremes'];
   const checkReplayDir = join(dir, 'check-1541-replay');
   mkdirSync(checkReplayDir, { recursive: true });
   const checkReplay = rec === null ? { status: -1, out: 'no record' } : cli(rec.argv, checkReplayDir, FIXED_EPOCH);
@@ -231,33 +254,48 @@ export function runRunRecordCliChecks(dir: string, out: string, say: Say): void 
   const checkSame = existsSync(join(checkReplayDir, 'check.json')) &&
     readFileSync(join(dir, 'check-1541', 'check.json')).equals(readFileSync(join(checkReplayDir, 'check.json')));
   say('BU1541G_CHECK_WRITES_CHECK_RUN_JSON_AND_ITS_ARGV_REPLAYED_FROM_OUT_IS_THE_SAME_CHECK',
-    checked.status === 0 && rec?.command === 'check' && rec.spec === 'rig-run/2' && JSON.stringify(Object.keys(rec)) === JSON.stringify(RECORD_KEYS_CHECK) && rec.package.version === version &&
+    checked.status === 0 && rec?.command === 'check' && rec.spec === 'rig-run/2' && JSON.stringify(Object.keys(rec)) === JSON.stringify(RECORD_KEYS_CHECK_WITH_PARTS) && rec.package.version === version &&
       JSON.stringify(rec.argv) === JSON.stringify(checkWant) && rec.outputs.some((o) => o.path === 'check.json') &&
       checkReplay.status === 0 && checkSame && timeless(recAgain) === timeless(rec),
     `check exit ${checked.status}; keys ${JSON.stringify(rec === null ? null : Object.keys(rec))}; argv ${JSON.stringify(rec?.argv)} against ${JSON.stringify(checkWant)}; replay exit ${checkReplay.status}, check.json byte-equal ${checkSame}, records equal but for the times ${timeless(recAgain) === timeless(rec)}`,
     'issue #1541: a check given relative paths from its working directory records them from --out; the replay is the same check');
 
-  const checkEntries = existsSync(checkOut) ? readdirSync(checkOut, { recursive: true, withFileTypes: true }) : [];
+  const checkInput = rec?.command === 'check' ? rec.parts_input : undefined;
+  const replayInput = recAgain?.command === 'check' ? recAgain.parts_input : undefined;
+  const wantRigParts = { path: '../..', sha256: digestA };
+  const wantCheckParts = { path: `../${rigArg}`, sha256: digestB };
+  say('BU1636_RIG_AND_CHECK_BIND_THEIR_OWN_PARTS_TREES_FROM_THE_RECEIPT_DIRECTORY',
+    rigged.status === 0 && checked.status === 0 && checkReplay.status === 0 &&
+      digestA !== postRigDigestA && digestA !== digestB &&
+      JSON.stringify(stamp?.parts_input) === JSON.stringify(wantRigParts) &&
+      JSON.stringify(checkInput) === JSON.stringify(wantCheckParts) &&
+      JSON.stringify(replayInput) === JSON.stringify(wantCheckParts),
+    `rig/check/replay exits ${rigged.status}/${checked.status}/${checkReplay.status}; rig ${JSON.stringify(stamp?.parts_input)} wanted ${JSON.stringify(wantRigParts)} (after stage ${postRigDigestA}); check/replay ${JSON.stringify(checkInput)}/${JSON.stringify(replayInput)} wanted ${JSON.stringify(wantCheckParts)}`,
+    'issue #1636: the public source digest binds A before rig writes beneath it and B before check reads it implicitly; replay from another cwd retains the same receipt-relative path');
+
+  const noPartsRecord = readRecord(join(noPartsOut, CHECK_RUN_FILE));
+  const checkEntries = existsSync(noPartsOut) ? readdirSync(noPartsOut, { recursive: true, withFileTypes: true }) : [];
   const checkFiles = checkEntries.filter((entry) => entry.isFile())
-    .map((entry) => relative(checkOut, join(entry.parentPath, entry.name)).split(sep).join('/'));
+    .map((entry) => relative(noPartsOut, join(entry.parentPath, entry.name)).split(sep).join('/'));
   // STABILITY excludes run.json and any -run.json by basename.
   const checkOutputs = checkFiles.filter((path) => !/(?:^|-)run\.json$/.test(posix.basename(path))).sort()
-    .map((path) => ({ path, sha256: sha256File(join(checkOut, path)) }));
+    .map((path) => ({ path, sha256: sha256File(join(noPartsOut, path)) }));
   const idleReceiptPath = `idle_frames/${RIGC_RENDER_RUN_FILE}`;
   const idleReceiptOnDisk = checkFiles.includes(idleReceiptPath);
-  const idleReceiptListed = rec?.outputs.some((o) => o.path === idleReceiptPath);
-  const idleFramesListed = rec?.outputs.some((o) => o.path === 'idle_frames/frames.json');
+  const idleReceiptListed = noPartsRecord?.outputs.some((o) => o.path === idleReceiptPath);
+  const idleFramesListed = noPartsRecord?.outputs.some((o) => o.path === 'idle_frames/frames.json');
   const legacyCheck = {
     spec: 'rig-run/2', package: { name: pkgName, version }, command: 'check',
     started_at: FIXED_TIME, finished_at: FIXED_TIME, outputs: checkOutputs, argv: checkWant,
   };
-  const checkBytes = rec === null ? Buffer.alloc(0) : readFileSync(join(checkOut, CHECK_RUN_FILE));
+  const checkBytes = noPartsRecord === null ? Buffer.alloc(0) : readFileSync(join(noPartsOut, CHECK_RUN_FILE));
   const legacyBytes = Buffer.from(`${JSON.stringify(legacyCheck, null, 1)}\n`);
   const changedSpec = Buffer.from(`${JSON.stringify({ ...legacyCheck, spec: 'rig-run/3' }, null, 1)}\n`);
   say('BU1556B_CHECK_RUN_2_MATCHES_LEGACY_BYTES_AT_A_FIXED_CLOCK',
-    checked.status === 0 && checkOutputs.length > 0 && idleReceiptOnDisk && idleReceiptListed === false && idleFramesListed === true &&
+    noParts.status === 0 && noPartsRecord?.command === 'check' && Object.keys(noPartsRecord).join(',') === RECORD_KEYS_CHECK.join(',') &&
+      checkOutputs.length > 0 && idleReceiptOnDisk && idleReceiptListed === false && idleFramesListed === true &&
       checkBytes.equals(legacyBytes) && !checkBytes.equals(changedSpec),
-    `${checkBytes.length} actual bytes, ${legacyBytes.length} legacy bytes, ${checkOutputs.length} independently listed outputs; changed spec differs ${!checkBytes.equals(changedSpec)}; ` +
+    `check without parts exit ${noParts.status}; ${checkBytes.length} actual bytes, ${legacyBytes.length} legacy bytes, ${checkOutputs.length} independently listed outputs; changed spec differs ${!checkBytes.equals(changedSpec)}; ` +
       `${idleReceiptPath} on disk ${idleReceiptOnDisk}, listed ${idleReceiptListed}; idle frames.json listed ${idleFramesListed}`,
     'issue #1556: compare the actual record to the legacy serializer and fixture layout, including field order, indentation and final newline');
 
@@ -309,6 +347,7 @@ function runLinkedOutReplay(dir: string, out: string, say: Say): void {
   // the working directory. Windows: the spelling ln\work\chk is as deep as work, so the climb is the same.
   const windows = sep === '\\';
   const wantRig = windows ? rig : `../${rig}`;
+  const wantParts = { path: windows ? parts : `../${parts}`, sha256: replacementTreeDigest(realOut) };
   const replay = rec === null ? { status: -1, out: 'no record' } : cli(rec.argv, given);
   const again = readRecord(join(given, CHECK_RUN_FILE));
   const differ = (a: RunRecord | null, b: RunRecord | null): string[] => a === null || b === null ? ['absent']
@@ -317,7 +356,8 @@ function runLinkedOutReplay(dir: string, out: string, say: Say): void {
   const moved = differ(rec, again);
   const sameRecord = timeless(again) === timeless(rec);
   say('BU1544A_ARGV_RECORDED_THROUGH_A_LINKED_OUT_REPLAYS_FROM_OUT_AS_THE_SAME_CHECK',
-    first.status === 0 && rec !== null && recordedRig === wantRig && replay.status === 0 && sameRecord,
+    first.status === 0 && rec?.command === 'check' && recordedRig === wantRig && replay.status === 0 && sameRecord &&
+      JSON.stringify(rec.parts_input) === JSON.stringify(wantParts),
     `check exit ${first.status}; --rig given ${JSON.stringify(rig)} from the real working directory, recorded ${JSON.stringify(recordedRig)} (want ${JSON.stringify(wantRig)}, ${windows ? 'Windows: as spelled' : 'POSIX: through the link'}); replay from --out exit ${replay.status}; records equal but for the times ${sameRecord}; digests that moved ${JSON.stringify(moved)}${replay.status === 0 ? '' : `; ${replay.out.trim().split('\n').slice(-2).join(' | ')}`}`,
     'issues #1544, #1551: on POSIX --out and each path\'s directory are resolved through their links before the path is rebased, so the replay climbs the real tree (one level more, by hand); on Windows the path is rebased as spelled, as Windows resolves `..` from the spelling (the same climb, by hand)');
 

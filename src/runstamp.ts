@@ -75,6 +75,7 @@ export interface RunStamp {
   started_at: string;
   finished_at: string;
   config: RunStampFileEntry;
+  parts_input?: RunStampFileEntry;
   inputs?: RunStampInputEntry[];
   outputs: RunStampFileEntry[];
 }
@@ -86,6 +87,8 @@ export interface RunStampInput {
   finishedAt: string;
   outDir: string;
   configPath: string;
+  /** The parts directory as supplied to the stage and its pre-stage digest. */
+  partsInput?: RunStampFileEntry;
   inputs?: RunStampAssembleInputs;
   outputPaths: readonly string[];
 }
@@ -245,6 +248,12 @@ export function buildRunStamp(input: RunStampInput): RunStamp {
       path: relativeToOutRoot(input.outDir, input.configPath),
       sha256: sha256OnDisk(input.configPath),
     },
+    ...(input.command !== 'rig' || input.partsInput === undefined ? {} : {
+      parts_input: {
+        path: relativeToOutRoot(input.outDir, input.partsInput.path) || '.',
+        sha256: input.partsInput.sha256,
+      },
+    }),
     ...(inputs === undefined ? {} : { inputs }),
     outputs,
   };
@@ -284,7 +293,7 @@ interface RunRecordFields {
 export type BuildRunInputRole = RunStampInputRole | 'requirements' | 'environment' | 'wind-band' | `alt[${number}].${RunStampInputRole}`;
 
 export type RunRecord =
-  | (RunRecordFields & { spec: typeof RUN_RECORD_SPEC; command: 'check' })
+  | (RunRecordFields & { spec: typeof RUN_RECORD_SPEC; command: 'check'; parts_input?: RunStampFileEntry })
   | (RunRecordFields & { spec: typeof BUILD_RUN_RECORD_SPEC; command: 'build'; config: RunStampFileEntry; inputs: RunStampInputEntry<BuildRunInputRole>[] });
 
 /** One command's flags as its parser takes them: the flag-table order, which values are paths, and values that hold paths inside them. */
@@ -405,7 +414,7 @@ interface BuildRunInputs extends RunStampAssembleInputs {
 }
 
 export type RunRecordInput = RunRecordInputFields & (
-  | { command: 'check' }
+  | { command: 'check'; partsInput?: RunStampFileEntry }
   | { command: 'build'; configPath: string; inputs: BuildRunInputs }
 );
 
@@ -436,7 +445,19 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
     outputs: paths.map((p) => ({ path: p, sha256: sha256OnDisk(join(input.outDir, ...p.split('/'))) })),
     argv: [...input.argv],
   };
-  if (input.command === 'check') return { spec: RUN_RECORD_SPEC, package: pkg, command: 'check', ...times, ...tail };
+  if (input.command === 'check') return {
+    spec: RUN_RECORD_SPEC,
+    package: pkg,
+    command: 'check',
+    ...times,
+    ...(input.partsInput === undefined ? {} : {
+      parts_input: {
+        path: recordedConfigPath(input.outDir, input.partsInput.path) || '.',
+        sha256: input.partsInput.sha256,
+      },
+    }),
+    ...tail,
+  };
   return {
     spec: BUILD_RUN_RECORD_SPEC,
     package: pkg,
