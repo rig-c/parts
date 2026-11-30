@@ -7023,7 +7023,7 @@ excludes the one record that `revised/parts.json` points to and returns the
 result digest. Result mode requires both the pointer and its record file.
 Source mode includes all regular files, including any earlier records.
 
-| Refusal | What it names | What to change |
+| rule | means | change |
 | --- | --- | --- |
 | <a id="REPLACE_PART_GRID"></a>`REPLACE_PART_GRID` | The edit declares a different rig grid or box, or the PNG dimensions differ from the recorded crop. | Keep the source rig size, part box and PNG dimensions. |
 | <a id="REPLACE_PART_UNKNOWN"></a>`REPLACE_PART_UNKNOWN` | The receipt names a part absent from the source set. | Use a recorded source part name. |
