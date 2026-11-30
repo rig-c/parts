@@ -26074,6 +26074,241 @@
    ]
   }
  },
+ "SETUP_SEAM_TRANSMISSION": {
+  "status": "REPORTED",
+  "rows": [
+   {
+    "under": "hair_back",
+    "over": "hair_front",
+    "longest_lighter_run_px": 2,
+    "lighter_px": 6,
+    "world_box": [
+     -81,
+     1054,
+     69,
+     1071
+    ],
+    "edge_length_px": 6,
+    "sampled_px": 47,
+    "painting_eligible_px": 47,
+    "darker_px": 0,
+    "worst_transmission": 1,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "hair_back",
+     "hair_front"
+    ]
+   },
+   {
+    "under": "handwear_l",
+    "over": "topwear",
+    "longest_lighter_run_px": 2,
+    "lighter_px": 4,
+    "world_box": [
+     64,
+     847,
+     68,
+     851
+    ],
+    "edge_length_px": 2,
+    "sampled_px": 16,
+    "painting_eligible_px": 16,
+    "darker_px": 0,
+    "worst_transmission": 0.529412,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "handwear_l",
+     "topwear"
+    ]
+   },
+   {
+    "under": "handwear_r",
+    "over": "bottomwear",
+    "longest_lighter_run_px": 2,
+    "lighter_px": 7,
+    "world_box": [
+     -222,
+     617,
+     -74,
+     801
+    ],
+    "edge_length_px": 5,
+    "sampled_px": 49,
+    "painting_eligible_px": 49,
+    "darker_px": 0,
+    "worst_transmission": 0.76509,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "handwear_r",
+     "bottomwear"
+    ]
+   },
+   {
+    "under": "eyewhite_l",
+    "over": "lash_l",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 1,
+    "world_box": [
+     17,
+     1057,
+     40,
+     1074
+    ],
+    "edge_length_px": 3,
+    "sampled_px": 27,
+    "painting_eligible_px": 27,
+    "darker_px": 0,
+    "worst_transmission": 1,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "eyewhite_l",
+     "lash_l"
+    ]
+   },
+   {
+    "under": "hair_back",
+    "over": "handwear_r",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 1,
+    "world_box": [
+     -162,
+     815,
+     -131,
+     886
+    ],
+    "edge_length_px": 4,
+    "sampled_px": 45,
+    "painting_eligible_px": 45,
+    "darker_px": 0,
+    "worst_transmission": 0.760784,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "hair_back",
+     "handwear_r"
+    ]
+   },
+   {
+    "under": "handwear_r",
+    "over": "topwear",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 1,
+    "world_box": [
+     -72,
+     844,
+     -68,
+     849
+    ],
+    "edge_length_px": 3,
+    "sampled_px": 20,
+    "painting_eligible_px": 20,
+    "darker_px": 0,
+    "worst_transmission": 0.57341,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "handwear_r",
+     "topwear"
+    ]
+   },
+   {
+    "under": "lash_l",
+    "over": "hair_front",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 1,
+    "world_box": [
+     44,
+     1063,
+     48,
+     1071
+    ],
+    "edge_length_px": 2,
+    "sampled_px": 24,
+    "painting_eligible_px": 24,
+    "darker_px": 0,
+    "worst_transmission": 0.611565,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "lash_l",
+     "hair_front"
+    ]
+   },
+   {
+    "under": "topwear",
+    "over": "earring",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 4,
+    "world_box": [
+     -39,
+     1018,
+     -36,
+     1022
+    ],
+    "edge_length_px": 1,
+    "sampled_px": 12,
+    "painting_eligible_px": 12,
+    "darker_px": 0,
+    "worst_transmission": 0.730135,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "topwear",
+     "earring"
+    ]
+   },
+   {
+    "under": "topwear",
+    "over": "face",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 2,
+    "world_box": [
+     -36,
+     1019,
+     33,
+     1023
+    ],
+    "edge_length_px": 3,
+    "sampled_px": 28,
+    "painting_eligible_px": 28,
+    "darker_px": 0,
+    "worst_transmission": 0.620807,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "topwear",
+     "face"
+    ]
+   },
+   {
+    "under": "topwear",
+    "over": "mouth",
+    "longest_lighter_run_px": 1,
+    "lighter_px": 8,
+    "world_box": [
+     14,
+     1020,
+     17,
+     1024
+    ],
+    "edge_length_px": 1,
+    "sampled_px": 12,
+    "painting_eligible_px": 12,
+    "darker_px": 0,
+    "worst_transmission": 0.819608,
+    "row_scope": "pair",
+    "row_kind": "evidence",
+    "row_subjects": [
+     "topwear",
+     "mouth"
+    ]
+   }
+  ]
+ },
  "config": {
   "path": "examples/demo/config.json",
   "sha256": "eae7f56204348586e03504edddd58d39a90578b504b7f1aca8c12081e2177255"
