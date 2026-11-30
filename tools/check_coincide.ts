@@ -1,16 +1,22 @@
-import { withoutCheckRows } from '../src/checkrow.ts';
-/** Hand-counted support controls and isolated source mutants (#998). */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { CHECK_ROW_PATHS, withoutCheckRows } from '../src/checkrow.ts';
+/** Hand-counted support and setup seam transmission controls and isolated source mutants (#998, #1634). */
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { supportReport, supportLines, type SupportDomain } from '../src/coincide.ts';
-import { newRaster, type Mask } from '../src/raster/types.ts';
+import { SETUP_SEAM_TRANSMISSION_LINE, setupSeamTransmission, setupSeamTransmissionLine, supportReport, supportLines, type SetupSeamTransmissionReport, type SupportDomain } from '../src/coincide.ts';
+import { newRaster, type Mask, type Raster } from '../src/raster/types.ts';
 import { writeCheckRig } from '../fixtures/checkrig.ts';
-import { writePng } from '../src/raster/png.ts';
-import { readCheckInputs, type RigcRunner } from '../src/check.ts';
+import { encodePngBytes, writePng } from '../src/raster/png.ts';
+import { checkStatuses, checkSummaryLine, readCheckInputs, SOURCE_LINE, type RigcRunner } from '../src/check.ts';
+import { SETUP_PAINTING_LINE } from '../src/setuppainting.ts';
+import { checkStage } from '../src/build.ts';
+import { PAINTING_IN_RIG_FILE, readParts, serializeParts } from '../src/parts.ts';
+import { SCENE_SPEC } from '../src/scene.ts';
+import { checkRowFaults } from './check_row_scope.ts';
 import { readBuildReceipt } from './build-process.ts';
-import { observeSupport, supportFigure } from '../src/coincideio.ts';
+import { observeSetupSeamTransmission, observeSupport, supportFigure } from '../src/coincideio.ts';
 
 type Say = (name: string, ok: boolean, detail: string) => void;
 export function runCoincideChecks(dir: string, say: Say): void {
@@ -98,6 +104,7 @@ export function runCoincideSetupChecks(dir: string, say: Say, rigc: RigcRunner):
   const sceneInput = { ...input, parts: input.parts === null ? null : { ...input.parts, scene: { figure_alpha_above: 127, figure_px: 960, figure_mask: 'omitted-object.png' } } };
   const reread = observeSupport(join(dir, 'build'), sceneInput);
   say('CK1010_SUPPORT_SCENE_OMISSION_CANNOT_HIDE_UNOWNED', JSON.stringify(reading) === JSON.stringify(reread), JSON.stringify(reread.unowned));
+  runSetupSeamTransmissionChecks(join(dir, 'seam-transmission'), say, rigc);
 }
 
 export function runCoincideMutants(dir: string, say: Say): void {
@@ -130,4 +137,346 @@ export function runCoincideMutants(dir: string, say: Say): void {
     say(name, changed !== original && run.status === 0 && output.survives === false,
       `isolated mutant exit ${run.status}; ${run.stdout.trim()} ${run.stderr.trim()}`);
   }
+}
+
+function solidRaster(width: number, height: number, r: number, g: number, b: number, a = 255): Raster {
+  const out = newRaster(width, height);
+  for (let p = 0; p < width * height; p++) out.data.set([r, g, b, a], p * 4);
+  return out;
+}
+
+/** Hand-computed and end-to-end setup seam transmission controls (#1634). */
+export function runSetupSeamTransmissionChecks(dir: string, say: Say, rigc: RigcRunner): void {
+  mkdirSync(dir, { recursive: true });
+  const stage = { x: -4, y: 0, width: 8, height: 4 };
+  const W = stage.width, H = stage.height, n = W * H;
+  const makeFixture = (opts?: {
+    breakRow1?: boolean;
+    darkerOnly?: boolean;
+    extendUnder?: boolean;
+    thirdCover?: boolean;
+  }) => {
+    const underAlpha = new Uint8Array(n);
+    const overAlpha = new Uint8Array(n);
+    const coverAlpha = new Uint8Array(n);
+    const painting = solidRaster(W, H, 50, 50, 50, 255);
+    const composite = solidRaster(W, H, 232, 232, 232, 255);
+    const overGrey = (rgb: number, a: number): number => Math.round((rgb * a + 232 * (255 - a)) / 255);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (x <= 2) underAlpha[p] = 255;
+      else if (x === 3) underAlpha[p] = opts?.extendUnder ? 255 : opts?.thirdCover && y < 2 ? 133 : 153;
+      else if (x === 4 && opts?.extendUnder) underAlpha[p] = 255;
+      if (x === 4) overAlpha[p] = 204;
+      else if (x >= 5) overAlpha[p] = 255;
+      if (opts?.thirdCover && y < 2 && x >= 2 && x <= 5) coverAlpha[p] = 255;
+      let a = underAlpha[p] / 255;
+      let c = 50 * a + 232 * (1 - a);
+      const oa = overAlpha[p] / 255;
+      c = 50 * oa + c * (1 - oa);
+      const ca = coverAlpha[p] / 255;
+      c = 50 * ca + c * (1 - ca);
+      let byte = Math.round(c);
+      if (opts?.darkerOnly) byte = x === 3 || x === 4 ? 20 : 50;
+      else if (opts?.breakRow1 && y === 1 && (x === 3 || x === 4)) byte = 50;
+      else if (!opts?.extendUnder && !opts?.thirdCover && y === 3 && x === 5) byte = 20;
+      else if (!opts?.extendUnder && !opts?.thirdCover && x === 3) byte = overGrey(50, 153);
+      else if (!opts?.extendUnder && !opts?.thirdCover && x === 4) byte = overGrey(50, 204);
+      composite.data.set([byte, byte, byte, 255], p * 4);
+    }
+    const pieces = [
+      { slot: 'under', alpha: underAlpha },
+      { slot: 'over', alpha: overAlpha },
+      ...(opts?.thirdCover ? [{ slot: 'cover', alpha: coverAlpha }] : []),
+    ];
+    return setupSeamTransmission(stage, pieces, composite, painting);
+  };
+
+  // 1. Exact hand-computed JSON row (including key order) and console line; extended under-piece is the clean negative.
+  const exact = makeFixture();
+  const extended = makeFixture({ extendUnder: true });
+  const expectedRow = {
+    under: 'under',
+    over: 'over',
+    longest_lighter_run_px: 4,
+    lighter_px: 8,
+    world_box: [-2, 0, 2, 4],
+    edge_length_px: 4,
+    sampled_px: 16,
+    painting_eligible_px: 16,
+    darker_px: 1,
+    worst_transmission: 0.4,
+    row_scope: 'pair',
+    row_kind: 'evidence',
+    row_subjects: ['under', 'over'],
+  };
+  const expectedKeys = 'under,over,longest_lighter_run_px,lighter_px,world_box,edge_length_px,sampled_px,painting_eligible_px,darker_px,worst_transmission,row_scope,row_kind,row_subjects';
+  const expectedLine = '  REPORTED  SETUP_SEAM_TRANSMISSION: under "under", over "over" — longest lighter run 4 px, 8 lighter px, world box [-2, 0, 2, 4]; 4 shared edge px, 16 sampled px, worst pair transmission 0.400000; 1 pair(s) have a lighter run';
+  say('CK1634_SEAM_TRANSMISSION_EXACT_ROW_AND_LINE',
+    exact.status === 'REPORTED' &&
+      exact.rows.length === 1 &&
+      Object.keys(exact.rows[0]).join(',') === expectedKeys &&
+      JSON.stringify(exact.rows[0]) === JSON.stringify(expectedRow) &&
+      setupSeamTransmissionLine(exact) === expectedLine &&
+      extended.rows.length === 0,
+    JSON.stringify({ exact, line: setupSeamTransmissionLine(exact), extendedRows: extended.rows.length }));
+
+  // 2. Planted break shortens the run (4 -> 2), and a 3-arm junction counts a simple path rather than all occupied segments.
+  const broken = makeFixture({ breakRow1: true });
+  const jStage = { x: 0, y: 0, width: 7, height: 7 };
+  const jUnder = new Uint8Array(49), jOver = new Uint8Array(49);
+  const jPaint = solidRaster(7, 7, 40, 40, 40, 255), jComp = solidRaster(7, 7, 40, 40, 40, 255);
+  // Three length-2 arms plus the (3,2)/(3,3) cross-step meeting at (3, 3) (7 shared segments total, longest simple path 5):
+  for (const [x, y] of [[2, 1], [2, 2], [1, 2], [3, 3], [3, 4]] as const) jUnder[y * 7 + x] = 200;
+  for (const [x, y] of [[3, 1], [3, 2], [1, 3], [2, 3], [2, 4]] as const) jOver[y * 7 + x] = 200;
+  for (let p = 0; p < 49; p++) if (jUnder[p] > 0 || jOver[p] > 0) jComp.data.set([180, 180, 180, 255], p * 4);
+  const junction = setupSeamTransmission(jStage, [{ slot: 'u', alpha: jUnder }, { slot: 'o', alpha: jOver }], jComp, jPaint);
+  say('CK1634_SEAM_TRANSMISSION_PLANTED_BREAK_SHORTENS_RUN',
+    broken.rows.length === 1 &&
+      broken.rows[0].edge_length_px === 4 &&
+      broken.rows[0].lighter_px === 6 &&
+      broken.rows[0].longest_lighter_run_px === 2 &&
+      exact.rows[0].longest_lighter_run_px === 4 &&
+      junction.rows.length === 1 &&
+      junction.rows[0].edge_length_px === 7 &&
+      junction.rows[0].longest_lighter_run_px === 5,
+    JSON.stringify({ unbroken: exact.rows[0]?.longest_lighter_run_px, broken: broken.rows[0], junction: junction.rows[0] }));
+
+  // 3. Darker-only shared edge gives run 0 and omits the row.
+  const darkerOnly = makeFixture({ darkerOnly: true });
+  const emptyLine = '  REPORTED  SETUP_SEAM_TRANSMISSION: no shared edge has a lighter run';
+  say('CK1634_SEAM_TRANSMISSION_DARKER_ONLY_HAS_NO_ROW',
+    darkerOnly.status === 'REPORTED' &&
+      darkerOnly.rows.length === 0 &&
+      setupSeamTransmissionLine(darkerOnly) === emptyLine &&
+      exact.rows.length === 1,
+    JSON.stringify({ darkerOnly, line: setupSeamTransmissionLine(darkerOnly) }));
+
+  // 5 (unit half) + 5 (pipeline half below): third covering piece hides rows 0..1 in the composite while raw pair transmission (1 - 133/255) = 122/255 = 0.478431 remains on (under, over).
+  const covered = makeFixture({ thirdCover: true });
+  const underOverCovered = covered.rows.find(r => r.under === 'under' && r.over === 'over');
+  const expectedRawTrans = Number(((1 - 133 / 255) * 1).toFixed(6));
+  say('CK1634_SEAM_TRANSMISSION_THIRD_PIECE_KEEPS_RAW_PAIR_TRANSMISSION',
+    underOverCovered !== undefined &&
+      underOverCovered.longest_lighter_run_px === 2 &&
+      underOverCovered.worst_transmission === expectedRawTrans &&
+      underOverCovered.worst_transmission > exact.rows[0].worst_transmission,
+    JSON.stringify({ underOverCovered, expectedRawTrans, uncoveredWorst: exact.rows[0]?.worst_transmission }));
+
+  // End-to-end check, registered-empty, non-normal blend exclusion, verdict invariance, unregistered byte-identity (check + bare --source + compose), and row-schema checks.
+  const cliPath = resolve(import.meta.dir, '../cli.ts');
+  const charDir = join(dir, 'char');
+  mkdirSync(join(charDir, 'rig'), { recursive: true });
+  writeCheckRig(join(charDir, 'rig'));
+  // Move slots and idle track from shared root to a child bone "body" so compose accepts the character (SCENE_ROOT_SHARED).
+  const baseRigDoc = JSON.parse(readFileSync(join(charDir, 'rig', 'rig.json'), 'utf8')) as {
+    bones: Array<Record<string, unknown>>;
+    slots: Array<Record<string, unknown>>;
+  };
+  baseRigDoc.bones.push({ name: 'body', parent: 'root', x: 0, y: 0 });
+  for (const sl of baseRigDoc.slots) sl.bone = 'body';
+  writeFileSync(join(charDir, 'rig', 'rig.json'), `${JSON.stringify(baseRigDoc, null, 2)}\n`);
+  const baseMotionDoc = JSON.parse(readFileSync(join(charDir, 'rig', 'motion.json'), 'utf8')) as {
+    animations: { idle: { tracks: Array<Record<string, unknown>> } };
+  };
+  for (const tr of baseMotionDoc.animations.idle.tracks) if (tr.bone === 'root') tr.bone = 'body';
+  writeFileSync(join(charDir, 'rig', 'motion.json'), `${JSON.stringify(baseMotionDoc, null, 2)}\n`);
+  // Place parts.json and parts/ at charDir (build layout) without painting_in_rig.
+  cpSync(join(charDir, 'rig', 'parts.json'), join(charDir, 'parts.json'));
+  cpSync(join(charDir, 'rig', 'parts'), join(charDir, 'parts'), { recursive: true });
+  // Make back (x 4..23) and front (x 24..43) abut along x=24, y 20..59 with soft alpha 160 at the seam so a dark painting sees a lighter run while a white painting sees none.
+  const RW = 48, RH = 80;
+  const backImg = newRaster(30, 80), frontImg = newRaster(26, 40);
+  for (let y = 0; y < 80; y++) for (let x = 0; x < 20; x++) {
+    const a = x === 19 && y >= 20 && y < 60 ? 160 : 255;
+    backImg.data.set([40, 40, 40, a], (y * 30 + x) * 4);
+  }
+  for (let y = 0; y < 40; y++) for (let x = 6; x < 26; x++) {
+    const a = x === 6 ? 160 : 255;
+    frontImg.data.set([40, 40, 40, a], (y * 26 + x) * 4);
+  }
+  for (const base of [join(charDir, 'rig', 'images'), join(charDir, 'rig', 'parts'), join(charDir, 'parts')]) {
+    writePng(join(base, 'back.png'), backImg);
+    writePng(join(base, 'front.png'), frontImg);
+  }
+
+  const runCheckStage = (rigPath: string, partsHome: string | undefined, outPath: string, source?: string, requirements?: string) => {
+    const lines: string[] = [];
+    const report = checkStage({
+      rig: rigPath,
+      ...(partsHome === undefined ? {} : { parts: partsHome }),
+      ...(source === undefined ? {} : { source }),
+      ...(requirements === undefined ? {} : { requirements }),
+      out: outPath,
+      noExtremes: true,
+    }, rigc, 'fixture-rigc', l => lines.push(l));
+    return { report, lines, text: readFileSync(join(outPath, 'check.json'), 'utf8') };
+  };
+
+  // Unregistered check on charDir (no painting_in_rig, no source).
+  const noPaintCheck = runCheckStage(join(charDir, 'rig'), charDir, join(charDir, 'check'));
+
+  // Compose on charDir (no registered painting).
+  const scenePath = join(dir, 'scene.json');
+  writeFileSync(scenePath, `${JSON.stringify({
+    spec: SCENE_SPEC,
+    canvas: { width: RW, height: RH },
+    characters: [{ id: 'hero', build: charDir, offset: [0, 0] }],
+    order: ['hero'],
+  }, null, 2)}\n`);
+  const composeOut = join(dir, 'compose-out');
+  const composed = spawnSync(process.execPath, [cliPath, 'compose', '--scene', scenePath, '--out', composeOut, '--output-profile', 'preview'], { encoding: 'utf8' });
+  const composeCheckJson = existsSync(join(composeOut, 'check', 'check.json')) ? JSON.parse(readFileSync(join(composeOut, 'check', 'check.json'), 'utf8')) as Record<string, unknown> : null;
+
+  // Registered painting with NO qualifying pair (white painting -> composite over 232 grey with dark parts is never lighter than 255).
+  const whiteChar = join(dir, 'char-white');
+  cpSync(charDir, whiteChar, { recursive: true });
+  const whitePng = encodePngBytes(solidRaster(RW, RH, 255, 255, 255, 255));
+  writeFileSync(join(whiteChar, PAINTING_IN_RIG_FILE), whitePng);
+  const baseParts = readParts(join(whiteChar, 'parts.json'));
+  writeFileSync(join(whiteChar, 'parts.json'), serializeParts({
+    ...baseParts,
+    painting_in_rig: { path: PAINTING_IN_RIG_FILE, sha256: createHash('sha256').update(whitePng).digest('hex'), resample: 'lanczos3-rgb-opaque' },
+  }));
+  const emptyRegCheck = runCheckStage(join(whiteChar, 'rig'), whiteChar, join(whiteChar, 'check-out'));
+  const emptyRegBlock = emptyRegCheck.report.figures[SETUP_SEAM_TRANSMISSION_LINE];
+  say('CK1634_SEAM_TRANSMISSION_REGISTERED_NO_QUALIFYING_PAIR',
+    emptyRegBlock !== undefined &&
+      JSON.stringify(emptyRegBlock) === '{"status":"REPORTED","rows":[]}' &&
+      emptyRegCheck.lines.filter(l => l.includes(SETUP_SEAM_TRANSMISSION_LINE)).join('\n') === emptyLine,
+    JSON.stringify({ block: emptyRegBlock, lines: emptyRegCheck.lines.filter(l => l.includes(SETUP_SEAM_TRANSMISSION_LINE)) }));
+
+  // Registered painting WITH a qualifying seam (dark painting RGB 30 -> soft seam over 232 grey is lighter along all 40 shared edge px).
+  const darkChar = join(dir, 'char-dark');
+  cpSync(charDir, darkChar, { recursive: true });
+  const darkRaster = solidRaster(RW, RH, 30, 30, 30, 255);
+  const darkPng = encodePngBytes(darkRaster);
+  writeFileSync(join(darkChar, PAINTING_IN_RIG_FILE), darkPng);
+  writeFileSync(join(darkChar, 'parts.json'), serializeParts({
+    ...baseParts,
+    painting_in_rig: { path: PAINTING_IN_RIG_FILE, sha256: createHash('sha256').update(darkPng).digest('hex'), resample: 'lanczos3-rgb-opaque' },
+  }));
+  const activeCliOut = join(dir, 'cli-active');
+  const activeCli = spawnSync(process.execPath, [cliPath, 'check', '--rig', join(darkChar, 'rig'), '--parts', darkChar, '--out', activeCliOut, '--no-extremes'], { encoding: 'utf8' });
+  const activeCheck = runCheckStage(join(darkChar, 'rig'), darkChar, join(darkChar, 'check-out'));
+  const activeBlock = activeCheck.report.figures[SETUP_SEAM_TRANSMISSION_LINE];
+  const activeLines = activeCheck.lines.filter(l => l.includes(SETUP_SEAM_TRANSMISSION_LINE));
+  // Planted failing rig with the block present: open loop still exits 1 with PASS false and only CHECK_LOOP_CLOSES in problems.
+  const openChar = join(dir, 'char-open-loop');
+  cpSync(darkChar, openChar, { recursive: true });
+  const openMotionPath = join(openChar, 'rig', 'motion.json');
+  const openMotion = JSON.parse(readFileSync(openMotionPath, 'utf8')) as { animations: { idle: { tracks: Array<{ keys: Array<{ v: number[] }> }> } } };
+  openMotion.animations.idle.tracks[0].keys[2].v = [3];
+  writeFileSync(openMotionPath, JSON.stringify(openMotion));
+  const openCli = spawnSync(process.execPath, [cliPath, 'check', '--rig', join(openChar, 'rig'), '--parts', openChar, '--out', join(dir, 'cli-open-loop'), '--no-extremes'], { encoding: 'utf8' });
+  const openJson = existsSync(join(dir, 'cli-open-loop', 'check.json')) ? JSON.parse(readFileSync(join(dir, 'cli-open-loop', 'check.json'), 'utf8')) as Record<string, unknown> : null;
+
+  // Non-normal blend slot on the same build must be ignored as a pair member.
+  const additiveRigDir = join(dir, 'additive-rig');
+  cpSync(join(darkChar, 'rig'), additiveRigDir, { recursive: true });
+  const addRig = JSON.parse(readFileSync(join(additiveRigDir, 'rig.json'), 'utf8')) as {
+    slots: Array<Record<string, unknown>>;
+    skins: { default: Record<string, unknown> };
+  };
+  addRig.slots.push({ name: 'glow', bone: 'root', attachment: 'glow', blend: 'additive' });
+  addRig.skins.default.glow = { glow: { ...(addRig.skins.default.front as Record<string, Record<string, unknown>>).front } };
+  writeFileSync(join(additiveRigDir, 'rig.json'), JSON.stringify(addRig));
+  const addBuilt = rigc(['build', '--rig', join(additiveRigDir, 'rig.json'), '--motion', join(additiveRigDir, 'motion.json'), '--out', join(dir, 'additive-build'), '--profile', 'rig-play', '--pack', join(dir, 'additive-build', 'skeleton.atlas')]);
+  const addObserved = addBuilt.status === 0
+    ? observeSetupSeamTransmission(join(dir, 'additive-build'), readCheckInputs(additiveRigDir, darkChar), false)
+    : null;
+
+  // Bare --source vs declared setup_painting source on the unregistered rig.
+  const sourcePath = join(dir, 'source-dark.png');
+  writeFileSync(sourcePath, darkPng);
+  const bareSource = runCheckStage(join(charDir, 'rig'), charDir, join(dir, 'bare-source'), sourcePath);
+  const emptyReqPath = join(dir, 'empty-req.json');
+  writeFileSync(emptyReqPath, JSON.stringify({ spec: 'spine-parts-requirements/1', fps: 12, requirements: [] }));
+  const emptyReqSource = runCheckStage(join(charDir, 'rig'), charDir, join(dir, 'empty-req-source'), sourcePath, emptyReqPath);
+  const declaredReqPath = join(dir, 'declared-req.json');
+  writeFileSync(declaredReqPath, JSON.stringify({
+    spec: 'spine-parts-requirements/1',
+    fps: 12,
+    requirements: [],
+    setup_painting: { rgb_tolerance: 255, regions: [{ name: 'all', box: [0, 0, RW, RH], max_pixels: RW * RH }] },
+  }));
+  const declaredSource = runCheckStage(join(charDir, 'rig'), charDir, join(dir, 'declared-source'), sourcePath, declaredReqPath);
+
+  // 6. Verdict, exit code, bar_outcomes, warning tally and summary invariance when the block is present.
+  const stripAdded = (raw: string): string => {
+    const doc = JSON.parse(raw) as Record<string, unknown>;
+    delete doc[SETUP_SEAM_TRANSMISSION_LINE];
+    if (typeof doc.build === 'object' && doc.build !== null) (doc.build as Record<string, unknown>).model_sha256 = '<model>';
+    return `${JSON.stringify(doc, null, 1)}\n`;
+  };
+  say('CK1634_SEAM_TRANSMISSION_LEAVES_EXIT_AND_PASS_UNCHANGED',
+    activeCli.status === 0 &&
+      openCli.status === 1 &&
+      openJson !== null &&
+      openJson.PASS === false &&
+      SETUP_SEAM_TRANSMISSION_LINE in openJson &&
+      activeBlock !== undefined &&
+      activeBlock.rows.length === 1 &&
+      activeBlock.rows[0].under === 'back' &&
+      activeBlock.rows[0].over === 'front' &&
+      activeBlock.rows[0].longest_lighter_run_px === 40 &&
+      activeLines.length === 1 &&
+      activeLines[0] === setupSeamTransmissionLine(activeBlock) &&
+      activeCheck.report.figures.PASS === true &&
+      JSON.stringify(activeCheck.report.figures.bar_outcomes) === JSON.stringify(noPaintCheck.report.figures.bar_outcomes) &&
+      !(SETUP_SEAM_TRANSMISSION_LINE in activeCheck.report.figures.bar_outcomes) &&
+      activeCheck.report.problems.length === 0 &&
+      checkSummaryLine(activeCheck.report) === checkSummaryLine(noPaintCheck.report) &&
+      !checkSummaryLine(activeCheck.report).includes('warning') &&
+      checkStatuses(activeCheck.report.figures)[SETUP_SEAM_TRANSMISSION_LINE] === 'REPORTED' &&
+      addObserved !== null &&
+      JSON.stringify(addObserved) === JSON.stringify(activeBlock),
+    JSON.stringify({
+      cliExit: activeCli.status,
+      openLoopExit: openCli.status,
+      row: activeBlock?.rows[0] ?? null,
+      summary: checkSummaryLine(activeCheck.report),
+      additiveSame: JSON.stringify(addObserved) === JSON.stringify(activeBlock),
+    }));
+
+  // 7. No registered painting: check, bare --source, and compose write no key and print no line, and check bytes match active check minus the one key.
+  say('CK1634_SEAM_TRANSMISSION_ABSENT_WITHOUT_REGISTERED_PAINTING',
+    !(SETUP_SEAM_TRANSMISSION_LINE in noPaintCheck.report.figures) &&
+      !noPaintCheck.lines.some(l => l.includes(SETUP_SEAM_TRANSMISSION_LINE)) &&
+      stripAdded(noPaintCheck.text) === stripAdded(activeCheck.text) &&
+      SOURCE_LINE in bareSource.report.figures &&
+      SETUP_PAINTING_LINE in bareSource.report.figures &&
+      !(SETUP_SEAM_TRANSMISSION_LINE in bareSource.report.figures) &&
+      !bareSource.lines.some(l => l.includes(SETUP_SEAM_TRANSMISSION_LINE)) &&
+      !(SETUP_SEAM_TRANSMISSION_LINE in emptyReqSource.report.figures) &&
+      SETUP_SEAM_TRANSMISSION_LINE in declaredSource.report.figures &&
+      JSON.stringify(declaredSource.report.figures[SETUP_SEAM_TRANSMISSION_LINE]) === JSON.stringify(activeBlock) &&
+      composed.status === 0 &&
+      composeCheckJson !== null &&
+      !(SETUP_SEAM_TRANSMISSION_LINE in composeCheckJson) &&
+      !(composed.stdout + composed.stderr).includes(SETUP_SEAM_TRANSMISSION_LINE),
+    JSON.stringify({
+      noPaintAbsent: !(SETUP_SEAM_TRANSMISSION_LINE in noPaintCheck.report.figures),
+      bareSourceAbsent: !(SETUP_SEAM_TRANSMISSION_LINE in bareSource.report.figures),
+      declaredSourcePresent: SETUP_SEAM_TRANSMISSION_LINE in declaredSource.report.figures,
+      composeExit: composed.status,
+      composeOut: composed.status === 0 ? 'ok' : (composed.stdout + composed.stderr).trim().slice(0, 240),
+      composeAbsent: composeCheckJson !== null && !(SETUP_SEAM_TRANSMISSION_LINE in composeCheckJson),
+    }));
+
+  // 8. Row-schema registration: valid report has 0 faults; planted metadata omission or wrong scope is refused by checkRowFaults.
+  const parsedActive = JSON.parse(activeCheck.text) as Record<string, unknown>;
+  const validRowFaults = checkRowFaults(parsedActive);
+  const plantedMissingKind = structuredClone(parsedActive) as { SETUP_SEAM_TRANSMISSION: { rows: Array<Record<string, unknown>> } };
+  delete plantedMissingKind.SETUP_SEAM_TRANSMISSION.rows[0].row_kind;
+  const plantedWrongSubjects = structuredClone(parsedActive) as { SETUP_SEAM_TRANSMISSION: { rows: Array<Record<string, unknown>> } };
+  plantedWrongSubjects.SETUP_SEAM_TRANSMISSION.rows[0].row_scope = 'part';
+  const missingKindFaults = checkRowFaults(plantedMissingKind);
+  const wrongScopeFaults = checkRowFaults(plantedWrongSubjects);
+  say('CK1634_SEAM_TRANSMISSION_ROW_SCHEMA_REGISTERED',
+    Object.hasOwn(CHECK_ROW_PATHS, 'SETUP_SEAM_TRANSMISSION.rows') &&
+      validRowFaults.length === 0 &&
+      missingKindFaults.some(f => f.includes('SETUP_SEAM_TRANSMISSION.rows[0]') && f.includes('row_kind')) &&
+      wrongScopeFaults.some(f => f.includes('SETUP_SEAM_TRANSMISSION.rows[0]')),
+    JSON.stringify({ validRowFaults, missingKindFaults, wrongScopeFaults }));
 }
