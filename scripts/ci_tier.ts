@@ -134,7 +134,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'tree'], why: 'parts.json reader/writer owned by parts, sheet, editor-receipts, part-sources, corpus' },
   { pattern: 'src/partscheck.ts', suites: ['assemble', 'parts', 'tree'], why: 'check-parts diagnostics owned by assemble and parts' },
-  { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'tree'], why: 'regular-file inventory shared by check-parts and replacement records' },
+  { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'rig', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'regular-file inventory shared by check-parts, replacement records, and the parts_input digest of run receipts' },
   { pattern: 'src/partsource.ts', suites: ['part-sources', 'tree'], why: 'part source provenance owned by part-sources' },
   { pattern: 'src/partvisibility.ts', suites: ['assemble', 'tree'], why: 'See-through visibility report owned by assemble' },
   { pattern: 'src/visibility.ts', suites: ['comfy', 'assemble', 'tree'], why: 'layer visibility record owned by comfy and assemble' },
@@ -154,7 +154,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/edgesplit.ts', suites: ['assemble', 'config', 'tree'], jobs: ['standalone-tools'], why: 'hem edge split owned by fixtures/edge_split.ts and assemble' },
   { pattern: 'src/editedparts.ts', suites: ['editor-receipts', 'depth-maps', 'config', 'tree'], why: 'edited_parts reader owned by editor-receipts, depth-maps, config' },
   { pattern: 'src/replaceparts.ts', suites: ['editor-receipts', 'parts', 'rig', 'tree'], why: 'recorded part derivation, manifest integrity, and rig input binding' },
-  { pattern: 'src/replacementrecord.ts', suites: ['editor-receipts', 'parts', 'rig', 'tree'], why: 'browser-free record parser and digest used by replacement and rig' },
+  { pattern: 'src/replacementrecord.ts', suites: ['editor-receipts', 'parts', 'rig', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'browser-free record parser and digest used by replacement, rig, and the parts_input of rig and check run receipts' },
   { pattern: 'src/editreceipt.ts', suites: ['editor-receipts', 'part-sources', 'assemble', 'scene', 'take-layers', 'tree'], why: 'edited part receipt writer' },
   { pattern: 'src/hiddenextent.ts', suites: ['config', 'assemble', 'tree'], why: 'hidden extent validation owned by config and assemble' },
   { pattern: 'src/limbownership.ts', suites: ['subset-cover', 'foot-ownership', 'tree'], why: 'limb ownership owned by subset-cover and foot-ownership' },
