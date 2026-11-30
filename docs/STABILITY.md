@@ -1254,7 +1254,8 @@ execution in historical evidence is inferred from a current export.
 | keyed scene camera | `compose` | optional `camera` in `spine-parts-scene/1` (issue #1596). A camera scene writes `spine-parts-scene-report/2` at the existing `scene.json` path with its keyed camera, sampled coverage and framing verdict, and packed model SHA-256. Scenes without a camera write report /1. Both report specs include `scene_driven` on new writes. The camera path uses Core animation easing and the posed backdrop at each sampled frame. Rig, motion and stock check outputs retain their existing semantics. The compose input receipt stays `rig-compose-run/1`. See [Keyed scene camera](AUTHORING.md#keyed-scene-camera-issue-1596) |
 | physics clips and scene repeats | `compose` | Issue #1615 adds `characters[].with_idle` and top-level `repeats` to `spine-parts-scene/1`. Each physics-only side clip requires literal `false` at any character scale or a safe integer count of at least 1 at scale 1. Numeric declarations fold whole periods into `idle` with exact duration equality. Both values retain `<id>:<clip>` subject to the character's scale checks, and the character report row echoes `with_idle` when declared. A scene repeat count is a safe integer of at least 2 on an authored take. Its duration remains the whole take length. Its tracks, deforms and camera keys use the exact duration divided by the count as their period. Repeated camera keys are expanded in report /2, with coverage on the full take clock and per-frame figure measurements. See [Physics clips and scene repeats](AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) |
 | `idle.png`, `idle-indexed.png`, `idle.gif` | `loop`, `build --loop` | APNG and GIF encodings of the rendered idle |
-| `run.json` | `rig`, `assemble` | spec `rig-run/1` (issue #1165, additive): `spec`, `package` (`name`, `version`), `command` (`"rig"` or `"assemble"`), `started_at` and `finished_at` (UTC ISO-8601 millisecond timestamps ending in `Z`, read in the CLI layer), `config` (`path` relative to `--out`, `sha256` of the config file on disk), `inputs` on `assemble` (issues #1316, #1554, additive: one `{role, path, sha256}` entry for each of `--source`, `--full` and `--head` that was given, in that order, with `path` relative to `--out` by the per-platform link rule — naming `<dir>/layers.json` when given a directory — and `sha256` of the file `path` names), and `outputs` (`path` relative to `--out`, `sha256` of each written output file on disk, sorted by `path` in code-unit order and excluding `run.json` itself); written only after the command's gate is green |
+| `run.json` | `rig`, `assemble` | spec `rig-run/1` (issue #1165, additive): `spec`, `package` (`name`, `version`), `command` (`"rig"` or `"assemble"`), `started_at` and `finished_at` (UTC ISO-8601 millisecond timestamps ending in `Z`, read in the CLI layer), `config` (`path` relative to `--out`, `sha256` of the config file on disk), `parts_input` on standalone `rig` (`path`, `sha256`, issue #1636), `inputs` on `assemble` (issues #1316, #1554, additive: one `{role, path, sha256}` entry for each of `--source`, `--full` and `--head` that was given, in that order, with `path` relative to `--out` by the per-platform link rule — naming `<dir>/layers.json` when given a directory — and `sha256` of the file `path` names), and `outputs` (`path` relative to `--out`, `sha256` of each written output file on disk, sorted by `path` in code-unit order and excluding `run.json` itself); written only after the command's gate is green |
+| `check-run.json` | `check` | spec `rig-run/2`. Fixed keys in order are `spec`, `package`, `command`, `started_at`, `finished_at`, optional `parts_input` (`path`, `sha256`, issue #1636), `outputs` and `argv`. See the [run record contract](#run-record-check-runjson-and-build-runjson-spec-rig-run2). |
 | the difference inventory (`--out`) | `diff-components` | spec `rig-parts-diff-components/1` by default (issue #1005: `stack`, `painting`, `definition`, `error_px`, `uncovered_error_px`, `components` — each `id`, `px`, `box`, `coverage`, `uncovered_px`, `borders` — and `below_floor`, byte-identical to 2.38.1), and spec `rig-parts-diff-components/2` under `--owners` (issue #1291: adds `owners` — each `{part, px}`, the topmost `parts.json` part above `COVERED_ALPHA` per covered pixel, back to front — before `borders` on every component); `--verify` verifies both `/1` and `/2` reports (with `--owners`, `/2` is required), while a `/1`-only reader (`readDiffComponents(text, input, [DIFF_COMPONENTS_SPEC])`) refuses `/2` by name |
 | the draft comparison (`--out`) | `diff-drafts` | spec `rig-parts-draft-diff/1` (issue #1369), a stable contract as of 2.45.0: fixed keys in order `spec`, `left` and `right` (each `parts_sha256`, `part_count`, `composite_sha256`), `canvas` (`width`, `height`), `order` (`"same"` or `"changed"`), `parts` (one entry per part name in the union of both sides, sorted by `name` in code-unit order: `name`, `status`, then `left` and `right` on the sides that hold the part, each `sha256`, `box`, `index`, then `pixels_equal` and `pixels` on `changed` only), `composite` and `summary`; no clock and no file paths. The command records no threshold and judges nothing; it exits 0 whenever the report is written. [Draft-to-draft assemble comparison](AUTHORING.md#draft-to-draft-assemble-comparison-issue-1369) defines each field. |
 | the external mask receipt (`--out`) | `external-receipt` | spec `rig-parts-external-receipt/1` (issue #1368), a stable contract as of 2.45.0: keys in write order `spec`, `kind` (`"mask"`), `file` and `painting` (each `path` relative to the receipt directory, then `sha256` of the file bytes), `grid` (`width`, `height` of the decoded painting) and `producer` (`tool`, optional `model`, then exactly one of `checkpoint_sha256`, `graph_sha256`, `script_sha256`); UTF-8 JSON, two-space indentation, trailing newline. `--verify` reads it back and writes nothing. The producer is the caller's declaration, not a proof of which tool made the mask. [External mask receipt](AUTHORING.md#external-mask-receipt) defines each field. |
@@ -1591,6 +1592,7 @@ after all stage gates pass and all other output files are on disk:
   "started_at": "2026-11-07T00:00:00.000Z",
   "finished_at": "2026-11-07T00:00:01.000Z",
   "config": { "path": "../config.json", "sha256": "<hex>" },
+  "parts_input": { "path": "../assembly", "sha256": "<hex>" },
   "outputs": [
     { "path": "images/cloth.png", "sha256": "<hex>" },
     { "path": "mesh_report.json", "sha256": "<hex>" },
@@ -1609,12 +1611,18 @@ additive): one `{ "role", "path", "sha256" }` entry (keys in that order) for eac
 `head` (an input not given is absent from the list, never `null` or guessed), with
 `/`-separated `path` relative to `--out` by the `rig-run/2` link rule (naming
 `<dir>/layers.json` when the input is a directory, issue #1554) and `sha256` of the file
-`path` names on disk; `rig` writes no `inputs` key. Every `sha256` is computed from the bytes on disk after writing. A refused
-run writes no `run.json`. By default, `started_at` and `finished_at` record wall-clock
+`path` names on disk; `rig` writes no `inputs` key. Standalone `rig` writes
+`parts_input` immediately after `config` (issue #1636), with `path` and `sha256`
+in that order. The directory named by `--parts` is rebased relative to `--out`
+by the same realpath rule as `config.path`. A directory that coincides with
+`--out` is recorded as `.`. The digest follows the [parts input snapshot](#parts-input-snapshot)
+contract. The config, assemble input and output hashes use the file bytes on disk
+after writing. A refused run writes no `run.json`. By default, `started_at` and
+`finished_at` record wall-clock
 time read in `cli.ts` (`src/` remains pure). With that default, `run.json` is outside
 the byte-for-byte
 determinism comparisons (`RG03`, `RG19`, `AS07`); for the same input at the same
-relative `--config` layout, two `run.json` files differ only in `started_at` and
+receipt-relative input layout, two `run.json` files differ only in `started_at` and
 `finished_at`.
 
 Set `SOURCE_DATE_EPOCH` to opt into a fixed clock: both timestamps equal that
@@ -1626,7 +1634,7 @@ fractional, non-numeric, noncanonical and out-of-range values refuse
 `RUN_STAMP_EPOCH`, naming the variable, found value and requirement before any
 output is written or an existing stamp is removed. Unset preserves the existing
 wall-clock path and stamp format. Fixed clocks make stamps byte-identical for
-identical inputs and the same relative config layout.
+identical inputs and the same receipt-relative input layout.
 
 `outputs` lists exactly the files the stage wrote in this run, derived from what the
 stage returns, not from a walk of `--out`: a stray or earlier file under `--out` is
@@ -1636,13 +1644,14 @@ neither hashed nor listed. Before the stage starts, the command removes an earli
 `package.json` without a non-empty `name` and `version` refuses `RUN_STAMP_PACKAGE`
 and writes no stamp. `build` and the in-process stages write no `run.json`.
 
-`rig-run/1` is stable: its keys, their order and their meaning do not change within
-the spec. A key added, removed or redefined is a new spec version.
+`rig-run/1` preserves the order and meaning of existing keys. The optional
+`parts_input` is additive and older stamps may omit it.
 
 ### Run record (`check-run.json` and `build-run.json`, spec `rig-run/2`)
 
-`check` writes `<out>/check-run.json` whenever the run completed its check report,
-green or not (issue #1541). `build` originally wrote `<out>/build-run.json` in this
+`check` writes `<out>/check-run.json` after the check report completes and the
+parts input snapshot is verified. The record can accompany a report with failing
+bars (issue #1541). `build` originally wrote `<out>/build-run.json` in this
 format. Its current contract is [the build run record](#build-run-record-build-runjson-spec-rig-run3). The names
 cannot be a `run.json`: `rig` and `assemble` write `rig-run/1` as `run.json`, and
 rigc writes its own `run.json` in a packed build directory (`check/build/`). Neither
@@ -1663,8 +1672,15 @@ file is in `check.json`, and no byte comparison this package makes reads them.
 }
 ```
 
-Key order is fixed as shown: `spec`, `package`, `command`, `started_at`,
-`finished_at`, `config` (`build` only; `check` reads no config), `outputs`, `argv`.
+The historical `build` key order is shown above. In `check-run.json` the fixed
+order is `spec`, `package`, `command`, `started_at`, `finished_at`, optional
+`parts_input`, `outputs`, `argv`. The `parts_input` object contains `path` and
+`sha256` in that order. Its directory is the explicit `--parts` or, when check
+reads a `parts.json` beside the rig, the `--rig` directory. The path is rebased
+relative to `--out` by the `config.path` directory and link rule below, with `.`
+for `--out` itself. The digest follows the [parts input snapshot](#parts-input-snapshot)
+contract. When check runs without a parts set, the key is absent and the legacy
+receipt bytes are preserved at the same clock.
 `package` and the two times (`SOURCE_DATE_EPOCH` included) are as in `rig-run/1`.
 `config` is the config's `sha256` and its path relative to `--out`, using the
 same directory spelling rule as `argv` below. A config given through a link is
@@ -1688,12 +1704,23 @@ is `.`. A path on another Windows drive is written as given. These arguments
 reproduce the check when run from the `--out` directory with the same package
 version. A switch's default is not written, so a later
 version that changed it would replay differently; that is why the version is in
-`package`. The record is written after the report, in place, and is never a reason to refuse
-the check; a run killed while writing it can leave a partial record, and no other
-file.
+`package`. The record is written in place after the report and verification of the
+parts input snapshot. A run killed while writing the record can leave it partial.
 
 `rig-run/2` is stable on the same terms as `rig-run/1`. The `check` record retains
-the same format and bytes for the same files, invocation, version and times.
+the same bytes for the same files, invocation, version and times.
+
+#### Parts input snapshot
+
+`parts_input.sha256` is the source-mode digest returned by
+`replacementTreeDigest` from `@rig-c/parts/replace-parts` on the resolved input
+directory. It covers all regular files in that directory, including any
+replacement record. The CLI takes
+the snapshot before clearing its previous receipt or writing stage outputs. An
+`--out` that overlaps the input directory can change that inventory during the
+run, so the record identifies the pre-stage tree. With disjoint directories the
+CLI also compares the digest after the stage. A change to that digest or to the
+resolved parts directory refuses the receipt as `RUN_PARTS_INPUT_CHANGED`.
 
 ### Build run record (`build-run.json`, spec `rig-run/3`)
 

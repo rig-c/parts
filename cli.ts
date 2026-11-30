@@ -47,6 +47,7 @@ import { idleKeysOf, isIdleKeys } from './src/rig.ts';
 import { bodyCoreBox, bodyOpaqueBox, CORE_ALPHA, depthSkipLine, exportLayers, figuresPhrase, hiddenLayerLine, implausibleRules, layerCoreBox, layerFigures, layerOpaqueBox, type LayerSet, layerSetDiff, type OpaqueBox, OPAQUE_ALPHA_ABOVE, pct, readLayers, readWrapperLayers, ruleSummary, templateLayerNames, templatePsdBytes, times } from './src/layers.ts';
 import { checkImageSize, choosePerson, KEYPOINTS_SPEC, loadKeypoints, type RigJoints, toRigJoints } from './src/keypoints.ts';
 import { checkPartsStage } from './src/partscheck.ts';
+import { withinPartsPath } from './src/partsfiles.ts';
 import { basisLines, branchSqueezeLine, bustCleavage, checkProposal, compare, compareLines, DEFAULT_GRID_RULE, draftTurn, drawLandmarks, FIGURE_GRID_DIVISOR, FRINGE_STEP_PX, GRID_RULES, type GridRule, type BustDraft, type Proposal, HIP_MIN_FRACTION, type DraftLintFinding, lint, lintLine, type PartSet, PROPOSAL_CONFIG_SECTIONS, proposalAsConfig, proposeWithBasis, readBustLandmarks, readPartSet, serializeProposal, withTurn, WRIST_ON_PART_PX } from './src/propose.ts';
 import { BASIS_FILE, BASIS_SPEC, basisFile, basisLine, coverageLines, legChainChoice, serializeBasis } from './src/diagnostics.ts';
 import { BEND_DEGREES, BEND_WORST_SHARE, DUST_MAX_PX, DUST_MAX_SHARE, IDLE_BOUND_PX, MESH_DRAFT_REPORT, MESH_DRAFT_SPEC, meshDraftStage, MORE_TRIANGLES_FLAG, relativeConfigPaths, TOLERANCE_FIGURE_DIVISOR } from './src/meshdraft.ts';
@@ -57,10 +58,11 @@ import { RETUNE_FILE, RETUNE_SPEC, retuneStage } from './src/retune.ts';
 import { checkPainting, DEFAULT_PAINTING_FORM, isPaintingForm, PAINTING_FORMS, paintingFormOf } from './src/paintcheck.ts';
 import { decodePngBytes, readPng, writePng } from './src/raster/png.ts';
 import { REQUIREMENTS_SENTENCE } from './src/requirements.ts';
+import { replacementTreeDigest } from './src/replacementrecord.ts';
 import { type ComposeInput, composeStage, IMAGE_SEP, PLATE, PROVENANCES, refusePreviewLoopSeam, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, SCENE_REPORT_SPEC, SCENE_SPEC } from './src/scene.ts';
 import { buildSheet, defaultCaption, type Tile, tilesFrom } from './src/sheet.ts';
 import { loadComparison, requiredProblems, structureLines } from './src/structure.ts';
-import { type ArgvTable, assembleOutputFiles, BUILD_RUN_FILE, CHECK_RUN_FILE, clearComposeRun, clearRunRecord, clearRunStamp, readPackageIdentity, recordArgv, rigOutputFiles, RUN_STAMP_FILE, RUN_STAMP_SPEC, writeRunRecord, writeRunStamp } from './src/runstamp.ts';
+import { type ArgvTable, assembleOutputFiles, BUILD_RUN_FILE, CHECK_RUN_FILE, clearComposeRun, clearRunRecord, clearRunStamp, readPackageIdentity, realWhereItExists, recordArgv, rigOutputFiles, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStampFileEntry, writeRunRecord, writeRunStamp } from './src/runstamp.ts';
 import { authorLayerLine } from './src/tags.ts';
 
 const EXIT_OK = 0;
@@ -1573,6 +1575,31 @@ function runStampClock(): string | undefined {
   return new Date(millis).toISOString();
 }
 
+/** Capture before clearing or writing outputs. Let the stage report its own input refusals first. */
+function capturePartsInput(path: string, out: string): () => RunStampFileEntry {
+  let root: string;
+  let sha256: string;
+  try {
+    root = realWhereItExists(resolve(path));
+    sha256 = replacementTreeDigest(root);
+  } catch (error) {
+    return () => { throw error; };
+  }
+  return () => {
+    const finalRoot = realWhereItExists(resolve(path));
+    const outRoot = realWhereItExists(resolve(out));
+    let detail: string | undefined;
+    if (finalRoot !== root) detail = `resolved to ${JSON.stringify(finalRoot)} after the stage; expected ${JSON.stringify(root)}`;
+    // An overlapping output can change the source inventory itself, so its digest is the pre-stage snapshot.
+    else if (!withinPartsPath(root, outRoot) && !withinPartsPath(outRoot, root)) {
+      const after = replacementTreeDigest(root);
+      if (after !== sha256) detail = `SHA-256 ${after} after the stage; expected ${sha256} from before the stage`;
+    }
+    if (detail !== undefined) throw new PartsError([{ code: 'RUN_PARTS_INPUT_CHANGED', object: path, detail }]);
+    return { path, sha256 };
+  };
+}
+
 function cmdRig(args: string[]): number {
   let fixedClock: string | undefined;
   try { fixedClock = runStampClock(); } catch (err) { return printRefusal(err); }
@@ -1620,6 +1647,7 @@ function cmdRig(args: string[]): number {
   } catch (err) {
     return printRefusal(err);
   }
+  const partsInput = capturePartsInput(partsDir, out);
   clearRunStamp(out);
   let bin: string;
   try {
@@ -1633,7 +1661,7 @@ function cmdRig(args: string[]): number {
     const pkg = readPackageIdentity(join(import.meta.dir, 'package.json'));
     const rig = rigStage({ config, parts: partsDir, out, idleKeys: keys, pageEdges: edges, packShape: shape, ...(size === undefined ? {} : { pageSize: size }) }, rigcRunner(bin), scratch, console.log);
     const finishedAt = fixedClock ?? new Date().toISOString();
-    writeRunStamp({ pkg, command: 'rig', startedAt, finishedAt, outDir: out, configPath: config, outputPaths: rigOutputFiles(rig) });
+    writeRunStamp({ pkg, command: 'rig', startedAt, finishedAt, outDir: out, configPath: config, partsInput: partsInput(), outputPaths: rigOutputFiles(rig) });
     return EXIT_OK;
   } catch (err) {
     return printRefusal(err);
@@ -1761,12 +1789,15 @@ function cmdCheck(args: string[]): number {
   try {
     const size = parsePageSize(f.get('--page-size'));
     const pkg = readPackageIdentity(join(import.meta.dir, 'package.json'));
+    const parts = f.get('--parts');
+    const partsHome = parts ?? rig;
+    const partsInput = existsSync(join(resolve(partsHome), 'parts.json')) ? capturePartsInput(partsHome, out) : undefined;
     clearRunRecord(out, CHECK_RUN_FILE);
     const bin = findRigc(import.meta.dir, process.env.PATH ?? '');
     const startedAt = fixedClock ?? new Date().toISOString();
     const r = checkStage(
       {
-        rig, parts: f.get('--parts'), source: f.get('--source'), out, pageEdges: edges, packShape: shape,
+        rig, parts, source: f.get('--source'), out, pageEdges: edges, packShape: shape,
         ...(size === undefined ? {} : { pageSize: size }), requirements: f.get('--requirements'), seamPairs: seamPairs === 1,
         keepStills: keepStills === 1, noExtremes: noExtremes === 1, ...(f.has('--set') ? { set: f.get('--set') as string } : {}),
         allSets: allSets === 1, ...(f.has('--environment') ? { environment: f.get('--environment') as string } : {}),
@@ -1776,9 +1807,10 @@ function cmdCheck(args: string[]): number {
       bin,
       json === 1 ? () => {} : console.log,
     );
-    // Issue #1541: the record of the run, beside the report it completed; never a refusal of its own.
+    // Issue #1541: the record of the run, beside the report it completed.
     const wrote = checkWrote(r, out);
     writeRunRecord({ pkg, command: 'check', startedAt, finishedAt: fixedClock ?? new Date().toISOString(), outDir: out,
+      partsInput: partsInput?.(),
       outputs: [...wrote.written, ...wrote.dirs.map((d) => `${d}/`)], argv: recordArgv('check', args, CHECK_ARGV, out, process.cwd()) });
     if (json === 1) process.stdout.write(`${JSON.stringify(r.figures, null, 1)}\n`);
     return r.figures.PASS ? EXIT_OK : EXIT_REFUSED;

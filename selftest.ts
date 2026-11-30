@@ -9074,7 +9074,7 @@ function runRigSuite(): number {
     const oneConfigSha = sha256Hex(one.config);
     const stamp1KeysOk =
       stamp1 !== null &&
-      Object.keys(stamp1).join(',') === 'spec,package,command,started_at,finished_at,config,outputs' &&
+      Object.keys(stamp1).join(',') === 'spec,package,command,started_at,finished_at,config,parts_input,outputs' &&
       Object.keys(stamp1.package).join(',') === 'name,version' &&
       Object.keys(stamp1.config).join(',') === 'path,sha256';
     const stamp1HeaderOk =
