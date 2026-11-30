@@ -10325,6 +10325,13 @@ export interface SliderStretchPeak {
   triangle: number;
   vertices: StretchAt['vertices'];
   edge: StretchAt['edge'];
+  area_share: number;
+  on_hull: boolean;
+}
+
+export interface SliderStretchPassingDial {
+  lower: number | null;
+  upper: number | null;
 }
 
 export interface SliderStretchRow {
@@ -10333,6 +10340,7 @@ export interface SliderStretchRow {
   status: 'PASS' | 'FAIL' | 'SKIP';
   range: [number, number] | null;
   sample_count: number;
+  last_passing_dial?: SliderStretchPassingDial;
   peak?: SliderStretchPeak;
   reason?: string;
 }
@@ -10411,11 +10419,54 @@ function sliderMeshGeometry(mesh: AttachmentRest, pose: AttachmentPose): string 
   }
 }
 
+interface SliderMeshFacts {
+  triangle: (index: number) => { area_share: number; on_hull: boolean };
+}
+
+function sliderMeshFacts(mesh: MeshRest): SliderMeshFacts | null {
+  const { vertices: v, triangles: t } = mesh;
+  const twiceAreas: number[] = [];
+  const edgeUses = new Map<string, number>();
+  const edgeKey = (p: number, q: number) => `${Math.min(p, q)},${Math.max(p, q)}`;
+  for (let i = 0; i < t.length; i += 3) {
+    const a = t[i], b = t[i + 1], c = t[i + 2];
+    const twice = Math.abs((v[2 * b] - v[2 * a]) * (v[2 * c + 1] - v[2 * a + 1]) - (v[2 * b + 1] - v[2 * a + 1]) * (v[2 * c] - v[2 * a]));
+    if (!Number.isFinite(twice)) return null;
+    twiceAreas.push(twice);
+    for (const key of new Set([edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)])) {
+      edgeUses.set(key, (edgeUses.get(key) ?? 0) + 1);
+    }
+  }
+  const totalTwiceArea = twiceAreas.reduce((sum, area) => sum + area, 0);
+  if (!Number.isFinite(totalTwiceArea) || totalTwiceArea <= 0) return null;
+  return {
+    triangle: index => {
+      const i = 3 * index;
+      const a = t[i], b = t[i + 1], c = t[i + 2];
+      return {
+        area_share: round6(twiceAreas[index] / totalTwiceArea),
+        on_hull: [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)].some(key => edgeUses.get(key) === 1),
+      };
+    },
+  };
+}
+
+function sliderLastPassingDial(dials: readonly number[], passes: (sample: number) => boolean): SliderStretchPassingDial {
+  const mid = (dials.length - 1) / 2;
+  if (!passes(mid)) return { lower: null, upper: null };
+  const norm = (d: number) => d === 0 ? 0 : d;
+  let lower = norm(dials[mid]);
+  for (let i = mid - 1; i >= 0 && passes(i); i--) lower = norm(dials[i]);
+  let upper = norm(dials[mid]);
+  for (let i = mid + 1; i < dials.length && passes(i); i++) upper = norm(dials[i]);
+  return { lower, upper };
+}
+
 function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, binding: SliderStretchBinding, range: [number, number], provide: SliderStretchProvider): SliderStretchRow {
   const dials = sliderDialGrid(range);
-  const base = { slider: binding.slider, clip: binding.clip, range };
   const poses: SliderPose[] = [];
   const missed = new Set<number>();
+  const sampleExceeds = new Set<number>();
   let incomplete: { sample: number; reason: string } | undefined;
   const miss = (sample: number, dial: number, detail: string) => {
     missed.add(sample);
@@ -10453,6 +10504,7 @@ function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, bindi
       miss(sample, dial, `setup geometry: ${err.message}`);
     }
     const byAttachment = new Map(rest.map(mesh => [JSON.stringify([mesh.slot, mesh.attachment]), mesh]));
+    const byFacts = new Map<string, SliderMeshFacts | null>();
     for (const { sample, dial, time, attachments } of poses) {
       const meshes: MeshRest[] = [];
       const seen = new Set<string>();
@@ -10472,7 +10524,9 @@ function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, bindi
         else meshes.push(mesh);
       }
       let measurable = false;
-      for (const { mesh, peak: hit } of measureTextureStretch(meshes, [{ index: sample, attachments }])) {
+      const figures = measureTextureStretch(meshes, [{ index: sample, attachments }]);
+      for (const [meshIndex, { mesh, peak: hit }] of figures.entries()) {
+        const restMesh = meshes[meshIndex];
         const object = `mesh ${JSON.stringify(mesh.slot)} attachment ${JSON.stringify(mesh.attachment)}`;
         const degenerate = mesh.degenerate[0];
         if (degenerate !== undefined) unmeasured(`${object} triangle ${degenerate.triangle} edge ${degenerate.edge.join('-')} has zero setup length`);
@@ -10482,22 +10536,45 @@ function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, bindi
           unmeasured(`${object} triangle ${at.triangle} edge ${at.edge.join('-')} has no finite stretch severity (ratio ${at.ratio})`);
           continue;
         }
+        const key = JSON.stringify([restMesh.slot, restMesh.attachment]);
+        let facts = byFacts.get(key);
+        if (facts === undefined) {
+          facts = sliderMeshFacts(restMesh);
+          byFacts.set(key, facts);
+        }
+        if (facts === null) {
+          unmeasured(`${object} has zero or non-finite rest area`);
+          continue;
+        }
         measurable = true;
         exceeds ||= hit.exceeds;
+        if (hit.exceeds) sampleExceeds.add(sample);
         if (peak !== undefined && raw <= worstSeverity) continue;
         worstSeverity = raw;
         const frame = Math.round(time * IDLE_FPS);
+        const { area_share, on_hull } = facts.triangle(at.triangle);
         peak = {
-          severity: round6(raw), gate: rounded, dial_value: dial, sample,
+          severity: round6(raw), gate: rounded, dial_value: dial === 0 ? 0 : dial, sample,
           clip_frame: Number.isSafeInteger(frame) && Math.abs(time - frame / IDLE_FPS) <= TIME_SLACK ? frame : null,
           clip_time_s: time, slot: mesh.slot, attachment: mesh.attachment, triangle: at.triangle, vertices: at.vertices, edge: at.edge,
+          area_share, on_hull,
         };
       }
       if (!measurable) unmeasured('no posed mesh triangle edge could be measured');
     }
   }
-  return { ...base, status: incomplete !== undefined || exceeds ? 'FAIL' : 'PASS', sample_count: dials.length - missed.size,
-    ...(peak === undefined ? {} : { peak }), ...(incomplete === undefined ? {} : { reason: incomplete.reason }) };
+  return {
+    slider: binding.slider,
+    clip: binding.clip,
+    status: incomplete !== undefined || exceeds ? 'FAIL' : 'PASS',
+    range,
+    sample_count: dials.length - missed.size,
+    ...(peak === undefined ? {} : {
+      last_passing_dial: sliderLastPassingDial(dials, s => !missed.has(s) && !sampleExceeds.has(s)),
+      peak,
+    }),
+    ...(incomplete === undefined ? {} : { reason: incomplete.reason }),
+  };
 }
 
 /** Measure each slider binding on the pre-gated build. Stock check never votes these rows into its verdict. */
@@ -10507,22 +10584,22 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
   let source: { api: OfficialRenderer; candidate: Candidate; provider: SliderStretchProvider } | { reason: string } | undefined;
   for (const binding of bindings) {
     const { slider, clip, bone, max } = binding;
-    const from = finiteSliderNumber(binding.from) ? binding.from : 0;
+    const from = finiteSliderNumber(binding.from) ? (binding.from === 0 ? 0 : binding.from) : 0;
     const base = { slider, clip, range: null, sample_count: 0 };
     const bad = (['from', 'max'] as const).find(key => Object.hasOwn(binding, key) && !finiteSliderNumber(binding[key]));
     if (bad !== undefined) {
       rows.push({ ...base, status: 'FAIL', reason: `declared dial bound ${bad} is ${String(binding[bad])}; requires a finite number` });
     } else if (finiteSliderNumber(max) && from > max) {
-      rows.push({ ...base, status: 'FAIL', reason: `declared dial range [${from}, ${max}] is reversed; requires from <= max` });
+      rows.push({ ...base, status: 'FAIL', reason: `declared dial range [${from}, ${max === 0 ? 0 : max}] is reversed; requires from <= max` });
     } else if (Object.hasOwn(binding, 'bone') && (typeof bone !== 'string' || bone.length === 0)) {
       rows.push({ ...base, status: 'FAIL', reason: `declared driving bone is ${String(bone)}; requires a bone name` });
     } else if (bone === undefined || !finiteSliderNumber(max)) {
       const reason = bone === undefined ? 'no declared dial range; the slider is time-driven' : 'no declared dial range; declare max to measure texture stretch';
       rows.push({ ...base, status: 'SKIP', reason });
     } else if (from === max) {
-      rows.push({ ...base, status: 'SKIP', range: [from, max], reason: `declared dial range [${from}, ${max}] has equal endpoints` });
+      rows.push({ ...base, status: 'SKIP', range: [from, from], reason: `declared dial range [${from}, ${from}] has equal endpoints` });
     } else {
-      const range: [number, number] = [from, max];
+      const range: [number, number] = [from, max === 0 ? 0 : max];
       if (source === undefined) {
         const api = officialRenderer();
         const skeleton = join(buildDir, 'skeleton.json'), atlas = join(buildDir, 'skeleton.atlas');
@@ -10564,15 +10641,23 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
   };
 }
 
+function sliderPassingText(value: number | null, bound: number | undefined): string {
+  if (value === null) return 'none (midpoint fails)';
+  return value === bound ? `${value} (range end)` : String(value);
+}
+
 export function sliderStretchLine(row: SliderStretchRow, advisory = false): string {
   const object = sliderStretchObject(row);
-  const { peak, range, reason, sample_count: samples } = row;
+  const { last_passing_dial: reach, peak, range, reason, sample_count: samples } = row;
   const coverage = samples === SLIDER_STRETCH_SAMPLES ? String(samples) : `${samples} of ${SLIDER_STRETCH_SAMPLES}`;
   const grid = range === null || row.status === 'SKIP' ? '' : `${coverage} dial samples in [${range.join(', ')}]`;
+  const reachClause = reach === undefined ? '' :
+    `, last passing dial lower ${sliderPassingText(reach.lower, range?.[0])}, upper ${sliderPassingText(reach.upper, range?.[1])}`;
   const reading = peak === undefined ? grid :
     `peak ${peak.severity.toFixed(6)}x (gate ${peak.gate.toFixed(3)}x, limit ${TEXTURE_STRETCH_CEILING}x), ${grid}, ` +
     `dial ${peak.dial_value}, sample ${peak.sample}, clip frame ${peak.clip_frame ?? 'off-grid'} at ${peak.clip_time_s.toFixed(6)} s, ` +
-    `mesh ${JSON.stringify(peak.slot)} attachment ${JSON.stringify(peak.attachment)}, triangle ${peak.triangle} (vertices ${peak.vertices.join(' ')}), edge ${peak.edge.join('-')}`;
+    `mesh ${JSON.stringify(peak.slot)} attachment ${JSON.stringify(peak.attachment)}, triangle ${peak.triangle} (vertices ${peak.vertices.join(' ')}), ` +
+    `edge ${peak.edge.join('-')}, area share ${peak.area_share.toFixed(6)}, ${peak.on_hull ? 'hull' : 'interior'}${reachClause}`;
   const detail = [reading, reason].filter(Boolean).join('; ');
   if (row.status === 'FAIL' && !advisory) return failLine({ code: SLIDER_STRETCH_RULE, object, detail });
   const level = row.status === 'FAIL' ? 'WARN' : row.status;
