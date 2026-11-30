@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.69.0 (2026-11-30)
+
+A consumer can now derive a new parts set from a recorded one with named parts replaced, every other file kept byte for byte, and a record of what changed. Run receipts now say which parts bytes a `rig` or `check` run read.
 
 **Read before upgrading:**
 
+* **Standalone `rig` and `check` receipts gain a key.** A standalone `rig` run writes `parts_input` (`{ path, sha256 }`) in `run.json`. A standalone `check` run that has a parts set writes the same key in `check-run.json`. A `check` run with no parts set keeps its bytes. The spec strings stay `rig-run/1` and `rig-run/2`. A receipt without the key comes from an earlier version. A run whose parts input changes during the stage, outside its own output, is refused as `RUN_PARTS_INPUT_CHANGED`. ([#1636](https://github.com/rig-c/parts/issues/1636))
+* **The rig stage (`rig`, and the rig step of `build`) verifies a replacement record when `parts.json` names one.** A set written by `replace-parts` carries `replacement_record`, and the rig stage refuses that set as `REPLACE_PART_RECORD` when its files no longer match the record. A set without the pointer is read as before. ([#1635](https://github.com/rig-c/parts/issues/1635))
 * **`check.json`'s `slider_stretch.rows[]` entries gain keys when a peak is measured.** Each measured row adds `last_passing_dial` (`{ lower, upper }`, each a dial sample or `null` when the midpoint sample fails) before `peak`, and `peak` adds `area_share` and `on_hull` after `edge`; `CHECK_SLIDER_STRETCH` lines append the same three facts. `SKIP` rows, rows with no measured peak, and every build, check and compose output with no slider binding keep their bytes. ([#1632](https://github.com/rig-c/parts/issues/1632))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.69.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. No public example's expected file changes since 2.68.0.
 
 ### Features
 
