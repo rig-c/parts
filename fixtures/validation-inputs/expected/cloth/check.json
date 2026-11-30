@@ -3497,6 +3497,10 @@
       "regions": []
     }
   },
+  "SETUP_SEAM_TRANSMISSION": {
+    "status": "REPORTED",
+    "rows": []
+  },
   "config": {
     "path": "fixtures/validation-inputs/config.cloth.json",
     "sha256": "e5ad040f4c1ebeb59466bbb98c3a66bc58f70812fdcd8f1affe6dbae490222d5"

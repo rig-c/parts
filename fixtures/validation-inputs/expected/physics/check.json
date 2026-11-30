@@ -3465,6 +3465,10 @@
       "regions": []
     }
   },
+  "SETUP_SEAM_TRANSMISSION": {
+    "status": "REPORTED",
+    "rows": []
+  },
   "config": {
     "path": "fixtures/validation-inputs/config.physics.json",
     "sha256": "1bcf410d4b93a9f48a2d6627673d7aae796c06975d694c97031120b0a1d2fafa"

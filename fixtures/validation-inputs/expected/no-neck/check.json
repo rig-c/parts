@@ -2856,6 +2856,10 @@
       "regions": []
     }
   },
+  "SETUP_SEAM_TRANSMISSION": {
+    "status": "REPORTED",
+    "rows": []
+  },
   "config": {
     "path": "fixtures/validation-inputs/config.no-neck.json",
     "sha256": "4946ed1a3d62091e4e6180f2f00c7d468fd475dd1abc4fa974f7d27019b986f8"

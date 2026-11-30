@@ -1,12 +1,14 @@
-/** Pre-rig pair domains and actual textured setup observations (#998). */
-import { readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+/** Pre-rig pair domains and actual textured setup observations (#998, #1634). */
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { readModel } from '@rig-c/core/core';
 import { sourceSupportFigure as supportFigure } from './assemble.ts';
 import { officialRenderer, sourceSizeProblem, type CheckInputs } from './check.ts';
-import { supportReport, unownedSupport, SUPPORT_GRID_CODE, type SupportPart, type SupportReport } from './coincide.ts';
+import { setupSeamTransmission, supportReport, unownedSupport, SUPPORT_GRID_CODE, type SetupSeamPiece, type SetupSeamTransmissionReport, type SupportPart, type SupportReport } from './coincide.ts';
 import { refuseIfAny } from './errors.ts';
 import { partImageReference } from './parts.ts';
 import { readPng } from './raster/png.ts';
+import { resize } from './raster/resize.ts';
 import { assertBinary, type Mask } from './raster/types.ts';
 import { readSupportDomains } from './supportdomains.ts';
 
@@ -58,6 +60,57 @@ export function observeSupport(build: string, input: CheckInputs, supportSource?
   report.unowned = unownedSupport(width, height, [{ name: 'setup union', mask: union }], figure);
   report.status = report.pairs.some(p => (p.boundary_length_px ?? 0) > 0) || (report.unowned.area_px ?? 0) > 0 ? 'WARN' : report.coverage.measured > 0 ? 'REPORTED' : 'UNCLASSIFIED';
   return report;
+}
+
+/**
+ * Observe setup seam transmission (#1634) on the accepted gated build when a
+ * painting is registered on the setup grid (a hash-bound `painting_in_rig` or a
+ * declared `setup_painting` source); returns `null` when no painting is registered.
+ */
+export function observeSetupSeamTransmission(
+  build: string, input: CheckInputs, declaredSetupPainting: boolean,
+): SetupSeamTransmissionReport | null {
+  const W = input.stage.width, H = input.stage.height;
+  let painting = null;
+  if (input.parts?.painting_in_rig !== undefined) {
+    painting = readPng(join(dirname(input.partsPath), input.parts.painting_in_rig.path));
+  } else if (declaredSetupPainting && input.source !== null) {
+    painting = resize(input.source.painting, W, H, 'lanczos3');
+  }
+  if (painting === null) return null;
+  const modelPath = join(build, 'skeleton.model.json');
+  const skeleton = join(build, 'skeleton.json'), atlas = join(build, 'skeleton.atlas');
+  const skeletonText = readFileSync(skeleton, 'utf8');
+  const isNormalBlend = (blend: unknown): boolean => blend === undefined || (typeof blend === 'string' && blend.toLowerCase() === 'normal');
+  let normalSlots: Set<string>;
+  if (existsSync(modelPath)) {
+    const model = readModel(readFileSync(modelPath, 'utf8'));
+    normalSlots = new Set(model.slots.filter(s => isNormalBlend(s.blend)).map(s => s.name));
+  } else {
+    const raw = JSON.parse(skeletonText) as { slots?: Array<{ name?: unknown; blend?: unknown }> };
+    normalSlots = new Set((raw.slots ?? []).filter(s => typeof s.name === 'string' && isNormalBlend(s.blend)).map(s => String(s.name)));
+  }
+  const api = officialRenderer();
+  const candidate = api.loadCandidate({
+    skeletonText,
+    atlasText: existsSync(atlas) ? readFileSync(atlas, 'utf8') : null,
+    atlasDir: build,
+    label: 'setup seam transmission',
+  }, { skeleton, atlas }, undefined);
+  const pose = api.throughPoser(candidate.choice, p => api.sampleSetupPose(p)).value[0];
+  if (pose === undefined) return setupSeamTransmission(input.stage, [], { width: W, height: H, data: new Uint8Array(W * H * 4) }, painting);
+  const vp = { minX: input.stage.x, minY: input.stage.y, maxX: input.stage.x + W, maxY: input.stage.y + H, scale: 1, width: W, height: H };
+  const composite = api.renderFrame(pose, candidate.pages, vp, [232, 232, 232, 255]);
+  const n = W * H;
+  const pieces: SetupSeamPiece[] = [];
+  for (const piece of pose.pieces) {
+    if (!normalSlots.has(piece.slot)) continue;
+    const isolated = api.renderFrame({ ...pose, pieces: [piece] }, candidate.pages, vp, [0, 0, 0, 0]);
+    const alpha = new Uint8Array(n);
+    for (let p = 0; p < n; p++) alpha[p] = isolated.data[p * 4 + 3];
+    pieces.push({ slot: piece.slot, alpha });
+  }
+  return setupSeamTransmission(input.stage, pieces, composite, painting);
 }
 
 export { sourceSupportFigure as supportFigure } from './assemble.ts';

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Read before upgrading:**
+
+* **`check.json` gains `SETUP_SEAM_TRANSMISSION` when a painting is registered on the setup grid.** Written beside `PART_SUPPORT_REPORT` before `config`, `requirements` and `PASS` when Parts reads a hash-bound `painting_in_rig` or a declared `setup_painting` source, and printed as one `REPORTED` console line before the summary. `bar_outcomes`, the warning tally, `PASS` and the exit code do not move, and every output without a registered painting (including bare `--source`) keeps its bytes. ([#1634](https://github.com/rig-c/parts/issues/1634))
+* **The `status` map that `remesh.json` and `retune.json` carry now follows `check.json`'s key order.** `PART_SUPPORT_REPORT` was listed last and `CUT_JOINT_MATERIAL` second after `ART_JOINT_DISTANCE`, so a carried map holding more than one of those blocks did not match the report it summarised. It now lists `PART_SUPPORT_REPORT`, `SETUP_SEAM_TRANSMISSION`, `ART_JOINT_DISTANCE`, `SETUP_MATCHES_PAINTING`, `BOUNDARY_COLOUR_STEP`, `BEHIND_PART_SEAMS`, `SOURCE_EXPOSURE`, `CUT_JOINT_MATERIAL`, as `check.json` writes them. A revision report whose rig carries two or more of those blocks changes key order; the statuses do not change. ([#1634](https://github.com/rig-c/parts/issues/1634))
+
+### Features
+
+* **check:** `SETUP_SEAM_TRANSMISSION` reports shared normal-blend over/under edges where the setup composite over grey is lighter than the registered painting, ordered by longest contiguous lighter run. ([#1634](https://github.com/rig-c/parts/issues/1634))
+
 ## 2.69.0 (2026-11-30)
 
 A consumer can now derive a new parts set from a recorded one with named parts replaced, every other file kept byte for byte, and a record of what changed. Run receipts now say which parts bytes a `rig` or `check` run read.

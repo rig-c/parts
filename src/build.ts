@@ -6,7 +6,7 @@ import { withoutCheckRows } from './checkrow.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
 import { EDGE_RESIDUAL_FILE, edgeResidualLines } from './edgeresidual.ts';
 import { SUPPORT_DOMAINS_FILE, writeSupportDomains } from './supportdomains.ts';
-import { COINCIDE_LINE, supportLines } from './coincide.ts';
+import { COINCIDE_LINE, SETUP_SEAM_TRANSMISSION_LINE, setupSeamTransmissionLine, supportLines } from './coincide.ts';
 import { DEFAULT_PROJECT_RULE } from './projectrule.ts';
 import { type PaintingAllocationReading, type PaintingAllocationEvent, EDGE_CONTRAST, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
 import { SETUP_PAINTING_LINE, setupPaintingLines } from './setuppainting.ts';
@@ -2560,6 +2560,8 @@ export function checkStage(input: CheckStageInput, rigc: RigcRunner, bin: string
   if (artJoints !== undefined) for (const line of artJointLines(artJoints)) log(`  ${line}`);
   const partSupport = fig[COINCIDE_LINE];
   if (partSupport !== undefined) for (const line of supportLines(partSupport)) log(`  ${line}`);
+  const seamTransmission = fig[SETUP_SEAM_TRANSMISSION_LINE];
+  if (seamTransmission !== undefined) log(setupSeamTransmissionLine(seamTransmission));
   const setupPainting = fig[SETUP_PAINTING_LINE];
   if (setupPainting !== undefined) for (const line of setupPaintingLines(setupPainting)) log(`  ${line}`);
   for (const line of boundaryColourLines(r.boundaryColour)) log(`  ${line}`);
