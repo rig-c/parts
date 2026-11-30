@@ -8,6 +8,7 @@
 
 ### Features
 
+* **`replace-parts`** applies hash-bound PNG edits to a recorded parts set on its existing grid and writes a separate set with a `rig-parts-replacement/1` record. The record lists copied, rederived and omitted paths. ([#1635](https://github.com/rig-c/parts/issues/1635))
 * **check:** `CHECK_SLIDER_STRETCH` rows report the peak triangle's setup area share, whether it lies on the mesh hull, and the last passing dial sample on each side of the range midpoint. ([#1632](https://github.com/rig-c/parts/issues/1632))
 
 ## 2.68.0 (2026-11-30)

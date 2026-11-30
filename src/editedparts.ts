@@ -3,8 +3,8 @@ import type { PartVisibility } from './partvisibility.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import type { EditorReceipt } from './editreceipt.ts';
-import { parseReceiptProducer, type ReceiptProducer } from './receiptproducer.ts';
+import { SHA256_PATTERN, type EditorReceipt } from './editreceipt.ts';
+import { parseReceiptProducer, receiptObject, receiptText, type ReceiptProducer } from './receiptproducer.ts';
 import { refuseIfAny, type Problem } from './errors.ts';
 import { OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { AUTOMATIC_WRITERS, EXCLUDED_PIXEL, NOT_OVERRIDDEN_PIXEL, rgbaEqual, type AutomaticWriter, type PartStageMap, type PixelProvenance, type StageMap, type ValueBaseline } from './provenance.ts';
@@ -16,6 +16,23 @@ import type { PaintingOwner } from './paintingowner.ts';
 
 export type EditedPartReceipt = Omit<EditorReceipt, 'editor'> & { part: string } &
   ({ editor: string; producer?: never } | { producer: ReceiptProducer; editor?: never });
+
+export function editedPartReceiptProblem(value: unknown): string | undefined {
+  if (!receiptObject(value)) return 'missing or invalid receipt object';
+  if (!receiptText(value.part)) return 'missing or invalid part';
+  if (!receiptText(value.file) || /^(?:[\\/]|[A-Za-z]:[\\/])/.test(value.file)) return 'missing or invalid relative file';
+  for (const key of ['sha256', 'from_sha256'] as const) {
+    const hash = value[key];
+    if (typeof hash !== 'string' || !SHA256_PATTERN.test(hash)) return `missing or invalid ${key}`;
+  }
+  const keys = Object.keys(value).sort().join(',');
+  if (keys === 'editor,file,from_sha256,part,sha256') return receiptText(value.editor) ? undefined : 'invalid editor';
+  if (keys === 'file,from_sha256,part,producer,sha256') {
+    try { parseReceiptProducer(value.producer, 'edited part producer'); return undefined; }
+    catch { return 'invalid producer'; }
+  }
+  return 'missing exclusive editor or producer, or unexpected receipt field';
+}
 
 export function orderedEditedPartReceipt(receipt: EditedPartReceipt): EditedPartReceipt {
   const { part, file, sha256, from_sha256, editor, producer } = receipt;
@@ -31,10 +48,7 @@ export interface VerifiedEditedPart {
   bytes: Uint8Array;
   image: Raster;
 }
-export interface EditedPartProvenance {
-  edit: string;
-  dir: string;
-  receipt: EditedPartReceipt;
+export interface EditedPixelCounts {
   changed_px: number;
   changed_counted_px: number;
   changed_excluded_px: number;
@@ -49,7 +63,32 @@ export interface EditedPartProvenance {
    */
   removed_opaque_regions?: EditedPartRemovedRegion[];
 }
+export interface EditedPartProvenance extends EditedPixelCounts {
+  edit: string;
+  dir: string;
+  receipt: EditedPartReceipt;
+}
 export interface EditedPartRemovedRegion { box: [number, number, number, number]; px: number }
+
+export function editedPixelCounts(): EditedPixelCounts {
+  return { changed_px: 0, changed_counted_px: 0, changed_excluded_px: 0, removed_opaque_px: 0 };
+}
+
+/** One shared census for edits applied during or after assembly. */
+export function editedPixelChanged(old: Raster, next: Raster, p: number, counts: EditedPixelCounts, removed: Uint8Array): boolean {
+  const offset = p * 4;
+  if (rgbaEqual(old.data, offset, next.data, offset)) return false;
+  counts.changed_px++;
+  if (next.data[offset + 3] > OPAQUE_ALPHA_ABOVE) counts.changed_counted_px++;
+  else {
+    counts.changed_excluded_px++;
+    if (old.data[offset + 3] > OPAQUE_ALPHA_ABOVE) {
+      counts.removed_opaque_px++;
+      removed[p] = 1;
+    }
+  }
+  return true;
+}
 
 /** 8-connected regions of a part-sized 0/1 mask, ordered as `removed_opaque_regions` requires. */
 export function removedOpaqueRegions(removed: Uint8Array, width: number, height: number): EditedPartRemovedRegion[] {
@@ -107,6 +146,13 @@ export interface EditedPartContext {
 const AT = 'config.assemble.edited_parts';
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
+export function decodeEditedPart(bytes: Uint8Array, receipt: EditedPartReceipt): { image: Raster } | { kind: 'hash' | 'decode'; detail: string } {
+  const found = sha(bytes);
+  if (found !== receipt.sha256) return { kind: 'hash', detail: `file sha256 is ${found}; receipt sha256 ${receipt.sha256} is required` };
+  try { return { image: decodePngBytes(bytes, receipt.file) }; }
+  catch (error) { return { kind: 'decode', detail: `file "${receipt.file}" is not a decodable PNG: ${(error as Error).message.split('\n')[0]}` }; }
+}
+
 /** Read once: validation, decoding and final emission all use these exact bytes. */
 export function readEditedParts(spec: EditedParts | undefined, configPath: string, plan: ReadonlyArray<readonly [string, string, string]>): VerifiedEditedPart[] {
   if (spec === undefined) return [];
@@ -121,13 +167,9 @@ export function readEditedParts(spec: EditedParts | undefined, configPath: strin
     let bytes: Uint8Array;
     try { bytes = new Uint8Array(readFileSync(path)); }
     catch { problems.push({ code: 'ASSEMBLE_EDITED_PART_FILE', object, detail: `file "${receipt.file}" in dir "${spec.dir}" is not readable; a PNG relative to edited_parts.dir is required` }); continue; }
-    const found = sha(bytes);
-    if (found !== receipt.sha256) {
-      problems.push({ code: 'ASSEMBLE_EDITED_PART_SHA256', object, detail: `file sha256 is ${found}; receipt sha256 ${receipt.sha256} is required` });
-      continue;
-    }
-    try { out.push({ index, dir: spec.dir, receipt, bytes, image: decodePngBytes(bytes, receipt.file) }); }
-    catch (error) { problems.push({ code: 'ASSEMBLE_EDITED_PART_DECODES', object, detail: `file "${receipt.file}" is not a decodable PNG: ${(error as Error).message.split('\n')[0]}` }); }
+    const decoded = decodeEditedPart(bytes, receipt);
+    if ('image' in decoded) out.push({ index, dir: spec.dir, receipt, bytes, image: decoded.image });
+    else problems.push({ code: decoded.kind === 'hash' ? 'ASSEMBLE_EDITED_PART_SHA256' : 'ASSEMBLE_EDITED_PART_DECODES', object, detail: decoded.detail });
   }
   refuseIfAny(problems);
   return out;
@@ -191,8 +233,7 @@ export function replaceEditedParts(
     let id = map.edits.indexOf(name) + 1;
     if (id === 0) { map.edits.push(name); id = map.edits.length; }
     const metadata: EditedPartProvenance = { edit: name, dir: edit.dir,
-      receipt: orderedEditedPartReceipt(edit.receipt),
-      changed_px: 0, changed_counted_px: 0, changed_excluded_px: 0, removed_opaque_px: 0 };
+      receipt: orderedEditedPartReceipt(edit.receipt), ...editedPixelCounts() };
     const next: PartStageMap = { name: stage.name, x: stage.x, y: stage.y, w: stage.w, h: stage.h,
       excluded_px: 0, runs: [], pre_seam_writer_runs: [], edited_part: metadata };
     const provenance: PixelProvenance = { unchanged_layer_px: 0, hand_px: 0, automatic_px: 0, edits: [], automatic: [],
@@ -206,14 +247,9 @@ export function replaceEditedParts(
     const baseline = context.baseline;
     for (let p = 0; p < old.width * old.height; p++) {
       const offset = p * 4, prior = previous(), priorSeam = preSeam();
-      const changed = !rgbaEqual(old.data, offset, edit.image.data, offset);
+      const changed = editedPixelChanged(old, edit.image, p, metadata, removed);
       const counted = edit.image.data[offset + 3] > OPAQUE_ALPHA_ABOVE;
       if (!changed && counted) visibility?.copy(edit.image, p, old);
-      if (changed) {
-        metadata.changed_px++;
-        if (counted) metadata.changed_counted_px++; else metadata.changed_excluded_px++;
-      }
-      if (old.data[offset + 3] > OPAQUE_ALPHA_ABOVE && !counted) { metadata.removed_opaque_px++; removed[p] = 1; }
       if (!counted) { next.excluded_px++; append(next.runs, EXCLUDED_PIXEL); append(next.pre_seam_writer_runs, EXCLUDED_PIXEL); continue; }
       opaque++;
       const x = record.x + p % record.w, y = record.y + Math.floor(p / record.w);

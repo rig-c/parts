@@ -116,6 +116,7 @@ import { type LayerSet, readLayers } from './layers.ts';
 import { placeBoneEntriesForSkeleton, poseBoneEntriesForDrawn, REGISTER_OFFSET_BAR, REGISTER_SCALE_BAR, registeredWithinBar, registerSkeleton, SKELETON_LIMB_BONES, skeletonDrawnLength, skeletonLimbJoints } from './limbs.ts';
 import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, type SingleRunPad, tagOf, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
+import { verifyReplacementRecord } from './replaceparts.ts';
 import type { Raster } from './raster/types.ts';
 import { type Mask, newMask } from './raster/types.ts';
 import { type OtherLimbs, splitLines, capOwnershipLines, type SplitCount } from './assemble.ts';
@@ -1948,6 +1949,7 @@ export interface RigInputs {
 export function readRigInputs(config: string, partsDir: string, assemblyRules?: AssemblyRules): RigInputs {
   const { config: cfg, animations: from } = loadConfigAndAnimations(config);
   const parts = readParts(join(partsDir, 'parts.json'));
+  verifyReplacementRecord(partsDir, parts);
   refuseStaleAssembly(config, parts, cfg, assemblyRules);
   const images = new Map<string, Raster>();
   const depthProblems: Problem[] = [];

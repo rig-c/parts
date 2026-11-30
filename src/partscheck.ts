@@ -1,6 +1,6 @@
 /** Assemble-output integrity and explicit unmeasured quality classes. No rig or renderer. */
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { failLine, PartsError, type Problem } from './errors.ts';
 import { FIGURE_MASK_FILE, orderedSourceOverlap, orderedSourceVisibility, partImageReference, partsFileReferences, readParts, type PartsFile, type PartSourceOverlap, type PartSourceVisibility } from './parts.ts';
@@ -8,6 +8,7 @@ import { readPng } from './raster/png.ts';
 import { RasterError } from './raster/types.ts';
 import { NotAPngError } from '@rig-c/core/png';
 import { SOURCE_COVER_SPEC, sourceCoverReport } from './sourcecover.ts';
+import { readRegularFile, walkPartsFiles } from './partsfiles.ts';
 
 export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/1';
 export const PARTS_CHECK_FILE = 'parts-check.json';
@@ -182,7 +183,7 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   try {
     const manifestPath = join(home, 'parts.json');
     if (lstatSync(manifestPath).isFile()) {
-      const bytes = readFileSync(manifestPath);
+      const bytes = readRegularFile(manifestPath);
       initialManifestHash = createHash('sha256').update(bytes).digest('hex');
       const raw: unknown = JSON.parse(bytes.toString('utf8'));
       if (object(raw)) {
@@ -198,27 +199,16 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   }
   const inventory = (reportErrors: boolean): PartsCheckInput[] => {
     const rows = new Map<string, PartsCheckInput>();
-    const visit = (name: string): void => {
-      if (ignoredPaths.has(name)) return;
-      const path = join(home, name);
-      try {
-        const stat = lstatSync(path);
-        if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) {
-          rows.set(name, { path: name, status: 'unreadable', sha256: null });
-          if (reportErrors) refuse('PARTS_CHECK_INPUT_READ', name, 'non-regular input', 'regular file or directory', 'input links and special files require a regular-file scratch copy');
-        } else if (stat.isDirectory()) {
-          for (const entry of readdirSync(path).sort()) visit(name === '.' ? entry : `${name}/${entry}`);
-        } else {
-          rows.set(name, { path: name, status: 'read', sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
-        }
-      } catch (error) {
-        if (!ioError(error)) throw error;
-        const missing = 'code' in error && error.code === 'ENOENT';
-        rows.set(name, { path: name, status: missing ? 'missing' : 'unreadable', sha256: null });
-        if (reportErrors) refuse('PARTS_CHECK_INPUT_READ', name, clean(error.message), 'readable regular input', 'input inventory could not read this object');
-      }
-    };
-    visit('.');
+    walkPartsFiles(home, ignoredPaths, (name, path) => {
+      rows.set(name, { path: name, status: 'read', sha256: createHash('sha256').update(readRegularFile(path)).digest('hex') });
+    }, (name, error) => {
+      const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+      rows.set(name, { path: name, status: missing ? 'missing' : 'unreadable', sha256: null });
+      if (!reportErrors) return;
+      if (error === undefined) refuse('PARTS_CHECK_INPUT_READ', name, 'non-regular input', 'regular file or directory', 'input links and special files require a regular-file scratch copy');
+      else if (ioError(error)) refuse('PARTS_CHECK_INPUT_READ', name, clean(error.message), 'readable regular input', 'input inventory could not read this object');
+      else throw error;
+    });
     for (const name of [...requiredPaths, ...optionalPaths]) if (!rows.has(name)) {
       rows.set(name, { path: name, status: optionalPaths.has(name) ? 'absent' : 'missing', sha256: null });
     }

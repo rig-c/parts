@@ -9,6 +9,7 @@ import { modelArrayMap, serializeModelArrayMap } from './src/modelarray.ts';
 import { externalReceipt } from './src/externalreceipt.ts';
 import { BUST_LANDMARKS_ACT_SCHEMA, BUST_LANDMARKS_COMMENT_ACT_SCHEMA, BUST_LANDMARKS_PROVENANCE_SPEC, BUST_LANDMARKS_PROVENANCE_SUFFIX, BUST_POINT_SHAPE_FIELDS, bustShapeClause, type BustSidecar, effectiveBustShape, planBustLandmarks, readBustSidecar, stageBustLandmarks, stageReplacements, type StagedBustLandmarks } from './src/bustlandmarks.ts';
 import { writeEditedPart } from './tools/edited-part-cli.ts';
+import { replaceParts } from './src/replaceparts.ts';
 /**
  * rig-parts — one painting and its See-through layers in, Spine-ready parts
  * and rig specs out, verified through rig-c.
@@ -87,6 +88,10 @@ usage:
   rig-parts external-receipt --verify <receipt.json>
       Record both file hashes and the declared editor in one edited_parts receipt.
       Update only explicitly named configs; build verifies the assembled baseline.
+
+  rig-parts replace-parts --parts <dir> --edits <json> --out <dir> [--source-sha256 <sha256>]
+      Derive a new parts set from a recorded set and hash-bound replacement PNGs.
+      Write the derivation record and retain independent files byte for byte.
 
   rig-parts diff-components --stack <png> --painting <png> --parts <parts.json> --floor <px>
       [--threshold <channel>] [--figure <binary-png>] [--owners] (--out <json> | --verify <json>)
@@ -1293,6 +1298,7 @@ function printLayerTable(set: LayerSet): void {
  */
 const TAKES = {
   'edited-part': { valued: ['--config', '--part', '--file', '--from', '--editor', '--producer', '--parts', '--rig-config'], switches: ['--help'] },
+  'replace-parts': { valued: ['--parts', '--edits', '--out', '--source-sha256'], switches: ['--help'] },
   'external-receipt': { valued: ['--kind', '--file', '--painting', '--producer', '--out', '--verify'], switches: ['--help'] },
   'check-parts': { valued: ['--parts', '--out'], switches: ['--json', '--help'] },
   'bust-landmarks': { valued: ['--from-act', '--parts', '--config', '--out'], switches: ['--write-config', '--help'] },
@@ -2921,6 +2927,21 @@ function cmdEditedPart(args: string[]): number {
   } catch (error) { return printRefusal(error); }
 }
 
+function cmdReplaceParts(args: string[]): number {
+  const values = flags(args, 'replace-parts', ['--parts', '--edits', '--out']);
+  if (typeof values === 'string') return usage(values);
+  try {
+    replaceParts({
+      parts: values.get('--parts')!,
+      edits: values.get('--edits')!,
+      out: values.get('--out')!,
+      sourceSha256: values.get('--source-sha256'),
+    });
+    console.log('replace-parts: wrote the derived parts set and its replacement record');
+    return EXIT_OK;
+  } catch (error) { return printRefusal(error); }
+}
+
 function cmdExternalReceipt(args: string[]): number {
   const f = flags(args, 'external-receipt', []);
   if (typeof f === 'string') return usage(f);
@@ -3224,6 +3245,7 @@ function main(argv: string[]): number | Promise<number> {
   if (command === 'depth-map') return cmdDepthMap(rest);
   if (command === 'depth-place') return cmdDepthPlace(rest);
   if (command === 'edited-part') return cmdEditedPart(rest);
+  if (command === 'replace-parts') return cmdReplaceParts(rest);
   if (command === 'external-receipt') return cmdExternalReceipt(rest);
   if (command === 'bust-landmarks') return cmdBustLandmarks(rest);
   if (command === 'depth-bind') return cmdDepthBind(rest);

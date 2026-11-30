@@ -1,9 +1,9 @@
 import { assemblyFieldDigest, isSplitTakeMetadataField } from './assembly-reading.ts';
-import { compareRemovedRegions, orderedEditedPartReceipt, type EditedPartReceipt, type EditedPartRemovedRegion } from './editedparts.ts';
-import { parseReceiptProducer, receiptText } from './receiptproducer.ts';
+import { compareRemovedRegions, editedPartReceiptProblem, orderedEditedPartReceipt, type EditedPartRemovedRegion } from './editedparts.ts';
 import { takenSourceProblems, type TakenLayerSource } from './takesource.ts';
 import { AUTOMATIC_WRITERS, provenanceAddsUp, type PixelProvenance, type CutOwnership } from './provenance.ts';
 import { baseAnchorProblems, orderedBaseAnchor, type BaseAnchor } from './baseanchor.ts';
+import { REPLACEMENT_RECORD_PATH } from './replacementrecord.ts';
 import { partDepthProblems, type PartDepthReference } from './depthsheets.ts';
 /**
  * The output contract of the assemble stage: `parts.json`, one record per
@@ -155,6 +155,8 @@ export interface PartRecord {
   w: number;
   h: number;
   opaque_px: number;
+  /** On a post-assembly replacement, the original scope of the mandatory assembly counters and authored-unit provenance. */
+  assembly_opaque_px?: number;
   source_visibility?: PartSourceVisibility;
   source_state_map?: PartSourceStateMap;
   /** With `source_visibility` only: every later part this one overlaps, in draw order (issue #1474). */
@@ -464,6 +466,8 @@ export interface AssemblyConfigRecord {
 
 export interface PartsFile {
   assembly_config?: AssemblyConfigRecord;
+  /** Current derivation attestation, relative to the directory holding parts.json. */
+  replacement_record?: string;
   /** Optional on legacy packages; binds the opaque RGB raster assemble actually read. */
   painting_in_rig?: PaintingInRig;
   /** Structural moves, independent of per-pixel value equality. */
@@ -522,8 +526,8 @@ export interface SceneRecord {
   figure_mask: string;
 }
 
-const TOP_KEYS = ['assembly_config', 'painting_in_rig', 'rig_size', 'scale_rig_per_source', 'parts', 'ghost_px', 'recomposite', 'scene', 'occluder_plates', 'occluder_grow', 'occluder_guard', 'single_run_pad', 'alternates', 'motion_seams', 'cut_ownership'] as const;
-const REQUIRED_TOP_KEYS = TOP_KEYS.filter((k) => k !== 'assembly_config' && k !== 'painting_in_rig' && k !== 'recomposite' && k !== 'scene' && k !== 'single_run_pad' && k !== 'occluder_plates' && k !== 'occluder_grow' && k !== 'occluder_guard' && k !== 'alternates' && k !== 'motion_seams' && k !== 'cut_ownership');
+const TOP_KEYS = ['assembly_config', 'painting_in_rig', 'rig_size', 'scale_rig_per_source', 'parts', 'ghost_px', 'recomposite', 'scene', 'occluder_plates', 'occluder_grow', 'occluder_guard', 'single_run_pad', 'alternates', 'motion_seams', 'cut_ownership', 'replacement_record'] as const;
+const REQUIRED_TOP_KEYS = TOP_KEYS.filter((k) => k !== 'assembly_config' && k !== 'painting_in_rig' && k !== 'recomposite' && k !== 'scene' && k !== 'single_run_pad' && k !== 'occluder_plates' && k !== 'occluder_grow' && k !== 'occluder_guard' && k !== 'alternates' && k !== 'motion_seams' && k !== 'cut_ownership' && k !== 'replacement_record');
 export const OCCLUDER_PLATE_KEYS = ['receipt', 'receipt_sha256', 'occluder_sha256', 'painting_sha256', 'output_sha256', 'mask_sha256'] as const;
 export const OCCLUDER_GROW_KEYS = ['occluder', 'image', 'grow', 'covered_px_before', 'covered_px_after'] as const;
 export const OCCLUDER_GUARD_KEYS = ['occluder', 'image', 'guard', 'guarded_px_before', 'guarded_px_after'] as const;
@@ -543,6 +547,7 @@ export const PART_KEYS = [
   'w',
   'h',
   'opaque_px',
+  'assembly_opaque_px',
   'source_visibility',
   'source_state_map',
   'source_overlaps',
@@ -569,7 +574,7 @@ const LIMB_KEY = 'limb';
 const COUNT_KEYS = PART_KEYS.slice(2).filter((k) => k !== FRINGE_KEY && k !== CUT_FROM_KEY && k !== LIMB_KEY && k !== 'depth' && k !== 'provenance' && k !== 'taken_layers' && k !== 'source_visibility' && k !== 'source_state_map' && k !== 'source_overlaps') as ReadonlyArray<(typeof PART_KEYS)[number]>;
 /** The port's own counts: all three or none (none = a record the reference wrote). */
 export const VISIBILITY_KEYS = ['visible_px', 'occluded_px', 'visible_not_projected_px'] as const;
-const REQUIRED_KEYS = PART_KEYS.filter((k) => k !== 'painting_extension_px' && !(VISIBILITY_KEYS as readonly string[]).includes(k) && k !== FRINGE_KEY && k !== CUT_FROM_KEY && k !== LIMB_KEY && k !== 'depth' && k !== 'provenance' && k !== 'taken_layers' && k !== 'source_visibility' && k !== 'source_state_map' && k !== 'source_overlaps');
+const REQUIRED_KEYS = PART_KEYS.filter((k) => k !== 'assembly_opaque_px' && k !== 'painting_extension_px' && !(VISIBILITY_KEYS as readonly string[]).includes(k) && k !== FRINGE_KEY && k !== CUT_FROM_KEY && k !== LIMB_KEY && k !== 'depth' && k !== 'provenance' && k !== 'taken_layers' && k !== 'source_visibility' && k !== 'source_state_map' && k !== 'source_overlaps');
 
 /** Where a part came from: a See-through run and a v3 tag or an author-made layer's `author:<label>` (issue #256), or the painting itself for a patch. */
 export type From = { run: 'full' | 'head'; tag: string } | { run: 'painting'; patch: string };
@@ -618,14 +623,6 @@ function editedRemovedRegions(value: unknown, removed: number, w: unknown, h: un
   });
   const sum = regions.reduce((n, r) => n + r.px, 0);
   if (sum !== removed) fail('PARTS_COUNTS_ADD_UP', object, `px sum to ${sum}; removed_opaque_px ${removed} is required`);
-}
-
-function validEditedPartAuthor(receipt: EditedPartReceipt): boolean {
-  const keys = Object.keys(receipt).sort().join(',');
-  if (keys === 'editor,file,from_sha256,part,sha256') return receiptText(receipt.editor);
-  if (keys !== 'file,from_sha256,part,producer,sha256') return false;
-  try { parseReceiptProducer(receipt.producer, 'edited part producer'); return true; }
-  catch { return false; }
 }
 
 const OWNERSHIP_KEYS = ['edit', 'from', 'into', 'moved_in_opaque_px', 'retained_band_opaque_px', 'cleared_opaque_px', 'under_filled_px', 'under_filled_opaque_px', 'net_cleared_opaque_px', 'under_plate'] as const;
@@ -766,6 +763,7 @@ export function serializeParts(file: PartsFile): string {
     } }),
     parts: serializePartList(file.parts),
     ...(file.assembly_config === undefined ? {} : { assembly_config: { sha256: file.assembly_config.sha256, fields: file.assembly_config.fields.map(({ name, sha256 }) => ({ name, sha256 })) } }),
+    ...(file.replacement_record === undefined ? {} : { replacement_record: file.replacement_record }),
     ...(file.cut_ownership === undefined ? {} : { cut_ownership: orderedOwnership(file.cut_ownership) }),
     ...(file.motion_seams === undefined ? {} : { motion_seams: file.motion_seams.map(({ part, neighbour }) => ({ part, neighbour })) }),
     ghost_px: Object.fromEntries(Object.keys(file.ghost_px).sort().map((k) => [k, file.ghost_px[k]])),
@@ -837,7 +835,10 @@ function paintingImageReference(painting: PaintingInRig): PartsFileReference {
 
 /** Read the manifest without opening, hashing or decoding its PNG references. */
 export function partsFileReferences(dir: string): PartsFileReference[] {
-  const file = readPartsManifest(join(dir, 'parts.json'));
+  return declaredPartsFiles(readPartsManifest(join(dir, 'parts.json')));
+}
+
+export function declaredPartsFiles(file: PartsFile): PartsFileReference[] {
   const references: PartsFileReference[] = [];
   const addScene = (scene: SceneRecord | undefined): void => {
     if (scene !== undefined) references.push({ path: scene.figure_mask, role: 'figure_mask' });
@@ -1056,10 +1057,7 @@ function checkProvenance(raw: unknown, opaque: unknown, object: string, fail: (c
     const valid = e !== null && e !== undefined && typeof e === 'object' && !Array.isArray(e) && [keys, withRegions].includes(Object.keys(e).sort().join(',')) &&
       typeof e.edit === 'string' && /^edited_parts\[\d+\]$/.test(e.edit) && relativePath(e.dir) &&
       [e.changed_px, e.changed_counted_px, e.changed_excluded_px, e.removed_opaque_px].every(count) &&
-      e.receipt !== null && typeof e.receipt === 'object' && !Array.isArray(e.receipt) &&
-      validEditedPartAuthor(e.receipt) &&
-      nonempty(e.receipt.part) && e.receipt.part === identity?.name && relativePath(e.receipt.file) &&
-      [e.receipt.sha256, e.receipt.from_sha256].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s));
+      editedPartReceiptProblem(e.receipt) === undefined && e.receipt.part === identity?.name;
     if (!valid) fail('PARTS_FIELD_TYPE', object + ' edited_part', 'requires edited_parts[i], a config-relative dir, a receipt with the enclosing part name, dir-relative file, two lowercase sha256 hashes and either editor or producer, and four nonnegative safe integer change counts');
     else {
       const area = typeof identity?.w === 'number' && typeof identity.h === 'number' ? identity.w * identity.h : NaN;
@@ -1097,6 +1095,9 @@ function checkParts(raw: unknown, path: string): PartsFile {
   const o = raw as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!(TOP_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${path} key "${k}"`, `is not a parts.json field; known: ${TOP_KEYS.join(', ')}`);
   for (const k of REQUIRED_TOP_KEYS) if (!(k in o)) fail('PARTS_FIELD_PRESENT', `${path} field "${k}"`, 'is absent and required');
+  if ('replacement_record' in o && (typeof o.replacement_record !== 'string' || !REPLACEMENT_RECORD_PATH.test(o.replacement_record))) {
+    fail('PARTS_FIELD_TYPE', `${path} field "replacement_record"`, 'requires a .parts-replacements/<lowercase sha256>.json path');
+  }
   if ('assembly_config' in o) {
     const value = o.assembly_config as Partial<AssemblyConfigRecord> | null;
     const digest = (input: unknown): input is string => typeof input === 'string' && /^[a-f0-9]{64}$/.test(input);
@@ -1171,7 +1172,12 @@ function checkParts(raw: unknown, path: string): PartsFile {
         if (k in r && !(Number.isInteger(r[k]) && (r[k] as number) >= 0)) fail('PARTS_FIELD_TYPE', `${label} field "${k}"`, `is ${show(r[k])}; a non-negative integer is required`);
       }
       const count = (k: string): number | null => (Number.isInteger(r[k]) && (r[k] as number) >= 0 ? (r[k] as number) : null);
-      if ('provenance' in r) checkProvenance(r.provenance, r.opaque_px, label + ' provenance', fail, 'depth' in r, { name: r.name, w: r.w, h: r.h });
+      const assemblyOpaque = count('assembly_opaque_px');
+      if ('assembly_opaque_px' in r && (!('replacement_record' in o) || assemblyOpaque === null || !Number.isSafeInteger(assemblyOpaque) ||
+          (typeof r.w === 'number' && typeof r.h === 'number' && assemblyOpaque > r.w * r.h))) {
+        fail('PARTS_FIELD_TYPE', label + ' assembly_opaque_px', 'requires a replacement record and an original opaque count within the crop');
+      }
+      if ('provenance' in r) checkProvenance(r.provenance, assemblyOpaque ?? r.opaque_px, label + ' provenance', fail, 'depth' in r, { name: r.name, w: r.w, h: r.h });
       checkPaintingExtensionCount(r, label, fail);
       if ('source_visibility' in r) checkSourceVisibility(r.source_visibility, r.opaque_px, label, fail);
       if ('source_state_map' in r) checkSourceStateMap(r, label, fail);
@@ -1183,10 +1189,10 @@ function checkParts(raw: unknown, path: string): PartsFile {
       }
       if (from !== null && from.run === 'painting' && op !== null) {
         // A patch is 100 % source: every count is opaque_px or 0 (module doc).
-        const whole = ['visible_px', 'projected_core_px', 'source_px_taken'].filter((k) => k in r && count(k) !== op);
+        const whole = ['visible_px', 'projected_core_px', 'source_px_taken'].filter((k) => k in r && count(k) !== (k === 'visible_px' ? op : assemblyOpaque ?? op));
         const none = ['occluded_px', 'visible_not_projected_px', 'refused_drift_px', 'merged_px'].filter((k) => k in r && count(k) !== 0);
         if (whole.length > 0 || none.length > 0) {
-          const said = [...whole.map((k) => `${k} ${show(r[k])} (opaque_px ${op} required)`), ...none.map((k) => `${k} ${show(r[k])} (0 required)`)].join(', ');
+          const said = [...whole.map((k) => `${k} ${show(r[k])} (${assemblyOpaque === null || k === 'visible_px' ? 'opaque_px' : 'assembly_opaque_px'} ${k === 'visible_px' ? op : assemblyOpaque ?? op} required)`), ...none.map((k) => `${k} ${show(r[k])} (0 required)`)].join(', ');
           fail('PARTS_COUNTS_ADD_UP', `${label}`, `is a painting patch (${String(r.from)}), which is 100 % source; ${said}`);
         }
       }

@@ -1355,7 +1355,7 @@ function alphaCount(img: Raster, y0: number, y1: number): number {
 }
 
 /** Pixels with alpha strictly above `OPAQUE_ALPHA_ABOVE` (8) in `img`, the count `parts.json` records as `opaque_px`. */
-function opaqueCount(img: Raster): number {
+export function opaqueCount(img: Raster): number {
   let n = 0;
   for (let i = 3; i < img.data.length; i += 4) if (img.data[i] > OPAQUE_ALPHA_ABOVE) n++;
   return n;

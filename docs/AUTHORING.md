@@ -6952,6 +6952,95 @@ documents do not ship). Each is an input this package built; none is an author's
 | <a id="COMPARE_WARMUP_UNSUPPORTED"></a>`COMPARE_WARMUP_UNSUPPORTED` | a physics warm-up other than 0 was asked of the comparison; physics resets at time 0 and steps from there | an input this package built, not an author's: report it with the line |
 | <a id="SKINNING_RANGE_UNSUPPORTED"></a>`SKINNING_RANGE_UNSUPPORTED` | `skinningEnvelopeBone` was handed a bone range not declared by the bone's own keys (a physics swing, a range read off a posed schedule), or a bone whose setup scale is not uniform; the bound is not proven, so it is refused | nothing to change for the build: inside the residual clause it means the residual veto was not applied to that bone, and the motion comparison decides |
 
+### replace-parts
+
+Use `replace-parts` when you have a recorded parts set and replacement PNGs
+edited in the existing part crops. Give it a new, disjoint output directory.
+
+```sh
+rig-parts replace-parts --parts recorded --edits edits.json --out revised
+```
+
+An edit file has this shape (substitute the recorded rig size, part box and
+PNG hashes).
+
+```json
+{
+  "rig_size": [1920, 1080],
+  "dir": ".",
+  "edits": [
+    {
+      "box": [0, 0, 24, 12],
+      "receipt": {
+        "part": "under",
+        "file": "under.png",
+        "sha256": "<replacement PNG SHA-256>",
+        "from_sha256": "<recorded PNG SHA-256>",
+        "editor": "retouch"
+      }
+    }
+  ]
+}
+```
+
+`dir` resolves from the edit file's directory and `file` resolves from `dir`.
+Each edit names one existing part and carries one receipt. The receipt uses
+the [edited-part author declaration](#edited-rig-space-parts-assembleedited_parts-issue-1278),
+with either `editor` or `producer`. `from_sha256` is required for each edit and
+binds the exact encoded source PNG bytes. `sha256` binds the encoded replacement
+PNG bytes. The command always computes the whole source set's digest. To pin
+the command to an independently accepted inventory, also pass
+`--source-sha256 <accepted-digest>`.
+
+The output uses the recorded rig grid, crop origin and crop extent. The command
+remeasures the edited part's opaque pixel count and derives change and removal
+evidence from the two PNGs. Live per-pixel source claims require bound source
+evidence. For a part with scalar depth, a support change keeps surviving
+samples and uses them to extend depth over the new support. Depth readings are
+refreshed when their measured support changes. A retained part's cross-part
+evidence must still hold at the same rig coordinates, including overlap and
+draw order and any recorded dependency affected by the edit. All replacements
+are evaluated together on the final set. The guard protects retained records,
+so editing both members of a pair in one call can avoid invalidating a
+retained record for either member. Affected evidence on a third, retained
+part must still hold.
+
+The bound painting, source figure mask and retained part assets are copied
+byte-for-byte. The recomposite reading in `parts.json` is measured against
+the final stack when the source has a bound painting. A legacy set without a
+bound painting loses its prior recomposite reading if there is no scene mask
+binding that requires the reading. Composite preview and error PNGs, prior
+rigs, and old check reports are omitted. The revised row records fresh
+`opaque_px` and keeps its original count under `assembly_opaque_px` to scope
+the assembly counters. Read the `replacement_record` pointer in
+`revised/parts.json` for the sorted path lists and the source and result
+digests. Keep the source set to consult its original measurements.
+
+In Bun, import `replacementTreeDigest` from `@rig-c/parts/replace-parts`.
+`replacementTreeDigest(recorded)` returns the digest accepted by
+`--source-sha256`. `replacementTreeDigest(revised, { result: true })`
+excludes the one record that `revised/parts.json` points to and returns the
+result digest. Result mode requires both the pointer and its record file.
+Source mode includes all regular files, including any earlier records.
+
+| rule | means | change |
+| --- | --- | --- |
+| <a id="REPLACE_PART_GRID"></a>`REPLACE_PART_GRID` | The edit declares a different rig grid or box, or the PNG dimensions differ from the recorded crop. | Keep the source rig size, part box and PNG dimensions. |
+| <a id="REPLACE_PART_UNKNOWN"></a>`REPLACE_PART_UNKNOWN` | The receipt names a part absent from the source set. | Use a recorded source part name. |
+| <a id="REPLACE_PART_RECEIPT"></a>`REPLACE_PART_RECEIPT` | A required receipt is missing, malformed or fails its byte binding. | Supply one valid receipt per edit with both PNG hashes and an author declaration. |
+| <a id="REPLACE_PART_SOURCE_HASH"></a>`REPLACE_PART_SOURCE_HASH` | The computed source set digest differs from the supplied `--source-sha256`. | Use the accepted source set. |
+| <a id="REPLACE_PART_NEIGHBOUR"></a>`REPLACE_PART_NEIGHBOUR` | A retained part's dependency changes or cannot be established at the reported location. | Supply an edit that preserves the retained part's derivation. |
+| <a id="REPLACE_PART_DEPTH_SUPPORT"></a>`REPLACE_PART_DEPTH_SUPPORT` | A changed depth support has no surviving samples. | Preserve shared depth support from which to extend. |
+| <a id="REPLACE_PART_INPUT"></a>`REPLACE_PART_INPUT` | The set inventory contains an unreadable or unsupported path, or a file changed after inventory. | Supply a stable tree of readable regular files and directories. |
+| <a id="REPLACE_PART_OUTPUT"></a>`REPLACE_PART_OUTPUT` | The output already exists, overlaps an input, or cannot be published. | Use a new, writable output directory outside all inputs. |
+| <a id="REPLACE_PART_RECORD"></a>`REPLACE_PART_RECORD` | The derivation record or its binding is missing or invalid. | Use the matching, complete derived set and its original record. |
+
+The output is published only after validation. Its record attests derivation
+from the recorded set. Reproducing the original assembly from its painting
+and layers is outside the scope of this command. Run `rig` from the revised
+set with the original assembly config and run `check` on the fresh rig to
+obtain downstream verification for the revised pixels.
+
 ### check-parts
 
 Run `rig-parts check-parts --parts <assembled-dir> --out <disjoint-report-dir>`
