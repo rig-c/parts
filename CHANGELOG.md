@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Read before upgrading:**
+
+* **`check.json`'s `slider_stretch.rows[]` entries gain keys when a peak is measured.** Each measured row adds `last_passing_dial` (`{ lower, upper }`, each a dial sample or `null` when the midpoint sample fails) before `peak`, and `peak` adds `area_share` and `on_hull` after `edge`; `CHECK_SLIDER_STRETCH` lines append the same three facts. `SKIP` rows, rows with no measured peak, and every build, check and compose output with no slider binding keep their bytes. ([#1632](https://github.com/rig-c/parts/issues/1632))
+
+### Features
+
+* **check:** `CHECK_SLIDER_STRETCH` rows report the peak triangle's setup area share, whether it lies on the mesh hull, and the last passing dial sample on each side of the range midpoint. ([#1632](https://github.com/rig-c/parts/issues/1632))
+
 ## 2.68.0 (2026-11-30)
 
 A consumer can now see whether a clip that a slider applies stretches a mesh anywhere in the dial's declared range, not only along the clip played as a walk. Each dial sample is posed by Core.

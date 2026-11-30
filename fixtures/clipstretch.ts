@@ -80,10 +80,10 @@ export function writeClipStretchScene(
   return { scene, source };
 }
 
-// #1627 reproduction measured on the flat cloth fixture with Core 3.12.0.
+// #1627 / #1632 reproduction measured on the flat cloth fixture with Core 3.12.0.
 const REPRODUCTION = [
-  { name: 'red', max: 12, dialPeak: 2.666667, dialStatus: 'FAIL', dialFrame: 18, dialTime: 1.5 },
-  { name: 'green', max: 4, dialPeak: 1.333333, dialStatus: 'PASS', dialFrame: 6, dialTime: 0.5 },
+  { name: 'red', max: 12, dialPeak: 2.666667, dialStatus: 'FAIL', dialFrame: 18, dialTime: 1.5, dialLower: 0, dialUpper: 7 },
+  { name: 'green', max: 4, dialPeak: 1.333333, dialStatus: 'PASS', dialFrame: 6, dialTime: 0.5, dialLower: 0, dialUpper: 4 },
 ] as const;
 const PLAYED_PEAK = '4.018586x';
 const PLAYED_AT = 'frame 24 at 2.000000 s';
@@ -91,6 +91,8 @@ const DIAL_SAMPLE = 12;
 const DIAL_MESH = 'figure:cloth';
 const DIAL_TRIANGLE = 7;
 const DIAL_EDGE = [8, 7] as const;
+const DIAL_AREA_SHARE = 0.083333;
+const DIAL_ON_HULL = true;
 
 function generateReproduction(dir: string) {
   mkdirSync(dir, { recursive: true });
@@ -128,7 +130,7 @@ function checkReproduction(expected: string, actual: string, relative = ''): voi
 type Reproduction = ReturnType<typeof generateReproduction>[number];
 
 function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string): boolean {
-  const { name, scene, max, dialPeak, dialStatus, dialFrame, dialTime } = variant;
+  const { name, scene, max, dialPeak, dialStatus, dialFrame, dialTime, dialLower, dialUpper } = variant;
   const mode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE };
   const { rig, motion, images } = readSceneForClipStretch(scene, mode);
   const clip = 'figure:squeeze';
@@ -159,14 +161,18 @@ function checkFigures(variant: Reproduction, rigc: RigcRunner, scratch: string):
     const row = readSliderStretch(build, sliderStretchBindings({ ...rig }))?.rows.find(row => row.slider === slider && row.clip === clip);
     if (row !== undefined) console.log(sliderStretchLine(row));
     const peak = row?.peak;
+    const reach = row?.last_passing_dial;
     const dialMatches = row?.status === dialStatus && row.reason === undefined && row.range?.[0] === 0 && row.range[1] === max &&
+      reach?.lower === dialLower && reach.upper === dialUpper &&
       peak?.severity === dialPeak && peak.dial_value === max && peak.sample === DIAL_SAMPLE &&
       peak.clip_frame === dialFrame && peak.clip_time_s === dialTime && peak.slot === DIAL_MESH && peak.attachment === DIAL_MESH &&
-      peak.triangle === DIAL_TRIANGLE && peak.edge[0] === DIAL_EDGE[0] && peak.edge[1] === DIAL_EDGE[1];
+      peak.triangle === DIAL_TRIANGLE && peak.edge[0] === DIAL_EDGE[0] && peak.edge[1] === DIAL_EDGE[1] &&
+      peak.area_share === DIAL_AREA_SHARE && peak.on_hull === DIAL_ON_HULL;
     if (!dialMatches) {
       console.error(`${name}: CHECK_SLIDER_STRETCH expected ${dialStatus} at exactly ${dialPeak.toFixed(6)}x for ${slider} in [0, ${max}], ` +
         `dial ${max}, sample ${DIAL_SAMPLE}, clip frame ${dialFrame} at ${dialTime.toFixed(6)} s, ` +
-        `slot ${DIAL_MESH}, attachment ${DIAL_MESH}, triangle ${DIAL_TRIANGLE}, edge ${DIAL_EDGE.join('-')}`);
+        `slot ${DIAL_MESH}, attachment ${DIAL_MESH}, triangle ${DIAL_TRIANGLE}, edge ${DIAL_EDGE.join('-')}, ` +
+        `area share ${DIAL_AREA_SHARE.toFixed(6)}, on_hull ${DIAL_ON_HULL}, last passing dial [${dialLower}, ${dialUpper}]`);
     }
     figuresMatch = playedMatches && dialMatches;
   });

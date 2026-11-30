@@ -1523,8 +1523,9 @@ The console prints only the reason after the binding name, for example
 | --- | --- |
 | `slider`, `clip`, `status` | Binding names and the diagnostic outcome, `PASS`, `FAIL`, or `SKIP`. |
 | `range`, `sample_count` | Inclusive resolved `[from, max]`, or `null` when no valid bone-driven range resolves, and the number of dial samples read. A complete sweep reads 13 evenly spaced values including both endpoints. Equal endpoints retain `[from, max]` with zero samples. |
-| `peak` | `severity` (raw), `gate` (rounded), `dial_value`, `sample` (zero-based ordinal), `clip_frame` (integer on the clip grid, `null` off-grid), `clip_time_s` (applied time after wrapping), `slot`, `attachment`, `triangle`, `vertices`, and `edge`. Present when a peak was measured. |
-| `reason` | Explains an unmeasured `SKIP`, refused bounds, or an incomplete sweep. A `SKIP` has zero samples and omits `peak`. A measured failing peak remains a `FAIL` when a different sample is missing. |
+| `last_passing_dial` | `{ lower, upper }` walking outward from midpoint sample 6: each side is the last consecutive passing grid sample (`from` or `max` when that side never fails), or `null` when midpoint sample 6 itself fails (by stretch or pose refusal). Present exactly when `peak` is; a row is `PASS` iff `lower === from` and `upper === max` (issue #1632). |
+| `peak` | `severity` (raw), `gate` (rounded), `dial_value`, `sample` (zero-based ordinal), `clip_frame` (integer on the clip grid, `null` off-grid), `clip_time_s` (applied time after wrapping), `slot`, `attachment`, `triangle`, `vertices`, `edge`, `area_share` (the peak triangle's rest area over its mesh's total rest area, rounded to 6 decimals), and `on_hull` (`true` iff at least one of the triangle's undirected edges is used by only one triangle of the mesh's rest triangles). Present when a peak was measured (issues #1627, #1632). |
+| `reason` | Explains an unmeasured `SKIP`, refused bounds, or an incomplete sweep. A `SKIP` has zero samples and omits `last_passing_dial` and `peak`. A measured failing peak remains a `FAIL` when a different sample is missing. |
 | `row_scope`, `row_kind`, `row_subjects` | Standard check-row metadata. The scope is `rig` with no part subjects. A `FAIL` is an advisory finding. |
 
 The stock console displays measured `FAIL` rows at the existing `WARN` level.

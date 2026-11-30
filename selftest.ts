@@ -30907,12 +30907,19 @@ function runBuildSuite(): number {
       `stock exit ${bare.status}; ${treeProductFiles(bare.out).length} files against the explicit default; ${files.length} differences`,
       'issue #1623: the ordinary build and its stock check stay on the existing default route. BU24 plants an output change the byte comparison must detect');
     const bareSliderReport = readJsonFile(join(bare.out, 'check', 'check.json'));
+    const bareCheckBytes = readFileSync(join(bare.out, 'check', 'check.json'), 'utf8');
     say('BU1627_NO_SLIDER_BUILD_AND_ITS_STOCK_CHECK_KEEP_THE_DEFAULT_PRODUCT_BYTES',
       bare.status === 0 && ctl.status === 0 && files.length === 0 && sameLines && bareSliderReport?.PASS === true &&
         !Object.hasOwn(bareSliderReport, 'slider_stretch') &&
         !bare.lines.some(line => line.includes('CHECK_SLIDER_STRETCH') || line.includes('Slider dial ranges')) && plantFiles.length > 0,
       `default build exits ${bare.status}/${ctl.status}, ${files.length} product differences, identical logs ${sameLines}; direct plant ${plantFiles.length} differences`,
       'issue #1627: the existing default build comparison holds both the rig and its stock check to matching bytes, with no empty slider report or notice');
+    say('BU1632_NO_SLIDER_BUILD_OMITS_PEAK_FACTS_AND_KEEPS_PRODUCT_BYTES',
+      bare.status === 0 && ctl.status === 0 && files.length === 0 && sameLines && plantFiles.length > 0 &&
+        !['slider_stretch', 'last_passing_dial', 'area_share', 'on_hull', 'last passing dial'].some(token =>
+          bareCheckBytes.includes(token) || bare.lines.some(line => line.includes(token))),
+      `no-slider build exits ${bare.status}/${ctl.status}, ${files.length} product differences, identical logs ${sameLines}; direct plant ${plantFiles.length} differences`,
+      'issue #1632: a build with no slider binding keeps every emitted file and log line byte-identical and writes none of the slider peak facts');
 
     // Issue #224's follow-up: --lead-in encodes the loop from the last of n + 1 idle periods. On this fixture, which
     // has no physics, every period is the first, so the wrap reads 0 and the loop holds as many frames as the plain
@@ -51110,6 +51117,7 @@ function runClipStretchSceneControls(dir: string, say: FixtureCaseReporter): voi
     `check/compose/diagnostic exits ${checked.status}/${composed.status}/${replay.status}; stock stretch ${stockStretch?.severity}; stable ${untouched} across ${before.size} files`,
     'issue #1623: stock check and compose emit their ordinary verdict and artifacts. A later diagnostic reads the same declaration without changing any input, report, receipt or product byte');
 
+  const plainReportTexts = [join(amended.source, 'check', 'check.json'), join(product, 'check', 'check.json'), join(product, 'scene.json')].map(p => readFileSync(p, 'utf8'));
   const plainReports = [join(amended.source, 'check', 'check.json'), join(product, 'check', 'check.json')].map(readJsonFile);
   say('SC1627_NO_SLIDER_CHECK_AND_COMPOSE_KEEP_THEIR_PRODUCT_BYTES',
     checked.status === 0 && composed.status === 0 && replay.status === 0 && replay.out === a.out && untouched &&
@@ -51118,6 +51126,12 @@ function runClipStretchSceneControls(dir: string, say: FixtureCaseReporter): voi
       ![checked.out, composed.out, replay.out].some(out => out.includes('CHECK_SLIDER_STRETCH') || out.includes('Slider dial ranges')),
     `check/compose/diagnostic exits ${checked.status}/${composed.status}/${replay.status}; stable ${untouched} across ${before.size} files`,
     'issue #1627: no slider lines or report keys are added to the existing no-slider stdout and byte comparison');
+  say('SC1632_NO_SLIDER_CHECK_AND_COMPOSE_OMIT_PEAK_FACTS_AND_KEEP_PRODUCT_BYTES',
+    checked.status === 0 && composed.status === 0 && untouched &&
+      !['slider_stretch', 'last_passing_dial', 'area_share', 'on_hull', 'last passing dial'].some(token =>
+        plainReportTexts.some(text => text.includes(token)) || [checked.out, composed.out, replay.out].some(out => out.includes(token))),
+    `no-slider check/compose exits ${checked.status}/${composed.status}; stable ${untouched} across ${before.size} files`,
+    'issue #1632: stock check and compose outputs with no slider binding stay byte-identical and carry none of the slider peak facts');
 
   runSliderStretchControls(dir, lines(a.out), say);
 }
@@ -51177,9 +51191,11 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
     if (mesh === undefined) return '<no test mesh>';
     const [a, b, c] = mesh.triangles;
     const peak = failed ? '2.000000x (gate 2.000x' : '1.000000x (gate 1.000x';
+    const reach = failed ? 'lower 0 (range end), upper 11' : 'lower 0 (range end), upper 12 (range end)';
     return `  ${failed ? 'FAIL' : 'PASS'}  CHECK_SLIDER_STRETCH: ${subject} — peak ${peak}, limit 1.926544x), 13 dial samples in [0, 12], ` +
       `${failed ? 'dial 12, sample 12, clip frame off-grid at 0.625000 s' : 'dial 0, sample 0, clip frame 6 at 0.500000 s'}, ` +
-      `mesh "${mesh.slot}" attachment "${mesh.attachment}", triangle 0 (vertices ${a} ${b} ${c}), edge ${a}-${b}` +
+      `mesh "${mesh.slot}" attachment "${mesh.attachment}", triangle 0 (vertices ${a} ${b} ${c}), edge ${a}-${b}, ` +
+      `area share 0.083333, hull, last passing dial ${reach}` +
       (failed ? ' (see rig-parts guide CHECK_SLIDER_STRETCH)' : '');
   };
   say('SC1627_SLIDER_ONLY_CLIP_VOTES_ON_THIRTEEN_DIAL_POSES_AND_REPORTS_THE_PROVIDER_TIME',
@@ -51195,9 +51211,11 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const redReading = 'peak 2.666667x (gate 2.667x, limit 1.926544x), 13 dial samples in [0, 12], ' +
     'dial 12, sample 12, clip frame 18 at 1.500000 s';
   const sceneMesh = 'mesh "figure:cloth" attachment "figure:cloth", triangle 7 (vertices 10 8 7), edge 8-7';
-  const realRedLine = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${redReading}, ${sceneMesh} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
+  const redFacts = 'area share 0.083333, hull, last passing dial lower 0 (range end), upper 7';
+  const greenFacts = 'area share 0.083333, hull, last passing dial lower 0 (range end), upper 4 (range end)';
+  const realRedLine = `  FAIL  CHECK_SLIDER_STRETCH: ${subject} — ${redReading}, ${sceneMesh}, ${redFacts} (see rig-parts guide CHECK_SLIDER_STRETCH)`;
   const realGreenLine = `  PASS  CHECK_SLIDER_STRETCH: ${subject} — peak 1.333333x (gate 1.333x, limit 1.926544x), ` +
-    `13 dial samples in [0, 4], dial 4, sample 12, clip frame 6 at 0.500000 s, ${sceneMesh}`;
+    `13 dial samples in [0, 4], dial 4, sample 12, clip frame 6 at 0.500000 s, ${sceneMesh}, ${greenFacts}`;
   say('SC1627_REAL_DIAL_POSES_VOTE_RED_AND_GREEN_WITH_UNCHANGED_PLAYED_ROWS',
     realRed.status === 1 && realGreen.status === 0 &&
       isDeepStrictEqual(sliderLines(realRed.out), [realRedLine]) && isDeepStrictEqual(sliderLines(realGreen.out), [realGreenLine]) &&
@@ -51212,12 +51230,14 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const report = readJsonFile(join(stockOut, 'check.json'));
   const localSubject = 'slider-applied clip "squeeze" via dial "squeeze_dial"';
   const stockWarning = `  WARN  CHECK_SLIDER_STRETCH: ${localSubject} — ${redReading}, ` +
-    'mesh "cloth" attachment "cloth", triangle 0 (vertices 0 10 1), edge 1-0';
+    `mesh "cloth" attachment "cloth", triangle 0 (vertices 0 10 1), edge 1-0, ${redFacts}`;
   const finding = {
     fps: 12, limit: 1.926544,
     rows: [{ slider: 'squeeze_dial', clip: 'squeeze', status: 'FAIL', range: [0, 12], sample_count: 13,
+      last_passing_dial: { lower: 0, upper: 7 },
       peak: { severity: 2.666667, gate: 2.667, dial_value: 12, sample: 12, clip_frame: 18, clip_time_s: 1.5,
-        slot: 'cloth', attachment: 'cloth', triangle: 0, vertices: [0, 10, 1], edge: [1, 0] },
+        slot: 'cloth', attachment: 'cloth', triangle: 0, vertices: [0, 10, 1], edge: [1, 0],
+        area_share: 0.083333, on_hull: true },
       row_scope: 'rig', row_kind: 'finding', row_subjects: [] }],
   };
   say('SC1627_STOCK_CHECK_REPORTS_A_MEASURED_DIAL_FAILURE_AS_ADVISORY',
@@ -51259,9 +51279,10 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   ];
   say('SC1627_MISSING_MAX_TIME_DRIVEN_AND_EQUAL_RANGES_SKIP_AND_INVALID_BOUNDS_FAIL',
     skipped.every((row, i) => row?.status === 'SKIP' && isDeepStrictEqual(row.range, skips[i].range) &&
-      row.sample_count === 0 && row.peak === undefined && row.reason === skips[i].reason &&
+      row.sample_count === 0 && row.peak === undefined && row.last_passing_dial === undefined && row.reason === skips[i].reason &&
       sliderStretchLine(row) === `  SKIP  CHECK_SLIDER_STRETCH: ${localSubject} — ${skips[i].reason}`) &&
-      invalid.every((row, i) => row?.status === 'FAIL' && row.range === null && row.sample_count === 0 && row.reason === invalidReasons[i]) &&
+      invalid.every((row, i) => row?.status === 'FAIL' && row.range === null && row.sample_count === 0 &&
+        row.peak === undefined && row.last_passing_dial === undefined && row.reason === invalidReasons[i]) &&
       unmeasured.calls.length === 0,
     `range classifications ${JSON.stringify([...skipped, ...invalid])}; ${unmeasured.calls.length} provider calls`,
     'issue #1627: missing max, time-driven sliders and equal bounds skip without posing, while reversed and nonfinite or nonnumeric bounds are invalid');
@@ -51296,6 +51317,115 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
       isDeepStrictEqual(dualFake.calls.map(call => call.clip), grid.map(() => 'figure:wind')),
     `scene vote ${dualResult.passed}; ${[...dualResult.played, ...dualResult.sliders].map(line => line.split('; vertex')[0]).join(' | ')}`,
     'issue #1627: the explicitly played wind keeps its failing played vote alongside its passing dial row');
+
+  // #1632 controls: positive and negative per fact (area_share, on_hull, last_passing_dial).
+  const poseWithOffsets = (
+    when: (dial: number) => boolean,
+    deltas: ReadonlyArray<readonly [number, number, number]>,
+    missing?: number,
+  ): SliderStretchProvider => {
+    const setup = (candidate: Parameters<SliderStretchProvider>[0]) => {
+      const api = officialRenderer();
+      return api.throughPoser(candidate.choice, poser => {
+        const attachments = poser.setup(undefined).attachments();
+        const mesh = poser.rest(undefined, [attachments]).find(att => att.kind === 'mesh');
+        if (mesh === undefined) throw new Error('the slider stretch fixture has no rest mesh');
+        return attachments.map(att => att.slot === mesh.slot && att.attachment === mesh.attachment
+          ? { ...att, vertices: [...mesh.vertices] } : att);
+      }).value;
+    };
+    let baseRest: ReturnType<typeof setup> | undefined;
+    return (candidate, _binding, dial) => {
+      if (dial === missing) {
+        const { CoreInputError } = officialRenderer();
+        throw new CoreInputError('requested property value not reached');
+      }
+      baseRest ??= setup(candidate);
+      return {
+        time: 0.5,
+        attachments: baseRest.map(att => {
+          if (!att.slot.endsWith('cloth')) return att;
+          const vertices = [...att.vertices];
+          if (when(dial)) {
+            for (const [vertex, dx, dy] of deltas) {
+              vertices[2 * vertex] += dx;
+              vertices[2 * vertex + 1] += dy;
+            }
+          }
+          return { ...att, vertices };
+        }),
+      };
+    };
+  };
+
+  // 1. Area share: uniform 12-triangle cloth (32 / 384 = 1/12 -> 0.083333) stays invariant under posed inflation,
+  // while shifting setup vertex 1 from padded (8, 0) to (2, 0) yields hand-computed 8 / 384 = 1/48 -> 0.020833 on
+  // triangle 0 and 56 / 384 = 7/48 -> 0.145833 on triangle 2.
+  const realGreenRow = readSliderStretch(build, bindings({ ...authored, from: 0, max: 4 }))?.rows[0];
+  const posedInflated = readSliderStretch(build, bindings(authored), poseWithOffsets(d => d === 12, [[0, -24, 24]]))?.rows[0];
+  const skew = writeClipStretchScene(join(dir, 'slider-skew'), -5, 5, false, { max: 12 });
+  const skewRigPath = join(skew.source, 'rig', 'rig.json');
+  const skewRig = readJsonFile(skewRigPath)!;
+  const skewCloth = ((skewRig.skins as Record<string, Record<string, Record<string, { uvs: number[]; weights: Array<Array<{ x: number }>> }>>>).default.cloth.cloth);
+  skewCloth.uvs[2] = 2 / 24;
+  for (const w of skewCloth.weights[1]) w.x -= 6;
+  writeFileSync(skewRigPath, rigJsonText(skewRig));
+  const skewSliver = sceneCheck(skew.scene, 'slider-skew-sliver', poseWithOffsets(d => d === 12, [[0, -4, 0]]));
+  const skewWide = sceneCheck(skew.scene, 'slider-skew-wide', poseWithOffsets(d => d === 12, [[2, -9, 0]]));
+  say('SC1632_PEAK_TRIANGLE_AREA_SHARE_READS_SETUP_REST_AREA',
+    finding.rows[0].peak.area_share === 0.083333 && realGreenRow?.peak?.area_share === 0.083333 &&
+      posedInflated?.peak?.area_share === 0.083333 &&
+      !skewSliver.passed && skewSliver.sliders[0]?.includes('triangle 0 (vertices 0 10 1), edge 1-0, area share 0.020833, hull') === true &&
+      !skewWide.passed && skewWide.sliders[0]?.includes('triangle 2 (vertices 1 10 2), edge 2-1, area share 0.145833, hull') === true,
+    `uniform red/green/posed-inflated shares ${finding.rows[0].peak.area_share}/${realGreenRow?.peak?.area_share}/${posedInflated?.peak?.area_share}; ` +
+      `skew sliver: ${skewSliver.sliders[0]}; skew wide: ${skewWide.sliders[0]}`,
+    'issue #1632: area_share divides the peak triangle setup area by its mesh total setup area (1/12 on uniform cloth, 1/48 vs 7/48 when vertex 1 moves to x=2), ignoring posed area changes');
+
+  // 2. Hull flag: boundary edge (triangle 0 edge 1-0) and interior edge of a hull triangle (vertex 10 moved -4 in y
+  // compresses interior edge 10-7 on hull triangle 7) both report on_hull: true ("hull"), whereas spreading interior
+  // vertices 10 and 11 by +-3.8 in x peaks on interior triangle 3 ([2, 10, 11], touching hull vertex 2 with no
+  // boundary edge) and reports on_hull: false ("interior").
+  const hullViaInteriorEdge = readSliderStretch(build, bindings(authored), poseWithOffsets(d => d === 12, [[10, 0, -4]]))?.rows[0];
+  const interiorPeak = readSliderStretch(build, bindings(authored), poseWithOffsets(d => d === 12, [[10, -3.8, 0], [11, 3.8, 0]]))?.rows[0];
+  say('SC1632_PEAK_TRIANGLE_HULL_FLAG_DISTINGUISHES_BOUNDARY_FROM_INTERIOR',
+    finding.rows[0].peak.on_hull === true && realGreenRow?.peak?.on_hull === true &&
+      hullViaInteriorEdge?.peak?.triangle === 7 && hullViaInteriorEdge.peak.on_hull === true &&
+      sliderStretchLine(hullViaInteriorEdge, true).includes(', area share 0.083333, hull,') &&
+      interiorPeak?.peak?.triangle === 3 && isDeepStrictEqual(interiorPeak.peak.edge, [10, 11]) &&
+      interiorPeak.peak.on_hull === false && interiorPeak.peak.area_share === 0.083333 &&
+      sliderStretchLine(interiorPeak, true).includes('triangle 3 (vertices 2 10 11), edge 10-11, area share 0.083333, interior,'),
+    `hull via interior edge: tri ${hullViaInteriorEdge?.peak?.triangle} on_hull ${hullViaInteriorEdge?.peak?.on_hull}; ` +
+      `interior peak: ${interiorPeak === undefined ? 'none' : sliderStretchLine(interiorPeak, true)}`,
+    'issue #1632: on_hull is true iff at least one of the peak triangle edges is used by a single triangle of its mesh; an interior triangle touching a hull vertex without a boundary edge reports false ("interior")');
+
+  // 3. Last passing dial: range ends, asymmetric interior crossings, midpoint-only pass, midpoint stretch failure,
+  // midpoint pose refusal, outer pose refusal, and exact serialized key order.
+  const symBounds = { ...authored, from: -6, max: 6 };
+  const asymBoth = readSliderStretch(build, bindings(symBounds), poseWithOffsets(d => d <= -4 || d >= 3, [[0, -10, 0]]))?.rows[0];
+  const midpointOnly = readSliderStretch(build, bindings(symBounds), poseWithOffsets(d => d !== 0, [[0, -10, 0]]))?.rows[0];
+  const midpointStretchFail = readSliderStretch(build, bindings(symBounds), poseWithOffsets(d => d === 0, [[0, -10, 0]]))?.rows[0];
+  const outerRefusal = readSliderStretch(build, bindings({ ...authored, from: -3, max: 3 }), poseWithOffsets(() => false, [], 1.5))?.rows[0];
+  const rowKeys = Object.keys((report?.slider_stretch as { rows: Array<Record<string, unknown>> }).rows[0]);
+  const peakKeys = Object.keys(((report?.slider_stretch as { rows: Array<{ peak: Record<string, unknown> }> }).rows[0]).peak);
+  say('SC1632_LAST_PASSING_DIAL_READS_BOTH_SIDES_RANGE_ENDS_AND_MIDPOINT_FAILURES',
+    isDeepStrictEqual(finding.rows[0].last_passing_dial, { lower: 0, upper: 7 }) &&
+      realGreenRow?.status === 'PASS' && isDeepStrictEqual(realGreenRow.last_passing_dial, { lower: 0, upper: 4 }) &&
+      sliderStretchLine(realGreenRow, true).endsWith('area share 0.083333, hull, last passing dial lower 0 (range end), upper 4 (range end)') &&
+      asymBoth?.status === 'FAIL' && isDeepStrictEqual(asymBoth.last_passing_dial, { lower: -3, upper: 2 }) &&
+      sliderStretchLine(asymBoth, true).endsWith('last passing dial lower -3, upper 2') &&
+      midpointOnly?.status === 'FAIL' && isDeepStrictEqual(midpointOnly.last_passing_dial, { lower: 0, upper: 0 }) &&
+      sliderStretchLine(midpointOnly, true).endsWith('last passing dial lower 0, upper 0') &&
+      midpointStretchFail?.status === 'FAIL' && isDeepStrictEqual(midpointStretchFail.last_passing_dial, { lower: null, upper: null }) &&
+      sliderStretchLine(midpointStretchFail, true).endsWith('last passing dial lower none (midpoint fails), upper none (midpoint fails)') &&
+      isDeepStrictEqual(incomplete?.last_passing_dial, { lower: null, upper: null }) &&
+      incomplete !== undefined && sliderStretchLine(incomplete, true).includes('last passing dial lower none (midpoint fails), upper none (midpoint fails); sample 6, dial 0:') &&
+      outerRefusal?.status === 'FAIL' && isDeepStrictEqual(outerRefusal.last_passing_dial, { lower: -3, upper: 1 }) &&
+      sliderStretchLine(outerRefusal, true).includes('last passing dial lower -3 (range end), upper 1; sample 9, dial 1.5:') &&
+      isDeepStrictEqual(rowKeys, ['slider', 'clip', 'status', 'range', 'sample_count', 'last_passing_dial', 'peak', 'row_scope', 'row_kind', 'row_subjects']) &&
+      isDeepStrictEqual(peakKeys, ['severity', 'gate', 'dial_value', 'sample', 'clip_frame', 'clip_time_s', 'slot', 'attachment', 'triangle', 'vertices', 'edge', 'area_share', 'on_hull']),
+    `green ${JSON.stringify(realGreenRow?.last_passing_dial)}; asym ${JSON.stringify(asymBoth?.last_passing_dial)}; mid-only ${JSON.stringify(midpointOnly?.last_passing_dial)}; ` +
+      `mid-fail ${JSON.stringify(midpointStretchFail?.last_passing_dial)}; mid-refusal ${JSON.stringify(incomplete?.last_passing_dial)}; outer-refusal ${JSON.stringify(outerRefusal?.last_passing_dial)}; keys ${JSON.stringify(rowKeys)}`,
+    'issue #1632: last_passing_dial walks outward from midpoint sample 6, writes the range bound on a side that never fails, writes null when midpoint sample 6 fails (by stretch or pose refusal), and preserves exact key order');
 }
 
 function runSceneSuite(): number {
