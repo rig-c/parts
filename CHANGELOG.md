@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.70.0 (2026-12-01)
+
+A consumer can now record a depth-only change to a recorded parts set: new depth sheets, `near` and `zScale` for named parts, with every other file kept byte for byte and a record a downstream recorder can verify against both sets. `check` now reports where a registered setup painting shows through shared seams.
 
 **Read before upgrading:**
 
 * **`check.json` gains `SETUP_SEAM_TRANSMISSION` when a painting is registered on the setup grid.** Written beside `PART_SUPPORT_REPORT` before `config`, `requirements` and `PASS` when Parts reads a hash-bound `painting_in_rig` or a declared `setup_painting` source, and printed as one `REPORTED` console line before the summary. `bar_outcomes`, the warning tally, `PASS` and the exit code do not move, and every output without a registered painting (including bare `--source`) keeps its bytes. ([#1634](https://github.com/rig-c/parts/issues/1634))
 * **The `status` map that `remesh.json` and `retune.json` carry now follows `check.json`'s key order.** `PART_SUPPORT_REPORT` was listed last and `CUT_JOINT_MATERIAL` second after `ART_JOINT_DISTANCE`, so a carried map holding more than one of those blocks did not match the report it summarised. It now lists `PART_SUPPORT_REPORT`, `SETUP_SEAM_TRANSMISSION`, `ART_JOINT_DISTANCE`, `SETUP_MATCHES_PAINTING`, `BOUNDARY_COLOUR_STEP`, `BEHIND_PART_SEAMS`, `SOURCE_EXPOSURE`, `CUT_JOINT_MATERIAL`, as `check.json` writes them. A revision report whose rig carries two or more of those blocks changes key order; the statuses do not change. ([#1634](https://github.com/rig-c/parts/issues/1634))
 * **`readReplacementRecord` now returns both record variants.** TypeScript callers can check `record.change === undefined` before reading the colour variant's `replaced` rows. Existing colour receipts and `depth-apply` output without `--source-sha256` keep their bytes. ([#1642](https://github.com/rig-c/parts/issues/1642))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.70.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. Since 2.69.0, the public examples' expected `check.json` files (demo, reference-demo, reference-sample, scarf, wind) gain the `SETUP_SEAM_TRANSMISSION` block and their `machine-class.txt` key-order hash moves; no other expected file changes. ([#1634](https://github.com/rig-c/parts/issues/1634))
 
 ### Features
 
