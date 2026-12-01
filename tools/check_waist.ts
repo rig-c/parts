@@ -19,10 +19,8 @@ import { newMask, alphaAbove } from '../src/raster/types.ts';
 import { buildRig as buildDeclaredRig, buildWaistPairSource as buildRig, withWaistPivot, withWaistSharedCopy, rigJsonText, type RigOutput, type MeshAttachment } from '../src/rig.ts';
 import * as waistModule from '../src/waist.ts';
 import { waistBand, waistInfluences, waistPairs, type WaistPair } from '../src/waist.ts';
-import { waistMappingOf, waistMoments, nativePoint, preserveWaistRest, refineWaistMesh, remapWaistDeforms, storedWaistHem, type StoredWaistAtlas, type WaistMapping } from '../src/waistmesh.ts';
+import { nativePoint, nativeWaistCopyCoverage, preserveWaistRest, refineWaistMesh, remapWaistDeforms, storedWaistHem, type StoredWaistAtlas, waistBottomLayoutOf, waistCopyCoverage, waistCopyOf, waistCopyStorageViolations, type WaistMapping, waistMappingOf, waistMoments, waistPivotOf, waistPivotProfile, type WaistPivotRequest } from '../src/waistmesh.ts';
 import { withAnimations } from '../src/motion.ts';
-import { waistBottomLayoutOf, waistPivotOf, waistPivotProfile, type WaistPivotRequest } from '../src/waistmesh.ts';
-import { waistCopyOf, waistCopyCoverage, nativeWaistCopyCoverage, waistCopyStorageViolations } from '../src/waistmesh.ts';
 import { DEFAULT_LIMITS, influences, type Segment } from '../src/weights.ts';
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);

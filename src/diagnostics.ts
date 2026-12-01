@@ -1,4 +1,4 @@
-import { explicitWeightRows, regionBone, type RegionSpec } from './config.ts';
+import { type BoneEntry, explicitWeightRows, type Limb, regionBone, type RegionSpec } from './config.ts';
 /**
  * What `propose` looked at, said (issue #86): the coverage lines lint's
  * per-bone record prints, and the basis file written beside the proposal.
@@ -33,7 +33,6 @@ import { explicitWeightRows, regionBone, type RegionSpec } from './config.ts';
  * write the same bytes.
  */
 import { type Problem, refuseIfAny } from './errors.ts';
-import type { BoneEntry, Limb } from './config.ts';
 import type { RigJoints } from './keypoints.ts';
 import { BASIS_KINDS, type BasisKind, type BoneBasis, type BoneCoverage, COVERAGE_OUTCOMES, coverageOutcome, expand, FRAME_KEYS, type FrameBasis, type FrameKey, type PartSet, type Placement, type Proposal, type ProposalBasis } from './propose.ts';
 import { BONE_ROLES, type BoneRole, compareStructure, readSkeleton } from './structure.ts';

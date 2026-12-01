@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PartsError } from '../src/errors.ts';
 import { parseConfig } from '../src/config.ts';
-import { bindDepthRun, copyDepthMaterial, depthReading, depthSheetProblems, extendDepthSilhouette, padDepthSheet, padTurnDepthSheet, registerDepthRun, sampleDepthLevel, transportPartDepth, type RegisteredDepth } from '../src/depthsheets.ts';
+import { bindDepthRun, copyDepthMaterial, depthReading, depthSheetProblems, extendDepthSilhouette, padDepthSheet, padTurnDepthSheet, registerDepthRun, sampleDepthLevel, transportPartDepth } from '../src/depthsheets.ts';
 import { exportLayers, readWrapperLayers, type LayerSet } from '../src/layers.ts';
 import { writeParts, readParts, type PartsFile, type PartRecord } from '../src/parts.ts';
 import { encodePngBytes, readPng, writePng } from '../src/raster/png.ts';

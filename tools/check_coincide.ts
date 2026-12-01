@@ -5,7 +5,7 @@ import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { SETUP_SEAM_TRANSMISSION_LINE, setupSeamTransmission, setupSeamTransmissionLine, supportReport, supportLines, type SetupSeamTransmissionReport, type SupportDomain } from '../src/coincide.ts';
+import { SETUP_SEAM_TRANSMISSION_LINE, setupSeamTransmission, setupSeamTransmissionLine, supportReport, supportLines, type SupportDomain } from '../src/coincide.ts';
 import { newRaster, type Mask, type Raster } from '../src/raster/types.ts';
 import { writeCheckRig } from '../fixtures/checkrig.ts';
 import { encodePngBytes, writePng } from '../src/raster/png.ts';

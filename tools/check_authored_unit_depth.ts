@@ -2,10 +2,9 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { authoredUnitDepthFixture } from '../fixtures/authored_unit_depth.ts';
-import { assembleStage } from '../src/build.ts';
+import { assembleStage, readRigInputs } from '../src/build.ts';
 import { PartsError } from '../src/errors.ts';
 import { buildRig } from '../src/rig.ts';
-import { readRigInputs } from '../src/build.ts';
 import { readPng, writePng } from '../src/raster/png.ts';
 import { readParts, serializeParts, writeParts } from '../src/parts.ts';
 import { parseEarlyConfig, type CharacterConfig } from '../src/config.ts';

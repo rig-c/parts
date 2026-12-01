@@ -1,6 +1,5 @@
 /** Explicit painting ownership, after assembly and before output cropping (#848). */
-import type { Problem } from './errors.ts';
-import { refuseIfAny } from './errors.ts';
+import { type Problem, refuseIfAny } from './errors.ts';
 import { CORE_ALPHA, OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { newMask, type Mask, type Raster } from './raster/types.ts';
 

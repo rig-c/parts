@@ -59,11 +59,10 @@
  * Pure in the sense `src/` is held to: no clock, no randomness, no network, no child process. rigc runs as a process,
  * but the process is injected, exactly as `src/check.ts` and `src/build.ts` take it.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { AlphaMask, MeasureRow, MeshQualityReport, MotionSchedule } from '@rig-c/core/mesh';
+import { type AlphaMask, type MeasureRow, type MeshQualityReport, MeshReductionError, type MotionSchedule } from '@rig-c/core/mesh';
 import { compareMeshesInMotion, type MotionComparisonInput } from '@rig-c/core/meshcompare';
-import { MeshReductionError } from '@rig-c/core/mesh';
 import { explicitFrameId, idleSchedule } from './automotion.ts';
 import { checkStage, gateThroughRigc, type Log, RIGC_MODEL_DOCUMENT, rigStage } from './build.ts';
 import { BARS, type CheckReport, type PackShape, type PageEdges, parsePageSize, type RigcRunner } from './check.ts';
@@ -72,7 +71,7 @@ import { relocateConfigReferences } from './configrelocation.ts';
 import { PartsError, type Problem, problemLine } from './errors.ts';
 import { IDLE_FPS } from './motion.ts';
 import { type ContourBridges, FAINT_ALPHA } from './contour.ts';
-import { ART_ALPHA, DUST_MAX_PX, DUST_MAX_SHARE, isDust, dustOf, type DustReading } from './mesh.ts';
+import { ART_ALPHA, DUST_MAX_PX, DUST_MAX_SHARE, isDust, dustOf } from './mesh.ts';
 import { partImageReference, type PartsFile, readParts } from './parts.ts';
 import { readPng } from './raster/png.ts';
 import type { Raster } from './raster/types.ts';

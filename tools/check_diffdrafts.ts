@@ -142,7 +142,7 @@ export function runDiffDraftChecks(dir: string, say: Say): void {
   const outIdenticalA = join(root, 'identical-a.json');
   const outIdenticalB = join(root, 'identical-b.json');
   const repA = diffDraftsCommand(['--left', leftAssemble, '--right', rightBuild, '--out', outIdenticalA]);
-  const repB = diffDraftsCommand(['--left', rightBuild, '--right', leftAssemble, '--out', outIdenticalB]);
+  diffDraftsCommand(['--left', rightBuild, '--right', leftAssemble, '--out', outIdenticalB]);
   const bytesA = readFileSync(outIdenticalA, 'utf8');
   const bytesB = readFileSync(outIdenticalB, 'utf8');
   const leftCompSha = sha256(new Uint8Array(readFileSync(join(leftAssemble, 'render', 'recomposite_rig.png'))));

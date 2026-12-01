@@ -5906,7 +5906,7 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const cutMaterial: MaterialRow[] = [];
   const materialSources: MaterialSource[] = [];
   plan.forEach(([name], pi) => {
-    const mine = cuts.map((q, i) => i).filter((i) => cuts[i].from === name);
+    const mine = cuts.map((_q, i) => i).filter((i) => cuts[i].from === name);
     const b = built[pi];
     if (mine.length === 0 || b === null) return;
     const before = opaqueOf(b.r);
@@ -7097,7 +7097,7 @@ export function bodiesWithPixels(mask: Mask, minPx: number): { bodies: Uncovered
   for (let p = 0; p < opened.data.length; p++) if (mask.data[p] === 0) opened.data[p] = 0;
   const cc = connectedComponents(opened, 8);
   const keep = cc.stats.map((s, l) => l > 0 && s.area > 0 && s.area >= minPx);
-  const all = cc.stats.filter((s, l) => keep[l]);
+  const all = cc.stats.filter((_s, l) => keep[l]);
   all.sort((a, b) => b.area - a.area || a.top - b.top || a.left - b.left);
   const pixels = newMask(mask.width, mask.height);
   for (let p = 0; p < pixels.data.length; p++) if (keep[cc.labels[p]]) pixels.data[p] = 1;

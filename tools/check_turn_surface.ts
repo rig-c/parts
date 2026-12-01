@@ -3,7 +3,7 @@ import { runTurnCoverageChecks } from './check_turn_coverage.ts';
 import { runTurnUnitChecks } from './check_turn_units.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { abuttingSurfaceFixture, mixedDepthSurfaceFixture, sleeveSurfaceFixture, weightedSurfaceEarFixture, weightedSurfaceFixture } from '../fixtures/turn_surface.ts';
 import { explicitFixture, explicitIslandsFixture } from '../fixtures/explicitmesh.ts';

@@ -1,17 +1,12 @@
 #!/usr/bin/env bun
 import { assemblyConfigChanges, assemblyConfigReading, assemblyProjectionProblems, projectAssemblyConfig, refuseStaleAssembly } from './src/assembly-reading.ts';
-import { buildDepth25DTurn, type Depth25DTurnOptions } from './src/turn.ts';
-import { turnNeighbourMeshes } from './src/rig.ts';
 import { boundaryDepthSamplers, type BoundaryDepths } from './src/boundarydepth.ts';
-import { rigOutputTexts } from './src/build.ts';
 import { writePng } from './src/raster/png.ts';
-import { cutPatch } from './src/assemble.ts';
 import { abuttingSurfaceFixture, sleeveSurfaceFixture } from './fixtures/turn_surface.ts';
 import { compile as compileBoundaryRig, compileModel } from '@rig-c/core/compile';
 import { CompileError } from '@rig-c/core/errors';
 import { modelDocument as boundaryModelDocument } from '@rig-c/core/model';
-import { readModel as readBoundaryModel, poseRawSetup as boundarySetup, poseRawAnimation as boundaryAnimation } from '@rig-c/core/core';
-import { stretchLine as boundaryStretchLine } from './src/check.ts';
+import { IRR_OFFSET, poseRawAnimation, poseRawAnimation as boundaryAnimation, poseRawSetup as boundarySetup, readModel as readBoundaryModel } from '@rig-c/core/core';
 import { PHYSICS_CONTRIBUTES_LINE, PHYSICS_LEVERS_TEXT, PHYSICS_OFF_TEXT, physicsDecls, physicsReach, type PhysicsContributionLine, type PhysicsContributionRow } from './src/physicscontrib.ts';
 import { blankRigcRunClock, RIGC_RENDER_RUN_FILE } from './fixtures/rigc_run_clock.ts';
 import { CONTOUR_TURN_STAGE_A_HASHES, writeContourFalloffTurnFixture, writeContourTurnFixture } from './fixtures/contour-turn.ts';
@@ -24,7 +19,6 @@ import { runHiddenExtentChecks, runHiddenExtentConfigChecks } from './fixtures/h
 import { runOccluderConfigChecks, runOccluderCopyChecks } from './tools/check_occluders.ts';
 import './tools/check_row_guard.ts';
 import { runSeamCellChecks } from './tools/check_seam_cells.ts';
-import { motionSeamFinding } from './src/check.ts';
 import { checkRowFaults, checkRowSchemaFaults, checkRowCombinations, CORE_LOOP_SEAM_SERIES_PATH, runCheckRowSchemaChecks, runCheckRowGuardChecks } from './tools/check_row_scope.ts';
 import { rowTableFaults, checkRowTypeInventory } from './tools/check_row_reference.ts';
 import { runClothTargetsChecks } from './tools/check_cloth_targets.ts';
@@ -90,11 +84,6 @@ import { sourceCaseNames } from './scripts/selftest_prefixes.ts';
 import { runPaintingExtensionChecks } from './tools/check_painting_extension.ts';
 import { runExtremesChecks } from './tools/check_extremes.ts';
 import { selftestCliArgs } from './fixtures/check_options.ts';
-import { softOcclusionLine } from './src/assemble.ts';
-import { holeBox as pinholeBox944, measurePinholes, PINHOLES_RULE, sourceInRig as sourceInRig944 } from './src/assemble.ts';
-import { singleRunPadRecord } from './src/assemble.ts';
-import { readSource as readSource944 } from './src/build.ts';
-import { pinholesRequired, REQUIREMENTS_SPEC } from './src/requirements.ts';
 import { SETUP_PAINTING_LINE as SETUP_PAINTING_LINE978, UNDECLARED_SETUP_PAINTING_REASON } from './src/setuppainting.ts';
 import { softTrailBounds, cleanedOccluderFixture, softOccluderFixture, softTrailDiff, yieldLimbCoverFixture, SOFT_SKIN } from './fixtures/soft_occluder.ts';
 import { runYieldContourChecks } from './tools/check_yield_contour.ts';
@@ -126,7 +115,6 @@ import { compareExpected, firstKeyOutOfOrder, keyOrderDigest, machineClass, MACH
 import { composePublicExample } from './tools/regenerate_examples.ts';
 import { runConfigWriteChecks } from './tools/check_configwrite.ts';
 import { readConfigWriteTarget, stageConfigWrite } from './tools/configwrite.ts';
-import { BLINK_ANIMATION } from './src/check.ts';
 import { runCorePointerChecks } from './tools/check_corepointer.ts';
 import { runLayerBoundsChecks } from './tools/check_layer_bounds.ts';
 import { argvPathFromOut, BUILD_RUN_FILE, CHECK_RUN_FILE, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, readPackageIdentity, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStamp } from './src/runstamp.ts';
@@ -214,15 +202,13 @@ import { argvPathFromOut, BUILD_RUN_FILE, CHECK_RUN_FILE, COMPOSE_RUN_FILE, COMP
  * written before the rename keeps working.
  */
 import { mock } from 'bun:test';
-import fs from 'node:fs';
+import fs, { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
@@ -315,8 +301,8 @@ import {
 } from './fixtures/assemble_fixture.ts';
 import { type AnimFrame, chunkTypes, encodeApng, encodeIndexedApng } from './src/apng.ts';
 import { assignOverlappingHands, capBox, featherWeight, type JointLine, jointLine, limbWidth, nearestLimb, pastJoint, segmentOf } from './src/limbs.ts';
-import { artifactPaths, assembleStage, build as originalBuild, BUILD_OWNS, CHECK_FLAGS_IN_BUILD, type CheckFlagInBuild, checkStage, contourBodyTurnRemedies, ctlRemedies, driftShare, faceAxisLine, fringeLines, turnLine, LEAD_IN_ANIMATION, REFERENCE_BUILD_ARGS, repeatIdle, REFERENCE_BUILD_LABEL, RIG_CONTOUR_BODY_TURN_WINDING, RIGC_MODEL_DOCUMENT, readRigInputs, readRuns, rigStage } from './src/build.ts';
-import { CHECK_PARTS, CHECK_RIG, checkPartRaster, IDLE_PEAK, MERGED_STAGE, mergedCores, type MergedRigOptions, mergedStack, SEATED_CHECK_PARTS, shiftRight, writeCheckRig as originalWriteCheckRig, writeMergedCheckRig, writeSeatedCheckRig } from './fixtures/checkrig.ts';
+import { artifactPaths, assembleStage, build as originalBuild, BUILD_OWNS, CHECK_FLAGS_IN_BUILD, type CheckFlagInBuild, checkStage, clothLines, contourBodyTurnRemedies, ctlRemedies, driftShare, faceAxisLine, foldsLines, fringeLines, loopCheckLine, loopStage, type MotionGateRun, motionGates, motionSeamLines, turnLine, LEAD_IN_ANIMATION, REFERENCE_BUILD_ARGS, repeatIdle, REFERENCE_BUILD_LABEL, replaySearch, RIG_CONTOUR_BODY_TURN_WINDING, RIGC_MODEL_DOCUMENT, readRigInputs, readRuns, readSource as readSource944, rigOutputTexts, rigStage, stimulusTexts, strayClause } from './src/build.ts';
+import { CHECK_PARTS, CHECK_RIG, checkPartRaster, IDLE_PEAK, MERGED_STAGE, mergedCores, type MergedRigOptions, mergedStack, shiftRight, writeCheckRig as originalWriteCheckRig, writeMergedCheckRig, writeSeatedCheckRig } from './fixtures/checkrig.ts';
 import { fakePainting } from './fixtures/fakecomfy.ts';
 import { BLOUSE, CLOTH_PARTS, CLOTH_RIG, clothRecipe, DRESS, DRESS_RIG, dressHipJoints, dressParts, FLOOR_SKIRT_EMPTY_COL_PARTS, FLOOR_SKIRT_PARTS, HEM, HEM_BELOW, SHIFT, SPLIT_TAIL_PARTS, SPLIT_TAIL_UNCROSSED, splitTailRecipe } from './fixtures/cloth.ts';
 import { RIDER_RIG, RIDER_STRIP, riderParts, riderRecipe } from './fixtures/rider.ts';
@@ -376,17 +362,30 @@ import {
   stageFields,
   uncoveredLine,
   visibilityCounts,
-  checkSingleRun,
   proposeSinglePlan,
   SINGLE_RUN_FACE_TAGS,
   padSingleRun,
   singleRunHeadBox,
+  cutPatch,
+  softOcclusionLine,
+  holeBox as pinholeBox944,
+  measurePinholes,
+  PINHOLES_RULE,
+  sourceInRig as sourceInRig944,
+  singleRunPadRecord,
+  ISLAND_FLOOR_SHARE as ISLAND_FLOOR_SHARE_608,
+  islandLines as islandLinesOf608,
+  setIslandSources as setIslandSourcesOf608,
+  setExclusions as setExclusionsOf603,
 } from './src/assemble.ts';
 import {
   ACCEPTABLE_BARS,
   attachmentPoses,
   BARS,
   barsNotMet,
+  BLINK_ANIMATION,
+  motionSeamFinding,
+  stretchLine as boundaryStretchLine,
   checkStatuses,
   requirementsNotPass,
   type CheckFigures,
@@ -567,7 +566,7 @@ import {
 } from './src/check.ts';
 import { chainsLeftBehind, clothConfigEdits, writtenClothConfig } from './src/clothconfig.ts';
 import { EnvironmentError, readEnvironmentSchedule } from '@rig-c/core/environment';
-import { baseTagOf, blinkFigures, blinkTracks, breathHeat, heatField, type BoneTrack, type BoneWorld, chainToward, edgeLength, frameBox, type GeometryPose, halfTravels, type MeshRest, stretchFigures, stretchSeverity, lagStep, readSine, setupToFrame, stillReading, stillTolerance, STILL_ROUNDINGS, SWING_TAGS, ulpOf } from './src/instruments.ts';
+import { baseTagOf, blinkFigures, blinkTracks, breathHeat, heatField, type BoneTrack, type BoneWorld, chainToward, edgeLength, frameBox, type GeometryPose, halfTravels, type MeshRest, stretchFigures, stretchSeverity, lagStep, readSine, stillReading, stillTolerance, STILL_ROUNDINGS, SWING_TAGS, ulpOf } from './src/instruments.ts';
 import {
   aimLine,
   contactLine,
@@ -575,6 +574,7 @@ import {
   followLine,
   forceMix,
   mutedOnly,
+  pinholesRequired,
   placeTargets,
   type Poses,
   rangeLine,
@@ -582,12 +582,12 @@ import {
   REQUIREMENT_KINDS,
   requirementAnimations,
   requirementProblem,
+  REQUIREMENTS_SPEC,
   requirementsSummary,
   type RequirementLine,
   type RequirementsFile,
   type RequirementsSummary,
   resolveRequirements,
-  rigFacts,
   displacementOf,
   type PlacedArt,
   placedArt,
@@ -607,11 +607,11 @@ import { ALIASES, AliasTarballError, compareTarballs, MANIFEST as ALIAS_MANIFEST
 import { confirmAlias, DEFAULT_ALIAS_WAIT_MINUTES, EXIT_ALIAS_WAIT, EXIT_NOT_SERVED } from './scripts/install_smoke.ts';
 import { blobId, checkExampleInputs, type Copier, FETCH_RECORD, recordText, runSync } from './scripts/example_inputs.ts';
 import { BLINK, blinkHoldMisses, CONTROL_SUFFIX, framesInside, IDLE_FPS, type MotionKey, type MotionSpec, sineTrack, TIME_SLACK } from './src/motion.ts';
-import { ANIMATIONS_FROM_SPEC, type Blink, type BoneEntry, type CharacterConfig, configFileReferences, CONFIG_REQUIRES, CONFIG_SECTIONS, type ConfigDoor, type ConfigSection, CONSTRAINT_BONE_FIELDS, type ContourRegionSpec, contourRegionsOf, type Cut, DEFAULT_BUST_ALPHA, DEFAULT_BUST_CLEARANCE, deriveBustRegions, type Extend, type Generation, isDoorKey, type Limb, loadClothConfig, loadConfig, loadConfigAndAnimations, loadEarlyConfig, loadPaintConfig, type Patch, type PlanEntry, type Point, parseConfig, parseEarlyConfig, parseProposalSections, type SkeletonSections, turnMovingPartPair } from './src/config.ts';
+import { ANIMATIONS_FROM_SPEC, type AutoSpec, type Blink, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, CONFIG_REQUIRES, CONFIG_SECTIONS, type ConfigDoor, type ConfigSection, CONSTRAINT_BONE_FIELDS, type ContourRegionSpec, contourRegionsOf, type Cut, DEFAULT_BUST_ALPHA, DEFAULT_BUST_CLEARANCE, deriveBustRegions, type Extend, type Generation, isDoorKey, type LatticeMeshSpec, type Limb, loadClothConfig, loadConfig, loadConfigAndAnimations, loadEarlyConfig, loadPaintConfig, type Patch, type PlanEntry, type Point, parseConfig, parseEarlyConfig, parseProposalSections, type Segment, type SkeletonSections, turnMovingPartPair } from './src/config.ts';
 import { BUST_FIT_ALPHA, BUST_FIT_CLEARANCE, BUST_RESIDUAL_BOUND_PX, CALIBRATED_BUST_FIXTURES, midlineFallbackCleavage } from './fixtures/bust.ts';
 import { RIG_BONE_INHERIT, RIG_KEYS, RIG_SKIN_CONSTRAINT_KEYS } from '@rig-c/core/rig';
 import { expandStops } from '@rig-c/core/stop';
-import { applyFaceSurfaceDeform, cylinderYawDx, DEFAULT_HEAD_TURN_PARTS, EAR_DEPTH_RANGE, evalYawFaceSurface, FACE_DEFORM_FRACTIONS, FACE_DEFORM_RANGES, FACE_RATED_BAND, FACE_RATED_PITCH_BAND, FACE_RATED_YAW_BAND, headTurnFraction, headTurnPivot, resolveFaceDeformFractions, TURN_BONE, TURN_RIDER_APART, turnFractions, turnRiderDepth, turnTwin, turnConstraintName, type TurnSpec, turnSurfaceRadius } from './src/turn.ts';
+import { applyFaceSurfaceDeform, buildDepth25DTurn, cylinderYawDx, DEFAULT_HEAD_TURN_PARTS, type Depth25DTurnOptions, EAR_DEPTH_RANGE, evalYawFaceSurface, FACE_DEFORM_FRACTIONS, FACE_DEFORM_RANGES, FACE_RATED_BAND, FACE_RATED_PITCH_BAND, FACE_RATED_YAW_BAND, headTurnFraction, headTurnPivot, resolveFaceDeformFractions, TURN_BONE, TURN_RIDER_APART, turnFractions, turnRiderDepth, turnTwin, turnConstraintName, type TurnSpec, turnSurfaceRadius } from './src/turn.ts';
 import { type BoneTransform, computeExactFrameTransforms, cropToSpineY, toWorld } from './src/coords.ts';
 import { artMask, contourFit, type ContourMesh, contourMesh, FAINT_ALPHA, contourOutline, type ContourParams, type ContourRegion, contourTopologyProblems, delaunayViolations, GRID, growSilhouette, inCircle, keepPoints, MAX_SIDE, marginDisc, outlineInRegions, withinMarginSquared } from './src/contour.ts';
 import { BASE, blockOutline, blocks, BOTTLE, BUILDING, CONCAVE, type ContourCase, CONVEX, EMPTY, FAINT, FAINT_AT_LINE, FAR, FEATHERED, FEATHERED_CORE, FULL, HOLE, ISLANDS, NEAR, NOTCH, NOTCH_CUT, NOTCHED, PAIR, PINCH, REGION, REGION_FAR_BACKGROUND, SPIKE, STRAND, STRAND_CHAIN, STRIP } from './fixtures/contour.ts';
@@ -623,7 +623,6 @@ import { BLOCKED_LABEL, barsOf, basisOf, cappedReducer, classify, costLine, coun
 import { withPolicyMotion } from './fixtures/automotion.ts';
 import { type BStar, bStar, type CellRow as ToolCellRow, nearestRank, parseArgs as parseBoundaryArgs, pendingRow, policyAt, render as renderBoundary, sagittas, sagittaSummary } from './tools/auto_boundary_survey.ts';
 import { type AutoMotionCase, explicitFrameId, idleSchedule, localRow, motionInput, motionStimulus, motionVerdict, prepareComparison, runComparison, runPreparedComparison, stimulusAnimations, withStimulus } from './src/automotion.ts';
-import { clothLines, foldsLines, loopCheckLine, loopStage, motionGates, motionSeamLines, type MotionGateRun, replaySearch, stimulusTexts, strayClause } from './src/build.ts';
 import {
   bisectAccepted,
   type CountedProbe,
@@ -675,12 +674,9 @@ import { affineFit, boneHeat, capFloor, columnsOf, footprintRegion, HEAT as WX_H
 import { exampleTotals, figuresOf, gridFrame, policyEcho, TrialLedger, trialPolicy } from './tools/production_trial.ts';
 import { assertUnchanged, crumbsLeft, lossOf, lossTotal, maskMd5, strayCleared } from './tools/production_trial_stray.ts';
 import { ART_ARM_ALPHA, ARMS, armSpec, clearFaint, finalPassOf, rowOf, specPaths, strayFor } from './tools/auto_policy_survey.ts';
-import { IRR_OFFSET } from '@rig-c/core/core';
-import type { AutoSpec, ConfigConstraint, LatticeMeshSpec, Segment } from './src/config.ts';
-import { DEFAULT_LIMITS, meshLimits, MIN_WEIGHT } from './src/weights.ts';
-import type { AutoMeshReport, MeshReport } from './src/rig.ts';
+import { DEFAULT_LIMITS, influences, meshLimits, MIN_WEIGHT } from './src/weights.ts';
 import { failLine as printedFailLine, PartsError, type Problem, problemLine } from './src/errors.ts';
-import { GUIDE_DOC, guideRule, guideSection, guideSections, ledgerRows, nearestNames, NEAREST_LISTED } from './src/guide.ts';
+import { GUIDE_DOC, guideRule, guideSection, ledgerRows, nearestNames, NEAREST_LISTED } from './src/guide.ts';
 import { encodeGif } from './src/gif.ts';
 import { buildPrompts, checkGraph, fillSeeThrough, FRAMING, NEGATIVE_HEAD, paintingGraph, POSITIVE_HEAD, stripWords, UPSCALE_MODEL, UPSCALE_THEN } from './src/graphs.ts';
 import { proposeHeadBox } from './src/headbox.ts';
@@ -792,38 +788,30 @@ import { backgroundMask, checkPainting, DEFAULT_PAINTING_FORM, isPaintingForm, l
 import { CANVAS as PAINT_CANVAS, figureJoints as paintJoints, FIGURE as PAINT_FIGURE, keypointFile as paintKeypointFile, mutant as paintMutant, paint as paintFigure } from './fixtures/painting.ts';
 import { LEGS_APART, LEGS_JOINED, LYING_PARTS, LYING_RIG, type PoseName, POSES, SEATED_PARTS, SEATED_RIG } from './fixtures/poses.ts';
 import { buildSheet, tileImage, tilesFrom } from './src/sheet.ts';
-import { block, constraintConfig, dustImages, dustParts, FACE_EXPECT, faceConfig, faceImages, faceParts, HEAT_STRIP_EXPECT, heatStripConfig, islandImages, islandParts, LASH_CREASE, LASH_RIG, LASH_ROW, lashConfig, lashImages, lashParts, RIG_CANVAS, RIG_EXPECT, rigConfig, rigImages, rigParts, SCENE_TARGET, shoeConfig, shoeImages, shoeKick, shoeParts, TURNED_EXPECT, turnedConfig, writeRigFixture as originalWriteRigFixture } from './fixtures/rig.ts';
-import { FORK_SMOOTH_MAX_INFLUENCES, smoothForkShares } from './src/rig.ts';
-import { type AttachmentSetsFile, blinkHoldProblems, buildRig as originalBuildRig, influenceReachHolds, DEFAULT_IDLE_KEYS, expandSetAttachmentKeys, FACE_TIPS_AXIS_NAME, HEAD_UP_BONE, flattenRig, IDLE_DRIVES_MESHES_WHY, type MeshAttachment, PAD, type RegionAttachment, rigJsonText, type RigOutput, type RigSpec, roundShares, tipRoundingBound, writtenShares } from './src/rig.ts';
+import { block, constraintConfig, dustImages, dustParts, FACE_EXPECT, faceConfig, faceImages, faceParts, HEAT_STRIP_EXPECT, heatStripConfig, islandImages, islandParts, LASH_CREASE, LASH_RIG, lashConfig, lashImages, lashParts, RIG_CANVAS, RIG_EXPECT, rigConfig, rigImages, rigParts, SCENE_TARGET, shoeConfig, shoeImages, shoeKick, shoeParts, TURNED_EXPECT, turnedConfig, writeRigFixture as originalWriteRigFixture } from './fixtures/rig.ts';
+import { type AttachmentSetsFile, type AutoMeshReport, blinkHoldProblems, buildRig as originalBuildRig, DEFAULT_IDLE_KEYS, expandSetAttachmentKeys, FACE_TIPS_AXIS_NAME, flattenRig, FORK_SMOOTH_MAX_INFLUENCES, HEAD_UP_BONE, IDLE_DRIVES_MESHES_WHY, influenceReachHolds, type MeshAttachment, type MeshReport, PAD, type RegionAttachment, rigJsonText, type RigOutput, type RigSpec, roundShares, smoothForkShares, tipRoundingBound, turnNeighbourMeshes, writtenShares } from './src/rig.ts';
 import { readEditorReceipts } from './src/editreceipt.ts';
 import { type ComposedScene, checkBarsFailed, composeFromFiles, composeStage, IMAGE_SEP, PLATE, PLATE_IMAGE, PREFIX_SEP, SCENE_REPORT_FILE, SCENE_SPEC, scaledConstraint, scaledStop, unprefixedNames, plateImageName } from './src/scene.ts';
 import { mergeSceneAnimations, readSceneAnimations, SCENE_BONE_AXES, sceneClipLoopProblems, sceneDrivenTakes, scenePoseState, sceneKeyedModel, type SceneDrivenTake } from './src/sceneclips.ts';
-import { poseRawAnimation } from '@rig-c/core/core';
 import { AnimationState, AnimationStateData, AtlasAttachmentLoader, MixFrom, Physics, Skeleton as SpineSkeleton, type SkeletonData, SkeletonJson, TextureAtlas } from '@esotericsoftware/spine-core';
 import { compareSceneBytes } from './scripts/scene_parity.ts';
-import { sceneOutputFiles, sceneClip, writeCanvasClipSceneFixture, writeSceneClipBuild, sceneCharacterRig, sceneText, writeFlatPlate, writeSceneBuild, writeTurnSceneBuild, sceneTurnFixture, sceneFoldProducerFixture, writeSceneProducerInput, writePlacementPivotProducerInput, writePlacementPivotRootBuild } from './fixtures/scene.ts';
-import { SCENE_WIND, sceneWindBody, writeSceneWindBuild, writeSceneWindFixture } from './fixtures/scene.ts';
+import { SCENE_WIND, sceneCharacterRig, sceneClip, sceneFoldProducerFixture, sceneOutputFiles, sceneText, sceneTurnFixture, sceneWindBody, writeCanvasClipSceneFixture, writeFlatPlate, writePlacementPivotProducerInput, writePlacementPivotRootBuild, writeSceneBuild, writeSceneClipBuild, writeSceneProducerInput, writeSceneWindBuild, writeSceneWindFixture, writeTurnSceneBuild } from './fixtures/scene.ts';
 import { writeClipStretchScene } from './fixtures/clipstretch.ts';
 import { checkClipStretch, clipStretchReading } from './src/clipstretch.ts';
 import { physicsOnlyClips } from './src/physics-clips.ts';
 import { localInfluences, regionBandSite, regionWeight } from './src/localweights.ts';
 import { boneHeat as solveBoneHeat, HEAT_MAX_ITERATIONS, HEAT_SOURCE_BAND, HEAT_TOLERANCE, latticeSilhouette } from './src/heat.ts';
-import { influences } from './src/weights.ts';
 import { apply as applyAffine, type ComparedMesh, contourAtBudget, cost, errors, fieldAt, fieldContour, fieldLattice, locator, pixelErrors, pixelsOver } from './tools/local_compare.ts';
 import { FIELD_LATTICE_GRID, FIELD_POSES, fieldRegion, REGION_SPACINGS } from './fixtures/localfield.ts';
 import { BASE_SPACINGS, CONTROL, describeWorst, displacement, frameOpenings, kindOf, neighbours, pickAtBudget, type PlacedMask, POSE_PHASE, ranked, regionPoses, regionSpacings, resolveSegments, seamOpening, seamPairs, sineAt, SWEEP_TOLERANCES, testRegion, toWorldPx, variantConfig } from './tools/real_compare.ts';
 import { BEND_DEGREES, BEND_WORST_SHARE, bendAnimationNames, bendAnimations, type BendFigure, bendLinks, CALIBRATED_SENTENCE, candidateMesh, carriedBy, islandsJoin, MORE_TRIANGLES_FLAG, RELATIVE_SENTENCE, DUST_MAX_PX, DUST_MAX_SHARE, dustOf, figureRules, type GateLine, gateVerdict, IDLE_BOUND_PX, jsonValueSpan, MEASURED_SENTENCE, MESH_DRAFT_REPORT, meshDraftStage, NOT_COMPARED_SENTENCE, notCompared, partsNamed, type PartReadings, type Reading, READINGS, scratchConfig, splicedConfig, TOLERANCE_FIGURE_DIVISOR } from './src/meshdraft.ts';
-import { type Built, type CheckSide, checkHeldProblems, deltaRow, PROVENANCE_FILE, type RemeshInput, type RemeshPlant, type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetProblems } from './src/remesh.ts';
-import { deltaFrames, encodeMeshEditPayload, meshEditPayloadSha256 } from './src/remesh.ts';
-import { INPUT_CHECK_FILE, INPUT_CHECK_SPEC, inputCheckBinding, inputCheckBoundProblems, inputCheckOf, inputCheckText, readInputCheck } from './src/remesh.ts';
+import { type Built, type CheckSide, checkHeldProblems, deltaFrames, deltaRow, encodeMeshEditPayload, INPUT_CHECK_FILE, INPUT_CHECK_SPEC, inputCheckBinding, inputCheckBoundProblems, inputCheckOf, inputCheckText, meshEditPayloadSha256, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant, type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetProblems } from './src/remesh.ts';
 import type { ApplyMeshEditActInput } from './src/remesh-api.ts';
 import { RETUNE_FILE, RETUNE_SPEC, type RetuneInput, type RetunePlant, type RetuneProvenance, type RetuneResult, retuneStage } from './src/retune.ts';
 import { DRAFT_COARSE_GRID, DRAFT_CONTOUR_MARK, DRAFT_COSTLY_GRID, DRAFT_FIGURE, DRAFT_FINE_GRID, DRAFT_LINKS, DRAFT_SPECK_ALPHA, draftConfig, draftImages, draftParts, writeDraftFixture, writeDraftFixtureWithContour, writeDraftIslandsFixture } from './fixtures/meshdraft.ts';
 import { pyRound } from './src/round.ts';
-import { ISLAND_FLOOR_SHARE as ISLAND_FLOOR_SHARE_608, islandLines as islandLinesOf608, setIslandSources as setIslandSourcesOf608 } from './src/assemble.ts';
-import { setExclusions as setExclusionsOf603 } from './src/assemble.ts';
 import { COLORS, isSkeletonName, KEYPOINT_NAMES, renderSkeleton, scaledPoints, SKELETON_BASE, SKELETONS, stickScale } from './src/skeleton.ts';
-import { AUTHOR_LABEL_RULE, AUTHOR_NO_ROLE, authorLayerLine, BODY_TAGS, HEAD_TAGS, HIDDEN_NAME_RULE, readAuthorTag, readLayerTag, readTag, SPLIT_TAGS, type TagReading, V3_TAGS } from './src/tags.ts';
+import { AUTHOR_LABEL_RULE, AUTHOR_NO_ROLE, authorLayerLine, BODY_TAGS, HEAD_TAGS, HIDDEN_NAME_RULE, readLayerTag, readTag, SPLIT_TAGS, type TagReading, V3_TAGS } from './src/tags.ts';
 
 const ROOT = import.meta.dir;
 
@@ -11659,7 +11647,7 @@ function runTurnRigCases(say: (name: string, ok: boolean, detail: string, why: s
     // Measured through rigc: the gate on the drafted constraints, the idle and the physics step on the bones, at rest and dialled.
     const plainR = constraintRender(join(dir, 'plain'), base(), 'ctl');
     const restR = constraintRender(join(dir, 'rest'), withTurn(TURN), 'ctl');
-    const twinsR = constraintRender(join(dir, 'twins'), withTurn(TURN), 'ctl', (r) => ({ ...r, constraints: (r.constraints ?? []).filter((c) => c.type !== 'transform'), invariants: { ...r.invariants, detached: (r.invariants?.detached ?? []).filter((d) => d.bone !== TURN_BONE) } }));
+    constraintRender(join(dir, 'twins'), withTurn(TURN), 'ctl', (r) => ({ ...r, constraints: (r.constraints ?? []).filter((c) => c.type !== 'transform'), invariants: { ...r.invariants, detached: (r.invariants?.detached ?? []).filter((d) => d.bone !== TURN_BONE) } }));
     const DIAL = 6;
     const dialR = constraintRender(join(dir, 'dial'), withTurn(TURN), 'ctl', (r) => ({ ...r, bones: r.bones.map((b) => (b.name === TURN_BONE ? { ...b, x: DIAL } : b)) }));
     const framesOf = (r: ReturnType<typeof constraintRender>): Array<Map<string, GeometryBone>> => (typeof r.frames === 'string' ? [] : r.frames);
@@ -12162,7 +12150,6 @@ function runTurnRigCases(say: (name: string, ok: boolean, detail: string, why: s
 
     const dwM15 = measureHeadOutlineWidthPct(mot144, 0);
     const dwP15 = measureHeadOutlineWidthPct(mot144, 2);
-    const mutDwM15 = measureHeadOutlineWidthPct(mot144Mut, 0);
 
     const featTx144 = (mot144.animations.turn as { tracks: Array<{ group?: string; property: string; keys: Array<{ v?: Record<string, number[]> }> }> }).tracks.find(
       (tr) => tr.group === 'features' && tr.property === 'translatex',
@@ -13096,7 +13083,6 @@ export function runWindRiderCases(say: (name: string, ok: boolean, detail: strin
   if (input === null) { validationHole('rider'); return; }
   const cached = sampleBuild('physics');
   if (cached === null) throw new Error('validation rider input disappeared');
-  const wind = input;
   const inputs = join(input, 'inputs');
   const pdir = cached.out;
   const raw = sampleScratchConfig(cached.config, dir);
@@ -16808,7 +16794,7 @@ function runHeadFrameCases(say: (name: string, ok: boolean, detail: string, why:
  * (175, 145) and (178, 150) and the ankles (175, 225) and (178, 225) all lie on that art, and the art runs unbroken
  * between each pair. On the standing figure, `legs` is {@link LEGS_APART} or {@link LEGS_JOINED}, with ankles added.
  */
-function runLegChainCases(dir: string, Pe: PartSet, Je: RigJoints, se: Proposal, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+function runLegChainCases(dir: string, Pe: PartSet, _Je: RigJoints, se: Proposal, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   const still = "no idle track is written for it: the chain is drafted whatever the pose, and whether the legs move is the scene's to key or drive";
   const legBones = (p: Proposal): string[] => p.bones.filter((b) => 'chain' in b && b.chain.startsWith('leg')).map((b) => ('chain' in b ? b.chain : ''));
   const legTracks = (p: Proposal): number => p.motion.tracks.filter((t) => 'chain' in t && t.chain.startsWith('leg')).length;
@@ -34411,7 +34397,6 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
 
       const blinkFig = builtCheck.BLINK_NO_HOLE as { closed?: string[]; idle_frames_closed?: number[]; hole_px?: number } | undefined;
       const shownClosed = blinkFig?.idle_frames_closed ?? [];
-      const windows = (blinkFig?.closed ?? []).map((c) => /from ([\d.]+)s to ([\d.]+)s$/.exec(c)).map((m) => (m === null ? null : [Number(m[1]), Number(m[2])] as const));
       say(
         `CH904_THE_IDLE_FRAMES_SHOW_THE_CLOSED_EYE_AND_EACH_ONE_LIES_IN_THE_HOLD[${key}]`,
         sampleBlinkHeld(blinkFig) && !sampleBlinkHeld({ ...blinkFig, idle_frames_closed: [1000000] }),
@@ -34807,34 +34792,6 @@ function seamExampleFaults(file: string, text: string): string[] {
 
 /** AUTHORING's reference-sample fold line before issue #568, verbatim: the wording from before issue #363. TY20 plants it (issue #627; CK560 until then). */
 const OLD_FOLD_DOC_LINE = '[check]   ANIMATIONS_DO_NOT_FOLD: PASS — 2 animation(s) read by rigc render --folds at 12 fps, its 2 physics constraint(s) left out (idle, hop): 0 folding mesh(es), 0 not declared in may_fold (<= 0)';
-
-/**
- * A keypoint file for a fetched example, written into `work` from the
- * example's tracked `pose.json` — the generation's control skeleton, latent px —
- * scaled to the painting, every listed point `observed`. Not read off the
- * painting: it places the joints where the painting was asked to put them, so a
- * run on it proves the plumbing (what `--keypoints` drafts, and what the loop
- * then pastes), not the inference. Null when the example tracks no pose file.
- */
-function poseKeypoints(ex: string, work: string): string | null {
-  const posePath = join(ex, 'pose.json');
-  if (!existsSync(posePath)) return null;
-  const pose = JSON.parse(readFileSync(posePath, 'utf8')) as { width: number; height: number; points: Record<string, unknown> };
-  const painting = readPng(join(ex, 'inputs', 'painting.png'));
-  const sx = painting.width / pose.width;
-  const sy = painting.height / pose.height;
-  const joints: Record<string, unknown> = {};
-  for (const [name, at] of Object.entries(pose.points)) {
-    joints[name] = Array.isArray(at) && at.length === 2 && at.every((v) => typeof v === 'number') ? { state: 'observed', at: [(at[0] as number) * sx, (at[1] as number) * sy] } : { state: 'missing' };
-  }
-  const file = join(work, 'keypoints.json');
-  mkdirSync(work, { recursive: true });
-  writeFileSync(
-    file,
-    `${JSON.stringify({ spec: KEYPOINTS_SPEC, space: KEYPOINTS_SPACE, width: painting.width, height: painting.height, source: `${relative(ROOT, posePath)}, the generation's control skeleton, scaled from ${pose.width}x${pose.height} to the painting`, people: [{ id: 'a', joints }] }, null, 2)}\n`,
-  );
-  return file;
-}
 
 interface LoopRun {
   /** The proposal sections pasted into the config at the drafting `propose` step, in order; empty before it runs. */
@@ -41856,13 +41813,6 @@ function assembleStageMain(args: readonly string[]): void {
   writeFileSync(result, JSON.stringify(record));
 }
 
-/** A raster with its rows and columns exchanged. */
-function transposed(r: Raster): Raster {
-  const out = newRaster(r.height, r.width);
-  for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) out.data.set(r.data.subarray((y * r.width + x) * 4, (y * r.width + x) * 4 + 4), (x * out.width + y) * 4);
-  return out;
-}
-
 function runInputsExamplesSuite(): number | null {
   section('inputs: the original validation painting, independent crop/pad/transpose controls');
   const input = validationInput(ROOT);
@@ -48043,7 +47993,6 @@ function runAliasControls(say: (name: string, ok: boolean, detail: string, why: 
   // AL07 — a prerelease goes out under the `rc` dist-tag on both publishes, and a stable version under none.
   const tagFaults = prereleaseTagFaults(yml);
   const gatedLine = 'npm publish "$x" --provenance --access public $tag';
-  const aliasLine = 'npm publish "$alias_tgz" --provenance --access public $tag';
   const clauseLine = `          ${PRERELEASE_TAG_CASE}\n`;
   const firstClause = yml.indexOf(clauseLine);
   const lastClause = yml.lastIndexOf(clauseLine);
@@ -54845,7 +54794,7 @@ function sampleScenes(green: ReadonlyMap<string, string>, dir: string, say: (nam
   };
   // The requirement bars are each example config's own first chain amplitude (degrees), widened by 0.5 degrees for
   // the bezier between keys: read from config.json, the input, never from a run.
-  const firstChain = (key: string): { chain: string; amp: number } => {
+  const firstChain = (_key: string): { chain: string; amp: number } => {
     const cfg = readJsonAt(join(ROOT, 'fixtures', 'validation-inputs', 'config.json')) as { motion: { tracks: Array<{ chain?: string; amps?: number[] }> } };
     const t = cfg.motion.tracks.find((x) => x.chain !== undefined && x.amps !== undefined) as { chain: string; amps: number[] };
     return { chain: t.chain, amp: Math.abs(t.amps[0]) };
@@ -63312,7 +63261,7 @@ function runAutoResidualCases(say: (name: string, ok: boolean, detail: string, w
   // by the loader with CONFIG_FILE_PRESENT on that field. Read off the tracked configs, so no fetched input is needed.
   const input77 = validationInput(ROOT);
   const keys77 = input77 === null ? [] : ['validation'];
-  const named77 = keys77.filter((k) => {
+  const named77 = keys77.filter((_k) => {
     const m = (JSON.parse(readFileSync(join(input77 as string, 'config.json'), 'utf8')) as { motion?: { animations_from?: unknown } }).motion;
     return typeof m?.animations_from === 'string';
   });

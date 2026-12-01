@@ -31,13 +31,12 @@
 import { boundaryDepthSamplers, type BoundaryDepths } from './boundarydepth.ts';
 import { computeWorldTransforms, setupToPaintingPoint, toBoneLocalVector, toWorld, type BoneTransform } from './coords.ts';
 import { extendDepthSilhouette, sampleDepthFloat, type PartDepthReference } from './depthsheets.ts';
-import { type Problem, refuseIfAny } from './errors.ts';
+import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import type { Raster } from './raster/index.ts';
 import { pyRound } from './round.ts';
 import { turnOverlapOwners } from './turnoverlap.ts';
 import { coupleTurnBand, type CoupledTurnBandReport, type TurnBandDial } from './turnband.ts';
 import { sampleTurnTriangleField, turnTriangleCoordinates } from './turnfield.ts';
-import { PartsError } from './errors.ts';
 import { f32 } from '@rig-c/core/compile';
 import { warnUncoveredBodyTurn } from './turncoverage.ts';
 import { evaluateDeformTransform } from '@rig-c/core/deformgen';
@@ -1982,7 +1981,6 @@ function buildDepth25DTurnGroup(
         const pt = opts.boneLandmarks.get(bName);
         if (pt !== undefined) {
           const { rec, ext, zRef } = primarySurface;
-          const padX = Math.floor((ext.width - rec.w) / 2);
           const padY = Math.floor((ext.height - rec.h) / 2);
           const cheekX = pt[0] < rec.x + rec.w / 2 ? 0 : ext.width - 1;
           const cheekY = Math.max(0, Math.min(ext.height - 1, Math.round(pt[1] - rec.y + padY)));

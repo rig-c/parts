@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { regionBone } from '../src/config.ts';
+import { type CharacterConfig, loadConfig, regionBone } from '../src/config.ts';
 /**
  * Issue #161, Stage A: weight rules measured against hand-painted weights, on a public editor export, before any
  * mechanism. One command writes the evidence page and its picture:
@@ -36,7 +36,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Plate, type RGBA } from '@rig-c/core/plate';
-import { type CharacterConfig, loadConfig } from '../src/config.ts';
 import { growSilhouette } from '../src/contour.ts';
 import { localInfluences, type WeightRegion } from '../src/localweights.ts';
 import { readParts } from '../src/parts.ts';
@@ -44,7 +43,7 @@ import { connectedComponents, fillHoles, type Mask, newMask, readPng } from '../
 import { PAD } from '../src/rig.ts';
 import { DEFAULT_LIMITS, type Influence, type InfluenceLimits, influences, type Segment, segmentDistance } from '../src/weights.ts';
 import { assembleExample, installedRigc, missingInputs, pinnedInputs } from './auto_motion_survey.ts';
-import { distanceToPixels, faceFixture, FACE, footprintMask, islandOutlines, type PlacedPart } from './feature_contour_survey.ts';
+import { faceFixture, FACE, footprintMask, islandOutlines, type PlacedPart } from './feature_contour_survey.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 

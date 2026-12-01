@@ -50,7 +50,6 @@ import {
   type ArmResult,
   BARS,
   barCell,
-  type BoneMatrix,
   delaunay,
   figureHeight,
   fitAffine,

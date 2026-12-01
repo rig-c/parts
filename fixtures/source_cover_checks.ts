@@ -7,11 +7,10 @@ import { writeArtistFixture } from './artist.ts';
 import { assembleConfig, writeRun, writeAssembleFixture, limbConfig, LIMB_FULL, HEAD_LAYERS, flatPainting, type RunLayerSpec } from './assemble_fixture.ts';
 import { assembleStage } from '../src/build.ts';
 import { readLayers } from '../src/layers.ts';
-import { newRaster } from '../src/raster/types.ts';
+import { newMask, newRaster } from '../src/raster/types.ts';
 import { writePng } from '../src/raster/png.ts';
 import { SOURCE_COVER_FILE, sourceCoverReport, sourceCoverRun } from '../src/sourcecover.ts';
 import { frontOf, pixelOwners, planRanks } from '../src/assemble.ts';
-import { newMask } from '../src/raster/types.ts';
 import type { PlanEntry } from '../src/config.ts';
 
 type Report = ReturnType<typeof sourceCoverReport>;

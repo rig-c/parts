@@ -8,7 +8,7 @@ import { readSourceMask, sha256 } from '../src/plate.ts';
 import { prepareSeeThroughInput } from '../src/seethrough-transform.ts';
 import { OPAQUE_ALPHA_ABOVE } from '../src/layers.ts';
 import { newRaster, type Raster } from '../src/raster/types.ts';
-import { decodePngBytes, encodePngBytes } from '../src/raster/png.ts';
+import { encodePngBytes } from '../src/raster/png.ts';
 
 type Say = (name: string, ok: boolean, detail: string, why: string) => void;
 

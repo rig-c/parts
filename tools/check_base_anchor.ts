@@ -6,7 +6,7 @@ import { writeAlternateCutLayerFixture } from '../fixtures/alternate_cut_layers.
 import { assembleLayerFixture } from './check_alternate_layers.ts';
 import { loadConfig, parseConfig, parseEarlyConfig } from '../src/config.ts';
 import { readRigInputs, gateThroughRigc, rigOutputTexts } from '../src/build.ts';
-import { buildRig, rigJsonText, type RigOutput, type RegionAttachment } from '../src/rig.ts';
+import { buildRig, type RigOutput, type RegionAttachment } from '../src/rig.ts';
 import { serializeParts, readParts } from '../src/parts.ts';
 import { encodePngBytes } from '../src/raster/png.ts';
 import { PartsError } from '../src/errors.ts';

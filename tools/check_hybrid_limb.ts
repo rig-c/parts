@@ -7,7 +7,7 @@ import { assemble, stageFields } from '../src/assemble.ts';
 import { assemblyConfigChanges } from '../src/assembly-reading.ts';
 import { assembleStage, readRigInputs, readRuns } from '../src/build.ts';
 import { limbLine, sweepJoints, sweepUnderlay } from '../src/check.ts';
-import { loadConfig, parseConfig } from '../src/config.ts';
+import { parseConfig } from '../src/config.ts';
 import { PartsError } from '../src/errors.ts';
 import { readParts, readPartsManifest, serializeParts } from '../src/parts.ts';
 import { hashRows, readTree } from '../src/remesh.ts';

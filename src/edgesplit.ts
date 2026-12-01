@@ -1,6 +1,5 @@
 /** Painting-edge part split on pre-projection plan rasters (#1231). */
-import type { Problem } from './errors.ts';
-import { refuseIfAny } from './errors.ts';
+import { type Problem, refuseIfAny } from './errors.ts';
 import type { Raster } from './raster/types.ts';
 import { pyRound } from './round.ts';
 

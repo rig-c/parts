@@ -1,5 +1,5 @@
 import { ART_ALPHA, dustOf, isDust } from './mesh.ts';
-import { explicitWeightRows, regionBone, type RegionSpec } from './config.ts';
+import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, type ContourBustSpec, type ContourSpec, contourRegionsOf, deriveBustRegions, explicitWeightRows, type Limb, type MeshSpec, type PartBinding, parseConfig, type Point, regionBone, type RegionSpec, type Segment, type SkeletonSections, turnRidersByBone } from './config.ts';
 /**
  * The propose stage: bone origins, mesh candidate lists, regions and a default
  * idle, read off the assembled parts — and the overlay a person or an agent
@@ -133,7 +133,6 @@ import { explicitWeightRows, regionBone, type RegionSpec } from './config.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { drawText, GLYPH_H } from '@rig-c/core/font5x7';
-import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, type ContourBustSpec, type ContourSpec, contourRegionsOf, deriveBustRegions, type Limb, type MeshSpec, type PartBinding, parseConfig, type Point, type Segment, type SkeletonSections, turnRidersByBone } from './config.ts';
 export { contourRegionsOf, deriveBustRegions };
 import { computeExactFrameTransforms, cropToSpineY, normaliseDegrees, toWorld } from './coords.ts';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';

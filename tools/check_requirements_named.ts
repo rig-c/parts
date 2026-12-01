@@ -254,7 +254,7 @@ export function runRequirementsNamedChecks(dir: string, say: Say): void {
   // EFM04: no tolerance anywhere (neither config.requirements nor --requirements, or a requirements file without setup_painting.rgb_tolerance) is refused as ASSEMBLE_REGION_TAKE_TOLERANCE, as in --out mode.
   const emitNoFile = runEmitCli('no-file', fillUndeclaredPath, undefined);
   const outNoFile = runOutStage('no-file', fillUndeclaredPath, undefined);
-  const noTolReqs = fillWriteJson('no-tolerance-reqs.json', { spec: 'spine-parts-requirements/1', fps: 1, targets: [], requirements: [] });
+  fillWriteJson('no-tolerance-reqs.json', { spec: 'spine-parts-requirements/1', fps: 1, targets: [], requirements: [] });
   const noTolCfgPath = fillWriteJson('no-tolerance-cfg.json', { ...fillCfg, requirements: 'no-tolerance-reqs.json' });
   const emitNoTol = runEmitCli('no-tol', noTolCfgPath, undefined);
   const outNoTol = runOutStage('no-tol', noTolCfgPath, undefined);
