@@ -51463,15 +51463,17 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
       (failed ? ' (see rig-parts guide CHECK_SLIDER_STRETCH)' : '');
   };
   say('SC1627_SLIDER_ONLY_CLIP_VOTES_ON_THIRTEEN_DIAL_POSES_AND_REPORTS_THE_PROVIDER_TIME',
-    g.passed && !r.passed && isDeepStrictEqual(g.sliders, [exact(green, false)]) && isDeepStrictEqual(r.sliders, [exact(red, true)]) &&
+    g.passed && r.passed && isDeepStrictEqual(g.sliders, [exact(green, false)]) && isDeepStrictEqual(r.sliders, [exact(red, true)]) &&
       [green, red].every(fake => isDeepStrictEqual(fake.calls, grid.map(dial => ({ slider: 'figure:squeeze_dial', clip: 'figure:squeeze', dial })))) &&
       [g, r].every(result => isDeepStrictEqual(result.played, playedBaseline)),
-    `green/red votes ${g.passed}/${r.passed}; dial calls ${JSON.stringify(red.calls)}; ${[...g.sliders, ...r.sliders].join(' | ')}`,
-    'issue #1627: the dial-only table uses the closed authored grid, while the ordinary wind and idle rows keep their readings and the last sampled dial can vote red');
+    `green/red passed ${g.passed}/${r.passed}; dial calls ${JSON.stringify(red.calls)}; ${[...g.sliders, ...r.sliders].join(' | ')}`,
+    'issues #1627, #1648: the dial-only table uses the closed authored grid, prints PASS or FAIL per dial, and leaves checkClipStretch green when the wind and idle rows pass');
 
   const passingSlider = writeClipStretchScene(join(dir, 'slider-real-green'), -5, 5, false, { max: 4 });
+  const clipFailingSlider = writeClipStretchScene(join(dir, 'slider-clip-red'), -7, false, false, { max: 4 });
   const realRed = runCli(['check', '--clip-stretch', slider.scene]);
   const realGreen = runCli(['check', '--clip-stretch', passingSlider.scene]);
+  const plantedClipRed = runCli(['check', '--clip-stretch', clipFailingSlider.scene]);
   const redReading = 'peak 2.666667x (gate 2.667x, limit 1.926544x), 13 dial samples in [0, 12], ' +
     'dial 12, sample 12, clip frame 18 at 1.500000 s';
   const sceneMesh = 'mesh "figure:cloth" attachment "figure:cloth", triangle 7 (vertices 10 8 7), edge 8-7';
@@ -51481,12 +51483,27 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   const realGreenLine = `  PASS  CHECK_SLIDER_STRETCH: ${subject} — peak 1.333333x (gate 1.333x, limit 1.926544x), ` +
     `13 dial samples in [0, 4], dial 4, sample 12, clip frame 6 at 0.500000 s, ${sceneMesh}, ${greenFacts}`;
   say('SC1627_REAL_DIAL_POSES_VOTE_RED_AND_GREEN_WITH_UNCHANGED_PLAYED_ROWS',
-    realRed.status === 1 && realGreen.status === 0 &&
+    realRed.status === 0 && realGreen.status === 0 &&
       isDeepStrictEqual(sliderLines(realRed.out), [realRedLine]) && isDeepStrictEqual(sliderLines(realGreen.out), [realGreenLine]) &&
       [realRed, realGreen].every(result => isDeepStrictEqual(playedLines(result.out), playedBaseline)),
     `real red/green exits ${realRed.status}/${realGreen.status}; ${[realRed, realGreen].flatMap(result =>
       [...sliderLines(result.out), ...playedLines(result.out)]).join(' | ')}`,
-    'issue #1627: the Core 3.12.0 fixture readings at max 12 and max 4 give opposite dial votes and preserve the wind and idle rows');
+    'issues #1627, #1648: the Core 3.12.0 fixture readings at max 12 and max 4 print FAIL and PASS on the dial row while keeping exit 0 on unchanged passing wind and idle rows');
+  say('SC1648_ADVISORY_SLIDER_FAIL_EXITS_ZERO_AND_PRINTS_FAIL',
+    realRed.status === 0 && playedBaseline.length === 2 &&
+      playedBaseline.every(line => line.startsWith('  PASS  CHECK_CLIP_STRETCH:')) &&
+      isDeepStrictEqual(playedLines(realRed.out), playedBaseline) &&
+      isDeepStrictEqual(sliderLines(realRed.out), [realRedLine]) &&
+      realRedLine.startsWith('  FAIL  CHECK_SLIDER_STRETCH:'),
+    `exit ${realRed.status}; ${[...playedLines(realRed.out), ...sliderLines(realRed.out)].map(line => line.split('; vertex')[0].trim()).join(' | ')}`,
+    'issue #1648: when every CHECK_CLIP_STRETCH row passes and only advisory CHECK_SLIDER_STRETCH rows fail, check --clip-stretch exits 0 and still prints the FAIL slider row');
+  say('SC1648_FAILING_CLIP_STRETCH_ROW_EXITS_ONE',
+    plantedClipRed.status === 1 && playedLines(plantedClipRed.out).length === 2 &&
+      playedLines(plantedClipRed.out)[0]?.startsWith('  FAIL  CHECK_CLIP_STRETCH: side clip "figure:wind"') === true &&
+      playedLines(plantedClipRed.out)[1]?.startsWith('  PASS  CHECK_CLIP_STRETCH: declared idle "idle"') === true &&
+      isDeepStrictEqual(sliderLines(plantedClipRed.out), [realGreenLine]),
+    `exit ${plantedClipRed.status}; ${[...playedLines(plantedClipRed.out), ...sliderLines(plantedClipRed.out)].map(line => line.split('; vertex')[0].trim()).join(' | ')}`,
+    'issue #1648: planted failing CHECK_CLIP_STRETCH row still makes check --clip-stretch exit 1 even when every advisory slider row passes');
 
   const stockOut = join(dir, 'slider-stock');
   const sourceRig = join(slider.source, 'rig');
@@ -51639,8 +51656,10 @@ function runSliderStretchControls(dir: string, playedBaseline: readonly string[]
   say('SC1632_PEAK_TRIANGLE_AREA_SHARE_READS_SETUP_REST_AREA',
     finding.rows[0].peak.area_share === 0.083333 && realGreenRow?.peak?.area_share === 0.083333 &&
       posedInflated?.peak?.area_share === 0.083333 &&
-      !skewSliver.passed && skewSliver.sliders[0]?.includes('triangle 0 (vertices 0 10 1), edge 1-0, area share 0.020833, hull') === true &&
-      !skewWide.passed && skewWide.sliders[0]?.includes('triangle 2 (vertices 1 10 2), edge 2-1, area share 0.145833, hull') === true,
+      skewSliver.passed && skewSliver.sliders[0]?.startsWith('  FAIL  CHECK_SLIDER_STRETCH:') === true &&
+      skewSliver.sliders[0].includes('triangle 0 (vertices 0 10 1), edge 1-0, area share 0.020833, hull') &&
+      skewWide.passed && skewWide.sliders[0]?.startsWith('  FAIL  CHECK_SLIDER_STRETCH:') === true &&
+      skewWide.sliders[0].includes('triangle 2 (vertices 1 10 2), edge 2-1, area share 0.145833, hull'),
     `uniform red/green/posed-inflated shares ${finding.rows[0].peak.area_share}/${realGreenRow?.peak?.area_share}/${posedInflated?.peak?.area_share}; ` +
       `skew sliver: ${skewSliver.sliders[0]}; skew wide: ${skewWide.sliders[0]}`,
     'issue #1632: area_share divides the peak triangle setup area by its mesh total setup area (1/12 on uniform cloth, 1/48 vs 7/48 when vertex 1 moves to x=2), ignoring posed area changes');
