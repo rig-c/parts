@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **`check --clip-stretch <scene.json>` no longer exits 1 on advisory `CHECK_SLIDER_STRETCH` rows.** `CHECK_SLIDER_STRETCH` rows are still printed with their `PASS`, `FAIL` and `SKIP` verdicts, while exit 0 vs 1 is decided by `CHECK_CLIP_STRETCH` rows and input/gate refusals only, matching stock `check` and `compose`. No report JSON key, row text or expected file changes. ([#1648](https://github.com/rig-c/parts/issues/1648))
+
 ## 2.71.0 (2026-12-02)
 
 A standalone `assemble` run that reads a See-through wrapper now binds the PNG bytes it decoded, so a downstream recorder can verify every layer image the parts came from.

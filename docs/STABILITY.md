@@ -1463,9 +1463,12 @@ inherit a scene-keyed parent, and a constraint can read a scene-keyed input. See
 ### Check report (`rig-parts-check/1`)
 
 `check --clip-stretch <scene.json>` has its own text and exit status. It exits
-0 when every played take has a measurable passing peak and all dial rows report
-`PASS` or `SKIP`, 1 on a refusal, failing bar or missing required reading, and
-2 on usage errors. It writes no `check.json`, `check-run.json`, or scene output.
+0 when every played take (`CHECK_CLIP_STRETCH`, including `idle`) has a
+measurable passing peak, 1 on a refusal, failing `CHECK_CLIP_STRETCH` bar or
+missing required played-take reading, and 2 on usage errors. `CHECK_SLIDER_STRETCH`
+rows are still printed with their `PASS`, `FAIL` or `SKIP` verdicts, and are
+advisory (they do not affect the exit status, issue #1648). It writes no
+`check.json`, `check-run.json`, or scene output.
 The ordinary check report, verdict and compose admission retain their existing meanings.
 The [slider stretch contract](#slider-stretch-diagnostic-issue-1627) defines
 the dial rows and their effect on the verdict.
@@ -1606,11 +1609,12 @@ or compose admission. The report retains spec `rig-parts-check/1`.
 `check --clip-stretch` opts into the same reset-pose measurement on the composed
 rig, with each dial sampled independently and compared with canonical rest
 using the stock stretch metric. It prints `CHECK_SLIDER_STRETCH` rows using
-composed names. Slider-only clips have dial rows. Clips with an explicitly
-declared played role also have `CHECK_CLIP_STRETCH` rows. The diagnostic still
-writes only text. A failed or incomplete declared sweep exits 1. A slider
-`SKIP` leaves the exit unchanged. Existing played take and idle
-verdicts still apply. See [the authoring guide](AUTHORING.md#slider-applied-clip-stretch-issue-1627).
+composed names, keeping their `PASS`, `FAIL` and `SKIP` verdict words.
+Slider-only clips have dial rows. Clips with an explicitly declared played role
+also have `CHECK_CLIP_STRETCH` rows. The diagnostic still writes only text.
+`CHECK_SLIDER_STRETCH` rows are advisory here too and leave the exit status
+unchanged (issue #1648); existing played take and idle `CHECK_CLIP_STRETCH`
+verdicts decide exit 0 vs 1. See [the authoring guide](AUTHORING.md#slider-applied-clip-stretch-issue-1627).
 
 ### Run stamp (`run.json`, spec `rig-run/1`)
 

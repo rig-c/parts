@@ -8538,9 +8538,10 @@ If a clip passes alone but the idle fails, change one input, such as the
 wind key's peak, and rerun the same command on the edited build and scene.
 Read both lines before running the regular character check and `compose`,
 which still makes the shipping decision. The diagnostic prints only text.
-Exit 0 means every played take was measured and passed and the
-[slider rows](#slider-applied-clip-stretch-issue-1627) report `PASS` or `SKIP`.
-Exit 1 means a failure, refusal or missing required reading. Exit 2 means a usage error.
+Exit 0 means every played take (`CHECK_CLIP_STRETCH`, including `idle`) was
+measured and passed; [slider rows](#slider-applied-clip-stretch-issue-1627) are
+advisory and do not set a failing exit (issue #1648).
+Exit 1 means a `CHECK_CLIP_STRETCH` failure, refusal or missing required reading. Exit 2 means a usage error.
 
 Literal `false` is accepted at any character scale. The side clip still passes
 through the character's scale checks, which refuse nonzero `wind` or `gravity`
@@ -8675,12 +8676,13 @@ extreme dial angle can be told apart from broad interior stretch.
 
 Stock `check` reports a measured dial `FAIL` at the existing `WARN` level and
 counts slider outcomes separately from the ordinary bars. The dial report is
-advisory. Run `rig-parts check --clip-stretch <scene.json>` to make the scene's
-slider findings count toward the command's exit. A failed or incomplete
-declared sweep exits 1. A slider `SKIP` leaves the exit unchanged.
+advisory in `check --clip-stretch <scene.json>` as well (issue #1648): the
+diagnostic prints each `CHECK_SLIDER_STRETCH` row with its `PASS`, `FAIL` or
+`SKIP` verdict on the composed rig, and none of those rows sets a failing exit.
 A slider-only clip has a dial row only. A separate played role
 explicit in the source or composition produces both a dial row and a played
-row. The declared idle and existing `with_idle` readings still apply.
+`CHECK_CLIP_STRETCH` row, and the played row still gates the exit. The declared
+idle and existing `with_idle` readings still apply.
 
 When `rig` writes a rig with a slider, its notice reads
 
