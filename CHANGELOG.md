@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Standalone `assemble` receipts bind wrapper PNGs.** Only generated standalone `assemble` receipts change. `run.json` keeps spec `rig-run/1` and adds optional `wrapper_pngs` after `inputs` whenever a wrapper is used. The rows hash the PNG bytes passed to the decoder, and the wrapper `inputs` entries hash the manifest bytes consumed by the run. Older wrapper receipts without the field leave their PNGs unbound. All-PSD receipts omit the field. ([#1645](https://github.com/rig-c/parts/issues/1645))
+
 ## 2.70.0 (2026-12-01)
 
 A consumer can now record a depth-only change to a recorded parts set: new depth sheets, `near` and `zScale` for named parts, with every other file kept byte for byte and a record a downstream recorder can verify against both sets. `check` now reports where a registered setup painting shows through shared seams.

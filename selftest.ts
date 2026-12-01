@@ -37120,11 +37120,245 @@ function runAssemblyProjectionControls(say: FixtureCaseReporter): void {
 }
 
 function runAssembleSuite(): number {
+  function readWrapperPngStamp(out: string): RunStamp | null {
+    const file = join(out, RUN_STAMP_FILE);
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as RunStamp : null;
+  }
+
+  function runWrapperPngStampChecks(dir: string, say: FixtureCaseReporter): void {
+    type WrapperPngRow = NonNullable<RunStamp['wrapper_pngs']>[number];
+    const { renameSync } = require('node:fs') as typeof import('node:fs');
+    const { writeVisibilityRecord } = require('./src/visibility.ts') as typeof import('./src/visibility.ts');
+    const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+    const full = join(dir, 'full');
+    const head = join(dir, 'head');
+    const manifest = join(full, 'layers.json');
+    const config = join(dir, 'config.json');
+    const inactiveConfig = join(dir, 'inactive.json');
+    const source = join(dir, 'painting.png');
+    const baseConfig = assembleConfig();
+    writeAssembleFixture(dir, { ...baseConfig, depth: {
+      zScale: 24, full: { layers: { 'front hair': { image: 'full/author-depth.png', near: 'black', zScale: 24 } } },
+    } });
+    writeFileSync(inactiveConfig, JSON.stringify(baseConfig));
+    type LayerRow = { name: string; filename: string; depth_filename?: string; depth_median: number | null; left: number; top: number; right: number; bottom: number };
+    const readManifest = (file: string): { width: number; height: number; layers: LayerRow[] } => JSON.parse(readFileSync(file, 'utf8'));
+    const fullManifest = readManifest(manifest);
+    const topwear = fullManifest.layers.find(l => l.name === 'topwear')!;
+    const headwear = fullManifest.layers.find(l => l.name === 'headwear')!;
+    const neck = fullManifest.layers.find(l => l.name === 'neck')!;
+    topwear.filename = 'Z-topwear.png';
+    headwear.filename = 'a-headwear.png';
+    headwear.depth_filename = 'raw-headwear-depth.png';
+    neck.filename = neck.depth_filename = 'neck-scalar.png';
+    fullManifest.layers.push(
+      { ...headwear, name: 'headwear:hidden', filename: 'hidden-headwear.png', depth_filename: undefined, depth_median: null },
+      { ...neck, name: 'front hair', filename: 'front-hair.png', depth_filename: undefined },
+    );
+    const editedPng = join(full, topwear.filename);
+    const duplicatePng = join(full, neck.filename);
+    renameSync(join(full, 'parts', 'topwear.png'), editedPng);
+    renameSync(join(full, 'parts', 'headwear.png'), join(full, headwear.filename));
+    rmSync(join(full, 'parts', 'neck.png'));
+    const scalar = (w: number, h: number, level: number): Uint8Array => encodePngBytes(paint(w, h, [level, level, level], []));
+    writeFileSync(duplicatePng, scalar(3, 3, 70));
+    copyFileSync(duplicatePng, join(full, 'front-hair.png'));
+    copyFileSync(duplicatePng, join(full, 'author-depth.png'));
+    copyFileSync(join(full, headwear.filename), join(full, 'hidden-headwear.png'));
+    copyFileSync(editedPng, join(full, 'unlisted.png'));
+    const depthFallback = 'parts/headwear_depth.png';
+    writeFileSync(join(full, depthFallback), scalar(16, 12, 100));
+    const manifestText = JSON.stringify(fullManifest, null, 2) + '\n';
+    writeFileSync(manifest, manifestText);
+
+    const rows = (role: WrapperPngRow['role'], directory: string, paths: readonly string[]): WrapperPngRow[] =>
+      paths.map(path => ({ role, path, sha256: sha(readFileSync(join(directory, path))) }));
+    const fullArtPaths = ['Z-topwear.png', 'a-headwear.png', 'front-hair.png', 'hidden-headwear.png', 'neck-scalar.png',
+      'parts/back hair.png', 'parts/bottomwear.png', 'parts/footwear.png'];
+    const expectedHead = rows('head', head, ['parts/back hair.png', 'parts/face.png']);
+    const expectedWithoutDepth = [...rows('full', full, fullArtPaths), ...expectedHead];
+    const expected = [...rows('full', full, [...fullArtPaths, depthFallback]), ...expectedHead];
+    const run = (out: string, configPath = config, preload?: string, inputs = { source, full: manifest, head }) => {
+      const args = ['assemble', '--source', inputs.source, '--full', inputs.full, '--head', inputs.head, '--config', configPath, '--out', out];
+      if (preload === undefined) return runCli(args);
+      const result = spawnSync('bun', ['--preload', preload, join(ROOT, 'cli.ts'), ...args], { cwd: ROOT, encoding: 'utf8' });
+      return { status: result.status ?? 1, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+    };
+    const outputHashes = (out: string) => filesUnder(out).filter(p => p !== RUN_STAMP_FILE).map(p => p.split(sep).join('/')).sort()
+      .map(path => ({ path, sha256: sha(readFileSync(join(out, path))) }));
+    const runDetail = (result: ReturnType<typeof run>): string =>
+      result.status === 0 ? 'exit 0' : `exit ${result.status}: ${result.out.trim().split(/\r?\n/).map(line => line.trim()).join(' | ').slice(0, 600)}`;
+    const configBytes = readFileSync(config);
+    const headManifest = join(head, 'layers.json');
+    const headManifestBytes = readFileSync(headManifest);
+    const beforeOut = join(dir, 'before');
+    const before = run(beforeOut);
+    const beforeStamp = readWrapperPngStamp(beforeOut);
+    const beforeOutputs = outputHashes(beforeOut);
+    const changedPng = join(dir, 'changed.png');
+    const originalPng = readFileSync(editedPng);
+    const changedLayer = readPng(editedPng);
+    for (let i = 0; i < changedLayer.data.length; i += 4) changedLayer.data.set([8, 36, 212], i);
+    writePng(changedPng, changedLayer);
+    const newPngSha = sha(readFileSync(changedPng));
+    const oldManifestSha = sha(Buffer.from(manifestText));
+    copyFileSync(changedPng, editedPng);
+    const editedOut = join(dir, 'edited');
+    const edited = run(editedOut);
+    const editedStamp = readWrapperPngStamp(editedOut);
+    const expectedEdited = [{ ...expected[0], sha256: newPngSha }, ...expected.slice(1)];
+    const byteInputsMatch = readFileSync(config).equals(configBytes) && readFileSync(manifest).equals(Buffer.from(manifestText))
+      && readFileSync(headManifest).equals(headManifestBytes) && beforeStamp !== null
+      && isDeepStrictEqual(beforeStamp.config, editedStamp?.config) && isDeepStrictEqual(beforeStamp.inputs, editedStamp?.inputs)
+      && beforeStamp.config.sha256 === sha(configBytes) && beforeStamp.inputs?.find(row => row.role === 'full')?.sha256 === oldManifestSha
+      && beforeStamp.inputs?.find(row => row.role === 'head')?.sha256 === sha(headManifestBytes);
+    const topwearOutput = 'rig/parts/topwear.png';
+    const oldPart = beforeOutputs.find(row => row.path === topwearOutput);
+    const newPart = editedStamp?.outputs.find(row => row.path === topwearOutput);
+    say('AS1645_ASSEMBLE_STAMP_CHANGES_EXACTLY_ONE_WRAPPER_PNG_DIGEST_AFTER_PNG_EDIT',
+      before.status === 0 && edited.status === 0 && newPngSha !== expected[0].sha256 && byteInputsMatch
+        && JSON.stringify(beforeStamp?.wrapper_pngs) === JSON.stringify(expected)
+        && JSON.stringify(editedStamp?.wrapper_pngs) === JSON.stringify(expectedEdited)
+        && oldPart !== undefined && newPart !== undefined && oldPart.sha256 !== newPart.sha256,
+      `baseline ${runDetail(before)}, edited ${runDetail(edited)}; same manifest and config ${byteInputsMatch}; expected ${expected.length} rows with only full/${topwear.filename} changed`,
+      'Exact row JSON holds role, path, SHA-256, code-unit order, selected fallback, hidden and drawn art, and the same relative path in both roles.');
+
+    writeFileSync(editedPng, originalPng);
+    const editedManifest = join(dir, 'changed-manifest.json');
+    // Valid JSON with different bytes even though its wrapper declarations are unchanged.
+    writeFileSync(editedManifest, manifestText + '\n');
+
+    const latePreload = join(dir, 'before-stamp.ts');
+    writeFileSync(latePreload, `import { mock } from 'bun:test';
+  import { copyFileSync } from 'node:fs';
+  import * as stamp from ${JSON.stringify(join(ROOT, 'src', 'runstamp.ts'))};
+  const original = { ...stamp };
+  mock.module(${JSON.stringify(join(ROOT, 'src', 'runstamp.ts'))}, () => ({
+    ...original,
+    writeRunStamp(input: Parameters<typeof original.writeRunStamp>[0]) {
+      if (input.command !== 'assemble') throw new Error('expected the assemble stamp');
+      copyFileSync(${JSON.stringify(changedPng)}, ${JSON.stringify(editedPng)});
+      copyFileSync(${JSON.stringify(editedManifest)}, ${JSON.stringify(manifest)});
+      return original.writeRunStamp(input);
+    },
+  }));
+  `);
+    const lateOut = join(dir, 'late');
+    const late = run(lateOut, config, latePreload);
+    const lateStamp = readWrapperPngStamp(lateOut);
+    const newManifestSha = sha(readFileSync(editedManifest));
+    const editsReachedDisk = sha(readFileSync(editedPng)) === newPngSha && sha(readFileSync(manifest)) === newManifestSha;
+    const lateFullDigest = lateStamp?.inputs?.find(row => row.role === 'full')?.sha256;
+    const lateOutputsMatch = beforeOutputs.length > 0 && isDeepStrictEqual(outputHashes(lateOut), beforeOutputs)
+      && isDeepStrictEqual(lateStamp?.outputs, beforeOutputs);
+    say('AS1646_ASSEMBLE_STAMP_KEEPS_DECODED_PNG_AND_MANIFEST_BYTES_AFTER_LATE_EDITS',
+      before.status === 0 && late.status === 0 && editsReachedDisk && oldManifestSha !== newManifestSha
+        && newPngSha !== expected[0].sha256 && lateFullDigest === oldManifestSha
+        && isDeepStrictEqual(lateStamp?.inputs, beforeStamp?.inputs)
+        && isDeepStrictEqual(lateStamp?.wrapper_pngs, expected) && lateOutputsMatch,
+      `baseline ${runDetail(before)}, late ${runDetail(late)}; edits on disk ${editsReachedDisk}; old manifest ${lateFullDigest === oldManifestSha}; ${beforeOutputs.length} old outputs equal ${lateOutputsMatch}`,
+      'The Bun preload edits both real input files after the real stage returned and immediately before delegating to the real stamp writer.');
+
+    // Restore the manifest before the inactive and refusal controls reuse this wrapper.
+    writeFileSync(manifest, manifestText);
+    copyFileSync(changedPng, editedPng);
+
+    const inactiveOut = join(dir, 'inactive');
+    const inactive = run(inactiveOut, inactiveConfig);
+    const inactiveStamp = readWrapperPngStamp(inactiveOut);
+    const expectedInactive = [{ ...expectedWithoutDepth[0], sha256: newPngSha }, ...expectedWithoutDepth.slice(1)];
+    say('AS1647_ASSEMBLE_STAMP_INCLUDES_ONLY_ACTIVE_WRAPPER_DEPTH_AND_DEDUPES_MATCHING_READS',
+      before.status === 0 && inactive.status === 0 && isDeepStrictEqual(beforeStamp?.wrapper_pngs, expected)
+        && isDeepStrictEqual(inactiveStamp?.wrapper_pngs, expectedInactive),
+      `active ${runDetail(before)}, inactive ${runDetail(inactive)}; wrapper rows ${beforeStamp?.wrapper_pngs?.length ?? 0}/${inactiveStamp?.wrapper_pngs?.length ?? 0}`,
+      'One file serves as both drawn art and active scalar depth and keeps one row. The wrapper depth fallback appears when active; the authored config sheet and unlisted PNG stay out.');
+
+    const conflictBytes = scalar(3, 3, 120);
+    const conflictReplacement = join(dir, 'conflict-replacement.png');
+    writeFileSync(conflictReplacement, conflictBytes);
+    const conflictPreload = join(dir, 'between-decodes.ts');
+    writeFileSync(conflictPreload, `import { mock } from 'bun:test';
+  import { copyFileSync } from 'node:fs';
+  import * as png from ${JSON.stringify(join(ROOT, 'src', 'raster', 'png.ts'))};
+  const original = { ...png };
+  let changed = false;
+  mock.module(${JSON.stringify(join(ROOT, 'src', 'raster', 'png.ts'))}, () => ({
+    ...original,
+    decodePngBytes(bytes: Uint8Array, label: string) {
+      const pixels = original.decodePngBytes(bytes, label);
+      if (!changed && label === ${JSON.stringify(duplicatePng)}) {
+        copyFileSync(${JSON.stringify(conflictReplacement)}, label);
+        changed = true;
+      }
+      return pixels;
+    },
+  }));
+  `);
+    const conflictOut = join(dir, 'conflict');
+    const firstConflictSha = sha(readFileSync(duplicatePng));
+    const secondConflictSha = sha(conflictBytes);
+    const conflict = run(conflictOut, config, conflictPreload);
+    const conflictLine = failLine(conflict.out, 'ASSEMBLE_WRAPPER_PNG_CONFLICT:');
+    say('AS1648_ASSEMBLE_REFUSES_CONFLICTING_WRAPPER_PNG_DIGESTS_AT_ONE_ROLE_AND_PATH',
+      conflict.status === 1 && conflictLine !== null && failLines(conflict.out).length === 1
+        && conflictLine.includes('full wrapper PNG "neck-scalar.png"') && conflictLine.includes(firstConflictSha)
+        && conflictLine.includes(secondConflictSha) && firstConflictSha !== secondConflictSha
+        && sha(readFileSync(duplicatePng)) === secondConflictSha && !existsSync(conflictOut),
+      conflictLine?.trim() ?? runDetail(conflict),
+      'The real decoder reads the old grayscale PNG as art; the preload replaces it with a valid same-size grayscale PNG for the subsequent depth decode.');
+
+    const outsideOut = join(dir, 'outside');
+    renameSync(editedPng, join(dir, 'outside.png'));
+    topwear.filename = '../outside.png';
+    writeFileSync(manifest, JSON.stringify(fullManifest));
+    const outside = run(outsideOut);
+    const outsideLine = failLine(outside.out, 'ASSEMBLE_WRAPPER_PNG_PATH:');
+    say('AS1649_ASSEMBLE_REFUSES_A_SELECTED_PNG_OUTSIDE_THE_WRAPPER_DIRECTORY',
+      outside.status === 1 && outsideLine !== null && outsideLine.includes('"../outside.png"')
+        && failLines(outside.out).length === 1 && !existsSync(outsideOut),
+      outsideLine?.trim() ?? runDetail(outside),
+      'The existing PNG at the leading parent path is the only candidate for the manifest row; no parts/tag.png fallback can hide it.');
+
+    const sealed = join(dir, 'sealed');
+    const sealedFull = join(sealed, 'full');
+    const sealedSource = join(sealed, 'painting.png');
+    const sealedConfig = join(sealed, 'config.json');
+    const sealedManifest = join(sealedFull, 'layers.json');
+    const sealedBase = assembleConfig({ plan: [['topwear', 'full', 'topwear']], extend: [], headBox: [0, 0, 64, 64], rigScale: 1 });
+    const sealedLayers = FULL_LAYERS.filter(l => l.name === 'topwear');
+    writeAssembleFixture(sealed, { ...sealedBase, depth: { zScale: 24 } }, flatPainting(64), { full: sealedLayers, head: HEAD_LAYERS });
+    const sealedDeclaration = readManifest(sealedManifest);
+    sealedDeclaration.layers[0].depth_filename = 'raw-topwear-depth.png';
+    writeFileSync(sealedManifest, JSON.stringify(sealedDeclaration));
+    const sealedDepth = 'parts/topwear_depth.png';
+    writeFileSync(join(sealedFull, sealedDepth), scalar(20, 30, 90));
+    const identity = { prompt_id: 'wrapper-png-seal', input_sha256: sha(readFileSync(sealedSource)), graph_sha256: sha(Buffer.from('fixture graph')) };
+    writeVisibilityRecord(sealedFull, identity);
+    writeFileSync(join(sealedFull, 'meta.json'), JSON.stringify({
+      prompt_id: identity.prompt_id, uploaded_image_sha256: identity.input_sha256, graph_sha256: identity.graph_sha256,
+    }));
+    const sealedInputs = { source: sealedSource, full: sealedFull, head: join(sealed, 'head') };
+    const sealedOut = join(sealed, 'active');
+    const sealedActive = run(sealedOut, sealedConfig, undefined, sealedInputs);
+    const sealedStamp = readWrapperPngStamp(sealedOut);
+    const sealedRows = [...rows('full', sealedFull, ['parts/topwear.png', sealedDepth]),
+      ...rows('head', sealedInputs.head, ['parts/back hair.png', 'parts/face.png'])];
+    say('AS1650_ASSEMBLE_STAMP_RECORDS_ACTIVE_WRAPPER_DEPTH_WITH_SEALED_VISIBILITY',
+      sealedActive.status === 0 && sealedStamp !== null && isDeepStrictEqual(sealedStamp.wrapper_pngs, sealedRows)
+        && isDeepStrictEqual(sealedStamp.inputs?.find(r => r.role === 'full'), {
+          role: 'full', path: '../full/layers.json', sha256: sha(readFileSync(sealedManifest)),
+        }) && sealedStamp.outputs.some(o => o.path === 'rig/parts/topwear_depth.png')
+        && sealedStamp.outputs.some(o => o.path === 'rig/parts/topwear_source_states.png'),
+      `visibility-sealed active ${runDetail(sealedActive)}; wrapper rows ${sealedStamp?.wrapper_pngs?.length ?? 0}; depth and state PNGs in outputs ${sealedStamp?.outputs.filter(o => /topwear_(depth|source_states)\.png$/.test(o.path)).length ?? 0}`,
+      'The real visibility receipt drives sealed reads. The active scalar PNG is stamped once and state masks never enter wrapper_pngs.');
+  }
+
   section('assemble: the stage, on generated runs');
   const { say, bad } = counter();
   const dir = temp('assemble');
   try {
     runAssemblyProjectionControls(say);
+    runWrapperPngStampChecks(join(dir, 'wrapper-png-stamp'), say);
     runAssemblyConfigControls(join(dir, 'assembly-config'), say);
     runRegionToleranceBindingChecks(join(dir, 'region-tolerance'), (name, ok, detail) => say(name, ok, detail, 'issue #1393: generated region take; a changed tolerance and a stamp without the new field'));
     runRequirementsNamedChecks(join(dir, 'requirements-named'), (name, ok, detail) => say(name, ok, detail, 'issue #1418: generated region take and busy-visible figure mask; the flag must name the file config.requirements declares'));
@@ -38787,7 +39021,7 @@ function runAssembleSuite(): number {
       asPlantedExtra.join(';') === 'planted-extra: in outputs[].path but not on disk: rig/ghost.json';
     const asStamp1Valid =
       asStamp1 !== null &&
-      Object.keys(asStamp1).join(',') === 'spec,package,command,started_at,finished_at,config,inputs,outputs' &&
+      Object.keys(asStamp1).join(',') === 'spec,package,command,started_at,finished_at,config,inputs,wrapper_pngs,outputs' &&
       Object.keys(asStamp1.package).join(',') === 'name,version' &&
       Object.keys(asStamp1.config).join(',') === 'path,sha256' &&
       asStamp1.spec === RUN_STAMP_SPEC &&
@@ -38915,6 +39149,20 @@ function runAssembleSuite(): number {
       { role: 'source', path: '../painting.png', sha256: asSha256(join(asSingleDir, 'painting.png')) },
       { role: 'full', path: '../art.psd', sha256: asSha256(join(asSingleDir, 'art.psd')) },
     ];
+    const asSingleWrapper = exportLayers(readPsdLayers(join(asSingleDir, 'art.psd')), join(asSingleDir, 'wrapper'));
+    const asSingleWrapperOut = join(asSingleDir, 'wrapper-out');
+    const rSingleWrapper = runCliInCwd(asSingleDir, ['assemble', '--source', 'painting.png', '--full', 'wrapper', '--config', 'config.json', '--out', 'wrapper-out']);
+    const asSingleWrapperStamp = readWrapperPngStamp(asSingleWrapperOut);
+    const expectedSingleWrapperPngs = asSingleWrapper.files.map(file => ({
+      role: 'full', path: basename(file), sha256: asSha256(file),
+    })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    say('AS1651_ASSEMBLE_STAMP_RECORDS_ONLY_FULL_FOR_A_SINGLE_WRAPPER_AND_OMITS_PNGS_FOR_PSD',
+      rSingleWrapper.status === 0 && rInputsSingle.status === 0 && expectedSingleWrapperPngs.length > 0
+        && JSON.stringify(asSingleWrapperStamp?.wrapper_pngs) === JSON.stringify(expectedSingleWrapperPngs)
+        && asSingleWrapperStamp?.inputs?.map(row => row.role).join(',') === 'source,full'
+        && asSingleStamp !== null && !Object.hasOwn(asSingleStamp, 'wrapper_pngs'),
+      `wrapper/PSD exits ${rSingleWrapper.status}/${rInputsSingle.status}; wrapper rows ${asSingleWrapperStamp?.wrapper_pngs?.length ?? 0}; PSD field present ${asSingleStamp !== null && Object.hasOwn(asSingleStamp, 'wrapper_pngs')}`,
+      'The same artist layers enter as one wrapper or one PSD. Omitted head adds no role; an all-PSD run has no wrapper_pngs property.');
     const threeInputFaults = asStampInputFaults(asInputsOut, asInputsStamp, ['source', 'full', 'head']);
     const singleInputFaults = asStampInputFaults(join(asSingleDir, 'out'), asSingleStamp, ['source', 'full']);
     const plantedWrongInputHash =

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import nodePath, { basename, join, relative, resolve, sep } from 'node:path';
+import nodePath, { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AssembleResult, FIGURE_MASK_FILE } from './assemble.ts';
-import { BUILD_RUN_FILE, ERROR_MAP_FILE } from './build.ts';
+import { type AssembleWrapperReadings, BUILD_RUN_FILE, ERROR_MAP_FILE } from './build.ts';
 import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { EDGE_RESIDUAL_FILE } from './edgeresidual.ts';
 import { PartsError } from './errors.ts';
+import type { WrapperManifestReading } from './layers.ts';
 import { LAYOUT_FILE } from './limblayout.ts';
 import { argvPathFromOut, linkRuleFor, type PlatformPath, realWhereItExists, recordedConfigPath, recordedInputPath } from './outputpaths.ts';
 import { PAINTING_ALLOCATION_FILE } from './paintingedges.ts';
@@ -68,6 +69,12 @@ export interface RunStampAssembleInputs {
   head?: string | null;
 }
 
+type WrapperRole = keyof AssembleWrapperReadings;
+type AssembleWrapperInputs = {
+  manifests: Partial<Record<WrapperRole, WrapperManifestReading>>;
+  pngs: RunStampInputEntry<WrapperRole>[];
+};
+
 export interface RunStamp {
   spec: typeof RUN_STAMP_SPEC;
   package: RunStampPackage;
@@ -77,6 +84,7 @@ export interface RunStamp {
   config: RunStampFileEntry;
   parts_input?: RunStampFileEntry;
   inputs?: RunStampInputEntry[];
+  wrapper_pngs?: RunStampInputEntry<WrapperRole>[];
   outputs: RunStampFileEntry[];
 }
 
@@ -90,6 +98,7 @@ export interface RunStampInput {
   /** The parts directory as supplied to the stage and its pre-stage digest. */
   partsInput?: RunStampFileEntry;
   inputs?: RunStampAssembleInputs;
+  wrapperInputs?: AssembleWrapperInputs;
   outputPaths: readonly string[];
 }
 
@@ -106,28 +115,65 @@ function relativeToOutRoot(outDir: string, targetPath: string): string {
 type RunInputPaths<Role extends string> = Array<readonly [Role, string | null | undefined]>;
 
 /** Name and hash the same file. A See-through directory names its manifest (issue #1554). */
-function recordInputs<Role extends string>(paths: RunInputPaths<Role>, outDir: string, cwd: string): RunStampInputEntry<Role>[] {
+function recordInputs<Role extends string>(paths: RunInputPaths<Role>, outDir: string, cwd: string,
+  manifests?: Partial<Record<Role, WrapperManifestReading>>,
+): RunStampInputEntry<Role>[] {
   const entries: RunStampInputEntry<Role>[] = [];
   for (const [role, given] of paths) {
     if (given === undefined || given === null) continue;
     const resolved = resolve(cwd, given);
-    const isDir = statSync(resolved).isDirectory();
+    const manifest = manifests?.[role];
+    const isDir = manifest?.givenAsDirectory ?? statSync(resolved).isDirectory();
     entries.push({
       role,
       path: recordedInputPath(given, outDir, cwd, isDir),
-      sha256: sha256OnDisk(isDir ? join(resolved, 'layers.json') : resolved),
+      sha256: manifest?.sha256 ?? sha256OnDisk(isDir ? join(resolved, 'layers.json') : resolved),
     });
   }
   return entries;
 }
 
 /** The ordered inputs (`source`, `full`, and `head` when given) for an `assemble` run stamp. */
-export function buildAssembleInputs(inputs: RunStampAssembleInputs, outDir: string): RunStampInputEntry[] {
+export function buildAssembleInputs(inputs: RunStampAssembleInputs, outDir: string, manifests?: AssembleWrapperInputs['manifests']): RunStampInputEntry[] {
   return recordInputs<RunStampInputRole>([
     ['source', inputs.source],
     ['full', inputs.full],
     ['head', inputs.head],
-  ], outDir, inputs.cwd ?? process.cwd());
+  ], outDir, inputs.cwd ?? process.cwd(), manifests);
+}
+
+/** Validate the primary wrappers' consumed files before assemble can publish its outputs. */
+export function bindAssembleWrapperInputs(readings: AssembleWrapperReadings): AssembleWrapperInputs | undefined {
+  const manifests: AssembleWrapperInputs['manifests'] = {};
+  const pngs: AssembleWrapperInputs['pngs'] = [];
+  for (const role of ['full', 'head'] as const) {
+    const reading = readings[role];
+    if (reading.manifest === undefined) continue;
+    manifests[role] = reading.manifest;
+    const dir = dirname(reading.manifest.path);
+    const hashes = new Map<string, string>();
+    for (const { path: file, sha256 } of reading.pngs) {
+      const path = relative(dir, file).split(sep).join('/');
+      if (path === '' || path === '..' || path.startsWith('../') || path.startsWith('/') || /^[a-z]:/i.test(path) || path.includes('\\') || path.includes('\0')) {
+        throw new PartsError([{
+          code: 'ASSEMBLE_WRAPPER_PNG_PATH',
+          object: `${role} wrapper PNG ${JSON.stringify(file)}`,
+          detail: `relative path ${JSON.stringify(path)} found; a canonical slash-delimited path within ${JSON.stringify(dir)} without a drive prefix, backslash or NUL is required`,
+        }]);
+      }
+      const previous = hashes.get(path);
+      if (previous !== undefined && previous !== sha256) {
+        throw new PartsError([{
+          code: 'ASSEMBLE_WRAPPER_PNG_CONFLICT',
+          object: `${role} wrapper PNG ${JSON.stringify(path)}`,
+          detail: `found SHA-256 ${previous} and ${sha256}; one digest per role and path is required`,
+        }]);
+      }
+      hashes.set(path, sha256);
+    }
+    for (const path of [...hashes.keys()].sort()) pngs.push({ role, path, sha256: hashes.get(path)! });
+  }
+  return manifests.full === undefined && manifests.head === undefined ? undefined : { manifests, pngs };
 }
 
 function sortCodeUnits(paths: readonly string[]): string[] {
@@ -234,7 +280,8 @@ export function buildRunStamp(input: RunStampInput): RunStamp {
     path: rel,
     sha256: sha256OnDisk(join(input.outDir, ...rel.split('/'))),
   }));
-  const inputs = input.inputs === undefined ? undefined : buildAssembleInputs(input.inputs, input.outDir);
+  const wrapperInputs = input.command === 'assemble' ? input.wrapperInputs : undefined;
+  const inputs = input.inputs === undefined ? undefined : buildAssembleInputs(input.inputs, input.outDir, wrapperInputs?.manifests);
   return {
     spec: RUN_STAMP_SPEC,
     package: {
@@ -255,6 +302,7 @@ export function buildRunStamp(input: RunStampInput): RunStamp {
       },
     }),
     ...(inputs === undefined ? {} : { inputs }),
+    ...(wrapperInputs === undefined ? {} : { wrapper_pngs: wrapperInputs.pngs }),
     outputs,
   };
 }

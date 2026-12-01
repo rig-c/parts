@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { depthSheetProblems } from './depthsheets.ts';
 import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { readWrapperLayers, type Layer, type LayerSet } from './layers.ts';
+import { readWrapperLayers, type Layer, type LayerSet, type WrapperReadings } from './layers.ts';
 import { decodePngBytes } from './raster/png.ts';
 import type { Raster } from './raster/types.ts';
 import { readLayerTag } from './tags.ts';
@@ -177,9 +177,9 @@ function sourceNames(dir: string, bytes: Buffer): string[] {
   return names;
 }
 
-function readWrapper(dir: string, sealed: ReadonlyMap<string, Buffer>): ReturnType<typeof readWrapperLayers> {
+function readWrapper(dir: string, sealed: ReadonlyMap<string, Buffer>, readings?: WrapperReadings): ReturnType<typeof readWrapperLayers> {
   try {
-    return readWrapperLayers(dir, undefined, sealed);
+    return readWrapperLayers(dir, undefined, sealed, readings);
   } catch (error) {
     if (error instanceof PartsError) {
       throw new PartsError(error.problems.map(problem => ({ ...problem, code: 'VISIBILITY_SOURCE' })));
@@ -248,7 +248,7 @@ function score(crops: readonly Crop[], [width, height]: Pair): Uint8Array[] {
   });
 }
 
-function buildRecord(dir: string, identity: VisibilityIdentity, saved?: { value: unknown }): RecordFiles {
+function buildRecord(dir: string, identity: VisibilityIdentity, saved?: { value: unknown }, readings?: WrapperReadings): RecordFiles {
   const manifestAt = join(dir, MANIFEST);
   const { prompt_id, input_sha256, graph_sha256 } = identity;
   const run = { spec: SPEC, prompt_id, input_sha256, graph_sha256 } as const;
@@ -277,7 +277,7 @@ function buildRecord(dir: string, identity: VisibilityIdentity, saved?: { value:
     return { tag, at, row, image: image.seal };
   });
 
-  const set = readWrapper(dir, sealed);
+  const set = readWrapper(dir, sealed, readings);
   const canvas: Pair = [set.canvas.w, set.canvas.h];
   if (recorded !== undefined) match(recorded.canvas, canvas, manifestAt + '.canvas');
   if (!canvas.every(Number.isSafeInteger) || !Number.isSafeInteger(canvas[0] * canvas[1])) {
@@ -302,7 +302,12 @@ function buildRecord(dir: string, identity: VisibilityIdentity, saved?: { value:
       }
       const path = `parts/${tag}_depth.png`;
       const sheet = readSealed(dir, path, row && { value: row.depth, at: at + '.depth' });
-      crops.push({ layer, depth: decodeDepth(sheet.bytes, size, join(dir, path)), image, sheet: sheet.seal });
+      const file = join(dir, path);
+      const depth = decodeDepth(sheet.bytes, size, file);
+      // The producer stages the wrapper-declared sheet here for visibility,
+      // which consumes it independently of the scalar geometry opt-in.
+      layer.depthHint?.recordDecode?.(file, sheet.seal.sha256);
+      crops.push({ layer, depth, image, sheet: sheet.seal });
     } catch (error) {
       if (!(error instanceof PartsError)) throw error;
       problems.push(...error.problems);
@@ -355,19 +360,19 @@ export function writeVisibilityRecord(dir: string, identity: VisibilityIdentity)
 
 /** Verify the run, current source bytes, native grids and exact scored masks. */
 export function readVisibilityRecord(dir: string, identity: VisibilityIdentity): VisibilityManifest;
-export function readVisibilityRecord(dir: string, identity: VisibilityIdentity, includeSamples: true): RecordFiles;
+export function readVisibilityRecord(dir: string, identity: VisibilityIdentity, includeSamples: true, readings?: WrapperReadings): RecordFiles;
 export function readVisibilityRecord(
-  dir: string, identity: VisibilityIdentity, includeSamples = false,
+  dir: string, identity: VisibilityIdentity, includeSamples = false, readings?: WrapperReadings,
 ): VisibilityManifest | RecordFiles {
   checkIdentity(identity);
   const file = join(dir, MANIFEST);
   const value = parse(readBytes(file), file, 'VISIBILITY_MANIFEST');
-  const result = buildRecord(dir, identity, { value });
+  const result = buildRecord(dir, identity, { value }, readings);
   return includeSamples ? result : result.manifest;
 }
 
 /** The expected identity comes from the independent producer metadata. */
-export function readRunVisibility(dir: string): RecordFiles | undefined {
+export function readRunVisibility(dir: string, readings?: WrapperReadings): RecordFiles | undefined {
   const path = join(dir, MANIFEST);
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
   const meta = join(dir, 'meta.json');
@@ -380,5 +385,5 @@ export function readRunVisibility(dir: string): RecordFiles | undefined {
       !isSha256(uploaded_image_sha256) || !isSha256(graph_sha256)) {
     fail('VISIBILITY_SOURCE', meta, 'requires prompt_id and lowercase SHA-256 uploaded_image_sha256 and graph_sha256 from the producing run');
   }
-  return readVisibilityRecord(dir, { prompt_id, input_sha256: uploaded_image_sha256, graph_sha256 }, true);
+  return readVisibilityRecord(dir, { prompt_id, input_sha256: uploaded_image_sha256, graph_sha256 }, true, readings);
 }
