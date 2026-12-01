@@ -237,6 +237,7 @@ export function runReplacePartsChecks(home: string, run: RunCli, say: Say): void
   if (pointer !== expectedPointer || !existsSync(join(result, pointer))) return;
   const recordBytes = readFileSync(join(result, pointer));
   const record = readReplacementRecord(recordBytes);
+  if (record.change === 'depth') { say('COLOUR_REPLACEMENT_VARIANT', false, 'replace-parts wrote a depth record'); return; }
   const resultRows = inventory(result).filter(row => row.path !== pointer);
   const resultSha = digest(resultRows);
   let parserProblems: PartsError['problems'] = [];
@@ -299,6 +300,7 @@ export function runReplacePartsChecks(home: string, run: RunCli, say: Say): void
   const parentSha = digest(inventory(result));
   say('REPEAT_REPLACEMENT_RETAINS_PRIOR_RECORD_AND_UNCHANGED_DEPTH_BYTES', secondRun.status === 0 && secondPointer !== pointer &&
     secondPointer === `.parts-replacements/${parentSha}.json` && nextRecord?.source_sha256 === parentSha &&
+    nextRecord.change === undefined &&
     nextRecord.copied.includes(pointer) && fileHash(result, pointer) === fileHash(second, pointer) &&
     nextRecord.result_sha256 === replacementTreeDigest(second, { result: true }) &&
     nextRecord.result_sha256 === digest(inventory(second).filter(row => row.path !== secondPointer)) &&

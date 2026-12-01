@@ -14,7 +14,8 @@ import { checkPartsStage } from './partscheck.ts';
 import { partsSha256, readRegularFile, withinPartsPath, type PartsInventoryRow } from './partsfiles.ts';
 import { receiptObject } from './receiptproducer.ts';
 import { captureReplacementTree, digestReplacementInventory, readBoundReplacementFile, readReplacementRecord, replacementRecordPath,
-  REPLACEMENT_HISTORICAL_FIELDS, REPLACEMENT_RECORD_PATH, REPLACEMENT_RECORD_SPEC, type ReplacementRecord, type ReplacementRow } from './replacementrecord.ts';
+  replacementResultProblems, REPLACEMENT_HISTORICAL_FIELDS, REPLACEMENT_RECORD_PATH, REPLACEMENT_RECORD_SPEC,
+  verifyDepthReplacementResult, type DepthReplacementRecord, type ReplacementRecord, type ReplacementRow } from './replacementrecord.ts';
 import { opaqueCount } from './rig.ts';
 import { decodePngBytes, encodePngBytes } from './raster/png.ts';
 import { newRaster, type Raster } from './raster/types.ts';
@@ -22,6 +23,7 @@ import { SOURCE_COVER_FILE } from './sourcecover.ts';
 import { encodeSourceStateMap, readSourceStateMap, SOURCE_STATE, sourceStateCounts } from './sourcestates.ts';
 
 type Inventory = ReadonlyMap<string, PartsInventoryRow>;
+type PriorRecord = ReplacementRecord | DepthReplacementRecord;
 type Box = [number, number, number, number];
 interface Edit { box: unknown; receipt: EditedPartReceipt; bytes: Uint8Array; image: Raster }
 type PendingEdit = Pick<Edit, 'box' | 'receipt'> & Partial<Pick<Edit, 'bytes' | 'image'>>;
@@ -269,15 +271,16 @@ function numericDepthBinding(report: unknown, edit: PreparedEdit, sha: string): 
       edit.part.depth?.sources.some(source => source.sha256 === row.mapSha256));
 }
 
-function rederiveDepth(root: string, inventory: Inventory, edit: PreparedEdit, target: PartRecord, writes: Map<string, Uint8Array>, report: unknown, prior?: ReplacementRecord): void {
+function rederiveDepth(root: string, inventory: Inventory, edit: PreparedEdit, target: PartRecord, writes: Map<string, Uint8Array>, report: unknown, prior?: PriorRecord): void {
   const ref = edit.part.depth;
   if (ref === undefined) return;
   const path = depthImageReference(ref).path;
   const source = readSourceDepth(join(root, path), edit.old, null);
   if (source.sha256 !== inventory.get(path)?.sha256) fail('REPLACE_PART_INPUT', path, 'depth sheet changed after reading the source inventory');
-  const previous = prior?.replaced.find(row => row.part === edit.part.name)?.depth;
+  const previous = prior?.change === undefined ? prior?.replaced.find(row => row.part === edit.part.name)?.depth : undefined;
+  const applied = prior?.change === 'depth' && prior.depth_changes.some(row => row.part === edit.part.name && row.after?.sha256 === source.sha256);
   const registered = previous?.sha256 === source.sha256 && previous.support !== undefined ? previous.support === 'alpha-at-least-128' :
-    numericDepthBinding(report, edit, source.sha256) || ref.sources.every(s => s.image.toLowerCase().endsWith('.json'));
+    applied || numericDepthBinding(report, edit, source.sha256) || ref.sources.every(s => s.image.toLowerCase().endsWith('.json'));
   const support = registered ? 'alpha-at-least-128' : 'alpha-nonzero';
   const mask = (image: Raster): Uint8Array => registered ? alphaSupport(image) :
     Uint8Array.from({ length: edit.changed.length }, (_, p) => Number(image.data[p * 4 + 3] > 0));
@@ -308,7 +311,7 @@ function rederiveDepth(root: string, inventory: Inventory, edit: PreparedEdit, t
   edit.row.depth = { from_sha256: source.sha256, sha256: hash, reseeded, support, reading };
 }
 
-function deriveManifest(root: string, inventory: Inventory, file: PartsFile, images: ReadonlyMap<string, Raster>, edits: ReadonlyMap<string, PreparedEdit>, writes: Map<string, Uint8Array>, prior?: ReplacementRecord): PartsFile {
+function deriveManifest(root: string, inventory: Inventory, file: PartsFile, images: ReadonlyMap<string, Raster>, edits: ReadonlyMap<string, PreparedEdit>, writes: Map<string, Uint8Array>, prior?: PriorRecord): PartsFile {
   const optionalReport = 'depth-report.json';
   let depthReport: unknown;
   if (inventory.has(optionalReport) && [...edits.values()].some(edit => edit.part.depth !== undefined)) {
@@ -370,7 +373,7 @@ function readFigure(root: string, inventory: Inventory, path: string, expected: 
   return mask;
 }
 
-function outputPlan(file: PartsFile, result: PartsFile, inventory: Inventory, writes: ReadonlyMap<string, Uint8Array>, previous?: ReplacementRecord): Set<string> {
+function outputPlan(file: PartsFile, result: PartsFile, inventory: Inventory, writes: ReadonlyMap<string, Uint8Array>, previous?: PriorRecord): Set<string> {
   // Include only files with a verified role in the current parts set. Source
   // cover is a projection-input measurement, independent of final part pixels.
   const declared = declaredPartsFiles(result).map(reference => reference.path);
@@ -407,7 +410,7 @@ function refuseChangedAliases(file: PartsFile, writes: ReadonlyMap<string, Uint8
   refuseIfAny(problems);
 }
 
-function verifyRecord(root: string, parts: PartsFile, inventory: Inventory): ReplacementRecord | undefined {
+function verifyRecord(root: string, parts: PartsFile, inventory: Inventory): PriorRecord | undefined {
   const pointer = parts.replacement_record;
   if (pointer === undefined) return undefined;
   if (!REPLACEMENT_RECORD_PATH.test(pointer) || !inventory.has(pointer)) {
@@ -418,18 +421,12 @@ function verifyRecord(root: string, parts: PartsFile, inventory: Inventory): Rep
     fail('REPLACE_PART_RECORD', 'parts.json', 'manifest changed after it was read');
   }
   const record = readReplacementRecord(readBoundReplacementFile(root, inventory, pointer));
-  const problems: Problem[] = [];
-  const reject = (object: string, detail: string): void => { problems.push({ code: 'REPLACE_PART_RECORD', object, detail }); };
-  if (pointer !== replacementRecordPath(record.source_sha256)) reject(pointer, 'filename must equal the recorded source sha256');
-  if (record.rig_size.some((n, i) => n !== parts.rig_size[i])) reject(pointer, 'record grid must match the manifest grid');
-  const actual = digestReplacementInventory(inventory, pointer);
-  if (actual !== record.result_sha256) reject(pointer, `result sha256 is ${actual}; record requires ${record.result_sha256}`);
-  const retained = [...record.copied, ...record.rederived].sort();
-  const output = [...inventory.keys()].filter(path => path !== pointer).sort();
-  if (retained.length !== output.length || retained.some((path, i) => output[i] !== path) || !record.rederived.includes('parts.json')) {
-    reject(pointer, 'copied and rederived must classify every emitted file except this record, including rederived parts.json');
+  if (record.change === 'depth') {
+    verifyDepthReplacementResult(root, parts, inventory, record);
+    return record;
   }
-  if (record.omitted.some(path => inventory.has(path))) reject(pointer, 'omitted paths must be absent from the emitted set');
+  const problems = replacementResultProblems(pointer, parts, inventory, record);
+  const reject = (object: string, detail: string): void => { problems.push({ code: 'REPLACE_PART_RECORD', object, detail }); };
   for (const row of record.replaced) {
     const part = parts.parts.find(p => p.name === row.part);
     if (part === undefined) { reject(row.part, 'receipt names no part in parts.json'); continue; }

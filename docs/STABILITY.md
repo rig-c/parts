@@ -53,28 +53,58 @@ See
 
 ## Parts replacement record
 
-`replace-parts` (issue #1635) writes a separate parts set and adds a relative
-POSIX `replacement_record` path to its `parts.json`. The path is
-`.parts-replacements/<source-sha256>.json` within the output set.
+`replace-parts` (issue #1635) and `depth-apply --source-sha256` (issue #1642)
+write a separate parts set and add a relative POSIX `replacement_record` path
+to its `parts.json`. The path is `.parts-replacements/<source-sha256>.json`
+within the output set.
 
 | Field | Meaning |
 | --- | --- |
 | `spec` | Literal `rig-parts-replacement/1`. |
-| `source_sha256` | SHA-256 digest of the source set inventory, computed for every replacement. If supplied, `--source-sha256` must match this digest. |
+| `source_sha256` | SHA-256 digest of the complete source set inventory, including its active receipt and any earlier receipts. If supplied, `--source-sha256` must match this digest. |
 | `result_sha256` | SHA-256 digest of the result inventory, including `parts.json` and excluding the new replacement record itself. |
 | `rig_size` | The unchanged rig grid `[width, height]` in pixels. |
-| `replaced` | Per-edit entries carrying `part`, `receipt`, `changed_px`, `changed_counted_px`, `changed_excluded_px`, and `removed_opaque_px`. Optional `removed_opaque_regions` describes connected removals. Optional `historical` holds superseded source measurements. A part with scalar depth also carries `depth` with its before and after SHA-256 values (`from_sha256` and `sha256`), `reseeded`, support and measured reading. Reseeding can return an identical sheet. |
 | `copied` | Sorted relative POSIX paths for files copied byte-for-byte. |
 | `rederived` | Sorted relative POSIX paths regenerated for the revised set. |
 | `omitted` | Sorted relative POSIX paths from the source set excluded from the revised set. |
 
 Both digests hash compact UTF-8 JSON with a trailing LF. The inventory is an
 array of `{path, bytes, sha256}` rows for regular files, with relative POSIX
-paths sorted by code unit. The `receipt` carries the edit's author declaration
-and the two encoded PNG hashes. `from_sha256` is required even when the caller
-omits `--source-sha256`. The record binds the revised set to the recorded input
-set. See the [authoring command](AUTHORING.md#replace-parts) for the edit
-file and validation rules.
+paths sorted by code unit.
+
+The colour variant omits `change` and carries `replaced`. Each edit records
+`part`, `receipt`, `changed_px`, `changed_counted_px`, `changed_excluded_px`,
+and `removed_opaque_px`. Optional `removed_opaque_regions` describes connected
+removals and optional `historical` holds superseded source measurements.
+A part with scalar depth also carries `depth` with its before and after
+SHA-256 values (`from_sha256` and `sha256`), `reseeded`, support and measured
+reading. Reseeding can return an identical sheet. The `receipt` carries the
+edit's author declaration and both encoded PNG hashes. `from_sha256` is
+required even when the caller omits `--source-sha256`. See the
+[authoring command](AUTHORING.md#replace-parts) for the edit file.
+
+The depth variant carries `change: "depth"`, `depth_changes`, and `groups`.
+It omits `replaced`. `depth_changes` is sorted by base part. Each row has
+`part`, `group`, `before`, and `after`. A clear has `group: null` and
+`after: null`. An addition has `before: null`. Each present side has its
+relative sheet `path`, encoded `bytes` and `sha256`, and the manifest's `near`
+and `zScale`. A metadata-only depth change can name the same sheet bytes on
+both sides, in which case the sheet path is `copied`. `groups` is sorted by
+group and each row has `group`, `near`, and `zScale`. Each after side agrees
+with its group's polarity and scale. Paths in `rederived` and `omitted` are
+limited to `parts.json` and the changed, uniquely owned scalar depth sheets.
+
+The depth writer verifies the source's active receipt against the source
+before deriving. The result carries the source's receipt history byte for
+byte and its own new active receipt. `rig` checks the active receipt against
+the result alone. To prove lineage, verify the delta against both snapshots.
+Their inventories must match by path, byte length and SHA-256 except for the
+active result receipt, `parts.json`, and the sheets claimed by changed base
+parts. In the two manifests, remove the active pointer and the changed base
+parts' `depth` subtrees and require the remaining values to match. Each
+declared difference must match the actual source and result depth subtrees
+and the bytes of the sheets they own. The writer refuses a source carrying
+`cut_material_sources.json` with [`DEPTH_RECORD_MANIFEST_BOUND`](AUTHORING.md#DEPTH_RECORD_MANIFEST_BOUND).
 
 The stable named entry `@rig-c/parts/replace-parts` exports the following
 without loading the CLI.
@@ -83,8 +113,10 @@ without loading the CLI.
 | --- | --- |
 | `replacementTreeDigest(root: string, options?: { result?: boolean }): string` | Returns the lowercase source inventory digest by default. Result mode discovers and excludes the active record through `parts.json` and requires that record to exist. |
 | `REPLACEMENT_RECORD_SPEC` | Literal `rig-parts-replacement/1`. |
-| `readReplacementRecord(bytes: Uint8Array): ReplacementRecord` | Parses the UTF-8 JSON record and reports all detected shape problems together. |
-| `ReplacementRecord` | Type of the record described above. |
+| `readReplacementRecord(bytes: Uint8Array): ReplacementRecord \| DepthReplacementRecord` | Parses the UTF-8 JSON record and reports shape problems. Narrow on `change === 'depth'` to read the depth variant. |
+| `verifyDepthReplacementDelta(sourceRoot: string, resultRoot: string): DepthReplacementRecord` | Verifies the active depth receipt against the complete source and result parts roots, including the exact change inventory and retained receipt history, then returns the verified receipt. Pass `--out/set` as `resultRoot`. |
+| `createDepthReplacementRecord(sourceRoot: string, resultRoot: string, groups: ReadonlyMap<string, { near: DepthChangeSide['near']; zScale: number }>, partGroups: ReadonlyMap<string, string \| null>): DepthReplacementRecord` | Derives the record from a staged result with the new active pointer set and its receipt file absent. Pass each applied group's declared units and each changed base part's group or `null` for a clear. |
+| `ReplacementRecord`, `DepthReplacementRecord`, `DepthChangeSide` | Exported types for the colour record, depth record, and one present side of a depth change. |
 
 ## Parts-stage integrity report
 
@@ -634,7 +666,7 @@ and do not certify visibility. See the
 | `depth-prepare` | `--parts`, `--config`, `--out`; optional `--help` (`-h`) (issue #897; separate numeric-depth recipe) |
 | `depth-map` | `--array`, `--input`, `--kind` (`depth` or `normals`), `--part`, `--out`; optional `--padding` (`LEFT,TOP,RIGHT,BOTTOM`), `--help` (`-h`) (issue #1573; NumPy array to input-frame numeric map) |
 | `depth-bind` | `--map`, `--input`, `--part`; optional `--help` (`-h`) (issue #1284; exclusive receipt creation from current file bytes) |
-| `depth-apply` | `--parts`, `--manifest`, `--config`, `--rig-config`, `--out`; optional `--groups` (a comma-separated list of the recipe's groups to apply, issue #1449), `--help` (`-h`) (issue #897; original character config is read-only) |
+| `depth-apply` | `--parts`, `--manifest`, `--config`, `--rig-config`, `--out`; optional `--groups` (a comma-separated list of the recipe's groups to apply, issue #1449), `--source-sha256` (a recorded source digest, issue #1642), `--help` (`-h`) (issue #897; original character config is read-only) |
 | `layers` | one positional path: a wrapper directory, a `layers.json` or a `.psd` (a file literally named `-h` is reached as `./-h`); with it, optional `--export` (a directory to write the wrapper form into, issue #359); or `--template` with `--canvas` and no path; or a positional head run with `--full`, `--source`, `--config` together for `PLAN_HEAD_GARMENT_OVERLAP` (issue #826); or `--help` (`-h`) |
 | `sheet` | `--source`, `--layers` (repeatable), `--out`; optional `--cell`, `--cols`, `--help` (`-h`) |
 | `inputs` | `--source`, `--config`, `--out`; optional `--help` (`-h`) |
@@ -2522,6 +2554,11 @@ groups against the same manifest and records it in the report's `selection`
 field (`groups`, `leftOut`), written after `cleared` and before `parts`; the
 field is absent without the flag, so those reports keep their bytes, and
 `recipeSha256` and `manifestSha256` are unchanged by a selection. A new depth stage never replaces Core's rig gate.
+`depth-apply --source-sha256` publishes an atomic bundle with the verified
+parts set in `--out/set/` and the generated `config.json` and
+`depth-report.json` beside `set/`. The set holds a depth-only
+[replacement record](#parts-replacement-record). Omit the flag to use the
+original flat output layout with the same bytes.
 `relief` is an explicit rig-pixel value, not an implicit width multiplier.
 Part-width and head-referenced calibrations are authored recipe choices;
 changing a calibration requires preparing its recipe again. Compare the same
