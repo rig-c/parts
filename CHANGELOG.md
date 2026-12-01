@@ -6,9 +6,11 @@
 
 * **`check.json` gains `SETUP_SEAM_TRANSMISSION` when a painting is registered on the setup grid.** Written beside `PART_SUPPORT_REPORT` before `config`, `requirements` and `PASS` when Parts reads a hash-bound `painting_in_rig` or a declared `setup_painting` source, and printed as one `REPORTED` console line before the summary. `bar_outcomes`, the warning tally, `PASS` and the exit code do not move, and every output without a registered painting (including bare `--source`) keeps its bytes. ([#1634](https://github.com/rig-c/parts/issues/1634))
 * **The `status` map that `remesh.json` and `retune.json` carry now follows `check.json`'s key order.** `PART_SUPPORT_REPORT` was listed last and `CUT_JOINT_MATERIAL` second after `ART_JOINT_DISTANCE`, so a carried map holding more than one of those blocks did not match the report it summarised. It now lists `PART_SUPPORT_REPORT`, `SETUP_SEAM_TRANSMISSION`, `ART_JOINT_DISTANCE`, `SETUP_MATCHES_PAINTING`, `BOUNDARY_COLOUR_STEP`, `BEHIND_PART_SEAMS`, `SOURCE_EXPOSURE`, `CUT_JOINT_MATERIAL`, as `check.json` writes them. A revision report whose rig carries two or more of those blocks changes key order; the statuses do not change. ([#1634](https://github.com/rig-c/parts/issues/1634))
+* **`readReplacementRecord` now returns both record variants.** TypeScript callers can check `record.change === undefined` before reading the colour variant's `replaced` rows. Existing colour receipts and `depth-apply` output without `--source-sha256` keep their bytes. ([#1642](https://github.com/rig-c/parts/issues/1642))
 
 ### Features
 
+* **`depth-apply`** accepts `--source-sha256` to publish a verified depth-only parts set in `--out/set/`, with `config.json` and `depth-report.json` beside it. The `rig-parts-replacement/1` depth variant records both inventory digests and preserves prior receipts. `verifyDepthReplacementDelta` checks the derivation against both sets. ([#1642](https://github.com/rig-c/parts/issues/1642))
 * **check:** `SETUP_SEAM_TRANSMISSION` reports shared normal-blend over/under edges where the setup composite over grey is lighter than the registered painting, ordered by longest contiguous lighter run. ([#1634](https://github.com/rig-c/parts/issues/1634))
 
 ## 2.69.0 (2026-11-30)

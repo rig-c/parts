@@ -1,23 +1,27 @@
 /** Explicit opt-in commands for provider maps on already assembled parts (#897).
  * No existing assembly/build path calls these stages. All inputs validate before
- * the first output is emitted; output directories must be absent or empty.
+ * the first output is emitted. A signed application publishes to an absent directory.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { refuseStaleAssembly } from './assembly-reading.ts';
-import { PartsError, type Problem } from './errors.ts';
+import { foldName, PartsError, type Problem } from './errors.ts';
 import { loadConfigAndAnimations, parseConfig } from './config.ts';
 import { relocateConfigReferences } from './configrelocation.ts';
+import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { depthReading, readSourceDepth } from './depthsheets.ts';
 import { readEditorReceipts } from './editreceipt.ts';
 import { alphaSupport, depthMapFail as fail, floatBox, integrateNormals, mapQuantile, mapToSheet, readNumericMap, type NumericMap } from './depthmaps.ts';
-import { depthImageReference, partImageReference, readParts } from './parts.ts';
+import { depthImageReference, partImageReference, readParts, type PartsFile } from './parts.ts';
+import { withinPartsPath, type PartsInventoryRow } from './partsfiles.ts';
 import { readPartSet, type PartSet } from './propose.ts';
 import { decodePngBytes, encodePngBytes } from './raster/png.ts';
 import { resize } from './raster/resize.ts';
 import { connectedComponents } from './raster/components.ts';
 import { newRaster, type Raster } from './raster/types.ts';
+import { verifyReplacementRecord } from './replaceparts.ts';
+import { captureReplacementTree, createDepthReplacementRecord, digestReplacementInventory, readBoundReplacementFile, replacementRecordPath } from './replacementrecord.ts';
 
 type Obj = Record<string, unknown>;
 interface PrepareOptions { longSide: number; paddingFraction: number; padding: number }
@@ -525,17 +529,160 @@ function groupSelection(recipe: DepthRecipe, groups: readonly string[] | undefin
   if (problems.length) throw new PartsError(problems);
   return declared.filter(g => seen.has(g));
 }
-export function applyDepth(input: { parts: string; manifest: string; config: string; rigConfig: string; out: string; groups?: readonly string[] }, log: (line: string) => void = console.warn): Obj {
+interface ApplyDepthInput {
+  parts: string;
+  manifest: string;
+  config: string;
+  rigConfig: string;
+  out: string;
+  groups?: readonly string[];
+  sourceSha256?: string;
+}
+
+interface RecordedDepthSource {
+  root: string;
+  requestedOut: string;
+  out: string;
+  digest: string;
+  pointer: string;
+  inventory: ReadonlyMap<string, PartsInventoryRow>;
+  file: PartsFile;
+  manifest: Obj;
+}
+
+function depthBundlePath(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  return join(depthBundlePath(dirname(path)), basename(path));
+}
+
+function depthBundleOutput(path: string, source: string, inputs: readonly string[]): string {
+  const target = resolve(path);
+  const refuse = (): never => fail('DEPTH_RECORD_OUTPUT', '--out', 'found an unavailable, occupied or overlapping path; required an absent directory disjoint from all inputs');
+  try {
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) return refuse();
+    const out = depthBundlePath(target);
+    if (withinPartsPath(source, out)) return refuse();
+    for (const input of [source, ...inputs]) {
+      const full = resolve(input);
+      if (withinPartsPath(target, full) || withinPartsPath(out, depthBundlePath(full))) return refuse();
+    }
+    return out;
+  } catch (error) {
+    if (error instanceof PartsError) throw error;
+    return refuse();
+  }
+}
+
+function recordedDepthSource(input: ApplyDepthInput, digest: string, paths: readonly string[]): RecordedDepthSource {
+  const path = resolve(input.parts);
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+    fail('REPLACE_PART_INPUT', '--parts', 'found a missing, linked or non-directory source; required a regular parts root');
+  }
+  const root = realpathSync(path);
+  const out = depthBundleOutput(input.out, root, paths);
+  if (lstatSync(join(root, CUT_MATERIAL_SOURCES), { throwIfNoEntry: false }) !== undefined) {
+    fail('DEPTH_RECORD_MANIFEST_BOUND', CUT_MATERIAL_SOURCES, 'found a source manifest binding; required a source set without cut_material_sources.json');
+  }
+  const inventory = captureReplacementTree(root), actual = digestReplacementInventory(inventory);
+  if (actual !== digest) {
+    fail('REPLACE_PART_SOURCE_HASH', 'recorded set', `found sha256 ${actual} — required sha256 ${digest}`);
+  }
+  const file = readParts(join(root, 'parts.json'));
+  const manifest = object(JSON.parse(readBoundReplacementFile(root, inventory, 'parts.json').toString('utf8')), 'parts.json');
+  if (text(file) !== text(manifest)) fail('REPLACE_PART_INPUT', 'parts.json', 'manifest changed while reading the source inventory');
+  verifyReplacementRecord(root, file);
+  const pointer = replacementRecordPath(digest);
+  if ([...inventory.keys()].some(path => foldName(path) === pointer)) {
+    fail('DEPTH_RECORD_OUTPUT', pointer, 'found an existing source receipt path; required a new active receipt path');
+  }
+  return { root, requestedOut: resolve(input.out), out, digest, pointer, inventory, file, manifest };
+}
+
+function writeDepthBundle(
+  source: RecordedDepthSource, parts: Obj, config: Obj, report: Obj,
+  writes: ReadonlyMap<string, Uint8Array>, removed: ReadonlySet<string>,
+  groups: ReadonlyMap<string, Group>, partGroups: ReadonlyMap<string, string | null>,
+): void {
+  const parent = dirname(source.out);
+  const refuse = (): never => fail('DEPTH_RECORD_OUTPUT', '--out', 'found an unavailable or occupied destination; required an absent directory in a writable, stable parent');
+  const available = (): boolean => realpathSync(parent) === parent && depthBundlePath(source.requestedOut) === source.out &&
+    lstatSync(source.out, { throwIfNoEntry: false }) === undefined;
+  let scratch: string;
+  try {
+    mkdirSync(parent, { recursive: true });
+    if (!available()) return refuse();
+    scratch = mkdtempSync(join(parent, '.depth-apply-'));
+  } catch (error) {
+    if (error instanceof PartsError) throw error;
+    return refuse();
+  }
+  try {
+    const stage = join(scratch, 'bundle');
+    const set = join(stage, 'set');
+    const emit = (path: string, bytes: Uint8Array | string): void => {
+      const target = join(set, path);
+      try {
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, bytes, { flag: 'wx' });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EEXIST' || code === 'ENOTDIR' || code === 'EISDIR') {
+          fail('DEPTH_RECORD_DELTA', path, 'found a file or directory alias in the staged set; required a unique owned path');
+        }
+        refuse();
+      }
+    };
+    for (const path of source.inventory.keys()) {
+      if (path !== 'parts.json' && !removed.has(path)) emit(path, readBoundReplacementFile(source.root, source.inventory, path));
+    }
+    for (const [file, bytes] of writes) emit(`parts/${file}`, bytes);
+    parts.replacement_record = source.pointer;
+    emit('parts.json', text(parts));
+    const record = createDepthReplacementRecord(source.root, set, groups, partGroups);
+    emit(source.pointer, text(record));
+    verifyReplacementRecord(set, readParts(join(set, 'parts.json')));
+    try {
+      writeFileSync(join(stage, 'config.json'), text(config), { flag: 'wx' });
+      writeFileSync(join(stage, 'depth-report.json'), text(report), { flag: 'wx' });
+    } catch { return refuse(); }
+
+    const actual = digestReplacementInventory(captureReplacementTree(source.root));
+    if (actual !== source.digest) {
+      fail('REPLACE_PART_SOURCE_HASH', 'recorded set', `found sha256 ${actual} before publication — required sha256 ${source.digest}`);
+    }
+    try {
+      if (!available()) return refuse();
+      renameSync(stage, source.out);
+    } catch (error) {
+      if (error instanceof PartsError) throw error;
+      return refuse();
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export function applyDepth(input: ApplyDepthInput, log: (line: string) => void = console.warn): Obj {
   const recipe = parseDepthRecipe(readJson(input.config)), selection = groupSelection(recipe, input.groups), applied = (group: string): boolean => selection === undefined || selection.includes(group);
-  const expected = preparedParts(input.parts, recipe);
+  const inputPaths = [input.config, input.manifest, input.rigConfig, ...Object.values(recipe.parts).flatMap(p => { const map = resolve(dirname(input.config), p.map); return [map, map + '.binding.json']; })];
+  const recorded = input.sourceSha256 === undefined ? undefined : recordedDepthSource(input, input.sourceSha256, [
+    ...inputPaths, ...Object.keys(recipe.parts).map(name => join(dirname(input.manifest), `${name}.png`)),
+  ]);
+  const source = recorded?.root ?? input.parts;
+  const expected = preparedParts(source, recipe);
+  if (recorded !== undefined && (expected.manifest.partsSha256 !== recorded.inventory.get('parts.json')?.sha256 ||
+    expected.manifest.parts.some(p => p.sourceSha256 !== recorded.inventory.get(`parts/${p.part}.png`)?.sha256))) {
+    fail('REPLACE_PART_INPUT', '--parts', 'manifest or art changed after capture of the source inventory');
+  }
   const supplied = readJson(input.manifest);
   if (text(supplied) !== text(expected.manifest)) fail('DEPTH_INPUT_BINDING', input.manifest, 'does not match the recipe, parts.json, art hashes, crop or padding; run depth-prepare again for these exact inputs');
   for (const p of expected.manifest.parts) {
     const file = join(dirname(input.manifest), p.input);
     if (!existsSync(file) || hash(readFileSync(file)) !== p.inputSha256) fail('DEPTH_INPUT_BINDING', p.part, 'prepared inference PNG is missing or changed; restore its exact bytes or prepare again');
   }
-  emptyOutput(input.out, [input.parts, input.config, input.manifest, input.rigConfig, ...Object.values(recipe.parts).flatMap(p => { const map = resolve(dirname(input.config), p.map); return [map, map + '.binding.json']; })]);
-  const rawParts = object(readJson(join(input.parts, 'parts.json')), 'parts.json'), file = readParts(join(input.parts, 'parts.json'));
+  if (recorded === undefined) emptyOutput(input.out, [source, ...inputPaths]);
+  const rawParts = recorded?.manifest ?? object(readJson(join(source, 'parts.json')), 'parts.json');
+  const file = recorded?.file ?? readParts(join(source, 'parts.json'));
   for (const p of file.parts) if (Object.hasOwn(recipe.parts, p.name) && applied(recipe.parts[p.name].group) && p.provenance?.depth?.kind === 'authored-unit') fail('DEPTH_AUTHORED_UNIT_CONFLICT', `part "${p.name}"`, 'has provenance.depth.kind "authored-unit"; a transported scalar reference cannot coexist with authored unit depth — retain the unit declaration or supply an explicitly reassembled scalar-compatible input; no automatic transition is made');
   const { config } = loadConfigAndAnimations(input.rigConfig);
   const receiptProblems = readEditorReceipts(config.assemble.editor_receipts, input.rigConfig).problems;
@@ -559,13 +706,15 @@ export function applyDepth(input: { parts: string; manifest: string; config: str
     if (group.unitDepths !== undefined) target.unitDepths = group.unitDepths;
   }
   // Keep relative paths portable when relocating the output directory with its inputs.
-  relocateConfigReferences(raw, dirname(input.rigConfig), input.out, 'relative');
-  const relocatedConfig = parseConfig(raw), outConfig = join(input.out, 'config.json');
+  const configDir = recorded?.out ?? input.out;
+  relocateConfigReferences(raw, dirname(input.rigConfig), configDir, 'relative');
+  const relocatedConfig = parseConfig(raw), outConfig = join(configDir, 'config.json');
   const relocatedReceiptProblems = readEditorReceipts(relocatedConfig.assemble.editor_receipts, outConfig).problems;
   if (relocatedReceiptProblems.length) throw new PartsError(relocatedReceiptProblems);
   refuseStaleAssembly(outConfig, file, relocatedConfig);
   const warnings: string[] = [];
   const writes = new Map<string, Uint8Array>(), rows: Obj[] = [], recs = rawParts.parts as Obj[];
+  const removed = new Set<string>(), partGroups = new Map<string, string | null>();
   const groupMaxZ = new Map<string, number>();
   const clipped: { name: string; group: string; fraction: number; clipsHigh: boolean; median: number; minMedian?: number }[] = [];
   // Retain auxiliary art (including alternate sets) and diagnostics byte-for-byte.
@@ -579,16 +728,30 @@ export function applyDepth(input: { parts: string; manifest: string; config: str
       else fail('DEPTH_INPUT_PRESENT', path, 'is not a regular owned file/directory; supply a self-contained assembled directory without symlinks');
     }
   };
-  collect(input.parts, '');
+  if (recorded === undefined) collect(source, '');
   for (const p of file.parts) {
-    const name = p.name, bytes = readFileSync(join(input.parts, partImageReference(p).path)), art = decodePngBytes(bytes, name), rec = recs.find(r => r.name === name) as Obj;
-    writes.set(`${name}.png`, bytes);
+    const name = p.name, artPath = partImageReference(p).path;
+    const bytes = recorded === undefined ? readFileSync(join(source, artPath)) : readBoundReplacementFile(source, recorded.inventory, artPath);
+    const art = decodePngBytes(bytes, name), rec = recs.find(r => r.name === name) as Obj;
+    if (recorded === undefined) writes.set(`${name}.png`, bytes);
     const declaration = Object.hasOwn(recipe.parts, name) ? recipe.parts[name] : undefined;
+    const removeDepth = (group: string | null): void => {
+      if (p.depth !== undefined) {
+        const path = depthImageReference(p.depth).path;
+        if (recorded === undefined) retained.delete(path);
+        else removed.add(path);
+      }
+      if (recorded !== undefined && (p.depth !== undefined || group !== null)) partGroups.set(name, group);
+    };
     // A left-out group's part gets no new sheet, and any sheet it carried is dropped, never retained stale.
-    if (declaration !== undefined && !applied(declaration.group)) { if (p.depth !== undefined) retained.delete(depthImageReference(p.depth).path); delete rec.depth; continue; }
+    if (declaration !== undefined && !applied(declaration.group)) { removeDepth(null); delete rec.depth; continue; }
     if (declaration === undefined) {
-      if (recipe.clear.includes(name)) { if (p.depth !== undefined) retained.delete(depthImageReference(p.depth).path); delete rec.depth; }
-      else if (p.depth !== undefined) { const depthPath = join(input.parts, depthImageReference(p.depth).path); readSourceDepth(depthPath, art, null); writes.set(p.depth.image, readFileSync(depthPath)); }
+      if (recipe.clear.includes(name)) { removeDepth(null); delete rec.depth; }
+      else if (p.depth !== undefined) {
+        const depthPath = join(source, depthImageReference(p.depth).path);
+        readSourceDepth(depthPath, art, null);
+        if (recorded === undefined) writes.set(p.depth.image, readFileSync(depthPath));
+      }
       continue;
     }
     const g = recipe.groups[declaration.group], target = declaration.group === 'head' ? turn : object(turn.body, 'config.turn.body');
@@ -618,9 +781,9 @@ export function applyDepth(input: { parts: string; manifest: string; config: str
       continue;
     }
     const image = `${name}_depth.png`, sheetBytes = encodePngBytes(sheet);
-    if (file.parts.some(p => `${p.name}.png` === image)) fail('DEPTH_GROUP_BINDING', name, `sheet filename ${image} collides with artwork; use noncolliding part names`);
+    if (recorded === undefined && file.parts.some(p => `${p.name}.png` === image)) fail('DEPTH_GROUP_BINDING', name, `sheet filename ${image} collides with artwork; use noncolliding part names`);
     writes.set(image, sheetBytes);
-    if (p.depth !== undefined) retained.delete(depthImageReference(p.depth).path);
+    removeDepth(declaration.group);
     rec.depth = { image, near: g.near, zScale: g.zScale, sources: [{ from: p.from, image: basename(declaration.map), sha256: hash(mapBytes), crop: [0, 0, art.width, art.height], reading: depthReading(sheet, art, null) }] };
     rows.push({ part: name, group: declaration.group, source: declaration.source, frame: declaration.frame, sourceSha256: prepared.sourceSha256, mapSha256: hash(mapBytes), inputSha256: prepared.inputSha256, sheetSha256: hash(sheetBytes), median: declaration.median, relief: declaration.relief, near: g.near, zScale: g.zScale, pivot: g.pivot, ...reading, sign: normal?.sign ?? 1, ...(normal === undefined ? {} : { integration: { stride: 2, iterations: normal.iterations, residual: normal.residual, coreMinusRim: normal.coreMinusRim, maxIterations: 3000, atol: 1e-6, btol: 1e-6 } }) });
   }
@@ -647,6 +810,12 @@ export function applyDepth(input: { parts: string; manifest: string; config: str
   }
   const report = { spec: 'rig-parts-depth-report/1', partsSha256: expected.manifest.partsSha256, recipeSha256: expected.manifest.recipeSha256, manifestSha256: hash(readFileSync(input.manifest)), rigConfigSha256: hash(readFileSync(input.rigConfig)), alpha: 128, normalization: 'median, linear p5..p95', extension: 'nearest alpha>=128, row-major ties', cleared: recipe.clear,
     ...(selection === undefined ? {} : { selection: { groups: selection, leftOut: file.parts.filter(p => Object.hasOwn(recipe.parts, p.name) && !applied(recipe.parts[p.name].group)).map(p => p.name) } }), parts: rows };
+  if (recorded !== undefined) {
+    const groups = new Map(Object.entries(recipe.groups).filter(([name]) => applied(name)));
+    writeDepthBundle(recorded, rawParts, raw, report, writes, removed, groups, partGroups);
+    for (const warning of warnings) log(warning);
+    return report;
+  }
   mkdirSync(join(input.out, 'parts'), { recursive: true });
   for (const [file, bytes] of retained) {
     if (['parts.json', 'config.json', 'depth-report.json'].includes(file)) continue;

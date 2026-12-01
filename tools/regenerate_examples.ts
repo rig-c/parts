@@ -41,6 +41,7 @@ import { VALIDATION_VARIANTS, validationBuild, validationHead } from '../fixture
 import { validationCheckText } from '../fixtures/regenerate_validation.ts';
 import type { ValidationVariant } from '../fixtures/validation.ts';
 import { compareExpected, machineClassLine, MACHINE_CLASS_FILE, recordedKeyOrder, show } from './expected_form.ts';
+import { runPublicDepthReplacementChecks } from './check_depthmaps.ts';
 import { runPublicReplacePartsChecks } from './check_replace_parts.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -166,14 +167,19 @@ function main(): number {
         console.log(`composed ${target.label} in ${((performance.now() - startedCompose) / 1000).toFixed(1)} s`);
         if (target.label === 'demo') {
           const failures: string[] = [];
-          runPublicReplacePartsChecks(join(scratch, 'replace-demo'), join(ROOT, 'examples', 'demo'), (argv) => {
+          const example = join(ROOT, 'examples', 'demo');
+          const run = (argv: string[]) => {
             const child = spawnSync(process.execPath, [join(ROOT, 'cli.ts'), ...argv], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
             return { status: child.status ?? 1, out: `${child.stdout ?? ''}${child.stderr ?? ''}` };
-          }, (name, pass, detail) => {
-            const line = `RPL1635_${name}: ${detail}`;
+          };
+          const say = (name: string, pass: boolean, detail: string) => {
+            const line = `${name}: ${detail}`;
             console.log(`${pass ? 'PASS' : 'FAIL'}  ${line}`);
             if (!pass) failures.push(line);
-          }, out);
+          };
+          runPublicReplacePartsChecks(join(scratch, 'replace-demo'), example, run,
+            (name, pass, detail) => say(`RPL1635_${name}`, pass, detail), out);
+          runPublicDepthReplacementChecks(join(scratch, 'depth-demo'), example, run, say);
           if (failures.length > 0) throw new Error(failures.join('\n'));
         }
       }

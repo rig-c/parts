@@ -132,9 +132,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/clothconfig.ts', suites: ['propose', 'config', 'tree'], why: 'cloth recipe config parser' },
   { pattern: 'src/cloth.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
 
-  { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'tree'], why: 'parts.json reader/writer owned by parts, sheet, editor-receipts, part-sources, corpus' },
+  { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
   { pattern: 'src/partscheck.ts', suites: ['assemble', 'parts', 'tree'], why: 'check-parts diagnostics owned by assemble and parts' },
-  { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'rig', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'regular-file inventory shared by check-parts, replacement records, and the parts_input digest of run receipts' },
+  { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'rig', 'build', 'check', 'depth-maps', 'tree'], jobs: ['standalone-tools'], why: 'file inventory shared by check-parts, replacement records, and the parts_input digest of run receipts' },
   { pattern: 'src/partsource.ts', suites: ['part-sources', 'tree'], why: 'part source provenance owned by part-sources' },
   { pattern: 'src/partvisibility.ts', suites: ['assemble', 'tree'], why: 'See-through visibility report owned by assemble' },
   { pattern: 'src/visibility.ts', suites: ['comfy', 'assemble', 'tree'], why: 'layer visibility record owned by comfy and assemble' },
@@ -153,8 +153,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/edgeresidual.ts', suites: ['assemble', 'tree'], why: 'edge residual measurement owned by assemble' },
   { pattern: 'src/edgesplit.ts', suites: ['assemble', 'config', 'tree'], jobs: ['standalone-tools'], why: 'hem edge split owned by fixtures/edge_split.ts and assemble' },
   { pattern: 'src/editedparts.ts', suites: ['editor-receipts', 'depth-maps', 'config', 'tree'], why: 'edited_parts reader owned by editor-receipts, depth-maps, config' },
-  { pattern: 'src/replaceparts.ts', suites: ['editor-receipts', 'parts', 'rig', 'tree'], why: 'recorded part derivation, manifest integrity, and rig input binding' },
-  { pattern: 'src/replacementrecord.ts', suites: ['editor-receipts', 'parts', 'rig', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'browser-free record parser and digest used by replacement, rig, and the parts_input of rig and check run receipts' },
+  { pattern: 'src/replaceparts.ts', suites: ['editor-receipts', 'parts', 'rig', 'depth-maps', 'tree'], jobs: ['expected-files'], why: 'recorded part derivation and active receipt verification for rig and depth-apply' },
+  { pattern: 'src/replacementrecord.ts', suites: ['editor-receipts', 'parts', 'rig', 'build', 'check', 'depth-maps', 'tree'], jobs: ['standalone-tools', 'expected-files'], why: 'browser-free record parser, depth delta verifier, and digest for rig and check receipts' },
   { pattern: 'src/editreceipt.ts', suites: ['editor-receipts', 'part-sources', 'assemble', 'scene', 'take-layers', 'tree'], why: 'edited part receipt writer' },
   { pattern: 'src/hiddenextent.ts', suites: ['config', 'assemble', 'tree'], why: 'hidden extent validation owned by config and assemble' },
   { pattern: 'src/limbownership.ts', suites: ['subset-cover', 'foot-ownership', 'tree'], why: 'limb ownership owned by subset-cover and foot-ownership' },
@@ -187,7 +187,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/neckdraft.ts', suites: ['layers-wrapper', 'rig', 'propose', 'tree'], why: 'sampled neck draft owned by layers-wrapper, rig, propose' },
 
   // Phase B addition: src/rig.ts and the turn sources also select `build` (catches #958 and #889)
-  { pattern: 'src/rig.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'tree'], why: 'rig compiler stage owned by rig, build, mesh-draft, and limb/slot suites' },
+  { pattern: 'src/rig.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
   { pattern: 'src/waist.ts', suites: ['waist', 'tree'], why: 'waist bone logic owned by waist suite' },
   { pattern: 'src/waistmesh.ts', suites: ['waist', 'tree'], why: 'waist mesh solver owned by waist suite' },
   { pattern: 'src/weights.ts', suites: ['rig', 'contour-wiring', 'winding', 'influence', 'waist', 'tree'], why: 'bone weight solver' },
@@ -213,7 +213,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/depthmaps.ts', suites: ['depth-maps', 'rig', 'tree'], why: 'depth map reader owned by depth-maps and rig' },
   { pattern: 'src/modelarray.ts', suites: ['depth-maps', 'tree'], why: 'depth-map NumPy decoder and pooling owned by depth-maps' },
   { pattern: 'src/depthsheets.ts', suites: ['depth-maps', 'layers-wrapper', 'rig', 'comfy', 'tree'], why: 'depth contact sheet generator owned by depth-maps, layers-wrapper, rig, comfy' },
-  { pattern: 'src/depthworkflow.ts', suites: ['depth-maps', 'rig', 'tree'], why: 'depth-prepare, depth-place and depth-apply workflows owned by depth-maps and rig' },
+  { pattern: 'src/depthworkflow.ts', suites: ['depth-maps', 'rig', 'tree'], jobs: ['expected-files'], why: 'depth authoring workflows and the public recorded depth-apply chain' },
   { pattern: 'src/setfocus.ts', suites: ['alternate-tips', 'rig', 'config', 'parts', 'tree'], why: 'set focus metadata owned by alternate-tips' },
 
   { pattern: 'src/remesh-api.ts', suites: ['remesh', 'tree'], why: 'public Bun remesh API subpath (TY41 in tree, remesh suite)' },
@@ -221,7 +221,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/remeshdelta.ts', suites: ['remesh', 'retune', 'tree'], why: 'remesh geometry delta helper' },
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
-  { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'tree'], why: 'build and loop stages, and the check stage used by compose' },
+  { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/apng.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'APNG encoder owned by loop suite' },
   { pattern: 'src/gif.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'GIF encoder owned by loop suite' },
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
@@ -233,7 +233,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/scenerepeat.ts', suites: ['scene', 'tree'], why: 'scene character idle repeat compiler owned by scene' },
 
   // Phase B addition: src/check.ts also selects `chain` (catches #1317 and #938)
-  { pattern: 'src/check.ts', suites: ['check', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'tree'], why: 'check stage, chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), and compose preview' },
+  { pattern: 'src/check.ts', suites: ['check', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
   { pattern: 'src/checkrow.ts', suites: ['check', 'behind-seams', 'joint-contact', 'setup-painting', 'retune', 'tree'], why: 'check row builder (TY823/TY830/TY831 in tree)' },
   { pattern: 'src/behindseams.ts', suites: ['behind-seams', 'scene', 'tree'], why: 'BEHIND_PART_SEAMS owned by behind-seams and scene' },
   { pattern: 'src/boundarycolour.ts', suites: ['boundary-colour', 'scene', 'tree'], why: 'BOUNDARY_COLOUR owned by boundary-colour and scene' },
@@ -244,8 +244,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/setupbackdrop.ts', suites: ['setup-painting', 'tree'], why: 'setup backdrop exclusion owned by setup-painting' },
   { pattern: 'src/setupfiguremask.ts', suites: ['setup-painting', 'tree'], why: 'setup figure mask builder owned by setup-painting' },
   { pattern: 'src/requirements.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
-  { pattern: 'src/cutmaterial.ts', suites: ['requirements', 'parts', 'tree'], why: 'structural cut material check owned by requirements' },
-  { pattern: 'src/cutmaterialio.ts', suites: ['requirements', 'parts', 'tree'], why: 'cut material I/O helper owned by requirements and parts' },
+  { pattern: 'src/cutmaterial.ts', suites: ['requirements', 'parts', 'depth-maps', 'tree'], why: 'cut material checks and the manifest-bound source refusal in depth-apply' },
+  { pattern: 'src/cutmaterialio.ts', suites: ['requirements', 'parts', 'depth-maps', 'tree'], why: 'cut material I/O and the bound-sidecar depth-apply refusal control' },
   { pattern: 'src/coincide.ts', suites: ['tree', 'build', 'check'], why: 'COINCIDE check owned by tree (runCoincideMutants), build, check' },
   { pattern: 'src/coincideio.ts', suites: ['tree', 'parts', 'check'], why: 'coincide I/O helper' },
   { pattern: 'src/instruments.ts', suites: ['parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
@@ -288,7 +288,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'tools/configwrite.ts', suites: ['config-write', 'layers-wrapper', 'rig', 'propose', 'tree'], why: 'called by config-write, layers-wrapper, rig, propose' },
   { pattern: 'tools/check_corepointer.ts', suites: ['core-pointer', 'tree'], why: 'called by core-pointer suite' },
   { pattern: 'tools/check_cut_material.ts', suites: ['requirements', 'tree'], why: 'called by requirements suite' },
-  { pattern: 'tools/check_depthmaps.ts', suites: ['depth-maps', 'tree'], why: 'called by depth-maps suite' },
+  { pattern: 'tools/check_depthmaps.ts', suites: ['depth-maps', 'tree'], jobs: ['expected-files'], why: 'synthetic depth-maps and public recorded depth controls' },
   { pattern: 'tools/check_depthsheets.ts', suites: ['layers-wrapper', 'rig', 'comfy', 'tree'], why: 'called by layers-wrapper, rig, comfy' },
   { pattern: 'tools/check_diffcomponents.ts', suites: ['cli', 'assemble', 'assemble-examples', 'tree'], why: 'called by cli, assemble, assemble-examples' },
   { pattern: 'tools/check_diffdrafts.ts', suites: ['cli', 'assemble', 'tree'], why: 'called by cli and assemble' },

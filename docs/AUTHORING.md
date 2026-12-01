@@ -10414,6 +10414,25 @@ config it would emit with the recipe applied. If either changes the assembly
 reading, it reports [`ASSEMBLY_CONFIG_STALE`](#ASSEMBLY_CONFIG_STALE) before
 writing the mapped output. A successful handoff carries the original digest.
 
+For a recorded source, pass its accepted whole-set digest to publish a
+depth-only derivation. Prepare and bind the maps against that exact source.
+
+```sh
+rig-parts depth-apply --parts recorded --manifest inference/manifest.json --config depth.json --rig-config config.json --source-sha256 <accepted-digest> --out mapped
+rig-parts rig --parts mapped/set --config mapped/config.json --out compiled
+```
+
+Use a new, disjoint `--out` directory. The command publishes `set/`,
+`config.json`, and `depth-report.json` together after verification. The parts
+tree and its active receipt live in `set/`. Prior receipts stay in the tree
+with their original bytes. A source digest mismatch or a bad receipt is
+reported as [`REPLACE_PART_SOURCE_HASH`](#REPLACE_PART_SOURCE_HASH) or
+[`REPLACE_PART_RECORD`](#REPLACE_PART_RECORD). In Bun, use
+`verifyDepthReplacementDelta(recorded, 'mapped/set')` from
+`@rig-c/parts/replace-parts` to verify the derivation. The
+[replacement record contract](STABILITY.md#parts-replacement-record)
+defines both inventories and the depth variant.
+
 The separate recipe is not a new field on character config:
 
 ```json
@@ -10594,6 +10613,9 @@ by `rig`, so their output requires no alternate compiler or dependency pin.
 | <a id="DEPTH_INPUT_JSON"></a>`DEPTH_INPUT_JSON` | malformed numeric or configuration JSON | write valid finite JSON |
 | <a id="DEPTH_PART_RESOLVES"></a>`DEPTH_PART_RESOLVES` | selected or cleared name absent from parts.json | use the assembled part name |
 | <a id="DEPTH_OUTPUT_EMPTY"></a>`DEPTH_OUTPUT_EMPTY` | nonempty output directory or output containing an input, or `depth-map` cannot create its output exclusively | choose a separate absent or empty output directory, or for `depth-map` an absent output file in a writable directory |
+| <a id="DEPTH_RECORD_OUTPUT"></a>`DEPTH_RECORD_OUTPUT` | the recorded output path is occupied, overlaps an input, or cannot be published, or the source already contains the proposed receipt path | choose an absent, writable `--out` directory disjoint from every input and use a source with a fresh receipt path |
+| <a id="DEPTH_RECORD_DELTA"></a>`DEPTH_RECORD_DELTA` | the manifests, sheet ownership, byte inventories or receipt claims disagree with a depth-only derivation | restore the exact source and regenerate the result through `depth-apply --source-sha256` with distinct sheet paths |
+| <a id="DEPTH_RECORD_MANIFEST_BOUND"></a>`DEPTH_RECORD_MANIFEST_BOUND` | the recorded source contains `cut_material_sources.json`, which binds to its `parts.json` | supply a recorded source whose assembly did not emit the cut-material sidecar |
 | <a id="DEPTH_MAP_BINDING"></a>`DEPTH_MAP_BINDING` | invalid part name for `depth-map` or `depth-bind`, or malformed present map receipt, wrong part, map hash or inference-input hash | use a nonempty plain part filename for the command, or re-run depth for the affected receipt and call `rig-parts depth-bind --map <numeric-map.json> --input <prepared.png> --part <name>` |
 | <a id="DEPTH_MAP_BINDING_ABSENT"></a>`DEPTH_MAP_BINDING_ABSENT` | WARN only: no receipt, compatibility policy dated 2026-11-16 | re-run depth for these inputs, then `rig-parts depth-bind --map <numeric-map.json> --input <prepared.png> --part <name>` |
 | <a id="DEPTH_INPUT_BINDING"></a>`DEPTH_INPUT_BINDING` | changed recipe, art, part record, crop, padding or inference PNG | prepare again for these exact inputs |

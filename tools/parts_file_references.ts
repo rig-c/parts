@@ -497,8 +497,8 @@ console.log(JSON.stringify(outcomes));
   plantReader('DIFFCOMPONENTS', 'src/diffcomponents.ts', 'join(dirname(partsPath), partImageReference(record).path)', "join(dirname(partsPath), 'parts', 'stale.png')");
   plantReader('MESHDRAFT', 'src/meshdraft.ts', 'const png = join(input.parts, partImageReference(p).path);', "const png = join(input.parts, 'parts', 'stale.png');", stageFixture, '32x120 stage-fixture with robe at y=94 (height 100, spacing 3)');
   plantReader('DEPTHWORKFLOW_PREPARE', 'src/depthworkflow.ts', 'join(partsDir, partImageReference(part).path)', "join(partsDir, 'parts', 'stale.png')", stageFixture);
-  plantReader('DEPTHWORKFLOW_APPLY_PART', 'src/depthworkflow.ts', 'join(input.parts, partImageReference(p).path)', "join(input.parts, 'parts', 'stale.png')", stageFixture, collectExclusionNote);
-  plantReader('DEPTHWORKFLOW_APPLY_DEPTH', 'src/depthworkflow.ts', 'join(input.parts, depthImageReference(p.depth).path)', "join(input.parts, 'parts', 'stale.png')", stageFixture, `${collectExclusionNote}; robe has depth robe-depth.png and is absent from recipe.parts and recipe.clear`);
+  plantReader('DEPTHWORKFLOW_APPLY_PART', 'src/depthworkflow.ts', 'readFileSync(join(source, artPath))', "readFileSync(join(source, 'parts', 'stale.png'))", stageFixture, collectExclusionNote);
+  plantReader('DEPTHWORKFLOW_APPLY_DEPTH', 'src/depthworkflow.ts', 'readFileSync(depthPath)', "readFileSync(join(source, 'parts', 'stale.png'))", stageFixture, `${collectExclusionNote}; robe has depth robe-depth.png and is absent from recipe.parts and recipe.clear`);
   plantReader('CUTMATERIALIO_WRITE', 'src/cutmaterialio.ts', 'hash(join(dirname(partsDir),partImageReference(p).path))', "hash(join(dirname(partsDir),'parts','stale.png'))");
   plantReader('CUTMATERIALIO_READ', 'src/cutmaterialio.ts', 'const file=join(home,partImageReference(part).path);', "const file=join(home,'parts','stale.png');", fixture, undefined, [checkFixture]);
 
