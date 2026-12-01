@@ -56,6 +56,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'fixtures/regenerate_validation.ts', tier: 'full', suites: ['ALL'], why: 'validation sample regenerator' },
 
   // 2. Root files, documentation, skills, assets, workflows, examples, scripts
+  { pattern: '.githooks/**', suites: ['tree'], why: 'tracked git pre-commit hook classified by TY00 and scanned by tree' },
   { pattern: '.gitignore', suites: ['tree'], why: 'read by TY00 ignorePatterns()' },
   { pattern: 'CLAUDE.md', suites: ['tree'], why: 'scanned by TY00–TY04, TY11–TY12, TY39, TY1327' },
   { pattern: 'AGENTS.md', suites: ['tree'], why: 'symlink to CLAUDE.md scanned by tree' },
