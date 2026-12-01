@@ -170,7 +170,10 @@ jobs:
     if: needs.tree-verdict.outputs.reused != 'true' && needs.tree-verdict.outputs.run-expected-files == 'true'
     name: expected files
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 20, not 15 (#1642): main's job took 11m45s (46432407490), and the
+    # public depth-record chain adds 82 s. The cancelled #1643 run built the
+    # same examples 15-23 % slower than that main run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
