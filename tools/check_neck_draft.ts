@@ -1,6 +1,6 @@
 /** Public rectangle controls for #812; rendering is invoked only by the pool suite. */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { neckDraftFixture, writeNeckDraftFixture, writeNeckDraftReviewFixture } from '../fixtures/neck_draft.ts';
 import { MERGED_ARM_EXPECTED_SPLIT_PARTS, MERGED_ARM_KEY_SKELETON } from '../fixtures/assemble_fixture.ts';
@@ -9,7 +9,7 @@ import { assemble, headGarmentOverlaps, headGarmentWarning, proposePlan, stageFi
 import { controlSkeletonOf, loadConfig, parseConfig } from '../src/config.ts';
 import { draftIndependentNeck } from '../src/neckdraft.ts';
 import { PartsError } from '../src/errors.ts';
-import { encodePngBytes, readPng } from '../src/raster/png.ts';
+import { encodePngBytes, readPng, writePng } from '../src/raster/png.ts';
 import { crop } from '../src/raster/index.ts';
 import { proposeNeck } from './neck-propose.ts';
 import { readConfigWriteTarget } from './configwrite.ts';
@@ -176,7 +176,6 @@ export function runNeckDraftReviewChecks(dir: string, say: Say): void {
   say('ND39_EMPTY_BODY_MAP_OVERRIDE', Object.keys(emptyMap).length === 1 && emptyMap.throat === 4 && empty.inputUnchanged, 'authored empty body map suppresses every fallback entry, only newly derived neck is added');
 }
 
-import { mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildRig } from '../src/rig.ts';
 import { compile } from '@rig-c/core/compile';
@@ -184,7 +183,6 @@ import { parseRigSpec } from '@rig-c/core/rig';
 import { parseMotionSpec } from '@rig-c/core/motion';
 import { createHash } from 'node:crypto';
 import { newRaster } from '../src/raster/types.ts';
-import { writePng } from '../src/raster/png.ts';
 
 function command(args: string[], cwd = process.cwd()): void {
   const r = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });

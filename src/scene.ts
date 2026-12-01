@@ -2508,7 +2508,7 @@ export function unprefixedNames(rig: RigSpec, motion: MotionSpec, ids: readonly 
     name('invariants.axes name', ax.name, false);
     for (const n of [...ax.through, ...ax.bones]) name(`invariants.axes ${ax.name} bone`, n, false);
   }
-  for (const [k, v] of Object.entries(motion.easings)) name('easing', k, false);
+  for (const k of Object.keys(motion.easings)) name('easing', k, false);
   for (const [g, members] of Object.entries(motion.groups)) {
     name('group', g, false);
     for (const m of members) name(`group ${g} member`, m, false);

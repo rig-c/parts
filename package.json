@@ -71,8 +71,9 @@
     "selftest:pre": "bun selftest.ts --pre",
     "smoke": "bun scripts/install_smoke.ts",
     "verify:nova": "bun scripts/verify_nova.ts",
-    "typecheck": "bunx tsc --noEmit",
-    "lint": "bunx eslint .",
+    "hooks": "([ -e .git ] && [ -f .githooks/pre-commit ] && [ \"$(git config --get core.hooksPath 2>/dev/null)\" != .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks >/dev/null 2>&1 || true)",
+    "typecheck": "bun run hooks && bunx tsc --noEmit",
+    "lint": "bun run hooks && bunx eslint .",
     "prepublishOnly": "node scripts/prepublish.cjs"
   },
   "dependencies": {
@@ -82,8 +83,8 @@
   "devDependencies": {
     "@esotericsoftware/spine-core": "4.3.13",
     "@types/bun": "^1.4.2",
-    "eslint": "^10.11.0",
+    "eslint": "10.11.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.70.1"
+    "typescript-eslint": "8.70.1"
   }
 }

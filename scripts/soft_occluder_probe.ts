@@ -4,9 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { assemble, projectSource, checkGeometry, layerToRig, sourceInRig, planRanks } from '../src/assemble.ts';
-import { encodePngBytes } from '../src/raster/png.ts';
+import { encodePngBytes, readPng } from '../src/raster/png.ts';
 import { crop } from '../src/raster/index.ts';
-import { readPng } from '../src/raster/png.ts';
 import { softOccluderFixture, softTrailDiff, yieldLimbCoverFixture, SOFT_BAND, SOFT_SIZE, SOFT_SKIN } from '../fixtures/soft_occluder.ts';
 
 const out = resolve(process.argv[2] ?? 'render/soft-occluder');

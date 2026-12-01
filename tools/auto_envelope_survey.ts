@@ -55,7 +55,6 @@ import { deriveEnvelope, type EnvelopeBasis, type EnvelopeDerivation, type Envel
 import { findRigc } from '../src/check.ts';
 import { loadConfig } from '../src/config.ts';
 import { computeExactFrameTransforms, cropToSpineY } from '../src/coords.ts';
-import { PartsError } from '../src/errors.ts';
 import { readParts } from '../src/parts.ts';
 import { readPng, type Raster } from '../src/raster/index.ts';
 import { buildRig, PAD } from '../src/rig.ts';

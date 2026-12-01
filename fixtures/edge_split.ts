@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import { assemble, DEFAULT_SEAM_RULE, edgeSplitLines, stageFields, type AssembleInput, type AssembleResult } from '../src/assemble.ts';
+import { assemble, DEFAULT_SEAM_RULE, edgeSplitLines, type AssembleInput, type AssembleResult } from '../src/assemble.ts';
 import { assembleStage } from '../src/build.ts';
 import { parseConfig, parseEarlyConfig } from '../src/config.ts';
 import type { EdgeSplit } from '../src/edgesplit.ts';

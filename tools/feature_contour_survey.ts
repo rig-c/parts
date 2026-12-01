@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { regionBone } from '../src/config.ts';
+import { type AutoSpec, type BoneEntry, type CharacterConfig, loadConfig, regionBone } from '../src/config.ts';
 /**
  * Issue #160, Stage A: interior feature contours in the automatic source, measured on public inputs before any
  * mechanism. One command writes the evidence page and its picture:
@@ -46,7 +46,6 @@ import {
 } from '@rig-c/core/mesh';
 import { Plate, type RGBA } from '@rig-c/core/plate';
 import { autoReductionInput, autoSource, autoVerdict, runReduction, terminationText } from '../src/automesh.ts';
-import { type BoneEntry, type CharacterConfig, loadConfig, type AutoSpec } from '../src/config.ts';
 import { type ContourMesh, contourMesh, type ContourRegion, growSilhouette } from '../src/contour.ts';
 import type { Problem } from '../src/errors.ts';
 import { readParts } from '../src/parts.ts';

@@ -1,4 +1,4 @@
-import { explicitWeightRows, regionBone } from './config.ts';
+import { type ConfigConstraint, CONSTRAINT_FOLLOWS, contourRegionsOf, explicitWeightRows, parseConfig, parseProposalSections, type Point, regionBone, ROOT_BONE, type SkeletonSections, weightsABone } from './config.ts';
 /**
  * A structural comparison of two skeletons (issue #85).
  *
@@ -73,7 +73,6 @@ import { explicitWeightRows, regionBone } from './config.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { CompileError } from '@rig-c/core/errors';
 import { parseRigSpec, RIG_SPEC_VERSION, type RigBone as RigcBone, type RigSpec as RigcSpec, splitRigSkin } from '@rig-c/core/rig';
-import { type ConfigConstraint, CONSTRAINT_FOLLOWS, contourRegionsOf, parseConfig, parseProposalSections, type Point, ROOT_BONE, type SkeletonSections, weightsABone } from './config.ts';
 import { computeExactFrameTransforms, cropToSpineY, normaliseDegrees, toWorld } from './coords.ts';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { edgeLength } from './length.ts';

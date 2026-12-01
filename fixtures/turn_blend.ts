@@ -4,12 +4,11 @@ import { assemble, singleRunHeadBox } from '../src/assemble.ts';
 import type { LayerSet } from '../src/layers.ts';
 import { readLayerTag } from '../src/tags.ts';
 import type { ExplicitMeshIslandSpec } from '../src/config.ts';
-import { newRaster } from '../src/raster/types.ts';
+import { newRaster, type Raster } from '../src/raster/types.ts';
 import { block, rigParts } from './rig.ts';
 import { explicitImageHash, explicitRegionHash } from '../src/explicitmesh.ts';
 import { depthReading } from '../src/depthsheets.ts';
 import { encodePngBytes } from '../src/raster/png.ts';
-import type { Raster } from '../src/raster/types.ts';
 
 export function blendedTurnFixture(role: 'surface' | 'none' | 'unit' = 'surface') {
   const parts = rigParts(), template = parts.parts[0];

@@ -12,12 +12,11 @@ import type { ClothRecipes } from '../src/cloth.ts';
 import { parseConfig } from '../src/config.ts';
 import { buildRig, rigJsonText } from '../src/rig.ts';
 import { withAnimations } from '../src/motion.ts';
-import { encodePngBytes } from '../src/raster/png.ts';
+import { encodePngBytes, readPng } from '../src/raster/png.ts';
 import { attachmentPoses, packageRigc } from '../src/check.ts';
 import { displacementOf } from '../src/requirements.ts';
 import { cropToSpineY } from '../src/coords.ts';
 import { PartsError, problemLine } from '../src/errors.ts';
-import { readPng } from '../src/raster/png.ts';
 import { checkProposal, DEFAULT_GRID_RULE, propose, readPartSet, serializeProposal, type Proposal, proposalAssemble, PROPOSAL_CONFIG_SECTIONS } from '../src/propose.ts';
 
 /** The same controls run standalone and in the canonical propose suite. */

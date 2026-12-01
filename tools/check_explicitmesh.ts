@@ -63,7 +63,8 @@ export function runExplicitMeshChecks(root: string, report: (name: string, ok: b
   check('GX13_GATE_FAILURE_PUBLISHES_NOTHING', denied?.problems.some(p => p.code === 'RIG_RIGC_GREEN') === true && !existsSync(out), codes(denied));
   // Changing only one decoded pixel must also fail through the real disk reader.
   const wrong = explicitFixture(); wrong.mesh.explicit.image_sha256 = '0'.repeat(64); writeFileSync(disk.config, JSON.stringify(wrong.config));
-  const actualWrong = readRigInputs(disk.config, disk.parts), noOut = join(root, 'hash-refused');
+  readRigInputs(disk.config, disk.parts);
+  const noOut = join(root, 'hash-refused');
   let gateCalls = 0;
   const e = refused(() => rigStage({ config: disk.config, parts: disk.parts, out: noOut }, () => { gateCalls++; return { status: 0, out: '' }; }, join(root, 'hash-scratch'), () => {}));
   check('GX14_IMAGE_GUARD_RUNS_BEFORE_THE_GATE_OR_PUBLICATION', e?.problems.some(p => p.code === 'RIG_EXPLICIT_IMAGE_HASH') === true && gateCalls === 0 && !existsSync(noOut), `${codes(e)}; gate calls ${gateCalls}`);

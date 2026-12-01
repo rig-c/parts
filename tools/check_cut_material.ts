@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 /** Public, hand-computable joint-material controls (#888). */
-import { writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRequirements } from '../src/requirements.ts';
 export function cutMaterialReaderRed(dir: string): void {
@@ -11,7 +11,6 @@ export function cutMaterialReaderRed(dir: string): void {
 }
 if (process.argv.includes('--reader-red')) cutMaterialReaderRed(process.argv[process.argv.length - 1]);
 
-import { cpSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { hybridConfig, writeHybridFixture } from '../fixtures/hybrid_limb.ts';
 import { assembleStage, rigStage, checkStage } from '../src/build.ts';
 import { readMaterialSources, writeMaterialSources } from '../src/cutmaterialio.ts';

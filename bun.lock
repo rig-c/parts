@@ -11,9 +11,9 @@
       "devDependencies": {
         "@esotericsoftware/spine-core": "4.3.13",
         "@types/bun": "^1.4.2",
-        "eslint": "^10.11.0",
+        "eslint": "10.11.0",
         "typescript": "^5.9.3",
-        "typescript-eslint": "^8.70.1",
+        "typescript-eslint": "8.70.1",
       },
     },
   },

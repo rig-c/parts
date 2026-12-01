@@ -2,8 +2,7 @@
  * One rig pixel is one source/run pixel. The hidden under-part is uniform;
  * all dark hem ink comes from compositing the front layer into the painting.
  */
-import type { AssembleInput } from '../src/assemble.ts';
-import type { PlacedPart } from '../src/assemble.ts';
+import type { AssembleInput, PlacedPart } from '../src/assemble.ts';
 import type { Layer, LayerSet } from '../src/layers.ts';
 import { newRaster, type Raster } from '../src/raster/index.ts';
 import { readLayerTag } from '../src/tags.ts';

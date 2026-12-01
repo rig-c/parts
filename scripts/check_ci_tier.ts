@@ -32,7 +32,6 @@ import {
   type CiTierPlan,
   matchPathRule,
   mergeLightShards,
-  PATH_TO_SUITE_MAP,
   planCiTier,
   readSelftestRegistry,
   resolveSelftestDiffSuites,

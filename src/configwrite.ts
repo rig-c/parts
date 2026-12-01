@@ -10,11 +10,10 @@
  */
 import type { PlanProposal } from './assemble.ts';
 import type { HeadBoxProposal } from './headbox.ts';
-import type { CharacterConfig } from './config.ts';
 import { orderedEditedPartReceipt, type EditedPartReceipt } from './editedparts.ts';
 import type { Proposal, PROPOSAL_CONFIG_SECTIONS } from './propose.ts';
 import { PartsError } from './errors.ts';
-import { parseConfig, parseEarlyConfig, parseProposalSections } from './config.ts';
+import { type CharacterConfig, parseConfig, parseEarlyConfig, parseProposalSections } from './config.ts';
 import type { ConfigEdit } from './meshdraft.ts';
 
 /** Required point fields and optional shape fields of `meshes.<part>.contour.bust`, in the shorthand order `src/config.ts` validates (issues #475, #1428). */
