@@ -33,6 +33,7 @@ import type { TakenLayerSource } from './takesource.ts';
  * role, and its place in the draw order is read like any other layer's.
  */
 import { bindDepthRun, type DepthBinding, type DeferredDepthSource, type SourceDepthSheet } from './depthsheets.ts';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { initializeCanvas, type Layer as PsdLayer, readPsd, writePsd } from 'ag-psd';
@@ -199,6 +200,18 @@ const MANIFEST_REQUIRED = ['layers', 'width', 'height'] as const;
 const LAYER_KEYS = ['name', 'filename', 'left', 'top', 'right', 'bottom', 'depth_median', 'depth_filename'] as const;
 const LAYER_REQUIRED = ['name', 'filename', 'left', 'top', 'right', 'bottom', 'depth_median'] as const;
 
+export interface WrapperManifestReading {
+  path: string;
+  sha256: string;
+  givenAsDirectory: boolean;
+}
+
+/** Optional capture of consumed files for a primary assemble input. Paths retain their reader spelling. */
+export interface WrapperReadings {
+  manifest?: WrapperManifestReading;
+  pngs: Array<{ path: string; sha256: string }>;
+}
+
 /**
  * What the wrapper form's `depth_median` may be, as a refusal quotes it. A
  * See-through run writes a number; an input with no depth — a PSD exported by
@@ -227,10 +240,15 @@ const DEPTH_RULE = 'a finite number (See-through\'s depth, larger = further back
 export function readWrapperLayers(
   path: string, binding?: DepthBinding,
   sealedFiles?: ReadonlyMap<string, Buffer>,
+  readings?: WrapperReadings,
 ): LayerSet {
   const bytesOf = (file: string): Buffer => sealedFiles?.get(file) ?? readFileSync(file);
-  const manifestPath = existsSync(path) && statSync(path).isDirectory() ? join(path, 'layers.json') : path;
+  const givenAsDirectory = existsSync(path) && statSync(path).isDirectory();
+  const manifestPath = givenAsDirectory ? join(path, 'layers.json') : path;
   const dir = dirname(manifestPath);
+  const recordDecode = readings === undefined ? undefined : (file: string, sha256: string): void => {
+    readings.pngs.push({ path: file, sha256 });
+  };
   const problems: Problem[] = [];
   const refuse = (code: string, object: string, detail: string): void => {
     problems.push({ code, object, detail });
@@ -241,7 +259,11 @@ export function readWrapperLayers(
   }
   let manifest: unknown;
   try {
-    manifest = JSON.parse(bytesOf(manifestPath).toString('utf8'));
+    const bytes = bytesOf(manifestPath);
+    manifest = JSON.parse(bytes.toString('utf8'));
+    if (readings !== undefined) {
+      readings.manifest = { path: manifestPath, sha256: createHash('sha256').update(bytes).digest('hex'), givenAsDirectory };
+    }
   } catch (err) {
     refuse('LAYERS_MANIFEST_IS_JSON', manifestPath, `does not parse as JSON: ${(err as Error).message}`);
     refuseIfAny(problems);
@@ -371,6 +393,7 @@ export function readWrapperLayers(
       refuse('LAYERS_PNG_DECODES', `layer "${name}"`, (err as Error).message);
       return;
     }
+    recordDecode?.(present[0], createHash('sha256').update(bytes[0]).digest('hex'));
     if (pixels.width !== right - left || pixels.height !== bottom - top) {
       refuse(
         'LAYERS_PNG_MATCHES_BBOX',
@@ -379,8 +402,13 @@ export function readWrapperLayers(
       );
       return;
     }
+    const depthHint: DeferredDepthSource | undefined = !('depth_filename' in e) ? undefined : {
+      filename: e.depth_filename,
+      base: dir,
+      ...(recordDecode === undefined ? {} : { recordDecode }),
+    };
     if (hiddenOf !== null) {
-      hidden.push({ name, of: hiddenOf.of, file: present[0], pixels, left, top, right, bottom, opaquePx: opaque(pixels), ...(!('depth_filename' in e) ? {} : { depthHint: { filename: e.depth_filename, base: dir } }) });
+      hidden.push({ name, of: hiddenOf.of, file: present[0], pixels, left, top, right, bottom, opaquePx: opaque(pixels), ...(depthHint === undefined ? {} : { depthHint }) });
       return;
     }
     read.push({
@@ -388,7 +416,7 @@ export function readWrapperLayers(
       tag: tag as LayerTagReading,
       file: present[0],
       pixels,
-      ...(!('depth_filename' in e) ? {} : { depthHint: { filename: e.depth_filename, base: dir } }),
+      ...(depthHint === undefined ? {} : { depthHint }),
       left,
       top,
       right,
@@ -576,9 +604,9 @@ export function readPsdLayers(path: string): LayerSet {
 }
 
 /** Read whichever form `path` is: a `.psd` file, or a wrapper directory / `layers.json`. */
-export function readLayers(path: string, binding?: DepthBinding): LayerSet {
+export function readLayers(path: string, binding?: DepthBinding, readings?: WrapperReadings): LayerSet {
   if (/\.psd$/i.test(path)) { const set = readPsdLayers(path); return binding === undefined ? set : bindDepthRun(set, binding.run, binding.config, binding.base); }
-  if (existsSync(path) && (statSync(path).isDirectory() || basename(path) === 'layers.json')) return readWrapperLayers(path, binding);
+  if (existsSync(path) && (statSync(path).isDirectory() || basename(path) === 'layers.json')) return readWrapperLayers(path, binding, undefined, readings);
   refuseIfAny([
     {
       code: 'LAYERS_INPUT_KIND',

@@ -39,7 +39,12 @@ export interface DepthConfig { zScale?: number; full?: DepthRunConfig; head?: De
 /** Explicit caller context; never inferred from a filename or sheet presence. */
 export interface DepthBinding { config: DepthConfig; run: 'full' | 'head'; base: string }
 /** Legacy metadata retained without file I/O or value validation until opt-in. */
-export interface DeferredDepthSource { filename: unknown; base: string }
+export interface DeferredDepthSource {
+  filename: unknown;
+  base: string;
+  /** Bound to the original wrapper's receipt role, even if the layer is transformed. */
+  recordDecode?: (path: string, sha256: string) => void;
+}
 export interface DepthSource {
   from: string;
   image: string;
@@ -173,7 +178,9 @@ export function registerDepthRun(set: LayerSet, run: 'full' | 'head', cfg: Depth
         const paths = [join(hint.base, file), join(hint.base, 'parts', `${layer.name}_depth.png`)];
         const found = paths.filter(p => existsSync(p));
         if (found.length === 2 && !readFileSync(found[0]).equals(readFileSync(found[1]))) throw new PartsError([{ code: 'DEPTH_SHEET_UNAMBIGUOUS', object: from, detail: `${paths.join(' and ')} differ; keep one source or identical bytes` }]);
-        sheet = readSourceDepth(found[0] ?? paths[0], layer.pixels, layer.depth);
+        const selected = found[0] ?? paths[0];
+        sheet = readSourceDepth(selected, layer.pixels, layer.depth);
+        hint.recordDecode?.(selected, sheet.sha256);
       }
       if (sheet !== undefined && supplied !== undefined) throw new PartsError([{ code: 'DEPTH_SOURCE_AMBIGUOUS', object: from, detail: 'has both depth_filename and a user declaration; the writer file is authoritative — remove the unused fallback for this layer' }]);
       let near: DepthNear = sheet?.near ?? SEETHROUGH_DEPTH_NEAR, zScale = sheet?.zScale ?? cfg?.zScale;

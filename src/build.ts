@@ -112,7 +112,7 @@ import { CONTROL_SUFFIX, withAnimations } from './motion.ts';
 import type { PaletteError } from './palette.ts';
 import { PartVisibility } from './partvisibility.ts';
 import { readRunVisibility } from './visibility.ts';
-import { type LayerSet, readLayers } from './layers.ts';
+import { type LayerSet, readLayers, type WrapperReadings } from './layers.ts';
 import { placeBoneEntriesForSkeleton, poseBoneEntriesForDrawn, REGISTER_OFFSET_BAR, REGISTER_SCALE_BAR, registeredWithinBar, registerSkeleton, SKELETON_LIMB_BONES, skeletonDrawnLength, skeletonLimbJoints } from './limbs.ts';
 import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, type SingleRunPad, tagOf, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
@@ -149,26 +149,33 @@ export function readSource(path: string): Raster {
   }
 }
 
+export type AssembleWrapperReadings = Record<'full' | 'head', WrapperReadings>;
+
 /**
  * Read both runs, collecting the refusals of both before throwing. With no
  * head run (`head` null, issue #359) the full run is read once and stands for
  * both, and `single` says so: the stage then holds it to `checkSingleRun`.
  */
-export function readRuns(full: string, head: string | null, recordVisibility = false): {
+export function readRuns(full: string, head: string | null, recordVisibility = false, wrapperReadings?: AssembleWrapperReadings): {
   full: LayerSet; head: LayerSet; single: boolean; visibility?: PartVisibility;
 } {
   const problems: Problem[] = [];
   let recorded: ReturnType<typeof readRunVisibility>;
-  const one = (path: string, verify = false): LayerSet | null => {
+  const one = (path: string, verify: boolean, readings?: WrapperReadings): LayerSet | null => {
     try {
       if (verify && !/\.psd$/i.test(path) && existsSync(path)) {
-        const wrapperDir = statSync(path).isDirectory() ? path : basename(path) === 'layers.json' ? dirname(path) : undefined;
+        const isDirectory = statSync(path).isDirectory();
+        const wrapperDir = isDirectory ? path : basename(path) === 'layers.json' ? dirname(path) : undefined;
         if (wrapperDir !== undefined) {
-          recorded = readRunVisibility(wrapperDir);
-          if (recorded !== undefined) return recorded.set;
+          recorded = readRunVisibility(wrapperDir, readings);
+          if (recorded !== undefined) {
+            // Visibility takes the wrapper directory even when the CLI names its manifest.
+            if (readings?.manifest !== undefined) readings.manifest.givenAsDirectory = isDirectory;
+            return recorded.set;
+          }
         }
       }
-      return readLayers(path);
+      return readLayers(path, undefined, readings);
     } catch (err) {
       if (err instanceof PartsError) {
         problems.push(...err.problems);
@@ -177,8 +184,8 @@ export function readRuns(full: string, head: string | null, recordVisibility = f
       throw err;
     }
   };
-  const f = one(full, recordVisibility);
-  const h = head === null ? f : one(head);
+  const f = one(full, recordVisibility, wrapperReadings?.full);
+  const h = head === null ? f : one(head, false, wrapperReadings?.head);
   if (problems.length > 0) throw new PartsError(problems);
   const runs = { full: f as LayerSet, head: h as LayerSet, single: head === null };
   if (recorded === undefined) return runs;
@@ -538,12 +545,12 @@ export function frontOrdered<T extends { record: { name: string } }>(items: read
 
 /** Bind the pure owner reading to the exact stage inputs. */
 function sourceCoverSet(result: AssembleResult, set: string | null, painting: string,
-  runs: ReturnType<typeof readRuns>): SourceCoverSet {
+  runs: ReturnType<typeof readRuns>, wrapperReadings?: AssembleWrapperReadings): SourceCoverSet {
   const inputs: SourceCoverSet['inputs'] = [];
   for (const run of (runs.single ? ['full'] : ['full', 'head']) as Array<'full' | 'head'>) {
     const layers = runs[run];
     inputs.push({ run, file: basename(layers.source),
-      sha256: createHash('sha256').update(readFileSync(layers.source)).digest('hex'),
+      sha256: wrapperReadings?.[run].manifest?.sha256 ?? createHash('sha256').update(readFileSync(layers.source)).digest('hex'),
       layers: layers.layers.map(layer => ({ layer: layer.name,
         image: layer.file === null ? null : relative(dirname(layers.source), layer.file).split(sep).join('/') })) });
   }
@@ -554,7 +561,9 @@ function sourceCoverSet(result: AssembleResult, set: string | null, painting: st
 }
 
 /** Read, assemble, and write only after every refusal has had its chance. Throws a PartsError on a refusal, having written nothing. */
-export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, log: Log): AssembleResult {
+export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, log: Log,
+  onWrapperReadings?: (readings: AssembleWrapperReadings) => void,
+): AssembleResult {
   // A --requirements file that reaches assembly must be the one config.requirements
   // names (#1418), so the assembly reading sees what assemble read.
   const requirementsFile = input.requirements === undefined ? null : readRequirements(input.requirements);
@@ -570,7 +579,8 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   const { seam, project } = effectiveAssemblyRules(cfg.assemble, input);
   const { requirements, effectiveSetup } = resolveAssemblyRequirements(input, cfg, project, requirementsFile);
   const src = readSource(input.source);
-  const read = readRuns(input.full, input.head, true);
+  const wrapperReadings = onWrapperReadings === undefined ? undefined : { full: { pngs: [] }, head: { pngs: [] } };
+  const read = readRuns(input.full, input.head, true, wrapperReadings);
   // Issue #946: every declared receipt is held to its file, and under `required` every edited image needs one, before anything is assembled.
   const receipts = readEditorReceipts(cfg.assemble.editor_receipts, input.config);
   const editedParts = readEditedParts(cfg.assemble.edited_parts, input.config, cfg.assemble.plan ?? []);
@@ -603,7 +613,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     if (boundPlates.length > 0) result.parts.occluder_plates = boundPlates;
   }
 
-  const sourceCoverSets = [sourceCoverSet(result, null, input.source, read)];
+  const sourceCoverSets = [sourceCoverSet(result, null, input.source, read, wrapperReadings)];
 
   // Issue #454: alternate painting sets, assembled before any file is written.
   const configDir = dirname(resolve(input.config));
@@ -1170,6 +1180,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     }
   }
 
+  if (wrapperReadings !== undefined) onWrapperReadings?.(wrapperReadings);
   // Emit only after green: every refusal above has already thrown.
   if (input.resetBuildOutput === true) resetBuildOutput(dirname(outs.partsJson));
   makeOutDir(outs.partsDir);
