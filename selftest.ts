@@ -37207,20 +37207,35 @@ function runAssembleSuite(): number {
     const edited = run(editedOut);
     const editedStamp = readWrapperPngStamp(editedOut);
     const expectedEdited = [{ ...expected[0], sha256: newPngSha }, ...expected.slice(1)];
-    const byteInputsMatch = readFileSync(config).equals(configBytes) && readFileSync(manifest).equals(Buffer.from(manifestText))
-      && readFileSync(headManifest).equals(headManifestBytes) && beforeStamp !== null
-      && isDeepStrictEqual(beforeStamp.config, editedStamp?.config) && isDeepStrictEqual(beforeStamp.inputs, editedStamp?.inputs)
-      && beforeStamp.config.sha256 === sha(configBytes) && beforeStamp.inputs?.find(row => row.role === 'full')?.sha256 === oldManifestSha
-      && beforeStamp.inputs?.find(row => row.role === 'head')?.sha256 === sha(headManifestBytes);
-    const topwearOutput = 'rig/parts/topwear.png';
-    const oldPart = beforeOutputs.find(row => row.path === topwearOutput);
-    const newPart = editedStamp?.outputs.find(row => row.path === topwearOutput);
-    say('AS1645_ASSEMBLE_STAMP_CHANGES_EXACTLY_ONE_WRAPPER_PNG_DIGEST_AFTER_PNG_EDIT',
-      before.status === 0 && edited.status === 0 && newPngSha !== expected[0].sha256 && byteInputsMatch
-        && JSON.stringify(beforeStamp?.wrapper_pngs) === JSON.stringify(expected)
-        && JSON.stringify(editedStamp?.wrapper_pngs) === JSON.stringify(expectedEdited)
-        && oldPart !== undefined && newPart !== undefined && oldPart.sha256 !== newPart.sha256,
-      `baseline ${runDetail(before)}, edited ${runDetail(edited)}; same manifest and config ${byteInputsMatch}; expected ${expected.length} rows with only full/${topwear.filename} changed`,
+    const faults: string[] = [];
+    if (before.status !== 0 || edited.status !== 0) faults.push(`CLI exits: baseline ${runDetail(before)}, edited ${runDetail(edited)}`);
+    if (newPngSha === expected[0].sha256) faults.push(`source PNG digest must change: ${expected[0].sha256} -> ${newPngSha}`);
+    for (const [file, oldBytes] of [[config, configBytes], [manifest, Buffer.from(manifestText)], [headManifest, headManifestBytes]] as const) {
+      const newBytes = readFileSync(file);
+      if (!oldBytes.equals(newBytes)) faults.push(`unchanged input bytes ${relative(dir, file)}: ${sha(oldBytes)} -> ${sha(newBytes)}`);
+    }
+    for (const [label, wanted, baseline, revised] of [
+      ['config', sha(configBytes), beforeStamp?.config, editedStamp?.config],
+      ['full manifest', oldManifestSha, beforeStamp?.inputs?.find(row => row.role === 'full'), editedStamp?.inputs?.find(row => row.role === 'full')],
+      ['head manifest', sha(headManifestBytes), beforeStamp?.inputs?.find(row => row.role === 'head'), editedStamp?.inputs?.find(row => row.role === 'head')],
+    ] as const) {
+      if (baseline?.sha256 !== wanted || !isDeepStrictEqual(baseline, revised)) {
+        faults.push(`unchanged stamp ${label}, expected digest ${wanted}: ${JSON.stringify(baseline ?? null)} -> ${JSON.stringify(revised ?? null)}`);
+      }
+    }
+    if (!isDeepStrictEqual(beforeStamp?.inputs, editedStamp?.inputs)) {
+      faults.push(`unchanged inputs array: ${JSON.stringify(beforeStamp?.inputs ?? null)} -> ${JSON.stringify(editedStamp?.inputs ?? null)}`);
+    }
+    for (const [label, wanted, actual] of [
+      ['baseline', expected, beforeStamp?.wrapper_pngs], ['edited', expectedEdited, editedStamp?.wrapper_pngs],
+    ] as const) {
+      if (JSON.stringify(actual) === JSON.stringify(wanted)) continue;
+      const mismatch = wanted.findIndex((row, i) => JSON.stringify(row) !== JSON.stringify(actual?.[i]));
+      const i = mismatch === -1 ? wanted.length : mismatch;
+      faults.push(`${label} wrapper_pngs: expected ${wanted.length} rows, got ${actual?.length ?? 'absent'}; row ${i} expected ${JSON.stringify(wanted[i] ?? null)}, got ${JSON.stringify(actual?.[i] ?? null)}`);
+    }
+    say('AS1645_ASSEMBLE_STAMP_CHANGES_EXACTLY_ONE_WRAPPER_PNG_DIGEST_AFTER_PNG_EDIT', faults.length === 0,
+      faults.length === 0 ? `both exits 0; identical manifest and config bytes; one of ${expected.length} rows changed, full/${topwear.filename}: ${expected[0].sha256} -> ${newPngSha}` : faults.join(' | '),
       'Exact row JSON holds role, path, SHA-256, code-unit order, selected fallback, hidden and drawn art, and the same relative path in both roles.');
 
     writeFileSync(editedPng, originalPng);
