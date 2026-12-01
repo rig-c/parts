@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.71.0 (2026-12-02)
+
+A standalone `assemble` run that reads a See-through wrapper now binds the PNG bytes it decoded, so a downstream recorder can verify every layer image the parts came from.
+
+**Read before upgrading:**
 
 * **Standalone `assemble` receipts bind wrapper PNGs.** Only generated standalone `assemble` receipts change. `run.json` keeps spec `rig-run/1` and adds optional `wrapper_pngs` after `inputs` whenever a wrapper is used. The rows hash the PNG bytes passed to the decoder, and the wrapper `inputs` entries hash the manifest bytes consumed by the run. Older wrapper receipts without the field leave their PNGs unbound. All-PSD receipts omit the field. ([#1645](https://github.com/rig-c/parts/issues/1645))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.71.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. Since 2.70.0, no expected file changes: no tracked file is an `assemble` receipt. ([#1645](https://github.com/rig-c/parts/issues/1645))
 
 ## 2.70.0 (2026-12-01)
 
