@@ -1213,14 +1213,21 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'raster-poly',
     'raster-composite',
     'png',
+    'core-pointer',
+    'waist',
+    'chain-inherit',
+    'subset-cover',
+    'foot-ownership',
+    'take-layers',
   ]) {
     const file = `selftest/suites/${key}.ts`;
     assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
     assert.equal(matchPathRule(file)?.pattern, file, `${file} must match its exact rule before the selftest fallback`);
     const plan = planCiTier({ eventName: 'pull_request', changedFiles: [file] });
     assert.equal(plan.tier, 'light', `${file} must select the light tier`);
-    assert.deepEqual([...plan.suites].sort(), [key, 'tree']);
-    assert.deepEqual(Object.values(plan.shardUnits).flat().sort(), [key, 'tree']);
+    const expected = [key, 'tree'].sort();
+    assert.deepEqual([...plan.suites].sort(), expected);
+    assert.deepEqual(Object.values(plan.shardUnits).flat().sort(), expected);
   }
 
   for (const file of ['selftest/shared/ci-tier-probe.ts', 'selftest/suites/unclassified.ts']) {
