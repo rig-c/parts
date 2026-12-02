@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.72.0 (2026-12-03)
 
+A wrapper `build` now binds the PNG bytes it decoded in `build-run.json`, so a downstream recorder can verify every layer image the built rig came from, and `check --clip-stretch` no longer fails on advisory slider rows.
+
+**Read before upgrading:**
+
+* **`build-run.json` binds wrapper PNGs.** It keeps spec `rig-run/3` and adds optional `wrapper_pngs` between `inputs` and `outputs` whenever a See-through wrapper is read, for the primary tuple and every `--alt` tuple. Each row is `{ role, path, sha256 }`: `role` is the `inputs` role the manifest belongs to (`full`, `head`, `alt[i].full`, `alt[i].head`), `path` is relative to that manifest's directory and names the file decoded, and `sha256` hashes the bytes passed to the decoder, covering drawn and hidden layer PNGs and active `depth_filename` PNGs. All-PSD builds omit the field. A reader that holds `rig-run/3` to a closed key set refuses the new key. ([#1669](https://github.com/rig-c/parts/issues/1669))
+* **Downstream readers.** A wrapper build's record is accepted by `@rig-c/create` 2.8.1 and later. The rows are bound, and a changed PNG is reported stale, from the next `@rig-c/create` minor, which pins this release. ([#1669](https://github.com/rig-c/parts/issues/1669))
 * **`check --clip-stretch <scene.json>` no longer exits 1 on advisory `CHECK_SLIDER_STRETCH` rows.** `CHECK_SLIDER_STRETCH` rows are still printed with their `PASS`, `FAIL` and `SKIP` verdicts, while exit 0 vs 1 is decided by `CHECK_CLIP_STRETCH` rows and input/gate refusals only, matching stock `check` and `compose`. No report JSON key, row text or expected file changes. ([#1648](https://github.com/rig-c/parts/issues/1648))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.72.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. Since 2.71.0, no expected file changes: no tracked file is a run receipt. ([#1669](https://github.com/rig-c/parts/issues/1669))
 
 ## 2.71.0 (2026-12-02)
 
