@@ -88,9 +88,12 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'scripts/soft_occluder_probe.ts', suites: ['assemble', 'tree'], why: 'occluder probe script' },
   { pattern: 'scripts/strip_old_config.ts', suites: ['config', 'tree'], why: 'config helper script' },
 
-  // 3. cli.ts and selftest.ts
+  // 3. cli.ts, the selftest entry, and extracted selftest modules
   { pattern: 'cli.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'CLI dispatcher and flags tested by cli and TY13/TY15/TY16/TY40 in tree; depth-map conversion exercised by depth-maps' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
+  { pattern: 'selftest/suites/raster-blur.ts', suites: ['raster-blur'], why: 'suite body registered as raster-blur in selftest.ts' },
+  { pattern: 'selftest/suites/raster-warp.ts', suites: ['raster-warp'], why: 'suite body registered as raster-warp in selftest.ts' },
+  { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
   { pattern: 'src/raster/png.ts', suites: ['png', 'tree'], why: 'PNG codec owned by png suite' },
@@ -786,6 +789,20 @@ export function planCiTier(input: PlanCiTierInput): CiTierPlan {
       isFull = true;
       reasons.push(file);
       continue;
+    }
+    // Only an exact path with one registered owner can opt into light selftest coverage.
+    if (file.startsWith('selftest/')) {
+      const [owner] = rule.suites;
+      if (
+        rule.pattern !== file ||
+        rule.suites.length !== 1 ||
+        file !== `selftest/suites/${owner}.ts` ||
+        !reg.suites.some(([key]) => key === owner)
+      ) {
+        isFull = true;
+        reasons.push(`invalid-selftest-owner:${file}`);
+        continue;
+      }
     }
     for (const s of rule.suites) selectedSuites.add(s);
     for (const j of rule.jobs ?? []) selectedJobs.add(j);

@@ -27,6 +27,6 @@
     // `noUnusedLocals` and `noUnusedParameters` stay off until rig-c/core#1804 ships and the @rig-c/core pin moves: @rig-c/core exports raw .ts files whose own source fails these flags.
     "strict": true
   },
-  "include": ["cli.ts", "selftest.ts", "src/**/*.ts", "scripts/**/*.ts", "fixtures/**/*.ts", "tools/**/*.ts"],
+  "include": ["cli.ts", "selftest.ts", "selftest/**/*.ts", "src/**/*.ts", "scripts/**/*.ts", "fixtures/**/*.ts", "tools/**/*.ts"],
   "exclude": ["node_modules"]
 }

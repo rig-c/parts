@@ -67,13 +67,12 @@ rig-c under it, to convert that silence into named failures.
 - **Determinism is a contract.** The same inputs write the same bytes: fixed
   key order in every JSON written, stable sorts, no clock, no randomness, no
   locale-sensitive formatting. `src/` is pure except `src/comfy/` (below).
-- **A gate nobody has seen fail is not a gate.** Every check in `selftest.ts`
-  has a planted input that must make it fire, next to the positive control that
-  must not. A suite with nothing to read reports **SKIP** and a HOLE line,
-  never a pass.
+- **A gate nobody has seen fail is not a gate.** Every selftest check has a
+  planted input that must make it fire next to its positive control. A suite
+  with nothing to read reports **SKIP** and a HOLE line, never a pass.
 - **No `any`, no `as any`, in `src/` or `cli.ts`.** `bun run lint` enforces it,
-  and `TY01` checks that any exemption in `selftest.ts` sits between an
-  `eslint-disable`/`eslint-enable` pair (there is none today).
+  and `TY01` checks that every exemption in `selftest.ts` or `selftest/` sits
+  between an `eslint-disable`/`eslint-enable` pair in the same file.
 - **Numbers carry their source.** A figure in a comment or a document is
   measured (and says against what — "bit-exact against cv2 4.13 over N
   samples") or it is not written. An unmeasured doubt is not written either.
@@ -259,14 +258,14 @@ What a lane runs before it reports, where, and how often. CI is split into a lig
 
 | tier | what runs | where | cap | when |
 | --- | --- | --- | --- | --- |
-| V0 pre-flight | `typecheck`, `lint`, `git diff --check`; grep `selftest.ts` for every rule code and message the diff touches and list the exact-message controls that will move; check every `--only` suite name exists (an unknown name exits 64 (usage), #1006); check message length against the line ceiling | the lane's machine, no selftest | 2 min | every commit |
+| V0 pre-flight | `typecheck`, `lint`, `git diff --check`; grep `selftest.ts` and `selftest/` for every rule code and message the diff touches and list the exact-message controls that will move; check every `--only` suite name exists (an unknown name exits 64 (usage), #1006); check message length against the line ceiling | the lane's machine, no selftest | 2 min | every commit |
 | V1 quick | `bun run verify:nova -- --only <suites>` (`--label`, `--owner`, `--session`; sets `RIG_PARTS_VALIDATION_HEAD` from `HEAD` and `RIG_PARTS_SELFTEST_JOBS=1`, and reports exit 2 as `green-partial`) | the remote pool | 10 min per job | each iteration, and before every handover |
 | V2 PR CI | **Light tier** on ordinary feature PRs and `main` pushes (`typecheck`, `lint`, `check:readme`, `tree-verdict`, the five selftest shards filtered to the suites selected by `scripts/ci_tier.ts` — always including `tree` and `run-tally` — plus `selftest merge`, `packed install ubuntu-latest Bun latest`, and conditional `expected-files`, `painting-public`, and standalone checks when their inputs are touched); **Full release tier** (all 75 selftest suites across five shards, `expected-files`, `build-platforms` on Ubuntu/macOS/Windows, `install-platforms` on Ubuntu/macOS/Windows and npm release, and `tree-verdict-receipt`) on release PRs (`chore: release X.Y.Z` / `package.json`), PRs touching full-tier paths (`.github/workflows/**`, `scripts/ci_tier.ts`, `scripts/*smoke*.ts`, `bin/**`, `package.json`, `bun.lock`, `tsconfig.json`, `eslint.config.js`, shared validation builders), the daily non-blocking scheduled full run on `main` at `03:17 UTC`, and `workflow_dispatch` (`tier=full`) | PR CI and `main` (`.github/workflows/ci.yml`) | ~5–9 min (light), CI's own (full) | once when V1 is green; again only after a fix |
 | V3 measurement | only what the issue's bar names: public-example output hashes, a stage timer, a pixel comparison, a reproduction | the remote pool, narrowest sample | named in the issue, ≤ 15 min | only when the issue names it |
 
 - A lane does not run the full serial selftest on the remote pool. The exceptions are named in the issue: the issue is about the full run's own time or memory (#1018), or CI is down.
 - **Consequence of the two-tier split (#1505):** V2 on an ordinary feature PR is the light PR tier, not the full cross-suite and cross-OS verdict. The full-tree verdict runs in the full release tier (on release PRs, full-tier path PRs, the daily scheduled full run on `main` at `03:17 UTC`, and `workflow_dispatch` with `tier=full`), and only the full tier stamps a `tree-verdict-receipt`. A lane whose change adds a new path or cross-stage dependency updates `PATH_TO_SUITE_MAP` in `scripts/ci_tier.ts` in the same PR (which itself triggers the full tier).
-- **A runner verifies before it hands over.** Before every handover it runs V1 over the suites its diff touches, however many there are. It picks them by searching `selftest.ts` and `tools/` for the paths, modules and rule codes it changed. A handover with only V0 is an unverified handover, and it is sent back. If that V1 sample would take more than 15 min for one run, the worker raises it under the cost check below; it does not skip to V2.
+- **A runner verifies before it hands over.** Before every handover it runs V1 over the suites its diff touches, however many there are. It picks them by searching `selftest.ts`, `selftest/` and `tools/` for the paths, modules and rule codes it changed. A handover with only V0 is an unverified handover, and it is sent back. If that V1 sample would take more than 15 min for one run, the worker raises it under the cost check below; it does not skip to V2.
 - V1 is a sample. It is reported as `green-partial`, never as a pass. V2 gates the PR merge, and the full release tier gates the release cut.
 - After a red V2, the worker reruns the failed suites with `--only` before the next push.
 - `--exclusive` is only for whole-run timing comparisons. A stage timer against a millisecond bar runs on the ordinary pool, median of 3.
@@ -298,6 +297,13 @@ What a lane runs before it reports, where, and how often. CI is split into a lig
 - **The worker may change this section.** When it finds a cheaper or sounder method, or shows that a rule here is wrong, it commits the change to this section in its own PR and names it in the report. The rule changes when that PR merges.
 
 ## The selftest and its fixtures
+
+`selftest.ts` is the entry point and holds the suite registry and shard
+schedule. The `raster-blur` and `raster-warp` suite bodies live in
+`selftest/suites/<key>.ts`. TypeScript, ESLint and the staged-file hook cover
+the selftest modules. CI selects suites from root-file hunks and exact path
+rules for the moved suite files. Shared and unclassified paths under
+`selftest/` select the full tier.
 
 `bun run selftest` is self-contained: no arguments, no art, no network, no
 private repository. The rules that hold it together:

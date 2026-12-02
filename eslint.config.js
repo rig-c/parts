@@ -10,11 +10,10 @@
  * is red on arrival teaches everyone to run it with their eyes closed. Add rules
  * when somebody is prepared to fix what they find.
  *
- * `selftest.ts` is the one file allowed to write `any`, and only between an
- * `eslint-disable @typescript-eslint/no-explicit-any` and the matching
- * `eslint-enable`: its negative controls forge malformed inputs on purpose. This
- * config is what makes those comments mean something, and the selftest's tree
- * control (`TY01`) is what checks that every `any` in the file sits between them.
+ * The selftest sources (`selftest.ts` and `selftest/`) may use `any` to forge
+ * malformed inputs for negative controls. TY01 requires an
+ * `eslint-disable @typescript-eslint/no-explicit-any` and matching
+ * `eslint-enable` in the same file around each exemption.
  */
 import tseslint from 'typescript-eslint';
 
@@ -36,6 +35,7 @@ export default [
     files: [
       'cli.ts',
       'selftest.ts',
+      'selftest/**/*.{ts,js,mjs,cjs}',
       'eslint.config.js',
       'src/**/*.{ts,js,mjs,cjs}',
       'fixtures/**/*.{ts,js,mjs,cjs}',
