@@ -127,6 +127,11 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/plausibility.ts', suites: ['plausibility'], why: 'suite body registered as plausibility in selftest.ts' },
   { pattern: 'selftest/suites/sheet.ts', suites: ['sheet'], why: 'suite body registered as sheet in selftest.ts' },
   { pattern: 'selftest/suites/skeleton.ts', suites: ['skeleton'], why: 'suite body registered as skeleton in selftest.ts' },
+  { pattern: 'selftest/suites/config.ts', suites: ['config'], why: 'suite body registered as config in selftest.ts' },
+  { pattern: 'selftest/suites/rig.ts', suites: ['rig'], why: 'suite body registered as rig in selftest.ts' },
+  { pattern: 'selftest/suites/propose.ts', suites: ['propose'], why: 'suite body registered as propose in selftest.ts' },
+  { pattern: 'selftest/suites/keypoints.ts', suites: ['keypoints'], why: 'suite body registered as keypoints in selftest.ts' },
+  { pattern: 'selftest/suites/diagnostics.ts', suites: ['diagnostics'], why: 'suite body registered as diagnostics in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B

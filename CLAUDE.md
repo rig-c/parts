@@ -299,8 +299,8 @@ What a lane runs before it reports, where, and how often. CI is split into a lig
 ## The selftest and its fixtures
 
 `selftest.ts` is the entry point and holds the suite registry and shard
-schedule. Its typed `MOVED_SUITE_FILES` registry lists the extracted raster,
-fixture, and reader suites whose bodies live in `selftest/suites/<key>.ts`.
+schedule. Its typed `MOVED_SUITE_FILES` registry lists suite bodies that live
+in `selftest/suites/<key>.ts`.
 TypeScript, ESLint and the staged-file hook cover
 the selftest modules. CI selects suites from root-file hunks and exact path
 rules for the moved suite files. Shared and unclassified paths under
