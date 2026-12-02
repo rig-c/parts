@@ -116,6 +116,17 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/editor-receipts.ts', suites: ['editor-receipts'], why: 'suite body registered as editor-receipts in selftest.ts' },
   { pattern: 'selftest/suites/depth-maps.ts', suites: ['depth-maps'], why: 'suite body registered as depth-maps in selftest.ts' },
   { pattern: 'selftest/suites/config-write.ts', suites: ['config-write'], why: 'suite body registered as config-write in selftest.ts' },
+  { pattern: 'selftest/suites/comfy.ts', suites: ['comfy'], why: 'suite body registered as comfy in selftest.ts' },
+  { pattern: 'selftest/suites/fetch-examples.ts', suites: ['fetch-examples'], why: 'suite body registered as fetch-examples in selftest.ts' },
+  { pattern: 'selftest/suites/inputs.ts', suites: ['inputs'], why: 'suite body registered as inputs in selftest.ts' },
+  { pattern: 'selftest/suites/layers-psd.ts', suites: ['layers-psd'], why: 'suite body registered as layers-psd in selftest.ts' },
+  { pattern: 'selftest/suites/layers-wrapper.ts', suites: ['layers-wrapper'], why: 'suite body registered as layers-wrapper in selftest.ts' },
+  { pattern: 'selftest/suites/loop.ts', suites: ['loop'], why: 'suite body registered as loop in selftest.ts' },
+  { pattern: 'selftest/suites/painting.ts', suites: ['painting'], why: 'suite body registered as painting in selftest.ts' },
+  { pattern: 'selftest/suites/parts.ts', suites: ['parts'], why: 'suite body registered as parts in selftest.ts' },
+  { pattern: 'selftest/suites/plausibility.ts', suites: ['plausibility'], why: 'suite body registered as plausibility in selftest.ts' },
+  { pattern: 'selftest/suites/sheet.ts', suites: ['sheet'], why: 'suite body registered as sheet in selftest.ts' },
+  { pattern: 'selftest/suites/skeleton.ts', suites: ['skeleton'], why: 'suite body registered as skeleton in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
