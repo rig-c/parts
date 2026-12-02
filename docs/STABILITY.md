@@ -1783,17 +1783,19 @@ resolved parts directory refuses the receipt as `RUN_PARTS_INPUT_CHANGED`.
 
 `build` writes `<out>/build-run.json` when its check report completes, including a
 report with failing bars. Issue #1556 advances `spec` to `rig-run/3` and adds
-`inputs` between `config` and `outputs`. The fixed key order is `spec`, `package`,
-`command`, `started_at`, `finished_at`, `config`, `inputs`, `outputs`, `argv`.
-The other fields and the write timing follow the `rig-run/2` build contract above.
+`inputs` between `config` and `outputs`; issue #1669 adds optional `wrapper_pngs`
+between `inputs` and `outputs`. The fixed key order is `spec`, `package`,
+`command`, `started_at`, `finished_at`, `config`, `inputs`, optional
+`wrapper_pngs`, `outputs`, `argv`. The other fields and the write timing follow
+the `rig-run/2` build contract above.
 
 This example shows a build with full and head layer directories and one alternate tuple.
-The version and digests are illustrative, and the output list is abbreviated.
+The version and digests are illustrative, and the wrapper PNG and output lists are abbreviated.
 
 ```json
 {
   "spec": "rig-run/3",
-  "package": { "name": "@rig-c/parts", "version": "2.57.0" },
+  "package": { "name": "@rig-c/parts", "version": "2.71.0" },
   "command": "build",
   "started_at": "2026-11-25T00:00:00.000Z",
   "finished_at": "2026-11-25T00:00:01.000Z",
@@ -1833,6 +1835,28 @@ The version and digests are illustrative, and the output list is abbreviated.
       "sha256": "66778899aabbccddeeff00112233445566778899aabbccddeeff001122334455"
     }
   ],
+  "wrapper_pngs": [
+    {
+      "role": "full",
+      "path": "parts/topwear.png",
+      "sha256": "8899aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+    },
+    {
+      "role": "head",
+      "path": "parts/face.png",
+      "sha256": "99aabbccddeeff00112233445566778899aabbccddeeff001122334455667788"
+    },
+    {
+      "role": "alt[0].full",
+      "path": "parts/topwear.png",
+      "sha256": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+    },
+    {
+      "role": "alt[0].head",
+      "path": "parts/face.png",
+      "sha256": "bbccddeeff00112233445566778899aabbccddeeff00112233445566778899aa"
+    }
+  ],
   "outputs": [
     {
       "path": "check/check.json",
@@ -1865,8 +1889,28 @@ order regardless of where each flag appears in `argv`.
 `i` is zero-based and counts the `--alt` occurrences. Entries for optional flags
 or tuple members appear only when supplied. The array inventories CLI file
 inputs. References declared only inside the config and files referenced by a
-layer manifest are outside this inventory. `config` binds `--config` separately,
+layer manifest are outside `inputs`. `config` binds `--config` separately,
 and `--out` is the output root.
+
+`wrapper_pngs` is additive to `rig-run/3` (issue #1669) and appears whenever the
+build decodes at least one wrapper manifest across the primary tuple or any `--alt`
+tuple. Each row is `{ "role", "path", "sha256" }` in that key order, matching
+`assemble`'s `wrapper_pngs` (#1645). `role` is `full`, `head`, `alt[i].full` or
+`alt[i].head`, equal to the `role` of the `inputs` row whose manifest the PNG
+belongs to. `path` is canonical and `/`-separated, relative to that manifest's
+directory, naming the file actually decoded (including the `parts/<name>.png`
+fallback when used). `sha256` is the lowercase hex SHA-256 digest of the exact
+bytes passed to the decoder. Coverage spans every decoded drawn and hidden layer
+PNG and every decoded `depth_filename` PNG when depth is active, across the
+primary tuple and every `--alt` tuple; a role whose input is a PSD contributes no
+rows. Rows sort by role in `inputs` order (`full`, `head`, `alt[0].full`,
+`alt[0].head`, …) and then by `path` in UTF-16 code-unit order, collapsing
+repeated reads with the same role, path and digest to one row. Distinct digests
+for the same role and path refuse the build as `ASSEMBLE_WRAPPER_PNG_CONFLICT`,
+and a selected path outside the canonical relative form refuses as
+`ASSEMBLE_WRAPPER_PNG_PATH`, writing no record in either case. An all-PSD build
+omits `wrapper_pngs`, and an older `rig-run/3` record without `wrapper_pngs`
+leaves its wrapper PNGs unbound.
 
 The run-record writer reads and hashes the raw bytes on disk of the file named by
 `path` after the check report completes. Keep input files and link targets unchanged

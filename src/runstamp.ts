@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import nodePath, { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AssembleResult, FIGURE_MASK_FILE } from './assemble.ts';
-import { type AssembleWrapperReadings, BUILD_RUN_FILE, ERROR_MAP_FILE } from './build.ts';
+import { type AssembleWrapperReadings, BUILD_RUN_FILE, type BuildWrapperRole, ERROR_MAP_FILE } from './build.ts';
 import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { EDGE_RESIDUAL_FILE } from './edgeresidual.ts';
 import { PartsError } from './errors.ts';
-import type { WrapperManifestReading } from './layers.ts';
+import type { WrapperManifestReading, WrapperReadings } from './layers.ts';
 import { LAYOUT_FILE } from './limblayout.ts';
 import { argvPathFromOut, linkRuleFor, type PlatformPath, realWhereItExists, recordedConfigPath, recordedInputPath } from './outputpaths.ts';
 import { PAINTING_ALLOCATION_FILE } from './paintingedges.ts';
@@ -69,11 +69,13 @@ export interface RunStampAssembleInputs {
   head?: string | null;
 }
 
-type WrapperRole = keyof AssembleWrapperReadings;
-type AssembleWrapperInputs = {
-  manifests: Partial<Record<WrapperRole, WrapperManifestReading>>;
-  pngs: RunStampInputEntry<WrapperRole>[];
-};
+type WrapperRole = 'full' | 'head';
+export type { BuildWrapperRole };
+export interface BoundWrapperInputs<Role extends string = WrapperRole> {
+  manifests: Partial<Record<Role, WrapperManifestReading>>;
+  pngs: RunStampInputEntry<Role>[];
+}
+type AssembleWrapperInputs = BoundWrapperInputs<WrapperRole>;
 
 export interface RunStamp {
   spec: typeof RUN_STAMP_SPEC;
@@ -142,13 +144,15 @@ export function buildAssembleInputs(inputs: RunStampAssembleInputs, outDir: stri
   ], outDir, inputs.cwd ?? process.cwd(), manifests);
 }
 
-/** Validate the primary wrappers' consumed files before assemble can publish its outputs. */
-export function bindAssembleWrapperInputs(readings: AssembleWrapperReadings): AssembleWrapperInputs | undefined {
-  const manifests: AssembleWrapperInputs['manifests'] = {};
-  const pngs: AssembleWrapperInputs['pngs'] = [];
-  for (const role of ['full', 'head'] as const) {
-    const reading = readings[role];
-    if (reading.manifest === undefined) continue;
+function bindWrapperRoleReadings<Role extends string>(
+  entries: ReadonlyArray<readonly [Role, WrapperReadings | undefined]>,
+): BoundWrapperInputs<Role> | undefined {
+  const manifests: Partial<Record<Role, WrapperManifestReading>> = {};
+  const pngs: RunStampInputEntry<Role>[] = [];
+  let anyManifest = false;
+  for (const [role, reading] of entries) {
+    if (reading?.manifest === undefined) continue;
+    anyManifest = true;
     manifests[role] = reading.manifest;
     const dir = dirname(reading.manifest.path);
     const hashes = new Map<string, string>();
@@ -173,7 +177,27 @@ export function bindAssembleWrapperInputs(readings: AssembleWrapperReadings): As
     }
     for (const path of [...hashes.keys()].sort()) pngs.push({ role, path, sha256: hashes.get(path)! });
   }
-  return manifests.full === undefined && manifests.head === undefined ? undefined : { manifests, pngs };
+  return anyManifest ? { manifests, pngs } : undefined;
+}
+
+/** Validate the primary wrappers' consumed files before assemble can publish its outputs. */
+export function bindAssembleWrapperInputs(readings: AssembleWrapperReadings): AssembleWrapperInputs | undefined {
+  return bindWrapperRoleReadings<WrapperRole>([
+    ['full', readings.full],
+    ['head', readings.head],
+  ]);
+}
+
+/** Validate the primary and `--alt` wrappers' consumed files before build's assemble worker publishes its outputs. */
+export function bindBuildWrapperInputs(readings: AssembleWrapperReadings): BoundWrapperInputs<BuildWrapperRole> | undefined {
+  const entries: Array<readonly [BuildWrapperRole, WrapperReadings | undefined]> = [
+    ['full', readings.full],
+    ['head', readings.head],
+  ];
+  readings.alts?.forEach((alt, i) => {
+    entries.push([`alt[${i}].full`, alt.full], [`alt[${i}].head`, alt.head]);
+  });
+  return bindWrapperRoleReadings(entries);
 }
 
 function sortCodeUnits(paths: readonly string[]): string[] {
@@ -342,7 +366,13 @@ export type BuildRunInputRole = RunStampInputRole | 'requirements' | 'environmen
 
 export type RunRecord =
   | (RunRecordFields & { spec: typeof RUN_RECORD_SPEC; command: 'check'; parts_input?: RunStampFileEntry })
-  | (RunRecordFields & { spec: typeof BUILD_RUN_RECORD_SPEC; command: 'build'; config: RunStampFileEntry; inputs: RunStampInputEntry<BuildRunInputRole>[] });
+  | (RunRecordFields & {
+      spec: typeof BUILD_RUN_RECORD_SPEC;
+      command: 'build';
+      config: RunStampFileEntry;
+      inputs: RunStampInputEntry<BuildRunInputRole>[];
+      wrapper_pngs?: RunStampInputEntry<BuildRunInputRole>[];
+    });
 
 /** One command's flags as its parser takes them: the flag-table order, which values are paths, and values that hold paths inside them. */
 export interface ArgvTable {
@@ -463,7 +493,12 @@ interface BuildRunInputs extends RunStampAssembleInputs {
 
 export type RunRecordInput = RunRecordInputFields & (
   | { command: 'check'; partsInput?: RunStampFileEntry }
-  | { command: 'build'; configPath: string; inputs: BuildRunInputs }
+  | {
+      command: 'build';
+      configPath: string;
+      inputs: BuildRunInputs;
+      wrapperPngs?: readonly RunStampInputEntry<BuildRunInputRole>[];
+    }
 );
 
 function buildRunInputs(inputs: BuildRunInputs, outDir: string): RunStampInputEntry<BuildRunInputRole>[] {
@@ -513,6 +548,9 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
     ...times,
     config: { path: recordedConfigPath(input.outDir, input.configPath), sha256: sha256OnDisk(input.configPath) },
     inputs: buildRunInputs(input.inputs, input.outDir),
+    ...(input.wrapperPngs === undefined || input.wrapperPngs.length === 0
+      ? {}
+      : { wrapper_pngs: input.wrapperPngs.map(({ role, path, sha256 }) => ({ role, path, sha256 })) }),
     ...tail,
   };
 }
