@@ -1230,6 +1230,17 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'editor-receipts',
     'depth-maps',
     'config-write',
+    'comfy',
+    'fetch-examples',
+    'inputs',
+    'layers-psd',
+    'layers-wrapper',
+    'loop',
+    'painting',
+    'parts',
+    'plausibility',
+    'sheet',
+    'skeleton',
   ]) {
     const file = `selftest/suites/${key}.ts`;
     assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
