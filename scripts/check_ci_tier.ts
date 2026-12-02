@@ -11,7 +11,8 @@
  *      the suite that went red (`chain` for #1317/#938, `build` for #958/#889).
  *   3. A planted change to an unmapped path runs everything (`tier: full`),
  *      every tracked file in the repository matches a rule (`0` unmapped), and
- *      changes to `ci.yml` or `scripts/ci_tier.ts` run the full tier.
+ *      changes to `ci.yml` or `scripts/ci_tier.ts` run the full tier. Extracted
+ *      suites require an exact owner and shared selftest paths run full tier.
  *   4. A release-shaped PR (by title, head commit subject, or `package.json`
  *      in the diff) runs the full tier.
  *   5. The scheduled job's issue text is built from a fake failing-job list
@@ -1203,11 +1204,48 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   assert.equal(mapPlan.tier, 'full');
   assert.equal(mapPlan.suites.length, reg.allSuiteKeys.length);
 
+  for (const key of ['raster-blur', 'raster-warp']) {
+    const file = `selftest/suites/${key}.ts`;
+    assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
+    assert.equal(matchPathRule(file)?.pattern, file, `${file} must match its exact rule before the selftest fallback`);
+    const plan = planCiTier({ eventName: 'pull_request', changedFiles: [file] });
+    assert.equal(plan.tier, 'light', `${file} must select the light tier`);
+    assert.deepEqual([...plan.suites].sort(), [key, 'tree']);
+    assert.deepEqual(Object.values(plan.shardUnits).flat().sort(), [key, 'tree']);
+  }
+
+  for (const file of ['selftest/shared/ci-tier-probe.ts', 'selftest/suites/unclassified.ts']) {
+    assert.equal(matchPathRule(file)?.tier, 'full', `${file} must have an explicit full-tier fallback`);
+    const plan = planCiTier({ eventName: 'pull_request', changedFiles: [file, 'selftest/suites/raster-blur.ts'] });
+    assert.equal(plan.tier, 'full', `${file} must force full tier beside an owned suite file`);
+    assert.equal(plan.suites.length, reg.allSuiteKeys.length);
+    assert.ok(plan.reasons.includes(file), `full-tier reason must name ${file}`);
+  }
+
+  const blurPath = 'selftest/suites/raster-blur.ts';
+  for (const rule of [
+    { pattern: blurPath, suites: ['raster-warp'], why: 'wrong registered owner' },
+    { pattern: 'selftest/suites/*.ts', suites: ['raster-blur'], why: 'implicit wildcard owner' },
+  ]) {
+    const plan = planCiTier({ eventName: 'pull_request', changedFiles: [blurPath], map: [rule] });
+    assert.equal(plan.tier, 'full', `must refuse light tier with ${rule.why}`);
+    assert.ok(plan.reasons.includes(`invalid-selftest-owner:${blurPath}`));
+  }
+
   const assembleFn = idx.ranges.find((r) => r.name === 'runAssembleSuite');
   assert.ok(assembleFn !== undefined, 'runAssembleSuite must exist in selftest.ts function index');
-  const insideSuiteHunk = resolveSelftestDiffSuites(`@@ -${assembleFn.startLine + 3},1 +${assembleFn.startLine + 3},2 @@\n+  // inside runAssembleSuite\n`);
+  const insideSuiteDiff = `@@ -${assembleFn.startLine + 3},1 +${assembleFn.startLine + 3},2 @@\n+  // inside runAssembleSuite\n`;
+  const insideSuiteHunk = resolveSelftestDiffSuites(insideSuiteDiff);
   assert.equal(insideSuiteHunk.full, false);
   assert.ok(insideSuiteHunk.suites.includes('assemble'));
+
+  const mixedSuitePlan = planCiTier({
+    eventName: 'pull_request',
+    changedFiles: ['selftest.ts', blurPath],
+    selftestDiff: insideSuiteDiff,
+  });
+  assert.equal(mixedSuitePlan.tier, 'light');
+  assert.deepEqual([...mixedSuitePlan.suites].sort(), [...insideSuiteHunk.suites, 'raster-blur'].sort());
 
   const outsideSuiteHunk = resolveSelftestDiffSuites('@@ -1,2 +1,3 @@\n+// top-level header edit outside suite fns\n');
   assert.equal(outsideSuiteHunk.full, true);

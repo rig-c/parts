@@ -63,13 +63,13 @@ The selection comes from recorded failures, not assumed coverage:
 | `run-tally` | [CI run 39279030133, job 118152893112](https://github.com/rig-c/parts/actions/runs/39279030133/job/118152893112): RT05 named prefixes shared by different suites (AM, PR, CK, CH, SC, EX). RT14 holds the prefix rule itself. |
 | `chain` | [CI run 38186999073](https://github.com/rig-c/parts/actions/runs/38186999073): CH04's `check.json` golden changed. [CI run 38168410487](https://github.com/rig-c/parts/actions/runs/38168410487): CH05's gate golden changed its bone count. The pre minimum is one demo build with CH04/CH05 check and gate comparators; the full chain on every example belongs to PR CI. |
 
-The pre-check also inspects literal case reporters declared in `selftest.ts`,
-following local helper calls from every registered suite, with the live tally's
-prefix rule. This catches collisions in omitted suites without executing them.
-It prints its declaration coverage; imported helpers and computed names remain
-PR CI's live-tally responsibility. The existing `comfy` fallback
-`CF00_THE_HARNESS_RAN` is exempt only with a literal `false` verdict: it reports
-a crashed harness, never a successful case. No existing case is renamed.
+The pre-check inspects literal case reporters in `selftest.ts` and `selftest/`.
+It follows helper calls from every registered suite through those sources and
+applies the live tally's prefix rule, catching collisions in omitted suites
+without executing them. It prints its declaration coverage. Computed names and
+helpers outside those sources remain PR CI's live-tally responsibility. The
+existing `comfy` fallback `CF00_THE_HARNESS_RAN` is exempt only with a literal
+`false` verdict because it reports a crashed harness. No existing case is renamed.
 
 `selftest:pre` returns 0 only for its fixed targeted forms and prints that scope
 explicitly. `--summary-json <file>` writes `rig-parts-pre/1`, with the selected
@@ -170,8 +170,8 @@ sections, stops at `--from-config` naming every limb part (`RL04`).
 
 - **No `any`, no `as any`, in `src/` or `cli.ts`.**
 - **A new check needs a planted failure.** A gate nobody has seen fail is not a
-  gate: every check needs a case in `selftest.ts` that makes it fire, beside a
-  positive control. A check with nothing to measure reports SKIP, never a pass.
+  gate. Every check needs a selftest case that makes it fire beside a positive
+  control. A check with nothing to measure reports SKIP, never a pass.
 - **Never invent a value.** A missing number is a refusal naming the field.
 - **A raster op says what it reproduces.** A new op in `src/raster/` names the
   OpenCV / SciPy / PIL call whose semantics it matches and what it was measured

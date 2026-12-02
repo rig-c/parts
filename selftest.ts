@@ -81,6 +81,9 @@ import { runReadmePolicyChecks } from './scripts/readme_policy.ts';
 import { runVerifyNovaChecks } from './scripts/verify_nova.ts';
 import { beginPhases, finishPhases, measurePhase, phaseRecord, measurementPayloadValid, familyRows, observerPids, observeFamily, unmeasuredFamily, type PhaseRecord, type FamilyPeak } from './scripts/selftest_measure.ts';
 import { sourceCaseNames } from './scripts/selftest_prefixes.ts';
+import { counter, failText, reportMeasuredCase, section, setSuiteRigcIdentityForReport, threw } from './selftest/support.ts';
+import { runBlurSuite } from './selftest/suites/raster-blur.ts';
+import { runWarpSuite } from './selftest/suites/raster-warp.ts';
 import { runPaintingExtensionChecks } from './tools/check_painting_extension.ts';
 import { runExtremesChecks } from './tools/check_extremes.ts';
 import { selftestCliArgs } from './fixtures/check_options.ts';
@@ -695,10 +698,6 @@ import {
   erode,
   fillHoles,
   fillPoly,
-  type FloatImage,
-  gaussianBlur,
-  gaussianKernel,
-  gaussianKernelSize,
   type Mask,
   morphClose,
   morphGradient,
@@ -708,7 +707,6 @@ import {
   type Raster,
   readPng,
   resize,
-  warpAffine,
 } from './src/raster/index.ts';
 import {
   BONEMAP_SPEC,
@@ -1103,34 +1101,6 @@ const build = (...args: Parameters<typeof originalBuild>): ReturnType<typeof ori
 const buildRig = (...args: Parameters<typeof originalBuildRig>): ReturnType<typeof originalBuildRig> =>
   measurePhase('producer', 'buildRig', () => originalBuildRig(...args));
 
-function section(title: string): void {
-  console.log(`\n── ${title} ──`);
-}
-
-function reportCase(name: string, ok: boolean, detail: string, why: string): number {
-  return measurePhase('assertion', name, () => reportMeasuredCase(name, ok, detail, why));
-}
-
-function reportMeasuredCase(name: string, ok: boolean, detail: string, why: string): number {
-  if (ok) {
-    console.log(`  PASS  ${name}`);
-    console.log(`          ${detail}`);
-    console.log(`          origin: ${why}`);
-    return 0;
-  }
-  console.log(failText(name, detail, suiteRigcBin === null ? null : suiteRigcIdentity()));
-  return 1;
-}
-
-/**
- * A FAIL line: the case's name and detail, and — in a suite that ran rigc — which rigc that was, path and version
- * (issue #337: six face-axis controls failed on an error only a rigc older than 2.40.0 gives, and the line did not
- * say which rigc had run).
- */
-function failText(name: string, detail: string, rigc: string | null): string {
-  return `  FAIL  ${name}: ${detail}${rigc === null ? '' : ` [this suite ran ${rigc}]`}`;
-}
-
 /** The process primitive the suites hand {@link rigcRunnerAt}, as `cli.ts`'s runner spawns: stdout then stderr, a process that did not start as 127. */
 const spawnRigc: RigcSpawn = (bin, args) => {
   const began = performance.now();
@@ -1160,16 +1130,7 @@ function suiteRigcIdentity(): string {
   return suiteRigcSeen;
 }
 
-/** One suite's `say`, counting its own failures, so no call site keeps a `bad +=` of its own. */
-function counter(): { say: (name: string, ok: boolean, detail: string, why: string) => void; bad: () => number } {
-  let bad = 0;
-  return {
-    say: (name, ok, detail, why) => {
-      bad += reportCase(name, ok, detail, why);
-    },
-    bad: () => bad,
-  };
-}
+setSuiteRigcIdentityForReport(() => suiteRigcBin === null ? null : suiteRigcIdentity());
 
 /** The refusals a call threw, or null when it threw none. Anything but a PartsError is rethrown: a crash is not a refusal. */
 function refusals(run: () => unknown): PartsError | null {
@@ -1179,15 +1140,6 @@ function refusals(run: () => unknown): PartsError | null {
   } catch (err) {
     if (err instanceof PartsError) return err;
     throw err;
-  }
-}
-
-function threw(run: () => unknown): string | null {
-  try {
-    run();
-    return null;
-  } catch (err) {
-    return (err as Error).message;
   }
 }
 
@@ -1546,45 +1498,6 @@ function runMorphSuite(): number {
   return bad();
 }
 
-function runBlurSuite(): number {
-  section('raster: gaussianBlur');
-  const { say, bad } = counter();
-  const size = gaussianKernelSize(1);
-  const k = gaussianKernel(size, 1);
-  const sum = k.reduce((a, b) => a + b, 0);
-  const expectCentre = 1 / Array.from({ length: size }, (_, i) => Math.exp(-((i - (size - 1) / 2) ** 2) / 2)).reduce((a, b) => a + b, 0);
-  say(
-    'BL01_SIGMA_ONE_IS_A_NINE_TAP_KERNEL_SUMMING_TO_ONE',
-    size === 9 && Math.abs(sum - 1) < 1e-12 && Math.abs(k[(size - 1) / 2] - expectCentre) < 1e-15,
-    `ksize ${size}, sum ${sum}, centre ${k[(size - 1) / 2]} against 1/sum(exp(-i^2/2)) = ${expectCentre}`,
-    'cv2 derives ksize = round(8 sigma + 1) | 1 for a float image asked for (0, 0), which is how the reference feathers its projection mask',
-  );
-
-  const row: FloatImage = { width: 21, height: 1, channels: 1, data: new Float32Array(21) };
-  row.data[10] = 1;
-  const b = gaussianBlur(row, 1);
-  const inner = k.every((w, i) => Math.abs(b.data[6 + i] - w) < 1e-7);
-  const edge: FloatImage = { width: 21, height: 1, channels: 1, data: new Float32Array(21) };
-  edge.data[0] = 1;
-  const e = gaussianBlur(edge, 1);
-  const c = (size - 1) / 2;
-  say(
-    'BL02_AN_IMPULSE_BLURS_TO_THE_KERNEL_AND_THE_EDGE_REFLECTS_WITHOUT_REPEATING',
-    inner && Math.abs(e.data[0] - k[c]) < 1e-7 && Math.abs(e.data[1] - k[c - 1]) < 1e-7,
-    `an impulse mid-row returns the kernel tap for tap; an impulse at x=0 returns ${e.data[0]} at x=0 (the centre tap ${k[c]}) and ${e.data[1]} at x=1 (${k[c - 1]})`,
-    `BORDER_REFLECT_101 does not repeat the edge sample; plain REFLECT would read x=0 twice and put centre + neighbour (${k[c] + k[c - 1]}) at x=0, which is the mutant this separates`,
-  );
-
-  const zero = threw(() => gaussianBlur(row, 0));
-  say(
-    'BL03_A_NON_POSITIVE_SIGMA_IS_REFUSED',
-    zero !== null && zero.includes('sigma 0'),
-    `sigma 0: ${zero ?? 'accepted'}`,
-    'cv2 derives sigma from ksize when sigma is 0; the port has no such call site, so it refuses rather than guess',
-  );
-  return bad();
-}
-
 /** Lanczos-3 weights for one output sample, straight from the definition in float64 — the hand computation. */
 function lanczosByHand(inSize: number, outSize: number, o: number): Array<[number, number]> {
   const scale = inSize / outSize;
@@ -1698,63 +1611,6 @@ function runResizeSuite(): number {
     same.join(',') === '200,100,50,77',
     `a translucent pixel resized to its own size -> ${same.join(',')}`,
     'PIL hands back a copy at the same size; running the premultiply round trip anyway quantises every translucent pixel (measured: 5,224 samples of one 45x53 raster moved)',
-  );
-  return bad();
-}
-
-function runWarpSuite(): number {
-  section('raster: warpAffine');
-  const { say, bad } = counter();
-  const src: FloatImage = { width: 6, height: 1, channels: 1, data: Float32Array.from([0, 10, 20, 30, 40, 50]) };
-  const half = Array.from(warpAffine(src, { sx: 1, sy: 1, tx: 0.5, ty: 0 }, 8, 1, 'bilinear').data).join(',');
-  say(
-    'WA01_A_HALF_PIXEL_SHIFT_AVERAGES_NEIGHBOURS_AND_READS_ZERO_OUTSIDE',
-    half === '0,5,15,25,35,45,25,0',
-    `[0..50 step 10] moved right by half a pixel -> ${half}; x=0 mixes the border 0 with 0, x=6 mixes 50 with the border`,
-    'cv2 samples dst x at src (x - tx) / sx with no half-pixel offset, and a tap outside the image reads the border value and still carries weight',
-  );
-
-  const doubled = Array.from(warpAffine(src, { sx: 2, sy: 1, tx: 0, ty: 0 }, 8, 1, 'bilinear').data).join(',');
-  say(
-    'WA02_SCALE_TWO_SAMPLES_EVERY_HALF_PIXEL',
-    doubled === '0,5,10,15,20,25,30,35',
-    `scale 2 -> ${doubled}`,
-    'the rig-space warp of every layer is a scale and a translation, so this is the op the assembler stands on',
-  );
-
-  const tiny = Array.from(warpAffine(src, { sx: 1, sy: 1, tx: 0.01, ty: 0 }, 6, 1, 'bilinear').data).join(',');
-  say(
-    'WA03_POSITIONS_ARE_ROUNDED_TO_ONE_32ND_OF_A_PIXEL_LIKE_CV2',
-    tiny === '0,10,20,30,40,50',
-    `a shift of a hundredth of a pixel -> ${tiny}; it rounds to 0 of cv2's 32 sub-pixel steps, so cv2 returns the input where exact bilinear would print 9.9 at x=1`,
-    "the 1/32 quantisation is cv2's, and reproducing it is what makes the port agree with cv2 to 3.1e-5 rather than to a tenth of a level",
-  );
-
-  // The same map on both axes: step 15.4/1024 px per output pixel, offset
-  // 0.4/1024 px. Along x cv2 rounds the two to fixed point SEPARATELY (0 + 15
-  // = 15 units, +16 = 31, under one 1/32 step), along y it rounds their SUM
-  // once (round(15.8) = 16, +16 = 32, exactly one step). So on a ramp of 32
-  // per pixel output 1 reads 0 along x and 1 along y.
-  const step = 15.4 / 1024;
-  const scale = 1 / step;
-  const shift = -(0.4 / 1024) * scale;
-  const rampX: FloatImage = { width: 3, height: 1, channels: 1, data: Float32Array.from([0, 32, 64]) };
-  const rampY: FloatImage = { width: 1, height: 3, channels: 1, data: Float32Array.from([0, 32, 64]) };
-  const alongX = warpAffine(rampX, { sx: scale, sy: 1, tx: shift, ty: 0 }, 2, 1, 'bilinear').data[1];
-  const alongY = warpAffine(rampY, { sx: 1, sy: scale, tx: 0, ty: shift }, 1, 2, 'bilinear').data[1];
-  say(
-    'WA05_X_ROUNDS_OFFSET_AND_STEP_APART_AND_Y_ROUNDS_THEIR_SUM_LIKE_CV2',
-    alongX === 0 && alongY === 1,
-    `the same map read along x -> ${alongX}, along y -> ${alongY}; cv2's arithmetic gives 0 and 1`,
-    'measured while porting: using one rule for both axes moved samples by up to 6.3 levels over 84,508 samples against cv2 4.13; this is the smallest input that tells the two rules apart',
-  );
-
-  const singular = threw(() => warpAffine(src, { sx: 0, sy: 1, tx: 0, ty: 0 }, 2, 1, 'bilinear'));
-  say(
-    'WA04_A_SINGULAR_SCALE_IS_REFUSED',
-    singular !== null && singular.includes('singular'),
-    `scale 0: ${singular ?? 'accepted'}`,
-    'a zero scale has no inverse; cv2 would hand back the border everywhere',
   );
   return bad();
 }
@@ -43213,6 +43069,7 @@ function treeFiles(): string[] {
 }
 
 const TEXT_FILE = /\.(ts|js|cjs|mjs|json|md|yml|yaml|lock|txt|sh|svg)$|(^|\/)(\.gitignore|LICENSE)$|^\.gitattributes$|^\.githooks\/pre-commit$/;
+const SELFTEST_SOURCE_FILE = /^(?:selftest\.ts|selftest\/.*\.ts)$/;
 /** The binary files the tree may carry: fixture PNGs and PSDs, and the examples' contact sheets and reference renders. */
 const IMAGE_FILE = /\.(png|psd|jpg|webp|gif)$/;
 
@@ -46557,7 +46414,7 @@ function readTreeText(files: readonly string[]): Array<readonly [string, string]
 /** Detect heading selectors fed by a raw Markdown read through local bindings or helper arguments. */
 function rawHeadingReadFaults(text: ReadonlyArray<readonly [string, string]>): string[] {
   const sources = new Map(text.map(([file, source]) => [file.replaceAll('\\', '/'), source] as const)
-    .filter(([file, source]) => (file === 'selftest.ts' || /^tools\/.*\.[cm]?[jt]s$/.test(file)) &&
+    .filter(([file, source]) => (SELFTEST_SOURCE_FILE.test(file) || /^tools\/.*\.[cm]?[jt]s$/.test(file)) &&
       /\b(?:readFile(?:Sync)?|Bun)\b/.test(source) && /(?:\.md\b|\bGUIDE_DOC\b)/i.test(source)));
   const options: ts.CompilerOptions = { noResolve: true, noLib: true, types: [], allowJs: true };
   const host = ts.createCompilerHost(options);
@@ -46773,18 +46630,23 @@ function runTreeSuite(_corpus: string | null = null, pre = false): number {
   expectedPartsLegacyCase(text, say);
   expectedFormCases(text, say);
   const unclassified = files.filter((f) => !TEXT_FILE.test(f) && !IMAGE_FILE.test(f));
+  const missingSelftestSources = ['selftest.ts', ...SELFTEST_MODULE_FILES].filter(f => !text.some(([path]) => path === f));
   say(
     'TY00_THE_TREE_WALK_READS_EVERY_FILE_A_COMMIT_WOULD_CARRY',
-    text.length > 0 && readerFaults.length === 0 && unclassified.length === 0 && text.some(([f]) => f === 'selftest.ts') && !files.some((f) => f.startsWith('node_modules/')),
+    text.length > 0 && readerFaults.length === 0 && unclassified.length === 0 && missingSelftestSources.length === 0 && !files.some((f) => f.startsWith('node_modules/')),
     `${files.length} file(s) outside .gitignore, ${text.length} of them text, over ${patterns.length} ignore pattern(s)` +
       (readerFaults.length > 0 ? `; ${readerFaults.join('; ')}` : '') +
-      (unclassified.length > 0 ? `; neither text nor a known image type: ${unclassified.join(', ')}` : ''),
+      (unclassified.length > 0 ? `; neither text nor a known image type: ${unclassified.join(', ')}` : '') +
+      (missingSelftestSources.length > 0 ? `; missing selftest sources: ${missingSelftestSources.join(', ')}` : ''),
     'every scan below runs over this list, so the list is held first: a walk that read nothing, read node_modules, or skipped a file type would make every scan below green over the wrong population',
   );
 
   const sources = text.filter(([f]) => f === 'cli.ts' || (f.startsWith('src/') && f.endsWith('.ts')));
   const loose = sources.flatMap(([f, t]) => anyKeywords(f, t).map((a) => `${f}:${a.line}`));
-  const selftestAny = anyKeywords('selftest.ts', readFileSync(join(ROOT, 'selftest.ts'), 'utf8')).filter((a) => !a.bracketed);
+  const selftestAny = text.filter(([f]) => SELFTEST_SOURCE_FILE.test(f))
+    .flatMap(([f, t]) => anyKeywords(f, t).filter((a) => !a.bracketed).map((a) => `${f}:${a.line}`));
+  const rootAnyCount = selftestAny.filter(f => f.startsWith('selftest.ts:')).length;
+  const moduleAny = selftestAny.filter(f => f.startsWith('selftest/'));
   const plantAny = anyKeywords('plant.ts', 'const x: number = 1;\nexport const y = x as any;\n');
   const plantBracketed = anyKeywords(
     'plant.ts',
@@ -46793,7 +46655,9 @@ function runTreeSuite(_corpus: string | null = null, pre = false): number {
   say(
     'TY01_NO_ANY_IN_SRC_OR_CLI_AND_NONE_OUTSIDE_THE_BRACKETS_IN_SELFTEST',
     sources.length > 0 && loose.length === 0 && selftestAny.length === 0 && plantAny.length === 1 && plantBracketed.map((a) => a.bracketed).join(',') === 'true,false',
-    `${sources.length} file(s) in src/ and cli.ts with ${loose.length} \`any\`${loose.length > 0 ? ` at ${loose.join(', ')}` : ''}; selftest.ts outside a bracket: ${selftestAny.length}; a planted \`as any\` is found (${plantAny.length}) and a bracket covers only what it brackets`,
+    `${sources.length} file(s) in src/ and cli.ts with ${loose.length} \`any\`${loose.length > 0 ? ` at ${loose.join(', ')}` : ''}; selftest.ts outside a bracket: ${rootAnyCount}` +
+      (moduleAny.length > 0 ? `; selftest/ outside a bracket: ${moduleAny.length} at ${moduleAny.join(', ')}` : '') +
+      `; a planted \`as any\` is found (${plantAny.length}) and a bracket covers only what it brackets`,
     'eslint enforces the rule; this is the half it cannot state — that any exemption in selftest.ts is exactly as wide as its brackets',
   );
 
@@ -64942,6 +64806,13 @@ function runDepthMapSuite(): number {
   return bad();
 }
 
+type MovedSuiteKey = 'raster-blur' | 'raster-warp';
+const MOVED_SUITE_FILES = {
+  'raster-blur': 'selftest/suites/raster-blur.ts',
+  'raster-warp': 'selftest/suites/raster-warp.ts',
+} as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
+const SELFTEST_MODULE_FILES = ['selftest/support.ts', ...Object.values(MOVED_SUITE_FILES)];
+
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
   ['behind-seams', runBehindSeamSuite],
   ['depth-maps', runDepthMapSuite],
@@ -65670,7 +65541,9 @@ async function preMain(argv: readonly string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const names = sourceCaseNames(readFileSync(import.meta.path, 'utf8'), [...SUITES.map(([key, fn]) => [key, fn.name] as const), [TALLY_SUITE, runTallySuite.name]]);
+  const additionalSources = Object.fromEntries(SELFTEST_MODULE_FILES.map(file => [file, readFileSync(join(ROOT, file), 'utf8')]));
+  const names = sourceCaseNames(readFileSync(import.meta.path, 'utf8'),
+    [...SUITES.map(([key, fn]) => [key, fn.name] as const), [TALLY_SUITE, runTallySuite.name]], additionalSources);
   const prefixes = casePrefixFaults([...names].map(([key, names]) => ({ key, names })));
   console.log(`selftest:pre: literal reporter declarations in ${[...names.values()].filter(n => n.length > 0).length}/${names.size} suites; imported/computed names remain CI's live-tally responsibility.`);
   if (prefixes.length > 0) {

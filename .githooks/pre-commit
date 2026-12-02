@@ -12,7 +12,7 @@ while IFS= read -r -d '' file; do
     cli.ts|selftest.ts|eslint.config.js)
       files+=("$file")
       ;;
-    src/*|fixtures/*|tools/*|scripts/*|bin/*)
+    selftest/*|src/*|fixtures/*|tools/*|scripts/*|bin/*)
       case "$file" in
         *.ts|*.js|*.mjs|*.cjs)
           files+=("$file")
