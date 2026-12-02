@@ -142,14 +142,20 @@ export function readSource(path: string): Raster {
   }
 }
 
-export type AssembleWrapperReadings = Record<'full' | 'head', WrapperReadings>;
+export type BuildWrapperRole = 'full' | 'head' | `alt[${number}].full` | `alt[${number}].head`;
+
+export interface AssembleWrapperReadings {
+  full: WrapperReadings;
+  head: WrapperReadings;
+  alts?: Array<{ full: WrapperReadings; head: WrapperReadings }>;
+}
 
 /**
  * Read both runs, collecting the refusals of both before throwing. With no
  * head run (`head` null, issue #359) the full run is read once and stands for
  * both, and `single` says so: the stage then holds it to `checkSingleRun`.
  */
-export function readRuns(full: string, head: string | null, recordVisibility = false, wrapperReadings?: AssembleWrapperReadings): {
+export function readRuns(full: string, head: string | null, recordVisibility = false, wrapperReadings?: Record<'full' | 'head', WrapperReadings>): {
   full: LayerSet; head: LayerSet; single: boolean; visibility?: PartVisibility;
 } {
   const problems: Problem[] = [];
@@ -538,7 +544,7 @@ export function frontOrdered<T extends { record: { name: string } }>(items: read
 
 /** Bind the pure owner reading to the exact stage inputs. */
 function sourceCoverSet(result: AssembleResult, set: string | null, painting: string,
-  runs: ReturnType<typeof readRuns>, wrapperReadings?: AssembleWrapperReadings): SourceCoverSet {
+  runs: ReturnType<typeof readRuns>, wrapperReadings?: Record<'full' | 'head', WrapperReadings>): SourceCoverSet {
   const inputs: SourceCoverSet['inputs'] = [];
   for (const run of (runs.single ? ['full'] : ['full', 'head']) as Array<'full' | 'head'>) {
     const layers = runs[run];
@@ -572,7 +578,14 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   const { seam, project } = effectiveAssemblyRules(cfg.assemble, input);
   const { requirements, effectiveSetup } = resolveAssemblyRequirements(input, cfg, project, requirementsFile);
   const src = readSource(input.source);
-  const wrapperReadings = onWrapperReadings === undefined ? undefined : { full: { pngs: [] }, head: { pngs: [] } };
+  const cliAlts = input.alts ?? [];
+  const wrapperReadings: AssembleWrapperReadings | undefined = onWrapperReadings === undefined
+    ? undefined
+    : {
+        full: { pngs: [] },
+        head: { pngs: [] },
+        ...(cliAlts.length === 0 ? {} : { alts: cliAlts.map(() => ({ full: { pngs: [] }, head: { pngs: [] } })) }),
+      };
   const read = readRuns(input.full, input.head, true, wrapperReadings);
   // Issue #946: every declared receipt is held to its file, and under `required` every edited image needs one, before anything is assembled.
   const receipts = readEditorReceipts(cfg.assemble.editor_receipts, input.config);
@@ -610,12 +623,16 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
 
   // Issue #454: alternate painting sets, assembled before any file is written.
   const configDir = dirname(resolve(input.config));
-  const cliAlts = input.alts ?? [];
   const cfgAlts = cfg.assemble.alternates ?? [];
   const cliByName = new Map<string, AlternateCliInput>();
-  for (const a of cliAlts) cliByName.set(a.name, a);
+  const cliIndexByName = new Map<string, number>();
+  cliAlts.forEach((a, idx) => {
+    cliByName.set(a.name, a);
+    cliIndexByName.set(a.name, idx);
+  });
   const mergedAlts: Array<{
     name: string;
+    cliIndex?: number;
     base_anchor?: NonNullable<typeof cfg.assemble.alternates>[number]['base_anchor'];
     at: string;
     source?: string;
@@ -637,6 +654,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     if (cli !== undefined) cliByName.delete(a.name);
     return {
       name: a.name,
+      ...(cli === undefined ? {} : { cliIndex: cliIndexByName.get(cli.name) }),
       base_anchor: a.base_anchor,
       at: `config.assemble.alternates[${i}] (set "${a.name}")`,
       source: cli?.source ?? (a.source === undefined ? undefined : resolve(configDir, a.source)),
@@ -658,6 +676,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   for (const cli of cliByName.values()) {
     mergedAlts.push({
       name: cli.name,
+      cliIndex: cliIndexByName.get(cli.name),
       at: `--alt ${cli.name}`,
       source: cli.source,
       full: cli.full,
@@ -763,7 +782,8 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       const invalidFocus = setFocusProblems(alt.focus, `${alt.at}.focus`, [altSrc.width, altSrc.height]);
       if (invalidFocus.length > 0) { altProblems.push(...invalidFocus); continue; }
     }
-    const altRuns = readRuns(alt.full, alt.head ?? null, true);
+    const altWrapperReadings = alt.cliIndex === undefined ? undefined : wrapperReadings?.alts?.[alt.cliIndex];
+    const altRuns = readRuns(alt.full, alt.head ?? null, true, altWrapperReadings);
     altProblems.push(...missingReceipts(receipts, [...editedRunImages(altRuns, `alternate set "${alt.name}" `), ...editedConfigImages(input.config, alt.cuts ?? [], undefined, `${alt.at}.cuts`)]));
     const hidesSet = new Set(alt.hides ?? []);
     const declaredSlots = alt.parts !== undefined ? alt.parts.filter((p) => !hidesSet.has(p)) : baseSlots.filter((p) => !hidesSet.has(p));

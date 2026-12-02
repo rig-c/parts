@@ -2,10 +2,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assembleStage, checkStage, rigStage, type AssembleOutputs, type AssembleStageInput, type CheckStageInput, type RigStageInput } from '../src/build.ts';
+import { assembleStage, checkStage, rigStage, type AssembleOutputs, type AssembleStageInput, type BuildWrapperRole, type CheckStageInput, type RigStageInput } from '../src/build.ts';
 import { rigcRunnerAt, type CheckReport, type RigcRunner } from '../src/check.ts';
 import type { Mask } from '../src/raster/types.ts';
 import { PartsError, type Problem } from '../src/errors.ts';
+import { bindBuildWrapperInputs, type RunStampInputEntry } from '../src/runstamp.ts';
 
 /** Preserve native/custom executables; adapt only a proven package-manager script shim. */
 export function selectedRigcCommand(bin: string, platform: NodeJS.Platform = process.platform): { command: string; prefix: string[] } {
@@ -73,7 +74,7 @@ export type BuildProcessJob =
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-type AssemblyReading = { supportFigure?: Mask };
+type AssemblyReading = { supportFigure?: Mask; wrapperPngs?: RunStampInputEntry<BuildWrapperRole>[] };
 type StageReading = CheckReport | AssemblyReading | void;
 
 /** Private inter-process source observation, never written to build outputs. */
@@ -86,6 +87,26 @@ function decodeSupportFigure(value: unknown): Mask {
   const data = Buffer.from(value.alpha_base64, 'base64');
   if (data.length !== value.width * value.height || data.toString('base64') !== value.alpha_base64 || data.some(p => p !== 0 && p !== 1)) throw new Error('BUILD_STAGE_SUPPORT_FIGURE: canonical binary alpha must fill the native grid');
   return { width: value.width, height: value.height, data };
+}
+function isBuildWrapperRole(value: unknown): value is BuildWrapperRole {
+  return value === 'full' || value === 'head' || (typeof value === 'string' && /^alt\[(?:0|[1-9][0-9]*)\]\.(?:full|head)$/.test(value));
+}
+function decodeWrapperPngs(value: unknown): RunStampInputEntry<BuildWrapperRole>[] {
+  if (!Array.isArray(value) || value.length === 0) return resultError('assemble', 'wrapperPngs must be a non-empty array when present');
+  return value.map((entry) => {
+    if (
+      !record(entry) ||
+      Object.keys(entry).join(',') !== 'role,path,sha256' ||
+      !isBuildWrapperRole(entry.role) ||
+      typeof entry.path !== 'string' ||
+      entry.path === '' ||
+      typeof entry.sha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(entry.sha256)
+    ) {
+      return resultError('assemble', 'wrapperPngs rows must carry valid role, path and sha256');
+    }
+    return { role: entry.role, path: entry.path, sha256: entry.sha256 };
+  });
 }
 function problems(value: unknown): value is Problem[] {
   return Array.isArray(value) && value.length > 0 && value.every((p) => record(p) && typeof p.code === 'string' && typeof p.object === 'string' && typeof p.detail === 'string');
@@ -126,9 +147,18 @@ export function readBuildReceipt(stage: Stage, status: number | null, signal: st
   if (status !== 0) throw new Error('BUILD_STAGE_CHILD: ' + stage + ' child — exit ' + status + ' with a completion receipt; no later stage ran');
   if (stage !== 'check') {
     if (Object.hasOwn(row, 'report') || Object.hasOwn(row, 'sweepSteps')) return resultError(stage, 'a void stage returned an invented check report');
-    if (stage === 'assemble' && row.supportFigure !== undefined) return { supportFigure: decodeSupportFigure(row.supportFigure) };
-    if (row.supportFigure !== undefined) return resultError(stage, 'only assembly returns a source observation');
-    return;
+    if (stage !== 'assemble') {
+      if (row.supportFigure !== undefined) return resultError(stage, 'only assembly returns a source observation');
+      if (row.wrapperPngs !== undefined) return resultError(stage, 'only assembly returns wrapper PNG readings');
+      return;
+    }
+    const supportFigure = row.supportFigure === undefined ? undefined : decodeSupportFigure(row.supportFigure);
+    const wrapperPngs = row.wrapperPngs === undefined ? undefined : decodeWrapperPngs(row.wrapperPngs);
+    if (supportFigure === undefined && wrapperPngs === undefined) return;
+    return {
+      ...(supportFigure === undefined ? {} : { supportFigure }),
+      ...(wrapperPngs === undefined ? {} : { wrapperPngs }),
+    };
   }
   if (!checkReport(row.report)) return resultError(stage, 'check report is incomplete');
   if (row.sweepSteps !== null && (!Array.isArray(row.sweepSteps) || !row.sweepSteps.every((p) =>
@@ -207,10 +237,31 @@ function worker(args: string[]): number {
   try {
     let report: CheckReport | undefined;
     let supportFigure: Mask | undefined;
-    if (job.stage === 'assemble') supportFigure = assembleStage(job.input, job.outputs, log).supportFigure;
-    else if (job.stage === 'rig') rigStage(job.input, runner, job.scratch, log);
+    let wrapperPngs: RunStampInputEntry<BuildWrapperRole>[] | undefined;
+    if (job.stage === 'assemble') {
+      supportFigure = assembleStage(
+        job.input,
+        job.outputs,
+        log,
+        (readings) => {
+          const bound = bindBuildWrapperInputs(readings);
+          wrapperPngs = bound !== undefined && bound.pngs.length > 0 ? bound.pngs : undefined;
+        },
+      ).supportFigure;
+    } else if (job.stage === 'rig') rigStage(job.input, runner, job.scratch, log);
     else report = checkStage(job.input, runner, job.bin, log);
-    writeFileSync(args[1], report === undefined ? JSON.stringify({ version: 1, stage: job.stage, kind: 'done', ...(supportFigure === undefined ? {} : { supportFigure: encodeSupportFigure(supportFigure) }) }) : encodeCheckReceipt(report));
+    writeFileSync(
+      args[1],
+      report === undefined
+        ? JSON.stringify({
+            version: 1,
+            stage: job.stage,
+            kind: 'done',
+            ...(supportFigure === undefined ? {} : { supportFigure: encodeSupportFigure(supportFigure) }),
+            ...(wrapperPngs === undefined ? {} : { wrapperPngs }),
+          })
+        : encodeCheckReceipt(report),
+    );
     return 0;
   } catch (err) {
     if (!(err instanceof PartsError)) throw err;

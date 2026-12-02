@@ -9,13 +9,17 @@ import { pngChunk } from '@rig-c/core/plate';
 import { replacementTreeDigest } from '@rig-c/parts/replace-parts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, posix, relative, resolve, sep, win32 } from 'node:path';
 import { RIGC_RENDER_RUN_FILE } from '../fixtures/rigc_run_clock.ts';
-import { BUILD_RUN_FILE } from '../src/build.ts';
+import { writePsdFixture } from '../fixtures/synthetic.ts';
+import { BUILD_RUN_FILE, type BuildWrapperRole } from '../src/build.ts';
+import { readWrapperLayers } from '../src/layers.ts';
 import { makeOutDir } from '../src/outputpaths.ts';
-import { decodePngBytes } from '../src/raster/png.ts';
-import { argvPathFromOut, argvReplayProblems, type ArgvTable, buildRunRecord, CHECK_RUN_FILE, effectiveArgv, isRunRecordFile, linkRuleFor, realWhereItExists, recordArgv, recordedConfigPath, recordedInputPath, type RunRecord, RUN_STAMP_FILE, type RunStamp } from '../src/runstamp.ts';
+import { decodePngBytes, encodePngBytes, readPng, writePng } from '../src/raster/png.ts';
+import { newRaster } from '../src/raster/types.ts';
+import { argvPathFromOut, argvReplayProblems, type ArgvTable, buildRunRecord, CHECK_RUN_FILE, effectiveArgv, isRunRecordFile, linkRuleFor, realWhereItExists, recordArgv, recordedConfigPath, recordedInputPath, type RunRecord, RUN_STAMP_FILE, type RunStamp, type RunStampInputEntry } from '../src/runstamp.ts';
+import { readBuildReceipt } from './build-process.ts';
 
 type Say = (name: string, ok: boolean, detail: string, why: string) => void;
 
@@ -24,6 +28,7 @@ const ROOT = resolve(import.meta.dir, '..');
 export const RECORD_KEYS_CHECK = ['spec', 'package', 'command', 'started_at', 'finished_at', 'outputs', 'argv'];
 const RECORD_KEYS_CHECK_WITH_PARTS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'parts_input', 'outputs', 'argv'];
 export const RECORD_KEYS_BUILD = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs', 'argv'];
+export const RECORD_KEYS_BUILD_WITH_WRAPPER = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'wrapper_pngs', 'outputs', 'argv'];
 const FIXED_EPOCH = '1762560000';
 const FIXED_TIME = '2025-11-08T00:00:00.000Z';
 
@@ -177,7 +182,7 @@ export function runRunRecordCliChecks(dir: string, out: string, say: Say): void 
   const outputs = built?.outputs.map((o) => o.path) ?? [];
   const buildRecord = built?.command === 'build' ? built : undefined;
   say('BU1541E_A_GREEN_BUILD_WRITES_BUILD_RUN_JSON_WITH_ITS_KEYS_ITS_VERSION_AND_ITS_ARGV',
-    buildRecord !== undefined && JSON.stringify(Object.keys(buildRecord)) === JSON.stringify(RECORD_KEYS_BUILD) && buildRecord.spec === 'rig-run/3' &&
+    buildRecord !== undefined && JSON.stringify(Object.keys(buildRecord)) === JSON.stringify(RECORD_KEYS_BUILD_WITH_WRAPPER) && buildRecord.spec === 'rig-run/3' &&
       buildRecord.package.name === pkgName && buildRecord.package.version === version && buildRecord.config?.path === '../config.json' &&
       buildRecord.argv[0] === 'build' && buildRecord.argv[buildRecord.argv.indexOf('--out') + 1] === '.' &&
       buildRecord.argv[buildRecord.argv.indexOf('--config') + 1] === '../config.json' &&
@@ -313,6 +318,7 @@ export function runRunRecordCliChecks(dir: string, out: string, say: Say): void 
   runLinkedOutReplay(dir, out, say);
   runOutRelativeInputRecordChecks(dir, out, say);
   runBuildInputRecordChecks(dir, out, say);
+  runBuildWrapperPngRecordChecks(dir, out, say);
 }
 
 /** `check`'s flag row as cli.ts records it, for the planted argv: the valued flags and switches this control gives. */
@@ -730,4 +736,391 @@ function runOutRelativeInputRecordChecks(dir: string, out: string, say: Say): vo
       repeatByteEqual,
     `absent before=${outAbsentBefore}; ancestor resolved=${ancestorResolved} (planted=${ancestorPlanted}); both-under-link=${JSON.stringify(sameLinkFixed)} (planted old rule=${JSON.stringify(sameLinkPlanted)}); check exit ${firstLinkRun.status}/${secondLinkRun.status}, requirements=${JSON.stringify(linkReqRec?.path)}, environment=${JSON.stringify(linkEnvRec?.path)}, WIND_BAND=${JSON.stringify(linkWbRec?.path)}; planted=${JSON.stringify(plantedPreMkdir)} misses=${plantedMissesFromLinkedOut}; repeat byte-equal=${repeatByteEqual}${firstLinkRun.status === 0 ? '' : `; ${firstLinkRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
     'issue #1554: when --out does not exist yet beneath a linked ancestor, realWhereItExists resolves the deepest existing prefix and appends missing segments (Windows stays as spelled, #1551), so recorded paths resolve from --out on the first run and match a repeat run byte for byte, while the planted pre-fix rule misses');
+}
+
+function scalarPng(width: number, height: number, level: number): Uint8Array {
+  const r = newRaster(width, height);
+  for (let i = 0; i < width * height; i++) r.data.set([level, level, level, 255], i * 4);
+  return encodePngBytes(r);
+}
+
+/**
+ * Issue #1669: `build` binds decoded wrapper PNG bytes in `build-run.json` (`rig-run/3`) across primary and `--alt`
+ * tuples, detects a single opaque pixel edit with `layers.json` unchanged (class 3b), covers hidden layers, fallbacks
+ * and active `depth_filename` sheets, omits `wrapper_pngs` on all-PSD builds, and refuses alternate conflicts without
+ * leaving a record.
+ */
+function runBuildWrapperPngRecordChecks(dir: string, greenOut: string, say: Say): void {
+  type ManifestRow = {
+    name: string;
+    filename: string;
+    depth_filename?: string;
+    depth_median: number | null;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  };
+  const readManifest = (file: string): { width: number; height: number; layers: ManifestRow[] } =>
+    JSON.parse(readFileSync(file, 'utf8')) as { width: number; height: number; layers: ManifestRow[] };
+
+  const work = join(realpathSync(dir), 'wrapper-pngs-1669');
+  mkdirSync(work, { recursive: true });
+  const painting = join(work, 'painting.png');
+  const full = join(work, 'full');
+  const head = join(work, 'head');
+  const altFull = join(work, 'alt-full');
+  const altHead = join(work, 'alt-head');
+  cpSync(join(dir, 'painting.png'), painting);
+  cpSync(join(dir, 'full'), full, { recursive: true });
+  cpSync(join(dir, 'head'), head, { recursive: true });
+  cpSync(join(dir, 'full'), altFull, { recursive: true });
+  cpSync(join(dir, 'head'), altHead, { recursive: true });
+
+  const baseCfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')) as Record<string, unknown>;
+  const activeCfgPath = join(work, 'config.json');
+  const inactiveCfgPath = join(work, 'inactive-config.json');
+  writeFileSync(activeCfgPath, `${JSON.stringify({ ...baseCfg, depth: { zScale: 24 } }, null, 2)}\n`);
+  writeFileSync(inactiveCfgPath, `${JSON.stringify(baseCfg, null, 2)}\n`);
+
+  // Primary full wrapper: flat paths ('Z-topwear.png' before 'a-headwear.png' in UTF-16 code units), hidden art,
+  // duplicate art+depth read ('neck-scalar.png'), active depth fallback ('parts/headwear_depth.png'), drawn fallbacks
+  // ('parts/back hair.png', 'parts/bottomwear.png', 'parts/footwear.png'), and an unlisted PNG on disk.
+  const fullManifestPath = join(full, 'layers.json');
+  const fullManifest = readManifest(fullManifestPath);
+  const topwear = fullManifest.layers.find((l) => l.name === 'topwear')!;
+  const headwear = fullManifest.layers.find((l) => l.name === 'headwear')!;
+  const neck = fullManifest.layers.find((l) => l.name === 'neck')!;
+  topwear.filename = 'Z-topwear.png';
+  headwear.filename = 'a-headwear.png';
+  headwear.depth_filename = 'raw-headwear-depth.png';
+  neck.filename = 'neck-scalar.png';
+  neck.depth_filename = 'neck-scalar.png';
+  fullManifest.layers.push({
+    ...headwear,
+    name: 'headwear:hidden',
+    filename: 'hidden-headwear.png',
+    depth_filename: undefined,
+    depth_median: null,
+  });
+  const topwearPng = join(full, topwear.filename);
+  renameSync(join(full, 'parts', 'topwear.png'), topwearPng);
+  renameSync(join(full, 'parts', 'headwear.png'), join(full, headwear.filename));
+  rmSync(join(full, 'parts', 'neck.png'));
+  writeFileSync(join(full, neck.filename), scalarPng(3, 3, 70));
+  copyFileSync(join(full, headwear.filename), join(full, 'hidden-headwear.png'));
+  copyFileSync(topwearPng, join(full, 'unlisted.png'));
+  const fullDepthFallback = 'parts/headwear_depth.png';
+  writeFileSync(join(full, fullDepthFallback), scalarPng(16, 12, 100));
+  const fullManifestText = `${JSON.stringify(fullManifest, null, 2)}\n`;
+  writeFileSync(fullManifestPath, fullManifestText);
+
+  // Alternate full wrapper: distinct topwear bytes and its own active depth fallback ('parts/neck_depth.png').
+  const altFullManifestPath = join(altFull, 'layers.json');
+  const altFullManifest = readManifest(altFullManifestPath);
+  const altNeck = altFullManifest.layers.find((l) => l.name === 'neck')!;
+  altNeck.filename = 'alt-neck.png';
+  altNeck.depth_filename = 'raw-alt-neck-depth.png';
+  rmSync(join(altFull, 'parts', 'neck.png'));
+  writeFileSync(join(altFull, 'alt-neck.png'), scalarPng(3, 3, 80));
+  const altDepthFallback = 'parts/neck_depth.png';
+  writeFileSync(join(altFull, altDepthFallback), scalarPng(3, 3, 110));
+  const altTopwearPng = join(altFull, 'parts', 'topwear.png');
+  const altTopwearImg = readPng(altTopwearPng);
+  altTopwearImg.data.set([102, 60, 40, 255], (15 * altTopwearImg.width + 10) * 4);
+  writePng(altTopwearPng, altTopwearImg);
+  writeFileSync(altFullManifestPath, `${JSON.stringify(altFullManifest, null, 2)}\n`);
+
+  const rowsFor = (role: BuildWrapperRole, rootDir: string, relPaths: readonly string[]): RunStampInputEntry<BuildWrapperRole>[] =>
+    relPaths.map((path) => ({ role, path, sha256: sha256File(join(rootDir, ...path.split('/'))) }));
+
+  const fullArtPaths = [
+    'Z-topwear.png',
+    'a-headwear.png',
+    'hidden-headwear.png',
+    'neck-scalar.png',
+    'parts/back hair.png',
+    'parts/bottomwear.png',
+    'parts/footwear.png',
+  ];
+  const fullActivePaths = [...fullArtPaths, fullDepthFallback];
+  const headPaths = ['parts/back hair.png', 'parts/face.png'];
+  const altFullArtPaths = [
+    'alt-neck.png',
+    'parts/back hair.png',
+    'parts/bottomwear.png',
+    'parts/footwear.png',
+    'parts/headwear.png',
+    'parts/topwear.png',
+  ];
+  const altFullActivePaths = [
+    'alt-neck.png',
+    'parts/back hair.png',
+    'parts/bottomwear.png',
+    'parts/footwear.png',
+    'parts/headwear.png',
+    altDepthFallback,
+    'parts/topwear.png',
+  ];
+
+  const expectedActive: RunStampInputEntry<BuildWrapperRole>[] = [
+    ...rowsFor('full', full, fullActivePaths),
+    ...rowsFor('head', head, headPaths),
+    ...rowsFor('alt[0].full', altFull, altFullActivePaths),
+    ...rowsFor('alt[0].head', altHead, headPaths),
+  ];
+  const expectedInactive: RunStampInputEntry<BuildWrapperRole>[] = [
+    ...rowsFor('full', full, fullArtPaths),
+    ...rowsFor('head', head, headPaths),
+    ...rowsFor('alt[0].full', altFull, altFullArtPaths),
+    ...rowsFor('alt[0].head', altHead, headPaths),
+  ];
+
+  // 1. Positive: primary wrapper + head + one --alt wrapper.
+  const posOut = join(work, 'out-pos');
+  const posRun = cli([
+    'build', '--config', 'config.json', '--source', 'painting.png', '--full', 'full', '--head', 'head',
+    '--out', 'out-pos', '--alt', 'side=painting.png:alt-full:alt-head', '--no-extremes',
+  ], work, FIXED_EPOCH);
+  const posRec = readRecord(join(posOut, BUILD_RUN_FILE));
+  const posBuild = posRec?.command === 'build' ? posRec : undefined;
+  const posPngs = posBuild?.wrapper_pngs;
+  const inputRoleSet = new Set(posBuild?.inputs.map((r) => r.role) ?? []);
+  const allRolesMatchInputs = posPngs !== undefined && posPngs.length > 0 && posPngs.every((r) => inputRoleSet.has(r.role));
+  const allRowKeysExact = posPngs !== undefined && posPngs.every((r) => Object.keys(r).join(',') === 'role,path,sha256');
+  const altTopwearDistinct = sha256File(altTopwearPng) !== sha256File(topwearPng);
+  // Planted negatives: case-insensitive path order ('a-headwear.png' before 'Z-topwear.png'), alt before head, and uncollapsed duplicate read.
+  const plantedCaseOrder = [expectedActive[1], expectedActive[0], ...expectedActive.slice(2)];
+  const plantedRoleOrder = [
+    ...rowsFor('full', full, fullActivePaths),
+    ...rowsFor('alt[0].full', altFull, altFullActivePaths),
+    ...rowsFor('head', head, headPaths),
+    ...rowsFor('alt[0].head', altHead, headPaths),
+  ];
+  const neckIdx = expectedActive.findIndex((r) => r.role === 'full' && r.path === 'neck-scalar.png');
+  const plantedUncollapsed = [...expectedActive.slice(0, neckIdx + 1), expectedActive[neckIdx], ...expectedActive.slice(neckIdx + 1)];
+  say(
+    'BU1669A_BUILD_RECORDS_PRIMARY_AND_ALT_WRAPPER_PNGS_IN_INPUT_AND_PATH_ORDER',
+    posRun.status === 0 &&
+      posBuild !== undefined &&
+      JSON.stringify(Object.keys(posBuild)) === JSON.stringify(RECORD_KEYS_BUILD_WITH_WRAPPER) &&
+      allRowKeysExact &&
+      allRolesMatchInputs &&
+      altTopwearDistinct &&
+      JSON.stringify(posPngs) === JSON.stringify(expectedActive) &&
+      JSON.stringify(posPngs) !== JSON.stringify(plantedCaseOrder) &&
+      JSON.stringify(posPngs) !== JSON.stringify(plantedRoleOrder) &&
+      JSON.stringify(posPngs) !== JSON.stringify(plantedUncollapsed),
+    `exit ${posRun.status}; ${posPngs?.length ?? 0} wrapper_pngs row(s); keys=${JSON.stringify(posBuild === undefined ? null : Object.keys(posBuild))}; roles in inputs=${allRolesMatchInputs}; row keys exact=${allRowKeysExact}; planted case/role/duplicate differ=${JSON.stringify(posPngs) !== JSON.stringify(plantedCaseOrder) && JSON.stringify(posPngs) !== JSON.stringify(plantedRoleOrder) && JSON.stringify(posPngs) !== JSON.stringify(plantedUncollapsed)}${posRun.status === 0 ? '' : `; ${posRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
+    'issue #1669: build-run.json places wrapper_pngs between inputs and outputs in inputs role order then UTF-16 code-unit path order, collapsing repeated identical reads and rejecting wrong role/path order',
+  );
+
+  // 2. The 3b plant: change one opaque pixel of one consumed layer PNG and leave layers.json unchanged.
+  const originalTopwearBytes = readFileSync(topwearPng);
+  const savedManifests = [fullManifestPath, join(head, 'layers.json'), altFullManifestPath, join(altHead, 'layers.json'), activeCfgPath]
+    .map((file) => [file, readFileSync(file)] as const);
+  const editedImg = readPng(topwearPng);
+  const pixelOffset = (15 * editedImg.width + 10) * 4;
+  const wasOpaque = editedImg.data[pixelOffset + 3] === 255;
+  editedImg.data.set([101, 60, 40, 255], pixelOffset);
+  writePng(topwearPng, editedImg);
+  const verifyReRead = readPng(topwearPng);
+  const verifyOrig = decodePngBytes(originalTopwearBytes, 'orig-topwear');
+  let changedPixels = 0;
+  for (let i = 0; i < verifyOrig.width * verifyOrig.height; i++) {
+    const k = i * 4;
+    if (
+      verifyOrig.data[k] !== verifyReRead.data[k] ||
+      verifyOrig.data[k + 1] !== verifyReRead.data[k + 1] ||
+      verifyOrig.data[k + 2] !== verifyReRead.data[k + 2] ||
+      verifyOrig.data[k + 3] !== verifyReRead.data[k + 3]
+    ) {
+      changedPixels++;
+    }
+  }
+  const newTopwearSha = sha256File(topwearPng);
+  const plantOut = join(work, 'out-3b');
+  const plantRun = cli([
+    'build', '--config', 'config.json', '--source', 'painting.png', '--full', 'full', '--head', 'head',
+    '--out', 'out-3b', '--alt', 'side=painting.png:alt-full:alt-head', '--no-extremes',
+  ], work, FIXED_EPOCH);
+  const plantRec = readRecord(join(plantOut, BUILD_RUN_FILE));
+  const plantBuild = plantRec?.command === 'build' ? plantRec : undefined;
+  const manifestsUnchanged = savedManifests.every(([file, oldBytes]) => oldBytes.equals(readFileSync(file)));
+  const expected3b = [{ ...expectedActive[0], sha256: newTopwearSha }, ...expectedActive.slice(1)];
+  // Planted negative: the pre-#1669 input projection (`config` + `inputs` only) stays identical on a 3b edit.
+  const pre1669InputsSame =
+    posBuild !== undefined &&
+    plantBuild !== undefined &&
+    JSON.stringify({ config: posBuild.config, inputs: posBuild.inputs }) ===
+      JSON.stringify({ config: plantBuild.config, inputs: plantBuild.inputs });
+  say(
+    'BU1669B_CHANGING_ONE_OPAQUE_PIXEL_OF_A_CONSUMED_LAYER_PNG_MOVES_ONLY_THAT_WRAPPER_PNG_ROW',
+    plantRun.status === 0 &&
+      wasOpaque &&
+      changedPixels === 1 &&
+      newTopwearSha !== expectedActive[0].sha256 &&
+      manifestsUnchanged &&
+      pre1669InputsSame &&
+      JSON.stringify(plantBuild?.wrapper_pngs) === JSON.stringify(expected3b),
+    `exit ${plantRun.status}; opaque=${wasOpaque}, changedPixels=${changedPixels}; manifests unchanged=${manifestsUnchanged}; pre-#1669 inputs identical=${pre1669InputsSame}; full/Z-topwear.png ${expectedActive[0].sha256} -> ${newTopwearSha}; other ${expectedActive.length - 1} rows unchanged=${JSON.stringify(plantBuild?.wrapper_pngs?.slice(1)) === JSON.stringify(expectedActive.slice(1))}${plantRun.status === 0 ? '' : `; ${plantRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
+    'issue #1669 (class 3b): one opaque pixel edit in a consumed wrapper PNG leaves config and every layers.json hash untouched while moving exactly that PNG row in wrapper_pngs',
+  );
+  writeFileSync(topwearPng, originalTopwearBytes);
+
+  // 3. Coverage: hidden layer, depth_filename PNGs (when depth is active) and fallback paths each produce a row;
+  //    planted inactive depth and unlisted files produce none.
+  const inactiveOut = join(work, 'out-inactive');
+  const inactiveRun = cli([
+    'build', '--config', 'inactive-config.json', '--source', 'painting.png', '--full', 'full', '--head', 'head',
+    '--out', 'out-inactive', '--alt', 'side=painting.png:alt-full:alt-head', '--no-extremes',
+  ], work, FIXED_EPOCH);
+  const inactiveRec = readRecord(join(inactiveOut, BUILD_RUN_FILE));
+  const inactiveBuild = inactiveRec?.command === 'build' ? inactiveRec : undefined;
+  const activeHasHidden = posPngs?.some((r) => r.role === 'full' && r.path === 'hidden-headwear.png') === true;
+  const activeHasDepth =
+    posPngs?.some((r) => r.role === 'full' && r.path === fullDepthFallback) === true &&
+    posPngs?.some((r) => r.role === 'alt[0].full' && r.path === altDepthFallback) === true;
+  const activeHasFallback =
+    posPngs?.some((r) => r.role === 'full' && r.path === 'parts/back hair.png') === true &&
+    posPngs?.some((r) => r.role === 'head' && r.path === 'parts/face.png') === true;
+  const inactiveOmitsDepth =
+    inactiveBuild?.wrapper_pngs?.some((r) => r.path === fullDepthFallback || r.path === altDepthFallback) === false;
+  const omitsUnlisted =
+    posPngs?.some((r) => r.path === 'unlisted.png') === false &&
+    inactiveBuild?.wrapper_pngs?.some((r) => r.path === 'unlisted.png') === false;
+  say(
+    'BU1669C_WRAPPER_PNGS_COVERS_HIDDEN_LAYERS_FALLBACK_PATHS_AND_ONLY_ACTIVE_DEPTH_SHEETS',
+    inactiveRun.status === 0 &&
+      activeHasHidden &&
+      activeHasDepth &&
+      activeHasFallback &&
+      inactiveOmitsDepth &&
+      omitsUnlisted &&
+      JSON.stringify(inactiveBuild?.wrapper_pngs) === JSON.stringify(expectedInactive),
+    `inactive exit ${inactiveRun.status}; active rows=${posPngs?.length ?? 0} (hidden=${activeHasHidden}, depth=${activeHasDepth}, fallback=${activeHasFallback}); inactive rows=${inactiveBuild?.wrapper_pngs?.length ?? 0} (depth omitted=${inactiveOmitsDepth}, unlisted omitted=${omitsUnlisted})${inactiveRun.status === 0 ? '' : `; ${inactiveRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
+    'issue #1669: hidden layers, active depth_filename sheets and parts/<name>.png fallbacks enter wrapper_pngs when decoded, while inactive depth declarations and unlisted PNGs on disk stay out',
+  );
+
+  // 4. Absence: an all-PSD build (including an --alt PSD tuple) omits wrapper_pngs.
+  const fullPsd = join(work, 'full.psd');
+  const headPsd = join(work, 'head.psd');
+  for (const [srcDir, psdPath] of [[join(dir, 'full'), fullPsd], [join(dir, 'head'), headPsd]] as const) {
+    const set = readWrapperLayers(srcDir);
+    writePsdFixture(psdPath, set.canvas.w, set.canvas.h, [
+      ...set.layers.map((l) => ({ name: l.name, left: l.left, top: l.top, pixels: l.pixels })),
+      ...set.hidden.map((h) => ({ name: h.name, left: h.left, top: h.top, pixels: h.pixels, hidden: true })),
+    ]);
+  }
+  const psdOut = join(work, 'out-psd');
+  const psdRun = cli([
+    'build', '--config', 'inactive-config.json', '--source', 'painting.png', '--full', 'full.psd', '--head', 'head.psd',
+    '--out', 'out-psd', '--alt', 'side=painting.png:full.psd:head.psd', '--no-extremes',
+  ], work, FIXED_EPOCH);
+  const psdRec = readRecord(join(psdOut, BUILD_RUN_FILE));
+  const psdBuild = psdRec?.command === 'build' ? psdRec : undefined;
+  const plantedEmptyWrapperKey = psdBuild === undefined ? [] : Object.keys({ ...psdBuild, wrapper_pngs: [] });
+  let badWorkerReceipt = false;
+  try {
+    readBuildReceipt('assemble', 0, null, JSON.stringify({ version: 1, stage: 'assemble', kind: 'done', wrapperPngs: [] }));
+  } catch (err) {
+    badWorkerReceipt = err instanceof Error && err.message.includes('BUILD_STAGE_RESULT');
+  }
+  say(
+    'BU1669D_ALL_PSD_BUILD_OMITS_WRAPPER_PNGS_AND_REJECTS_EMPTY_WORKER_WRAPPER_ARRAY',
+    psdRun.status === 0 &&
+      psdBuild !== undefined &&
+      !Object.hasOwn(psdBuild, 'wrapper_pngs') &&
+      JSON.stringify(Object.keys(psdBuild)) === JSON.stringify(RECORD_KEYS_BUILD) &&
+      JSON.stringify(plantedEmptyWrapperKey) !== JSON.stringify(RECORD_KEYS_BUILD) &&
+      badWorkerReceipt,
+    `exit ${psdRun.status}; keys=${JSON.stringify(psdBuild === undefined ? null : Object.keys(psdBuild))}; has wrapper_pngs=${psdBuild !== undefined && Object.hasOwn(psdBuild, 'wrapper_pngs')}; empty worker array rejected=${badWorkerReceipt}${psdRun.status === 0 ? '' : `; ${psdRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
+    'issue #1669: PSD roles contribute no wrapper_pngs rows and an all-PSD build omits the wrapper_pngs property rather than writing an empty array',
+  );
+
+  // 5. Refusal: a conflict inside an alternate tuple refuses with ASSEMBLE_WRAPPER_PNG_CONFLICT and leaves no build-run.json,
+  //    even when --out held an earlier record; planted escaping path in --alt refuses with ASSEMBLE_WRAPPER_PNG_PATH.
+  const altConflictFull = join(work, 'alt-conflict-full');
+  cpSync(altFull, altConflictFull, { recursive: true });
+  const conflictManifestPath = join(altConflictFull, 'layers.json');
+  const conflictManifest = readManifest(conflictManifestPath);
+  const conflictNeck = conflictManifest.layers.find((l) => l.name === 'neck')!;
+  conflictNeck.filename = 'alt-neck.png';
+  conflictNeck.depth_filename = 'alt-neck.png';
+  rmSync(join(altConflictFull, 'parts', 'neck_depth.png'), { force: true });
+  writeFileSync(conflictManifestPath, `${JSON.stringify(conflictManifest, null, 2)}\n`);
+  const conflictTarget = join(altConflictFull, 'alt-neck.png');
+  const firstAltSha = sha256File(conflictTarget);
+  const replacementBytes = scalarPng(3, 3, 145);
+  const replacementPath = join(work, 'alt-conflict-replacement.png');
+  writeFileSync(replacementPath, replacementBytes);
+  const secondAltSha = sha256File(replacementPath);
+
+  const conflictCwd = join(work, 'conflict-cwd');
+  const conflictPreload = join(conflictCwd, 'between-decodes.ts');
+  mkdirSync(conflictCwd, { recursive: true });
+  writeFileSync(join(conflictCwd, 'bunfig.toml'), `preload = [${JSON.stringify(conflictPreload)}]\n`);
+  writeFileSync(
+    conflictPreload,
+    `import { mock } from 'bun:test';
+import { copyFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import * as png from ${JSON.stringify(join(ROOT, 'src', 'raster', 'png.ts'))};
+const original = { ...png };
+const target = resolve(${JSON.stringify(conflictTarget)});
+let swapped = false;
+mock.module(${JSON.stringify(join(ROOT, 'src', 'raster', 'png.ts'))}, () => ({
+  ...original,
+  decodePngBytes(bytes: Uint8Array, label: string) {
+    const pixels = original.decodePngBytes(bytes, label);
+    if (!swapped && resolve(label) === target) {
+      copyFileSync(${JSON.stringify(replacementPath)}, target);
+      swapped = true;
+    }
+    return pixels;
+  },
+}));
+`,
+  );
+
+  const conflictOut = join(work, 'out-conflict');
+  mkdirSync(conflictOut, { recursive: true });
+  cpSync(join(greenOut, BUILD_RUN_FILE), join(conflictOut, BUILD_RUN_FILE));
+  const hadPriorRecord = existsSync(join(conflictOut, BUILD_RUN_FILE));
+  const conflictRun = cli([
+    'build', '--config', '../config.json', '--source', '../painting.png', '--full', '../full', '--head', '../head',
+    '--out', '../out-conflict', '--alt', 'side=../painting.png:../alt-conflict-full:../alt-head', '--no-extremes',
+  ], conflictCwd);
+
+  const altPathFull = join(work, 'alt-path-full');
+  cpSync(altFull, altPathFull, { recursive: true });
+  const outsideAltPng = join(work, 'outside-alt-topwear.png');
+  renameSync(join(altPathFull, 'parts', 'topwear.png'), outsideAltPng);
+  const altPathManifest = readManifest(join(altPathFull, 'layers.json'));
+  altPathManifest.layers.find((l) => l.name === 'topwear')!.filename = '../outside-alt-topwear.png';
+  writeFileSync(join(altPathFull, 'layers.json'), `${JSON.stringify(altPathManifest, null, 2)}\n`);
+  const pathOut = join(work, 'out-alt-path');
+  mkdirSync(pathOut, { recursive: true });
+  cpSync(join(greenOut, BUILD_RUN_FILE), join(pathOut, BUILD_RUN_FILE));
+  const pathRun = cli([
+    'build', '--config', 'config.json', '--source', 'painting.png', '--full', 'full', '--head', 'head',
+    '--out', 'out-alt-path', '--alt', 'side=painting.png:alt-path-full:alt-head', '--no-extremes',
+  ], work);
+
+  say(
+    'BU1669E_ALT_WRAPPER_PNG_CONFLICT_AND_ESCAPING_PATH_REFUSE_AND_LEAVE_NO_BUILD_RUN_JSON',
+    hadPriorRecord &&
+      firstAltSha !== secondAltSha &&
+      conflictRun.status === 1 &&
+      conflictRun.out.includes('FAIL  ASSEMBLE_WRAPPER_PNG_CONFLICT: alt[0].full wrapper PNG "alt-neck.png"') &&
+      conflictRun.out.includes(firstAltSha) &&
+      conflictRun.out.includes(secondAltSha) &&
+      !existsSync(join(conflictOut, BUILD_RUN_FILE)) &&
+      pathRun.status === 1 &&
+      pathRun.out.includes('FAIL  ASSEMBLE_WRAPPER_PNG_PATH: alt[0].full wrapper PNG') &&
+      pathRun.out.includes('"../outside-alt-topwear.png"') &&
+      !existsSync(join(pathOut, BUILD_RUN_FILE)),
+    `prior record=${hadPriorRecord}; conflict exit=${conflictRun.status}, record after=${existsSync(join(conflictOut, BUILD_RUN_FILE))}; path exit=${pathRun.status}, record after=${existsSync(join(pathOut, BUILD_RUN_FILE))}${conflictRun.status === 1 && pathRun.status === 1 ? '' : `; conflict=${conflictRun.out.trim().split('\n').slice(-2).join(' | ')} | path=${pathRun.out.trim().split('\n').slice(-2).join(' | ')}`}`,
+    'issue #1669: a mid-run digest conflict or escaping relative path inside an --alt wrapper refuses at assemble and leaves no build-run.json behind',
+  );
 }
