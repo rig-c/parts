@@ -1246,6 +1246,12 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'propose',
     'keypoints',
     'diagnostics',
+    'assemble',
+    'requirements',
+    'behind-seams',
+    'fixed-skeleton',
+    'setup-painting',
+    'boundary-colour',
   ]) {
     const file = `selftest/suites/${key}.ts`;
     assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
@@ -1277,9 +1283,11 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
 
   const assembleFn = idx.ranges.find((r) => r.name === 'runAssembleSuite');
   assert.ok(assembleFn !== undefined, 'runAssembleSuite must exist in selftest.ts function index');
-  const insideSuiteDiff = `@@ -${assembleFn.startLine + 3},1 +${assembleFn.startLine + 3},2 @@\n+  // inside runAssembleSuite\n`;
+  const insideSuiteLine = assembleFn.startLine + 1;
+  assert.ok(insideSuiteLine + 1 <= assembleFn.endLine, 'assemble hunk must fit inside the indexed wrapper');
+  const insideSuiteDiff = `@@ -${insideSuiteLine},1 +${insideSuiteLine},2 @@\n+  // inside runAssembleSuite\n`;
   const insideSuiteHunk = resolveSelftestDiffSuites(insideSuiteDiff);
-  assert.equal(insideSuiteHunk.full, false);
+  assert.equal(insideSuiteHunk.full, false, 'assemble wrapper hunk must select light tier');
   assert.ok(insideSuiteHunk.suites.includes('assemble'));
 
   const mixedSuitePlan = planCiTier({
