@@ -169,6 +169,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/assemble-examples.ts', suites: ['assemble-examples'], why: 'suite body registered as assemble-examples in selftest.ts' },
   { pattern: 'selftest/suites/chain.ts', suites: ['chain'], why: 'suite body registered as chain in selftest.ts' },
   { pattern: 'selftest/suites/readme-loop.ts', suites: ['readme-loop'], why: 'suite body registered as readme-loop in selftest.ts' },
+  { pattern: 'selftest/suites/tree.ts', suites: ['tree'], why: 'suite body registered as tree in selftest.ts' },
+  { pattern: 'selftest/suites/run-tally.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'parent-only run-tally suite body (requires full-tier merge)' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
@@ -746,7 +748,7 @@ export function buildSelftestFunctionIndex(selftestSource?: string, caseGroupSou
   const { registry: reg, rootImports } = readRegistrySources(selftestSource, caseGroupSources);
   const importedBySuite = new Map(rootImports);
   if (useCache) {
-    for (const key of ['assemble-examples', 'chain', 'readme-loop']) {
+    for (const key of ['assemble-examples', 'chain', 'readme-loop', 'tree', 'run-tally']) {
       const path = `selftest/suites/${key}.ts`;
       const module = ts.createSourceFile(path, readFileSync(join(ROOT, path), 'utf8'), ts.ScriptTarget.Latest, true);
       importedBySuite.set(key, rootValueImports(module));

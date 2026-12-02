@@ -1134,6 +1134,7 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     ['sampleProduction', 'assemble-examples'],
     ['runValidationFeatureUnit', 'chain'],
     ['pasteSites', 'readme-loop'],
+    ['pasteSites', 'tree'],
   ]) {
     assert.ok(idx.ranges.some(range => range.name === helper && range.suites.includes(suite)),
       `${suite} must own edits to its shared root helper ${helper}`);
@@ -1293,6 +1294,7 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'assemble-examples',
     'chain',
     'readme-loop',
+    'tree',
     'cli',
     'check',
   ]) {
@@ -1301,11 +1303,11 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     assert.equal(matchPathRule(file)?.pattern, file, `${file} must match its exact rule before the selftest fallback`);
     const plan = planCiTier({ eventName: 'pull_request', changedFiles: [file] });
     assert.equal(plan.tier, 'light', `${file} must select the light tier`);
-    const expected = [key, 'tree'].sort();
+    const expected = [...new Set([key, 'tree'])].sort();
     assert.deepEqual([...plan.suites].sort(), expected);
     assert.deepEqual(
       Object.values(plan.shardUnits).flat().sort(),
-      [...reg.suiteUnits.get(key)!, 'tree'].sort(),
+      expected.flatMap((suite) => reg.suiteUnits.get(suite)!).sort(),
     );
   }
 
@@ -1367,18 +1369,29 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   assert.ok(prefixesPlan.reasons.includes('run-tally:scripts/selftest_prefixes.ts'), 'reasons must name run-tally:scripts/selftest_prefixes.ts');
   assert.equal(prefixesPlan.suites.length, reg.allSuiteKeys.length);
 
-  const runTallyFn = idx.ranges.find((r) => r.name === 'runTallySuite');
-  assert.ok(runTallyFn !== undefined, 'runTallySuite must exist in selftest.ts function index');
-  const runTallyHunkPlan = planCiTier({
+  const runTallyPath = 'selftest/suites/run-tally.ts';
+  assert.ok(tracked.includes(runTallyPath), `tree inventory must include ${runTallyPath}`);
+  assert.equal(matchPathRule(runTallyPath)?.pattern, runTallyPath, `${runTallyPath} must match its exact full-tier rule`);
+  const runTallyPlan = planCiTier({ eventName: 'pull_request', changedFiles: [runTallyPath] });
+  assert.equal(runTallyPlan.tier, 'full', `${runTallyPath} must force full tier`);
+  assert.ok(runTallyPlan.reasons.includes(`run-tally:${runTallyPath}`));
+  assert.equal(runTallyPlan.suites.length, reg.allSuiteKeys.length);
+  assert.equal(runTallyPlan.suites.at(-1), 'run-tally');
+  assert.ok(!Object.values(runTallyPlan.shardUnits).flat().includes('run-tally'), 'run-tally must stay in the parent');
+
+  const tallyFaultsFn = idx.ranges.find((r) => r.name === 'tallyFaults');
+  assert.ok(tallyFaultsFn !== undefined, 'tallyFaults must exist in selftest.ts function index');
+  const tallyFaultsLine = tallyFaultsFn.startLine + 1;
+  assert.ok(tallyFaultsLine + 1 <= tallyFaultsFn.endLine, 'tally hunk must fit inside the indexed helper');
+  const tallyFaultsHunkPlan = planCiTier({
     eventName: 'pull_request',
-    prTitle: 'test(selftest): update runTallySuite control',
     changedFiles: ['selftest.ts'],
-    selftestDiff: `@@ -${runTallyFn.startLine + 2},1 +${runTallyFn.startLine + 2},2 @@\n+  // inside runTallySuite\n`,
+    selftestDiff: `@@ -${tallyFaultsLine},1 +${tallyFaultsLine},2 @@\n+  // inside tallyFaults\n`,
   });
-  assert.equal(runTallyHunkPlan.tier, 'full', 'editing runTallySuite in selftest.ts must force full tier');
+  assert.equal(tallyFaultsHunkPlan.tier, 'full', 'editing tallyFaults in selftest.ts must force full tier');
   assert.ok(
-    runTallyHunkPlan.reasons.some((r) => r.startsWith('run-tally:selftest.ts:')),
-    `expected run-tally:selftest.ts reason, got ${runTallyHunkPlan.reasons.join(', ')}`,
+    tallyFaultsHunkPlan.reasons.includes(`run-tally:selftest.ts:${tallyFaultsLine} (tallyFaults)`),
+    `expected run-tally:selftest.ts reason for tallyFaults, got ${tallyFaultsHunkPlan.reasons.join(', ')}`,
   );
 
   // Bar 4: A release-shaped PR runs the full tier.
