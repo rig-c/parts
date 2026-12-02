@@ -1118,14 +1118,23 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   // Bar 2: Each of the four historical let-throughs (#1317, #938, #958, #889) selects the suite that went red.
   log('=== Bar 2: Historical let-throughs (#1317, #938, #958, #889) ===');
   const idx = buildSelftestFunctionIndex();
-  const checkFn = idx.ranges.find((r) => r.name === 'runCheckSuite');
-  assert.ok(checkFn !== undefined, 'runCheckSuite must exist in selftest.ts function index');
+  const caseGroupsFn = idx.ranges.find((r) => r.name === 'caseGroupsOf');
+  assert.ok(caseGroupsFn !== undefined, 'caseGroupsOf must exist in selftest.ts function index');
+  const caseGroupsLine = caseGroupsFn.startLine + 1;
+  assert.ok(caseGroupsLine + 1 <= caseGroupsFn.endLine, 'case group hunk must fit inside the indexed helper');
+  const caseGroupsDiff = `@@ -${caseGroupsLine},1 +${caseGroupsLine},2 @@\n+  // control in caseGroupsOf\n`;
+  const caseGroupsPlan = planCiTier({
+    eventName: 'pull_request',
+    changedFiles: ['selftest.ts'],
+    selftestDiff: caseGroupsDiff,
+  });
+  assert.equal(caseGroupsPlan.tier, 'light');
+  assert.deepEqual([...caseGroupsPlan.suites].sort(), ['check', 'cli', 'tree']);
 
   const pr1317 = planCiTier({
     eventName: 'pull_request',
     prTitle: 'feat(check): add check row',
-    changedFiles: ['docs/AUTHORING.md', 'docs/STABILITY.md', 'selftest.ts', 'src/check.ts'],
-    selftestDiff: `@@ -${checkFn.startLine + 2},1 +${checkFn.startLine + 2},2 @@\n+  // control in runCheckSuite\n`,
+    changedFiles: ['docs/AUTHORING.md', 'docs/STABILITY.md', 'selftest/suites/check.ts', 'src/check.ts'],
   });
   assert.equal(pr1317.tier, 'light');
   assert.ok(pr1317.suites.includes('chain'), '#1317 must select chain');
@@ -1273,6 +1282,8 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'corpus',
     'auto-mesh-examples',
     'mesh-stats',
+    'cli',
+    'check',
   ]) {
     const file = `selftest/suites/${key}.ts`;
     assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
@@ -1281,7 +1292,10 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     assert.equal(plan.tier, 'light', `${file} must select the light tier`);
     const expected = [key, 'tree'].sort();
     assert.deepEqual([...plan.suites].sort(), expected);
-    assert.deepEqual(Object.values(plan.shardUnits).flat().sort(), expected);
+    assert.deepEqual(
+      Object.values(plan.shardUnits).flat().sort(),
+      [...reg.suiteUnits.get(key)!, 'tree'].sort(),
+    );
   }
 
   for (const file of ['selftest/shared/ci-tier-probe.ts', 'selftest/suites/unclassified.ts']) {
@@ -1474,6 +1488,35 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     cliUnits.indexOf('cli@receipts') < cliUnits.indexOf('cli@usage-b'),
     'cli@receipts (shard 3) must replay before cli@usage-b (shard 1)',
   );
+
+  const selftestSource = readFileSync(join(ROOT, 'selftest.ts'), 'utf8');
+  const caseGroupSources = {
+    cli: readFileSync(join(ROOT, 'selftest/suites/cli.ts'), 'utf8'),
+    check: readFileSync(join(ROOT, 'selftest/suites/check.ts'), 'utf8'),
+  };
+  const reordered = readSelftestRegistry(selftestSource, {
+    cli: caseGroupSources.cli.replace(/^  \['([AB])',/gm, (_, letter) => `  ['${letter === 'A' ? 'B' : 'A'}',`),
+    check: caseGroupSources.check.replace(/^(    \[)'(fixtures|row-scope)',/gm, (_, indent, name) =>
+      `${indent}'${name === 'fixtures' ? 'row-scope' : 'fixtures'}',`,
+    ),
+  });
+  assert.deepEqual(reordered.suiteUnits.get('check'), ['check@row-scope', 'check@fixtures', ...checkUnits.slice(2)]);
+  assert.deepEqual(reordered.suiteUnits.get('cli'), cliUnits.map((unit) =>
+    unit === 'cli@usage-a' ? 'cli@usage-b' : unit === 'cli@usage-b' ? 'cli@usage-a' : unit,
+  ));
+  assert.throws(
+    () => readSelftestRegistry(selftestSource, { ...caseGroupSources, cli: '' }),
+    /cliCaseGroups in selftest\/suites\/cli\.ts/,
+  );
+  assert.throws(
+    () => readSelftestRegistry(selftestSource, { ...caseGroupSources, check: caseGroupSources.check.replace(
+      "['fixtures', (scope)", "['row-scope', (scope)",
+    ) }),
+    /checkCaseGroups in selftest\/suites\/check\.ts: expected nonempty unique groups/,
+  );
+  assert.deepEqual(readSelftestRegistry().suiteUnits.get('check'), checkUnits, 'injected sources must bypass the live cache');
+  assert.deepEqual(readSelftestRegistry().suiteUnits.get('cli'), cliUnits, 'injected sources must bypass the live cache');
+
   const chainUnits = reg.suiteUnits.get('chain') ?? [];
   assert.equal(chainUnits[0], 'chain@standard', 'chain@standard must be the first canonical unit of chain');
   assert.equal(chainUnits.at(-1), 'chain@end', 'chain@end must be the last canonical unit of chain');

@@ -12,6 +12,11 @@ import { launchWorker, RunTally, tallyFaults } from '../selftest.ts';
 
 export const ROOT = resolve(import.meta.dir, '..');
 
+const CASE_GROUP_PATHS = {
+  cli: 'selftest/suites/cli.ts',
+  check: 'selftest/suites/check.ts',
+} as const;
+
 /** Release PR title or release commit subject convention (retired release-please pattern + manual cut pattern). */
 export const RELEASE_TITLE_RE = /^(?:chore(?:\([^)]+\))?: release|release:) v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$/;
 
@@ -91,6 +96,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   // 3. cli.ts, the selftest entry, and extracted selftest modules
   { pattern: 'cli.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'CLI dispatcher and flags tested by cli and TY13/TY15/TY16/TY40 in tree; depth-map conversion exercised by depth-maps' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
+  { pattern: CASE_GROUP_PATHS.cli, suites: ['cli'], why: 'CLI suite body and case-group replay order' },
+  { pattern: CASE_GROUP_PATHS.check, suites: ['check'], why: 'check suite body and case-group replay order' },
   { pattern: 'selftest/suites/raster-components.ts', suites: ['raster-components'], why: 'suite body registered as raster-components in selftest.ts' },
   { pattern: 'selftest/suites/raster-morph.ts', suites: ['raster-morph'], why: 'suite body registered as raster-morph in selftest.ts' },
   { pattern: 'selftest/suites/raster-blur.ts', suites: ['raster-blur'], why: 'suite body registered as raster-blur in selftest.ts' },
@@ -536,10 +543,100 @@ export interface SelftestRegistry {
   readonly suiteUnits: ReadonlyMap<string, readonly string[]>;
 }
 
-let cachedRegistry: SelftestRegistry | null = null;
+type CaseGroupSources = Readonly<Record<keyof typeof CASE_GROUP_PATHS, string>>;
 
-export function readSelftestRegistry(selftestSource?: string): SelftestRegistry {
-  if (selftestSource === undefined && cachedRegistry !== null) return cachedRegistry;
+function caseGroupFault(file: ts.SourceFile, declaration: string, detail: string): never {
+  throw new Error(`ci_tier: ${declaration} in ${file.fileName}: ${detail}`);
+}
+
+function caseGroupUnits(file: ts.SourceFile, key: keyof CaseGroupSources): string[] {
+  const name = `${key}CaseGroups`;
+  const registry = file.statements.find((stmt): stmt is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(stmt) && stmt.name?.text === name,
+  );
+  const [result] = registry?.body?.statements ?? [];
+  if (registry?.body?.statements.length !== 1 || !ts.isReturnStatement(result) ||
+      result.expression === undefined || !ts.isArrayLiteralExpression(result.expression)) {
+    return caseGroupFault(file, name, 'expected a top-level function returning a case-group array');
+  }
+
+  let expandedUsage = false;
+  const groups = result.expression.elements.flatMap((entry) => {
+    if (key === 'cli' && ts.isSpreadElement(entry) && ts.isCallExpression(entry.expression)) {
+      const map = entry.expression.expression;
+      if (!expandedUsage && ts.isPropertyAccessExpression(map) && ts.isIdentifier(map.expression) &&
+          map.expression.text === 'CL26_COMMAND_SETS' && map.name.text === 'map') {
+        expandedUsage = true;
+        return cliUsageGroups(file);
+      }
+    }
+    if (ts.isArrayLiteralExpression(entry) && entry.elements.length === 2) {
+      const label = entry.elements[0];
+      if (ts.isStringLiteral(label) && /^[a-z-]+$/.test(label.text)) return [label.text];
+      if (key === 'check' && ts.isPropertyAccessExpression(label) && ts.isIdentifier(label.expression) &&
+          label.name.text === 'name') {
+        return [label.expression.text];
+      }
+    }
+    return caseGroupFault(file, name, 'unrecognized case-group entry');
+  });
+  if (groups.length === 0 || new Set(groups).size !== groups.length) {
+    return caseGroupFault(file, name, 'expected nonempty unique groups');
+  }
+  if (key === 'cli' && !expandedUsage) return caseGroupFault(file, name, 'expected the CL26 command-set spread');
+  return groups.map((group) => `${key}@${group}`);
+}
+
+function cliUsageGroups(file: ts.SourceFile): string[] {
+  const name = 'CL26_COMMAND_SETS';
+  for (const stmt of file.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    const decl = stmt.declarationList.declarations.find(({ name: binding }) =>
+      ts.isIdentifier(binding) && binding.text === name,
+    );
+    if (decl === undefined) continue;
+    const array = decl.initializer;
+    if (array === undefined || !ts.isArrayLiteralExpression(array) || array.elements.length === 0) break;
+    return array.elements.map((entry) => {
+      if (ts.isArrayLiteralExpression(entry) && entry.elements.length === 2) {
+        const letter = entry.elements[0];
+        if (ts.isStringLiteral(letter) && /^[A-Z]$/.test(letter.text)) return `usage-${letter.text.toLowerCase()}`;
+      }
+      return caseGroupFault(file, name, 'expected a command set with an uppercase letter');
+    });
+  }
+  return caseGroupFault(file, name, 'expected a nonempty top-level command-set array');
+}
+
+function rootValueImports(file: ts.SourceFile): string[] {
+  const imports: string[] = [];
+  for (const stmt of file.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) ||
+        stmt.moduleSpecifier.text !== '../../selftest.ts') continue;
+    const clause = stmt.importClause;
+    const bindings = clause?.namedBindings;
+    if (clause?.isTypeOnly || bindings === undefined || !ts.isNamedImports(bindings)) continue;
+    for (const binding of bindings.elements) {
+      if (!binding.isTypeOnly) imports.push((binding.propertyName ?? binding.name).text);
+    }
+  }
+  return imports;
+}
+
+interface RegistrySources {
+  readonly registry: SelftestRegistry;
+  readonly rootImports: ReadonlyMap<string, readonly string[]>;
+}
+
+let cachedRegistry: RegistrySources | null = null;
+
+export function readSelftestRegistry(selftestSource?: string, caseGroupSources?: CaseGroupSources): SelftestRegistry {
+  return readRegistrySources(selftestSource, caseGroupSources).registry;
+}
+
+function readRegistrySources(selftestSource?: string, caseGroupSources?: CaseGroupSources): RegistrySources {
+  const useCache = selftestSource === undefined && caseGroupSources === undefined;
+  if (useCache && cachedRegistry !== null) return cachedRegistry;
   const text = selftestSource ?? readFileSync(join(ROOT, 'selftest.ts'), 'utf8');
   const suitesBlock = /const SUITES: ReadonlyArray<readonly \[string, \(corpus: string \| null\) => number \| null\]> = \[([\s\S]*?)\];/.exec(text);
   if (suitesBlock === null) throw new Error('ci_tier: cannot find SUITES in selftest.ts');
@@ -570,32 +667,25 @@ export function readSelftestRegistry(selftestSource?: string): SelftestRegistry 
     shards.push([shardId, units]);
   }
 
-  // Canonical split-suite unit replay order from selftest.ts (suiteUnits(key, [])), never shard order.
+  // Canonical split-suite unit replay order from the declarations, never shard order.
   const valFeatMatch = /const VALIDATION_FEATURES\s*=\s*\[([\s\S]*?)\]\s*as const;/.exec(text);
   if (valFeatMatch === null) throw new Error('ci_tier: cannot find VALIDATION_FEATURES in selftest.ts');
   const valFeatures = [...valFeatMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 
-  const cl26Match = /const CL26_COMMAND_SETS:[\s\S]*?=\s*\[([\s\S]*?)\];/.exec(text);
-  if (cl26Match === null) throw new Error('ci_tier: cannot find CL26_COMMAND_SETS in selftest.ts');
-  const cl26Letters = [...cl26Match[1].matchAll(/\['([A-Z])',/g)].map((m) => m[1].toLowerCase());
-
-  const cliStart = text.indexOf('function cliCaseGroups(): readonly CliCaseGroup[] {');
-  if (cliStart < 0) throw new Error('ci_tier: cannot find cliCaseGroups in selftest.ts');
-  const cliEnd = text.indexOf('\nfunction ', cliStart + 1);
-  const cliBody = text.slice(cliStart, cliEnd < 0 ? text.length : cliEnd);
-  const cliUnits: string[] = [];
-  for (const m of cliBody.matchAll(/\['([a-z-]+)',\s*\(say\)\s*=>|\.\.\.CL26_COMMAND_SETS\.map\(/g)) {
-    if (m[1] !== undefined) cliUnits.push(`cli@${m[1]}`);
-    else for (const l of cl26Letters) cliUnits.push(`cli@usage-${l}`);
-  }
-
-  const checkStart = text.indexOf('function checkCaseGroups(): readonly CheckCaseGroup[] {');
-  if (checkStart < 0) throw new Error('ci_tier: cannot find checkCaseGroups in selftest.ts');
-  const checkEnd = text.indexOf('\nfunction ', checkStart + 1);
-  const checkBody = text.slice(checkStart, checkEnd < 0 ? text.length : checkEnd);
-  const checkUnits: string[] = [];
-  for (const m of checkBody.matchAll(/\[(?:'([a-z-]+)'|(\w+)\.name),\s*\(_?scope/g)) {
-    checkUnits.push(`check@${m[1] ?? m[2]}`);
+  // A single injected source remains a self-contained fixture. The live reader always uses the two suite paths.
+  const inline = selftestSource !== undefined && caseGroupSources === undefined
+    ? ts.createSourceFile('selftest.ts', selftestSource, ts.ScriptTarget.Latest, true)
+    : undefined;
+  const groups = new Map<string, readonly string[]>();
+  const rootImports = new Map<string, readonly string[]>();
+  for (const key of ['cli', 'check'] as const) {
+    const path = CASE_GROUP_PATHS[key];
+    const file = inline ?? ts.createSourceFile(
+      path, caseGroupSources === undefined ? readFileSync(join(ROOT, path), 'utf8') : caseGroupSources[key],
+      ts.ScriptTarget.Latest, true,
+    );
+    groups.set(key, caseGroupUnits(file, key));
+    if (inline === undefined) rootImports.set(key, rootValueImports(file));
   }
 
   const suiteUnits = new Map<string, readonly string[]>();
@@ -606,12 +696,8 @@ export function readSelftestRegistry(selftestSource?: string): SelftestRegistry 
       suiteUnits.set(k, ['loop-plain', 'loop-posed', 'loop-cloth', 'end'].map((p) => `readme-loop@${p}`));
     } else if (k === 'assemble-examples') {
       suiteUnits.set(k, ['standard', 'end'].map((p) => `assemble-examples@${p}`));
-    } else if (k === 'check') {
-      suiteUnits.set(k, checkUnits);
-    } else if (k === 'cli') {
-      suiteUnits.set(k, cliUnits);
     } else {
-      suiteUnits.set(k, [k]);
+      suiteUnits.set(k, groups.get(k) ?? [k]);
     }
   }
   suiteUnits.set('run-tally', ['run-tally']);
@@ -628,8 +714,9 @@ export function readSelftestRegistry(selftestSource?: string): SelftestRegistry 
   }
 
   const reg: SelftestRegistry = { suites, allSuiteKeys, startedFirst, dispatchOrder, shards, suiteUnits };
-  if (selftestSource === undefined) cachedRegistry = reg;
-  return reg;
+  const sources: RegistrySources = { registry: reg, rootImports };
+  if (useCache) cachedRegistry = sources;
+  return sources;
 }
 
 export interface SelftestFunctionIndex {
@@ -649,10 +736,11 @@ function tokenizeIdentifiers(code: string): Set<string> {
   return out;
 }
 
-export function buildSelftestFunctionIndex(selftestSource?: string): SelftestFunctionIndex {
-  if (selftestSource === undefined && cachedFnIndex !== null) return cachedFnIndex;
+export function buildSelftestFunctionIndex(selftestSource?: string, caseGroupSources?: CaseGroupSources): SelftestFunctionIndex {
+  const useCache = selftestSource === undefined && caseGroupSources === undefined;
+  if (useCache && cachedFnIndex !== null) return cachedFnIndex;
   const text = selftestSource ?? readFileSync(join(ROOT, 'selftest.ts'), 'utf8');
-  const reg = readSelftestRegistry(text);
+  const { registry: reg, rootImports } = readRegistrySources(selftestSource, caseGroupSources);
   const sf = ts.createSourceFile('selftest.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
   const fnDefs: Array<{ name: string; startLine: number; endLine: number; bodyText: string }> = [];
@@ -697,11 +785,13 @@ export function buildSelftestFunctionIndex(selftestSource?: string): SelftestFun
     calleesOf.set(f.name, callees);
   }
 
-  // For each suite entry function, find all reachable local helper functions (excluding harnessFns)
+  // A moved suite's named value imports from the root can still own root hunks.
   const fnToSuites = new Map<string, Set<string>>();
   for (const [suiteFn, suiteKey] of suiteFnToKey) {
-    const visited = new Set<string>([suiteFn]);
-    const queue = [suiteFn];
+    const queue = [suiteFn, ...(rootImports.get(suiteKey) ?? []).filter((name) =>
+      fnNames.has(name) && !harnessFns.has(name) && !suiteFnToKey.has(name),
+    )];
+    const visited = new Set(queue);
     while (queue.length > 0) {
       const cur = queue.pop()!;
       let set = fnToSuites.get(cur);
@@ -727,7 +817,7 @@ export function buildSelftestFunctionIndex(selftestSource?: string): SelftestFun
   }));
 
   const idx: SelftestFunctionIndex = { ranges };
-  if (selftestSource === undefined) cachedFnIndex = idx;
+  if (useCache) cachedFnIndex = idx;
   return idx;
 }
 
@@ -738,12 +828,13 @@ export function buildSelftestFunctionIndex(selftestSource?: string): SelftestFun
 export function resolveSelftestDiffSuites(
   diffText: string,
   selftestSource?: string,
+  caseGroupSources?: CaseGroupSources,
 ): { full: boolean; suites: string[]; reason?: string } {
   const hunks = [...diffText.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)];
   if (hunks.length === 0) {
     return { full: true, suites: [], reason: 'selftest.ts-no-hunks' };
   }
-  const idx = buildSelftestFunctionIndex(selftestSource);
+  const idx = buildSelftestFunctionIndex(selftestSource, caseGroupSources);
   const touched = new Set<string>(['tree']);
   for (const h of hunks) {
     const start = Number(h[1]);
@@ -779,6 +870,7 @@ export interface PlanCiTierInput {
   readonly changedFiles: readonly string[];
   readonly selftestDiff?: string;
   readonly selftestSource?: string;
+  readonly caseGroupSources?: CaseGroupSources;
   readonly map?: readonly MapRule[];
 }
 
@@ -812,7 +904,7 @@ const FULL_INSTALL_MATRIX = {
 } as const;
 
 export function planCiTier(input: PlanCiTierInput): CiTierPlan {
-  const reg = readSelftestRegistry(input.selftestSource);
+  const reg = readSelftestRegistry(input.selftestSource, input.caseGroupSources);
   const map = input.map ?? PATH_TO_SUITE_MAP;
   const reasons: string[] = [];
   let isFull = false;
@@ -876,7 +968,7 @@ export function planCiTier(input: PlanCiTierInput): CiTierPlan {
 
   if (!isFull && input.changedFiles.includes('selftest.ts')) {
     if (input.selftestDiff !== undefined && input.selftestDiff.trim() !== '') {
-      const resolved = resolveSelftestDiffSuites(input.selftestDiff, input.selftestSource);
+      const resolved = resolveSelftestDiffSuites(input.selftestDiff, input.selftestSource, input.caseGroupSources);
       if (resolved.full || resolved.suites.includes('run-tally')) {
         isFull = true;
         reasons.push(resolved.reason ?? 'selftest.ts-outside-suite-fn');
