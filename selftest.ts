@@ -82,8 +82,15 @@ import { runVerifyNovaChecks } from './scripts/verify_nova.ts';
 import { beginPhases, finishPhases, measurePhase, phaseRecord, measurementPayloadValid, familyRows, observerPids, observeFamily, unmeasuredFamily, type PhaseRecord, type FamilyPeak } from './scripts/selftest_measure.ts';
 import { sourceCaseNames } from './scripts/selftest_prefixes.ts';
 import { counter, failText, reportMeasuredCase, section, setSuiteRigcIdentityForReport, threw } from './selftest/support.ts';
+import { px, rgba } from './selftest/raster-fixtures.ts';
+import { runComponentsSuite } from './selftest/suites/raster-components.ts';
+import { runMorphSuite } from './selftest/suites/raster-morph.ts';
 import { runBlurSuite } from './selftest/suites/raster-blur.ts';
+import { runResizeSuite } from './selftest/suites/raster-resize.ts';
 import { runWarpSuite } from './selftest/suites/raster-warp.ts';
+import { runPolySuite } from './selftest/suites/raster-poly.ts';
+import { runCompositeSuite } from './selftest/suites/raster-composite.ts';
+import { runPngSuite } from './selftest/suites/png.ts';
 import { runPaintingExtensionChecks } from './tools/check_painting_extension.ts';
 import { runExtremesChecks } from './tools/check_extremes.ts';
 import { selftestCliArgs } from './fixtures/check_options.ts';
@@ -689,24 +696,18 @@ import { OPAQUE_ALPHA_ABOVE, exportLayers, implausibleRules, type Layer, layerFi
 import { PAINTING_REFERENCE_FILE, PAINTING_REFERENCE_SCHEMA, parsePaintingReference, writePaintingReference, type PaintingReferenceInput } from './src/painting-reference.ts';
 import { PAINTING_RUN, type PartRecord, type PartsFile, type RecompositeRecord, partImageReference, readFrom as originalReadFrom, readParts, serializeParts, tagOf, writeParts } from './src/parts.ts';
 import {
-  alphaComposite,
   connectedComponents,
   crop,
   decodePngBytes,
   dilate,
   encodePngBytes,
-  erode,
   fillHoles,
-  fillPoly,
   type Mask,
-  morphClose,
-  morphGradient,
   newMask,
   newRaster,
   pad,
   type Raster,
   readPng,
-  resize,
 } from './src/raster/index.ts';
 import {
   BONEMAP_SPEC,
@@ -1147,38 +1148,6 @@ function codes(err: PartsError | null): string {
   return err === null ? 'nothing' : err.problems.map((p) => `${p.code} ${p.object}`).join('; ');
 }
 
-function maskOf(rows: string[]): Mask {
-  const h = rows.length;
-  const w = rows[0].length;
-  const data = new Uint8Array(w * h);
-  rows.forEach((row, y) => [...row].forEach((ch, x) => (data[y * w + x] = ch === '#' ? 1 : 0)));
-  return { width: w, height: h, data };
-}
-
-function rowsOf(m: Mask): string[] {
-  const out: string[] = [];
-  for (let y = 0; y < m.height; y++) {
-    let s = '';
-    for (let x = 0; x < m.width; x++) s += m.data[y * m.width + x] ? '#' : '.';
-    out.push(s);
-  }
-  return out;
-}
-
-function sameRows(m: Mask, rows: string[]): boolean {
-  return rowsOf(m).join('/') === rows.join('/');
-}
-
-function rgba(w: number, h: number, pixels: number[][]): Raster {
-  const r = newRaster(w, h);
-  pixels.forEach((p, i) => r.data.set(p, i * 4));
-  return r;
-}
-
-function px(r: Raster, x: number, y: number): number[] {
-  return Array.from(r.data.subarray((y * r.width + x) * 4, (y * r.width + x) * 4 + 4));
-}
-
 interface CheckReadScope {
   roots: Set<string>;
   denied: string[];
@@ -1373,372 +1342,6 @@ export function sampleAutoDepthBytes(build: ValidationBuild, holder: string): { 
   const restored = before === validationDigest(out);
   return { ok: refused.status === 1 && failLine(refused.out, 'CONFIG_TURN_SURFACE_AUTO') !== null && unchanged && detected && restored,
     detail: `real auto-depth exit ${refused.status}; refusal ${failLine(refused.out, 'CONFIG_TURN_SURFACE_AUTO') ?? 'absent'}; output unchanged ${unchanged}; whitespace defect detected ${detected}; restored ${restored}; sha256 ${before}` };
-}
-
-// ---------------------------------------------------------------------------
-// raster suites
-// ---------------------------------------------------------------------------
-
-function runComponentsSuite(): number {
-  section('raster: connectedComponents');
-  const { say, bad } = counter();
-
-  const two = maskOf(['##....', '##....', '......', '...###', '...###']);
-  const cc = connectedComponents(two, 8);
-  const areas = cc.stats.slice(1).map((s) => s.area);
-  say(
-    'CC01_TWO_PLANTED_BLOBS_ARE_TWO_COMPONENTS',
-    cc.count - 1 === 2 && areas.join(',') === '4,6',
-    `${cc.count - 1} component(s) with areas ${areas.join(', ')} on a 6x5 mask holding a 2x2 and a 3x2 block`,
-    'the ghost clean-up and the blob finders select by component, so a labeller that merged or split blobs moves every part',
-  );
-
-  const diagonal = maskOf(['#.', '.#']);
-  const d8 = connectedComponents(diagonal, 8).count - 1;
-  const d4 = connectedComponents(diagonal, 4).count - 1;
-  say(
-    'CC02_A_DIAGONAL_PAIR_IS_ONE_UNDER_8_AND_TWO_UNDER_4',
-    d8 === 1 && d4 === 2,
-    `the diagonal pair is ${d8} component(s) at connectivity 8 and ${d4} at connectivity 4`,
-    'cv2.connectedComponentsWithStats(m, 8) is the reference call and ndimage.label the 4-connected one; a labeller that ignored the argument passes one of these and fails the other',
-  );
-
-  const ell = maskOf(['#...', '#...', '###.']);
-  const s = connectedComponents(ell, 8).stats[1];
-  say(
-    'CC03_THE_STATISTICS_OF_AN_L_ARE_THE_HAND_COMPUTED_ONES',
-    s.left === 0 && s.top === 0 && s.width === 3 && s.height === 3 && s.area === 5 && s.cx === 0.6 && s.cy === 1.4,
-    `left ${s.left} top ${s.top} ${s.width}x${s.height} area ${s.area} centroid ${s.cx},${s.cy}; required 0 0 3x3 5 and (0+0+0+1+2)/5, (0+1+2+2+2)/5`,
-    'area, box and centroid are what the proposer reads a blob by',
-  );
-
-  // Component A's first pixel is (0,1), in 2x2 block (0,0); B's is (3,0), in
-  // block (1,0) but on an EARLIER row. cv2's 8-connected labeller numbers by
-  // block (A first), its 4-connected one by pixel (B first).
-  const order = maskOf(['...#', '#...']);
-  const o8 = connectedComponents(order, 8).labels;
-  const o4 = connectedComponents(order, 4).labels;
-  say(
-    'CC04_8_CONNECTED_NUMBERING_IS_BY_BLOCK_AND_4_CONNECTED_BY_PIXEL',
-    o8[4] === 1 && o8[3] === 2 && o4[3] === 1 && o4[4] === 2,
-    `at 8 the pixel (0,1) is label ${o8[4]} and (3,0) is ${o8[3]}; at 4 they are ${o4[4]} and ${o4[3]}`,
-    'measured against cv2 4.13 on 40 random masks, where a pixel-order numbering disagreed with cv2 on 31; the 4-connected half is the negative control that shows the two orders differ on this mask',
-  );
-
-  const refusedConn = threw(() => connectedComponents(two, 6 as 4));
-  const nonBinary: Mask = { width: 2, height: 1, data: Uint8Array.from([0, 2]) };
-  const refusedBinary = threw(() => connectedComponents(nonBinary, 8));
-  say(
-    'CC05_A_BAD_CONNECTIVITY_AND_A_NON_BINARY_MASK_ARE_REFUSED_BY_NAME',
-    refusedConn !== null && refusedConn.includes('connectivity 6') && refusedBinary !== null && refusedBinary.includes('holds 2'),
-    `connectivity 6: ${refusedConn ?? 'accepted'}; a pixel of 2: ${refusedBinary ?? 'accepted'}`,
-    'a threshold is a decision the caller makes visibly; a mask op that quietly treated 2 as 1 would hide one',
-  );
-  return bad();
-}
-
-function runMorphSuite(): number {
-  section('raster: morphology');
-  const { say, bad } = counter();
-
-  const dot = maskOf(['.....', '.....', '..#..', '.....', '.....']);
-  const corner = maskOf(['#....', '.....', '.....']);
-  const d = dilate(dot, 3);
-  const dc = dilate(corner, 3);
-  say(
-    'MP01_DILATE_3X3_GROWS_A_DOT_TO_NINE_AND_A_CORNER_DOT_TO_FOUR',
-    sameRows(d, ['.....', '.###.', '.###.', '.###.', '.....']) && sameRows(dc, ['##...', '##...', '.....']),
-    `dot -> ${rowsOf(d).join('/')}; corner dot -> ${rowsOf(dc).join('/')}`,
-    "the corner case is cv2's border: outside the image is not in the window, so it neither adds pixels nor wraps",
-  );
-
-  const full = maskOf(['###', '###', '###']);
-  const holed = maskOf(['###', '#.#', '###']);
-  const ef = erode(full, 3);
-  const eh = erode(holed, 3);
-  say(
-    'MP02_ERODE_KEEPS_A_FULL_IMAGE_AND_ONE_HOLE_CLEARS_ITS_WINDOW',
-    sameRows(ef, ['###', '###', '###']) && sameRows(eh, ['...', '...', '...']),
-    `a full 3x3 eroded by 3x3 -> ${rowsOf(ef).join('/')}; the same with its centre cleared -> ${rowsOf(eh).join('/')}`,
-    'the first half is the border rule again, on erosion: an eroder that treated outside as empty would clear the whole image',
-  );
-
-  const one = maskOf(['.....', '..#..']);
-  const even = dilate(one, 2, 1);
-  say(
-    'MP03_AN_EVEN_KERNEL_IS_ANCHORED_AT_HALF_ITS_WIDTH',
-    sameRows(even, ['.....', '..##.']),
-    `a dot at x=2 dilated by a 2x1 kernel -> ${rowsOf(even).join('/')}; cv2 anchors at floor(k/2), so the window is [x-1, x] and x=2 and x=3 light`,
-    'the reference uses odd kernels, but a centred-looking assumption on an even one shifts a mask by a pixel with nothing going red',
-  );
-
-  const gap = maskOf(['.........', '.........', '..##.##..', '.........', '.........']);
-  const closed = morphClose(gap, 3);
-  const block = maskOf(['.....', '.###.', '.###.', '.###.', '.....']);
-  const grad = morphGradient(block, 3);
-  say(
-    'MP04_CLOSE_BRIDGES_A_ONE_PIXEL_GAP_AND_GRADIENT_IS_THE_RING',
-    sameRows(closed, ['.........', '.........', '..#####..', '.........', '.........']) && sameRows(grad, ['#####', '#####', '##.##', '#####', '#####']),
-    `close -> ${rowsOf(closed).join('/')}; gradient of a 3x3 block -> ${rowsOf(grad).join('/')}`,
-    'MORPH_CLOSE fills the isolated refusals inside an accepted area in the reference assembler, and MORPH_GRADIENT draws the outlines the proposer checks',
-  );
-
-  const ring = maskOf(['#####', '#...#', '#...#', '#...#', '#####']);
-  const diag = maskOf(['####.', '#..#.', '#..#.', '###..', '.....']);
-  const open = maskOf(['#####', '#...#', '#....', '#...#', '#####']);
-  const fr = fillHoles(ring);
-  const fd = fillHoles(diag);
-  const fo = fillHoles(open);
-  say(
-    'MP05_FILL_HOLES_FILLS_A_RING_AND_A_DIAGONAL_POCKET_BUT_NOT_A_SIDE_GAP',
-    sameRows(fr, ['#####', '#####', '#####', '#####', '#####']) && sameRows(fd, ['####.', '####.', '####.', '###..', '.....']) && sameRows(fo, rowsOf(open)),
-    `ring -> ${rowsOf(fr).join('/')}; a pocket open only diagonally -> ${rowsOf(fd).join('/')}; a ring open on a side -> ${rowsOf(fo).join('/')}`,
-    'scipy.ndimage.binary_fill_holes floods the background through 4-connected neighbours, so a diagonal leak is still a hole; the side gap is the negative control',
-  );
-  return bad();
-}
-
-/** Lanczos-3 weights for one output sample, straight from the definition in float64 — the hand computation. */
-function lanczosByHand(inSize: number, outSize: number, o: number): Array<[number, number]> {
-  const scale = inSize / outSize;
-  const fs = Math.max(scale, 1);
-  const centre = (o + 0.5) * scale;
-  const sinc = (x: number): number => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
-  const taps: Array<[number, number]> = [];
-  for (let i = 0; i < inSize; i++) {
-    const x = (i + 0.5 - centre) / fs;
-    if (x >= -3 && x < 3) taps.push([i, sinc(x) * sinc(x / 3)]);
-  }
-  const total = taps.reduce((a, [, w]) => a + w, 0);
-  return taps.map(([i, w]) => [i, w / total]);
-}
-
-function runResizeSuite(): number {
-  section('raster: resize');
-  const { say, bad } = counter();
-
-  const checker = rgba(2, 2, [
-    [0, 0, 0, 255],
-    [255, 255, 255, 255],
-    [255, 255, 255, 255],
-    [0, 0, 0, 255],
-  ]);
-  const one = resize(checker, 1, 1, 'area');
-  const faint = resize(
-    rgba(2, 2, [
-      [0, 0, 0, 255],
-      [1, 1, 1, 255],
-      [1, 1, 1, 255],
-      [0, 0, 0, 255],
-    ]),
-    1,
-    1,
-    'area',
-  );
-  say(
-    'RS01_AREA_ON_A_2X2_CHECKER_IS_THE_MEAN_ROUNDED_THE_WAY_CV2_ROUNDS_IT',
-    px(one, 0, 0).join(',') === '128,128,128,255' && px(faint, 0, 0)[0] === 1,
-    `1x1 of a 0/255 checker -> ${px(one, 0, 0).join(',')} (mean 127.5); of a 0/1 checker -> ${px(faint, 0, 0)[0]} (mean 0.5). cv2's 2x2 path computes (sum + 2) >> 2, which rounds both halves UP — round-half-to-even would print 128 and 0`,
-    'the exact mean of a checker is the one value every area filter must reproduce, and the .5 is where rounding rules part; the 0/1 checker is the case where they disagree, measured against cv2 4.13',
-  );
-
-  const three = rgba(3, 1, [
-    [0, 0, 0, 255],
-    [90, 90, 90, 255],
-    [180, 180, 180, 255],
-  ]);
-  const two = resize(three, 2, 1, 'area');
-  say(
-    'RS02_AREA_AT_A_FRACTIONAL_FACTOR_WEIGHTS_BY_COVERAGE',
-    px(two, 0, 0)[0] === 30 && px(two, 1, 0)[0] === 150,
-    `[0, 90, 180] -> 2 px = [${px(two, 0, 0)[0]}, ${px(two, 1, 0)[0]}]; by hand (0*1 + 90*0.5)/1.5 = 30 and (90*0.5 + 180*1)/1.5 = 150`,
-    'a reduction by 1.5 splits the middle pixel between both outputs; a box filter that snapped to whole pixels would print 45 and 180',
-  );
-
-  const up = threw(() => resize(three, 6, 1, 'area'));
-  say(
-    'RS03_AREA_REFUSES_AN_ENLARGEMENT_BY_NAME',
-    up !== null && up.includes('reduction only'),
-    `3x1 -> 6x1 with area: ${up ?? 'accepted'}`,
-    'cv2 answers an enlarging INTER_AREA with a different filter; the port refuses rather than hand back one nobody asked for',
-  );
-
-  const flat = newRaster(3, 3);
-  for (let i = 0; i < 9; i++) flat.data.set([77, 77, 77, 255], i * 4);
-  const big = resize(flat, 7, 5, 'bicubic');
-  const flatCount = Array.from({ length: 35 }, (_, i) => px(big, i % 7, Math.floor(i / 7)).join(',')).filter((v) => v === '77,77,77,255').length;
-  say(
-    'RS04_BICUBIC_KEEPS_A_FLAT_IMAGE_FLAT',
-    flatCount === 35,
-    `a flat 77 grey, 3x3 -> 7x5 with bicubic: ${flatCount} of 35 pixels are 77,77,77,255`,
-    'cv2 quantises its cubic weights to 11 bits; weights that did not sum to 2048 would drift a flat image, which is the defect this catches',
-  );
-
-  const row = rgba(6, 1, [0, 40, 255, 255, 90, 0].map((v) => [v, v, v, 255]));
-  let worst = 0;
-  let samples = 0;
-  for (const outSize of [3, 10]) {
-    const r = resize(row, outSize, 1, 'lanczos3');
-    for (let o = 0; o < outSize; o++) {
-      const expect = lanczosByHand(6, outSize, o).reduce((a, [i, w]) => a + w * row.data[i * 4], 0);
-      const clamped = Math.min(255, Math.max(0, Math.round(expect)));
-      worst = Math.max(worst, Math.abs(r.data[o * 4] - clamped));
-      samples++;
-    }
-  }
-  say(
-    'RS05_LANCZOS_AGREES_WITH_THE_DEFINITION_COMPUTED_BY_HAND',
-    worst <= 1,
-    `${samples} samples of a 6x1 row resized to 3 and to 10: largest difference from the rounded float64 definition ${worst} level(s); the tolerance is 1, for PIL's 22-bit fixed-point weights`,
-    'the port reproduces PIL bit for bit (measured over 140,568 samples against Pillow 12.2.0); this is the check that needs no Pillow to run',
-  );
-
-  const bleed = rgba(2, 1, [
-    [255, 0, 0, 0],
-    [0, 0, 255, 255],
-  ]);
-  const m = px(resize(bleed, 1, 1, 'lanczos3'), 0, 0);
-  say(
-    'RS06_LANCZOS_PREMULTIPLIES_SO_A_TRANSPARENT_PIXELS_COLOUR_DOES_NOT_BLEED',
-    m[0] === 0 && m[2] === 255 && m[3] === 128,
-    `[transparent red, opaque blue] -> 1 px = ${m.join(',')}; premultiplied, the red carries no weight and the result is blue at half alpha`,
-    'PIL premultiplies RGBA before resampling; a straight-alpha resample would print about 128,0,128 — a purple fringe on every part edge',
-  );
-
-  const same = px(resize(rgba(1, 1, [[200, 100, 50, 77]]), 1, 1, 'lanczos3'), 0, 0);
-  say(
-    'RS07_A_SAME_SIZE_LANCZOS_IS_A_COPY',
-    same.join(',') === '200,100,50,77',
-    `a translucent pixel resized to its own size -> ${same.join(',')}`,
-    'PIL hands back a copy at the same size; running the premultiply round trip anyway quantises every translucent pixel (measured: 5,224 samples of one 45x53 raster moved)',
-  );
-  return bad();
-}
-
-function runPolySuite(): number {
-  section('raster: fillPoly');
-  const { say, bad } = counter();
-  const m: Mask = { width: 6, height: 6, data: new Uint8Array(36) };
-  fillPoly(m, [
-    [0, 0],
-    [4, 0],
-    [0, 4],
-  ]);
-  say(
-    'PL01_A_RIGHT_TRIANGLE_FILLS_THE_HAND_COMPUTED_PIXELS',
-    sameRows(m, ['#####.', '####..', '###...', '##....', '#.....', '......']),
-    `(0,0) (4,0) (0,4) -> ${rowsOf(m).join('/')}; rows 0 to 3 span x from 0 to 4-y, row 4 is the vertex alone`,
-    'the reference rasterises every mesh triangle to measure art coverage; the edge pixels are part of what cv2 sets',
-  );
-
-  const clipped: Mask = { width: 4, height: 4, data: new Uint8Array(16) };
-  fillPoly(clipped, [
-    [-2, -2],
-    [5, -2],
-    [5, 5],
-    [-2, 5],
-  ]);
-  const frac = threw(() =>
-    fillPoly({ width: 2, height: 2, data: new Uint8Array(4) }, [
-      [0.5, 0],
-      [1, 1],
-      [0, 1],
-    ]),
-  );
-  say(
-    'PL02_A_POLYGON_COVERING_THE_IMAGE_FILLS_IT_AND_A_FRACTIONAL_VERTEX_IS_REFUSED',
-    clipped.data.every((v) => v === 1) && frac !== null && frac.includes('not integral'),
-    `a square around a 4x4 mask -> ${rowsOf(clipped).join('/')}; a vertex at 0.5: ${frac ?? 'accepted'}`,
-    'clipped edges start from their clipped endpoints in cv2, and the reference rounds its vertices at the call site — rounding here would hide it',
-  );
-
-  // Left edge from (3,0) to (0,4): x = 3 - 3y/4, so at row 3 it is 0.75. cv2
-  // rounds a span's LEFT end up (to 1) and its right end down, and the edge's
-  // own 8-connected line lights (1,3) — so (0,3) stays empty. A fill that
-  // floored the left end as well would light it.
-  const slant: Mask = { width: 8, height: 5, data: new Uint8Array(40) };
-  fillPoly(slant, [
-    [3, 0],
-    [7, 4],
-    [0, 4],
-  ]);
-  const expectSlant = ['...#....', '..###...', '.#####..', '.######.', '########'];
-  say(
-    'PL03_A_SPANS_LEFT_END_IS_ROUNDED_UP_AS_CV2_ROUNDS_IT',
-    sameRows(slant, expectSlant),
-    `(3,0) (7,4) (0,4) -> ${rowsOf(slant).join('/')}; required ${expectSlant.join('/')} (row 3: the edge is at x = 0.75, the span starts at 1)`,
-    'the rows were also measured against cv2.fillPoly on this triangle; the left-end rounding is the one detail that decides whether a mesh edge pixel counts as covered',
-  );
-  return bad();
-}
-
-function runCompositeSuite(): number {
-  section('raster: alphaComposite, crop, pad');
-  const { say, bad } = counter();
-  const blue = rgba(1, 1, [[0, 0, 255, 255]]);
-  const over = px(alphaComposite(blue, rgba(1, 1, [[255, 0, 0, 128]])), 0, 0);
-  say(
-    'AC01_HALF_RED_OVER_BLUE_IS_PILS_INTEGER_ANSWER',
-    over.join(',') === '128,0,127,255',
-    `alpha 128 red over opaque blue -> ${over.join(',')}; by hand in PIL's arithmetic coef1 = 128*255*255*128/65025 = 16384, red = ((255*16384 + 16384) through the /255 shift) >> 7 = 128, blue 127`,
-    "Image.alpha_composite is what the reference recomposes and seam-checks with, so the port's composite has to be PIL's to the level",
-  );
-
-  const kept = px(alphaComposite(blue, rgba(1, 1, [[9, 9, 9, 0]])), 0, 0);
-  const small = rgba(2, 2, [
-    [1, 1, 1, 255],
-    [2, 2, 2, 255],
-    [3, 3, 3, 255],
-    [4, 4, 4, 255],
-  ]);
-  const offside = alphaComposite(newRaster(2, 2), small, 1, 1);
-  say(
-    'AC02_A_TRANSPARENT_SOURCE_LEAVES_THE_DESTINATION_AND_AN_OFFSET_IS_CLIPPED',
-    kept.join(',') === '0,0,255,255' && px(offside, 1, 1).join(',') === '1,1,1,255' && px(offside, 0, 0)[3] === 0,
-    `transparent over blue -> ${kept.join(',')}; a 2x2 placed at (1,1) on a 2x2 puts its first pixel at (1,1) and nothing at (0,0)`,
-    'a composite that wrote the transparent source colour would tint every seam',
-  );
-
-  const out = threw(() => crop(small, 1, 1, 2, 2));
-  const padded = pad(crop(small, 1, 0, 1, 2), 1, 0, 0, 1, [7, 7, 7, 7]);
-  say(
-    'AC03_CROP_REFUSES_A_WINDOW_OUTSIDE_AND_PAD_PLACES_THE_SOURCE',
-    out !== null && out.includes('outside') && padded.width === 2 && padded.height === 3 && px(padded, 1, 0).join(',') === '2,2,2,255' && px(padded, 0, 0).join(',') === '7,7,7,7',
-    `crop 1,1 2x2 of a 2x2: ${out ?? 'accepted'}; the right column padded left 1 and bottom 1 is ${padded.width}x${padded.height} with the source at (1,0)`,
-    'PIL pads an out-of-range crop with zeros; the port refuses, because a part box outside its layer is a measurement error, not an edge',
-  );
-  return bad();
-}
-
-function runPngSuite(): number {
-  section('png: the rig-c codec');
-  const { say, bad } = counter();
-  const r = rgba(3, 2, [
-    [255, 0, 0, 255],
-    [0, 255, 0, 128],
-    [0, 0, 255, 0],
-    [1, 2, 3, 4],
-    [250, 251, 252, 253],
-    [0, 0, 0, 0],
-  ]);
-  const bytes = encodePngBytes(r);
-  const again = encodePngBytes(r);
-  const back = decodePngBytes(bytes, 'in-memory');
-  say(
-    'PN01_ENCODE_THEN_DECODE_IS_THE_SAME_PIXELS_AND_THE_SAME_BYTES_TWICE',
-    back.width === 3 && back.height === 2 && Buffer.from(back.data).equals(Buffer.from(r.data)) && Buffer.from(bytes).equals(Buffer.from(again)),
-    `a 3x2 RGBA raster with translucent and fully transparent pixels round-trips exactly, and two encodes are the same ${bytes.length} bytes`,
-    'straight alpha must survive the codec untouched, and an output written twice must be the same file (determinism is a contract)',
-  );
-
-  const notPng = threw(() => decodePngBytes(new TextEncoder().encode('GIF89a not a png at all'), 'fake.png'));
-  say(
-    'PN02_A_FILE_THAT_IS_NOT_A_PNG_IS_REFUSED_NAMING_IT',
-    notPng !== null && notPng.includes('fake.png'),
-    `GIF bytes labelled fake.png: ${notPng ?? 'accepted'}`,
-    "rig-c's assertPng names what a file is when it is not a PNG; without it the refusal is an inflate error about a file that was never one",
-  );
-  return bad();
 }
 
 // ---------------------------------------------------------------------------
@@ -64806,12 +64409,26 @@ function runDepthMapSuite(): number {
   return bad();
 }
 
-type MovedSuiteKey = 'raster-blur' | 'raster-warp';
+type MovedSuiteKey =
+  | 'raster-components'
+  | 'raster-morph'
+  | 'raster-blur'
+  | 'raster-resize'
+  | 'raster-warp'
+  | 'raster-poly'
+  | 'raster-composite'
+  | 'png';
 const MOVED_SUITE_FILES = {
+  'raster-components': 'selftest/suites/raster-components.ts',
+  'raster-morph': 'selftest/suites/raster-morph.ts',
   'raster-blur': 'selftest/suites/raster-blur.ts',
+  'raster-resize': 'selftest/suites/raster-resize.ts',
   'raster-warp': 'selftest/suites/raster-warp.ts',
+  'raster-poly': 'selftest/suites/raster-poly.ts',
+  'raster-composite': 'selftest/suites/raster-composite.ts',
+  'png': 'selftest/suites/png.ts',
 } as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
-const SELFTEST_MODULE_FILES = ['selftest/support.ts', ...Object.values(MOVED_SUITE_FILES)];
+const SELFTEST_MODULE_FILES = ['selftest/support.ts', 'selftest/raster-fixtures.ts', ...Object.values(MOVED_SUITE_FILES)];
 
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
   ['behind-seams', runBehindSeamSuite],

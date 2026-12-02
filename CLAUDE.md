@@ -299,8 +299,10 @@ What a lane runs before it reports, where, and how often. CI is split into a lig
 ## The selftest and its fixtures
 
 `selftest.ts` is the entry point and holds the suite registry and shard
-schedule. The `raster-blur` and `raster-warp` suite bodies live in
-`selftest/suites/<key>.ts`. TypeScript, ESLint and the staged-file hook cover
+schedule. The `raster-components`, `raster-morph`, `raster-blur`,
+`raster-resize`, `raster-warp`, `raster-poly`, `raster-composite`, and `png`
+suite bodies live in `selftest/suites/<key>.ts`.
+TypeScript, ESLint and the staged-file hook cover
 the selftest modules. CI selects suites from root-file hunks and exact path
 rules for the moved suite files. Shared and unclassified paths under
 `selftest/` select the full tier.

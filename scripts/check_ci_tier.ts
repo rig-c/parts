@@ -1204,7 +1204,16 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   assert.equal(mapPlan.tier, 'full');
   assert.equal(mapPlan.suites.length, reg.allSuiteKeys.length);
 
-  for (const key of ['raster-blur', 'raster-warp']) {
+  for (const key of [
+    'raster-components',
+    'raster-morph',
+    'raster-blur',
+    'raster-resize',
+    'raster-warp',
+    'raster-poly',
+    'raster-composite',
+    'png',
+  ]) {
     const file = `selftest/suites/${key}.ts`;
     assert.ok(tracked.includes(file), `tree inventory must include ${file}`);
     assert.equal(matchPathRule(file)?.pattern, file, `${file} must match its exact rule before the selftest fallback`);

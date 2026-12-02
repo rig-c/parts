@@ -91,8 +91,14 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   // 3. cli.ts, the selftest entry, and extracted selftest modules
   { pattern: 'cli.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'CLI dispatcher and flags tested by cli and TY13/TY15/TY16/TY40 in tree; depth-map conversion exercised by depth-maps' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
+  { pattern: 'selftest/suites/raster-components.ts', suites: ['raster-components'], why: 'suite body registered as raster-components in selftest.ts' },
+  { pattern: 'selftest/suites/raster-morph.ts', suites: ['raster-morph'], why: 'suite body registered as raster-morph in selftest.ts' },
   { pattern: 'selftest/suites/raster-blur.ts', suites: ['raster-blur'], why: 'suite body registered as raster-blur in selftest.ts' },
+  { pattern: 'selftest/suites/raster-resize.ts', suites: ['raster-resize'], why: 'suite body registered as raster-resize in selftest.ts' },
   { pattern: 'selftest/suites/raster-warp.ts', suites: ['raster-warp'], why: 'suite body registered as raster-warp in selftest.ts' },
+  { pattern: 'selftest/suites/raster-poly.ts', suites: ['raster-poly'], why: 'suite body registered as raster-poly in selftest.ts' },
+  { pattern: 'selftest/suites/raster-composite.ts', suites: ['raster-composite'], why: 'suite body registered as raster-composite in selftest.ts' },
+  { pattern: 'selftest/suites/png.ts', suites: ['png'], why: 'suite body registered as png in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
