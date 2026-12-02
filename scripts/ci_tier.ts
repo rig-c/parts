@@ -166,6 +166,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/corpus.ts', suites: ['corpus'], why: 'suite body registered as corpus in selftest.ts' },
   { pattern: 'selftest/suites/auto-mesh-examples.ts', suites: ['auto-mesh-examples'], why: 'suite body registered as auto-mesh-examples in selftest.ts' },
   { pattern: 'selftest/suites/mesh-stats.ts', suites: ['mesh-stats'], why: 'suite body registered as mesh-stats in selftest.ts' },
+  { pattern: 'selftest/suites/assemble-examples.ts', suites: ['assemble-examples'], why: 'suite body registered as assemble-examples in selftest.ts' },
+  { pattern: 'selftest/suites/chain.ts', suites: ['chain'], why: 'suite body registered as chain in selftest.ts' },
+  { pattern: 'selftest/suites/readme-loop.ts', suites: ['readme-loop'], why: 'suite body registered as readme-loop in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
@@ -741,6 +744,14 @@ export function buildSelftestFunctionIndex(selftestSource?: string, caseGroupSou
   if (useCache && cachedFnIndex !== null) return cachedFnIndex;
   const text = selftestSource ?? readFileSync(join(ROOT, 'selftest.ts'), 'utf8');
   const { registry: reg, rootImports } = readRegistrySources(selftestSource, caseGroupSources);
+  const importedBySuite = new Map(rootImports);
+  if (useCache) {
+    for (const key of ['assemble-examples', 'chain', 'readme-loop']) {
+      const path = `selftest/suites/${key}.ts`;
+      const module = ts.createSourceFile(path, readFileSync(join(ROOT, path), 'utf8'), ts.ScriptTarget.Latest, true);
+      importedBySuite.set(key, rootValueImports(module));
+    }
+  }
   const sf = ts.createSourceFile('selftest.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
   const fnDefs: Array<{ name: string; startLine: number; endLine: number; bodyText: string }> = [];
@@ -788,7 +799,7 @@ export function buildSelftestFunctionIndex(selftestSource?: string, caseGroupSou
   // A moved suite's named value imports from the root can still own root hunks.
   const fnToSuites = new Map<string, Set<string>>();
   for (const [suiteFn, suiteKey] of suiteFnToKey) {
-    const queue = [suiteFn, ...(rootImports.get(suiteKey) ?? []).filter((name) =>
+    const queue = [suiteFn, ...(importedBySuite.get(suiteKey) ?? []).filter((name) =>
       fnNames.has(name) && !harnessFns.has(name) && !suiteFnToKey.has(name),
     )];
     const visited = new Set(queue);

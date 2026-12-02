@@ -1130,6 +1130,14 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   });
   assert.equal(caseGroupsPlan.tier, 'light');
   assert.deepEqual([...caseGroupsPlan.suites].sort(), ['check', 'cli', 'tree']);
+  for (const [helper, suite] of [
+    ['sampleProduction', 'assemble-examples'],
+    ['runValidationFeatureUnit', 'chain'],
+    ['pasteSites', 'readme-loop'],
+  ]) {
+    assert.ok(idx.ranges.some(range => range.name === helper && range.suites.includes(suite)),
+      `${suite} must own edits to its shared root helper ${helper}`);
+  }
 
   const pr1317 = planCiTier({
     eventName: 'pull_request',
@@ -1282,6 +1290,9 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
     'corpus',
     'auto-mesh-examples',
     'mesh-stats',
+    'assemble-examples',
+    'chain',
+    'readme-loop',
     'cli',
     'check',
   ]) {
