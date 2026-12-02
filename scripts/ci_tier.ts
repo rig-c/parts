@@ -139,6 +139,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/setup-painting.ts', suites: ['setup-painting'], why: 'suite body registered as setup-painting in selftest.ts' },
   { pattern: 'selftest/suites/boundary-colour.ts', suites: ['boundary-colour'], why: 'suite body registered as boundary-colour in selftest.ts' },
   { pattern: 'selftest/suites/build.ts', suites: ['build'], why: 'suite body registered as build in selftest.ts' },
+  { pattern: 'selftest/suites/scene.ts', suites: ['scene'], why: 'suite body registered as scene in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
