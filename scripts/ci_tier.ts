@@ -105,6 +105,17 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/subset-cover.ts', suites: ['subset-cover'], why: 'suite body registered as subset-cover in selftest.ts' },
   { pattern: 'selftest/suites/foot-ownership.ts', suites: ['foot-ownership'], why: 'suite body registered as foot-ownership in selftest.ts' },
   { pattern: 'selftest/suites/take-layers.ts', suites: ['take-layers'], why: 'suite body registered as take-layers in selftest.ts' },
+  { pattern: 'selftest/suites/joint-contact.ts', suites: ['joint-contact'], why: 'suite body registered as joint-contact in selftest.ts' },
+  { pattern: 'selftest/suites/limb-slots.ts', suites: ['limb-slots'], why: 'suite body registered as limb-slots in selftest.ts' },
+  { pattern: 'selftest/suites/limb-layout.ts', suites: ['limb-layout'], why: 'suite body registered as limb-layout in selftest.ts' },
+  { pattern: 'selftest/suites/hybrid-limb.ts', suites: ['hybrid-limb'], why: 'suite body registered as hybrid-limb in selftest.ts' },
+  { pattern: 'selftest/suites/front-slot.ts', suites: ['front-slot'], why: 'suite body registered as front-slot in selftest.ts' },
+  { pattern: 'selftest/suites/arm-split-upgrade.ts', suites: ['arm-split-upgrade'], why: 'suite body registered as arm-split-upgrade in selftest.ts' },
+  { pattern: 'selftest/suites/alternate-tips.ts', suites: ['alternate-tips'], why: 'suite body registered as alternate-tips in selftest.ts' },
+  { pattern: 'selftest/suites/alternate-layers.ts', suites: ['alternate-layers'], why: 'suite body registered as alternate-layers in selftest.ts' },
+  { pattern: 'selftest/suites/editor-receipts.ts', suites: ['editor-receipts'], why: 'suite body registered as editor-receipts in selftest.ts' },
+  { pattern: 'selftest/suites/depth-maps.ts', suites: ['depth-maps'], why: 'suite body registered as depth-maps in selftest.ts' },
+  { pattern: 'selftest/suites/config-write.ts', suites: ['config-write'], why: 'suite body registered as config-write in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B

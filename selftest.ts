@@ -42,7 +42,6 @@ import { runPaintingEdgeChecks } from './tools/check_painting_edges.ts';
 import { runProjectConfigChecks } from './tools/check_project_config.ts';
 import { runGroundConfigChecks, runGroundExampleChecks, runGroundUnitChecks } from './tools/check_ground.ts';
 import { runSeamConfigChecks } from './tools/check_seam_config.ts';
-import { runJointContactChecks } from './tools/check_joint_contact.ts';
 import { runBehindSeamChecks } from './tools/check_behind_seams.ts';
 import { runSetupPaintingChecks } from './tools/check_setup_painting.ts';
 import { runBoundaryColourChecks } from './tools/check_boundary_colour.ts';
@@ -55,8 +54,18 @@ import { runArtJointChecks } from './tools/check_art_joints.ts';
 import { runRunRecordCliChecks, runRunRecordPureChecks } from './tools/check_run_record.ts';
 import { runTurnUnitPrecedenceChecks } from './tools/check_turn_unit_precedence.ts';
 import { runAuthoredUnitDepthChecks } from './tools/check_authored_unit_depth.ts';
-import { runDepthMapChecks } from './tools/check_depthmaps.ts';
 import { runTakeLayersSuite } from './selftest/suites/take-layers.ts';
+import { runJointContactSuite as runJointContactSuiteImpl } from './selftest/suites/joint-contact.ts';
+import { runLimbSlotSuite as runLimbSlotSuiteImpl } from './selftest/suites/limb-slots.ts';
+import { runLimbLayoutSuite as runLimbLayoutSuiteImpl } from './selftest/suites/limb-layout.ts';
+import { runHybridLimbSuite as runHybridLimbSuiteImpl } from './selftest/suites/hybrid-limb.ts';
+import { runFrontSlotSuite as runFrontSlotSuiteImpl } from './selftest/suites/front-slot.ts';
+import { runArmSplitUpgradeSuite as runArmSplitUpgradeSuiteImpl } from './selftest/suites/arm-split-upgrade.ts';
+import { runAlternateTipsSuite as runAlternateTipsSuiteImpl } from './selftest/suites/alternate-tips.ts';
+import { runAlternateLayersSuite as runAlternateLayersSuiteImpl } from './selftest/suites/alternate-layers.ts';
+import { runEditorReceiptsSuite as runEditorReceiptsSuiteImpl } from './selftest/suites/editor-receipts.ts';
+import { runDepthMapSuite as runDepthMapSuiteImpl } from './selftest/suites/depth-maps.ts';
+import { runConfigWriteSuite as runConfigWriteSuiteImpl } from './selftest/suites/config-write.ts';
 import { runRegionToleranceBindingChecks } from './tools/check_take_region.ts';
 import { runRequirementsNamedChecks } from './tools/check_requirements_named.ts';
 import { prepareSeeThroughInput } from './src/seethrough-transform.ts';
@@ -64,18 +73,14 @@ import { runSeeThroughTransformChecks } from './tools/check_seethrough_transform
 import { runPlateChecks } from './tools/check_plate.ts';
 import { runPartVisibilityChecks, runSourceOverlapChecks } from './tools/check_part_visibility.ts';
 import { runVisibilityChecks } from './tools/check_visibility.ts';
-import { runEditorReceiptChecks } from './tools/check_editor_receipts.ts';
 import { writeEditorReceiptFixture } from './fixtures/editor_receipts.ts';
-import { runEditedPartChecks, runEditedReferenceCwdChecks } from './tools/check_edited_parts.ts';
+import { runEditedReferenceCwdChecks } from './tools/check_edited_parts.ts';
 import { readDocument } from './tools/fixtures/read_document.ts';
-import { runOutlineSpeckChecks } from './tools/check_outline_specks.ts';
 import { runExternalReceiptChecks } from './tools/check_external_receipt.ts';
-import { runReplacePartsChecks } from './tools/check_replace_parts.ts';
 import { runBustLandmarkChecks } from './tools/check_bust_landmarks.ts';
 import { runBustMovedChecks } from './tools/check_bust_moved.ts';
 import { runBustShapeChecks } from './tools/check_bust_shape.ts';
 import { runNeckBustChecks } from './tools/check_neck_bust.ts';
-import { runEditedPartWriterChecks } from './tools/check_edited_part_writer.ts';
 import { runPartSourceChecks } from './tools/check_part_sources.ts';
 import { runReadmePolicyChecks } from './scripts/readme_policy.ts';
 import { runVerifyNovaChecks } from './scripts/verify_nova.ts';
@@ -99,7 +104,6 @@ import { SETUP_PAINTING_LINE as SETUP_PAINTING_LINE978, UNDECLARED_SETUP_PAINTIN
 import { softTrailBounds, cleanedOccluderFixture, softOccluderFixture, softTrailDiff, yieldLimbCoverFixture, SOFT_SKIN } from './fixtures/soft_occluder.ts';
 import { runYieldContourChecks } from './tools/check_yield_contour.ts';
 import { yieldRimFixture, rimCount, rimPixel } from './fixtures/yield_rim.ts';
-import { writeHybridFixture } from './fixtures/hybrid_limb.ts';
 import { AUTOMATIC_WRITERS as AW817, EXCLUDED_PIXEL, NOT_OVERRIDDEN_PIXEL, STAGE_MAP_FILE, type PartStageMap, type StageMap, compactValueBaseline, pixelProvenance, provenanceAddsUp, provenanceLines } from './src/provenance.ts';
 import { runTurnBlendChecks } from './tools/check_turn_blend.ts';
 import { runTurnOverlapChecks } from './tools/check_turn_overlap.ts';
@@ -107,24 +111,17 @@ import { runTurnBandOverlapChecks } from './tools/check_turn_band_overlap.ts';
 import { runTurnRollChecks } from './tools/check_turn_roll.ts';
 import { runTurnSurfaceChecks } from './tools/check_turn_surface.ts';
 import { runTurnSurfaceStopChecks } from './tools/check_turn_surface_stops.ts';
-import { runBaseAnchorChecks } from './tools/check_base_anchor.ts';
 import { runNeckDraftChecks, runNeckDraftRenderChecks } from './tools/check_neck_draft.ts';
 import { runDepthSheetChecks, runDepthSheetCoreChecks, runDepthSheetStillChecks } from './tools/check_depthsheets.ts';
 import { runWaistSuite } from './selftest/suites/waist.ts';
 import { runMotionSeamContractCases, runMotionSeamDocumentationCases, runStoppedMotionSeamCase } from './tools/fixtures/motion_seam_controls.ts';
 import { runExplicitMeshChecks } from './tools/check_explicitmesh.ts';
-import { runAlternateLayerChecks } from './tools/check_alternate_layers.ts';
-import { runAlternateCutLayerChecks } from './tools/check_alternate_cut_layers.ts';
-import { runGatherOptOutChecks } from './tools/check_gather_optout.ts';
 import { parseAltArg } from './tools/alternate-cli.ts';
 import { encodeCheckReceipt, readBuildReceipt, readBuildChild, selectedRigcCommand } from './tools/build-process.ts';
 import { runSetAnchorChecks } from './tools/check_set_anchor.ts';
-import { runSetFocusChecks } from './tools/check_set_focus.ts';
 import { runRemeshGateCopyChecks, runRetuneGateCopyChecks, runRevisionChainChecks } from './tools/check_revision_chain.ts';
 import { compareExpected, firstKeyOutOfOrder, keyOrderDigest, machineClass, MACHINE_CLASS_FILE, machineClassLine, recordedKeyOrder } from './tools/expected_form.ts';
 import { composePublicExample } from './tools/regenerate_examples.ts';
-import { runConfigWriteChecks } from './tools/check_configwrite.ts';
-import { readConfigWriteTarget, stageConfigWrite } from './tools/configwrite.ts';
 import { runCorePointerSuite } from './selftest/suites/core-pointer.ts';
 import { runLayerBoundsChecks } from './tools/check_layer_bounds.ts';
 import { argvPathFromOut, BUILD_RUN_FILE, CHECK_RUN_FILE, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, readPackageIdentity, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStamp } from './src/runstamp.ts';
@@ -225,13 +222,7 @@ import ts from 'typescript';
 import { runNamedCutSkirtChecks } from './tools/check_named_cut_skirt.ts';
 import { runChainInheritSuite } from './selftest/suites/chain-inherit.ts';
 import { runSubsetCoverSuite } from './selftest/suites/subset-cover.ts';
-import { runAlternateTipsChecks } from './tools/check_alternate_tips.ts';
 import { runFootOwnershipSuite } from './selftest/suites/foot-ownership.ts';
-import { runLimbSlotChecks } from './tools/check_limb_slots.ts';
-import { runHybridLimbChecks } from './tools/check_hybrid_limb.ts';
-import { runLimbLayoutChecks } from './tools/check_limb_layout.ts';
-import { runFrontSlotChecks } from './tools/check_front_slot.ts';
-import { runArmSplitUpgradeChecks } from './tools/check_arm_split_upgrade.ts';
 import {
   assembleConfig,
   paint,
@@ -617,7 +608,7 @@ import { ALIASES, AliasTarballError, compareTarballs, MANIFEST as ALIAS_MANIFEST
 import { confirmAlias, DEFAULT_ALIAS_WAIT_MINUTES, EXIT_ALIAS_WAIT, EXIT_NOT_SERVED } from './scripts/install_smoke.ts';
 import { blobId, checkExampleInputs, type Copier, FETCH_RECORD, recordText, runSync } from './scripts/example_inputs.ts';
 import { BLINK, blinkHoldMisses, CONTROL_SUFFIX, framesInside, IDLE_FPS, type MotionKey, type MotionSpec, sineTrack, TIME_SLACK } from './src/motion.ts';
-import { ANIMATIONS_FROM_SPEC, type AutoSpec, type Blink, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, CONFIG_REQUIRES, CONFIG_SECTIONS, type ConfigDoor, type ConfigSection, CONSTRAINT_BONE_FIELDS, type ContourRegionSpec, contourRegionsOf, type Cut, DEFAULT_BUST_ALPHA, DEFAULT_BUST_CLEARANCE, deriveBustRegions, type Extend, type Generation, isDoorKey, type LatticeMeshSpec, type Limb, loadClothConfig, loadConfig, loadConfigAndAnimations, loadEarlyConfig, loadPaintConfig, type Patch, type PlanEntry, type Point, parseConfig, parseEarlyConfig, parseProposalSections, type Segment, type SkeletonSections, turnMovingPartPair } from './src/config.ts';
+import { ANIMATIONS_FROM_SPEC, type AutoSpec, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, CONFIG_REQUIRES, CONFIG_SECTIONS, type ConfigDoor, type ConfigSection, CONSTRAINT_BONE_FIELDS, type ContourRegionSpec, contourRegionsOf, type Cut, DEFAULT_BUST_ALPHA, DEFAULT_BUST_CLEARANCE, deriveBustRegions, type Extend, type Generation, isDoorKey, type LatticeMeshSpec, type Limb, loadClothConfig, loadConfig, loadConfigAndAnimations, loadEarlyConfig, loadPaintConfig, type Patch, type PlanEntry, type Point, parseConfig, parseEarlyConfig, parseProposalSections, type Segment, type SkeletonSections, turnMovingPartPair } from './src/config.ts';
 import { BUST_FIT_ALPHA, BUST_FIT_CLEARANCE, BUST_RESIDUAL_BOUND_PX, CALIBRATED_BUST_FIXTURES, midlineFallbackCleavage } from './fixtures/bust.ts';
 import { RIG_BONE_INHERIT, RIG_KEYS, RIG_SKIN_CONSTRAINT_KEYS } from '@rig-c/core/rig';
 import { expandStops } from '@rig-c/core/stop';
@@ -63636,43 +63627,11 @@ function runFetchExamplesSuite(): number {
 }
 
 function runLimbSlotSuite(): number {
-  section('limb-slots: exclusively bound riders close each declared limb block');
-  const { say, bad } = counter();
-  const dir = temp('limb-slots');
-  let index = 0;
-  try {
-    runLimbSlotChecks(dir, (name, pass, detail) => say(`LS${String(++index).padStart(2, '0')}_${name.toUpperCase()}`, pass, detail,
-      'issue #646: explicit all-attachment ownership, stable local slot closure, in-memory identity fault with native restoration, mixed-binding limits and unchanged no-limbs output'));
-    runGatherOptOutChecks(join(dir, 'gather-optout'), (name, pass, detail) => say(`RGO${String(++index).padStart(2, '0')}_${name.toUpperCase()}`, pass, detail,
-      'issue #680: declared per-rider gathering opt-out, unchanged binding and authored setup composite, named non-rider refusal and single-target placement limits'), rigcRunnerAt(suiteRigc(), spawnRigc));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
+  return runLimbSlotSuiteImpl(suiteRigc, spawnRigc);
 }
 
 function runEditorReceiptsSuite(): number {
-  section('editor-receipts: every edited image carries a receipt held to its bytes');
-  const { say, bad } = counter();
-  const dir = temp('editor-receipts');
-  let index = 0;
-  try {
-    runEditorReceiptChecks(dir, (name, pass, detail) => say(`ER${String(++index).padStart(2, '0')}_${name}`, pass, detail, 'issue #946: generated rectangles; receipts verified by sha256, demanded only under required'));
-    let editedIndex = 0;
-    runEditedPartChecks(join(dir, 'edited-parts'), (name, pass, detail) => say(`EP1278${String(++editedIndex).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #1278: final rig-space file bytes, receipt census, whole-file trace, strict metadata and refusal atomicity over successful outputs'));
-    let writerIndex = 0;
-    runEditedPartWriterChecks(join(dir, 'writer'), (name, pass, detail) => say(`EPW${String(++writerIndex).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #1328: shipped command, byte-preserving receipt splice, explicit configs, existing receipt readers and build baseline authority'));
-    let speckIndex = 0;
-    runOutlineSpeckChecks(join(dir, 'outline-specks'), (name, pass, detail) => say(`OSR${String(++speckIndex).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #1383: hand-placed outline specks on a part edge, removed by a receipted edit; count and 8-connected boxes computed by hand'));
-    const replaceCase = (name: string, pass: boolean, detail: string): void => say(`RPL1635_${name}`, pass, detail,
-      'issue #1635: recorded-set derivation through the shipped CLI with independent file and pixel checks');
-    runReplacePartsChecks(join(dir, 'replace-parts'), runCli, replaceCase);
-  }
-  finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runEditorReceiptsSuiteImpl(runCli);
 }
 
 function runPartSourcesSuite(): number | null {
@@ -63688,18 +63647,7 @@ function runPartSourcesSuite(): number | null {
 }
 
 function runAlternateLayersSuite(): number {
-  section('alternate-layers: covered parts select named run layers');
-  const { say, bad } = counter();
-  const dir = temp('alternate-layers');
-  let index = 0;
-  try {
-    runBaseAnchorChecks(join(dir, 'base-anchor'), (name, pass, detail) => say(`BA${String(++index).padStart(2, '0')}_${name}`, pass, detail, 'issue #780: explicit base region axes, paired patches, unchanged source bytes and named base-offset mutants'), rigcRunnerAt(suiteRigc(), spawnRigc));
-    runAlternateCutLayerChecks(dir, (name, pass, detail) => say(`AZ${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issues #714, #726: independent cut-piece pixels never re-source or retain the parent polygon, and check --set raised measures all 10 of 10 bars with planted failure mutants'), rigcRunnerAt(suiteRigc(), spawnRigc));
-    runAlternateLayerChecks(dir, (name, pass, detail) => say(`AZ${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #666: source provenance, logical limb cuts, caps, islands and base exclusions on reader-validated public controls'));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runAlternateLayersSuiteImpl(suiteRigc, spawnRigc);
 }
 
 function runSetupPaintingSuite(): number {
@@ -63754,33 +63702,7 @@ function runArtJointSuite(): number {
 }
 
 function runAlternateTipsSuite(): number {
-  section('alternate-tips: explicit source-crop endpoints with recorded rig provenance');
-  const { say, bad } = counter();
-  const dir = temp('alternate-tips');
-  let index = 0;
-  try {
-    runSetFocusChecks(join(dir, 'focus'), (name, pass, detail) => say(`SF${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #719: authored painting points through the coordinate door, absent omission and named pre-output refusals'));
-    runAlternateTipsChecks(dir, (name, pass, detail) => say(`AT${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #652: explicit per-set endpoints, unchanged origin/rotation, recorded provenance and public source-bound ownership'), rigcRunnerAt(suiteRigc(), spawnRigc));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
-}
-
-function runHybridProvenanceCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  const dir = temp('hybrid-value-provenance');
-  try {
-    writeHybridFixture(dir);
-    const r = assemble({ ...fixtureInput(dir), seamRule: 'near-white' });
-    const band = r.parts.parts.find(p => p.limb?.band !== undefined);
-    say('HY817_REAL_HYBRID_COPIES_INHERIT_VALUE_LINEAGE',
-      band !== undefined && band.provenance?.unchanged_layer_px === band.opaque_px &&
-      r.parts.parts.every(p => p.provenance !== undefined && provenanceAddsUp(p.provenance, p.opaque_px) && !p.provenance.automatic.some(e => e.stage === 'limbHybrid' || e.stage === 'limbSplit' || e.stage === 'unattributed')),
-      JSON.stringify(r.parts.parts.map(p => ({ name: p.name, ...p.provenance }))),
-      'the existing source-bound hybrid fixture transfers the same RGBA at the same coordinates into the band and rigid neighbours; the value axis must not relabel copies as automatic colour changes');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return runAlternateTipsSuiteImpl(suiteRigc, spawnRigc);
 }
 
 function runGhostProvenanceCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
@@ -63813,289 +63735,27 @@ function runGhostProvenanceCases(say: (name: string, ok: boolean, detail: string
 }
 
 function runHybridLimbSuite(): number {
-  section('hybrid-limb: source-bound joint bands and unchanged absent mode');
-  const { say, bad } = counter();
-  const dir = temp('hybrid-limb');
-  let index = 0;
-  try {
-    runHybridProvenanceCases(say);
-    runHybridLimbChecks(dir, (name, pass, detail) => say(`HY${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #399: a continuous source band on exactly two carriers, with rigid outer pieces and named refusals; renderer acceptance is measured separately'));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runHybridLimbSuiteImpl(fixtureInput);
 }
 
 function runLimbLayoutSuite(): number {
-  section('limb-layout: explicit source-bound producer adjacency and final companion');
-  const { say, bad } = counter();
-  const dir = temp('limb-layout');
-  let index = 0;
-  try {
-    runLimbLayoutChecks(dir, (name, pass, detail) => say(`LY${String(++index).padStart(2, '0')}_${name}`, pass, detail,
-      'issue #647: explicit segment scope, inherited exclusive riders, disjoint adjacency, accepted-byte companion and green-only lifecycle; no pose-consumer acceptance'), rigcRunnerAt(suiteRigc(), spawnRigc));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
+  return runLimbLayoutSuiteImpl(suiteRigc, spawnRigc);
 }
 
 function runFrontSlotSuite(): number {
-  section('front-slot: a gesture set draws a limb segment on its front slot');
-  const { say, bad } = counter();
-  const dir = temp('front-slot');
-  try {
-    runFrontSlotChecks(dir, (name, pass, detail) => say(name, pass, detail,
-      'issue #664: an empty-at-setup front slot after its declared target, a set covering it and hiding the base slot, the set still and seam in front order, an unchanged setup render, and every new refusal by name'), rigcRunnerAt(suiteRigc(), spawnRigc));
-    // Reuse the unchanged real fixture: torso x[18,44), upperarm x[9,16)
-    // cannot share a setup alpha band. The gesture forearm is not segment0.
-    const out = join(dir, 'front', 'out');
-    // #705: reuse the produced fixture, add a second declared alternative with
-    // the same drawing bytes and a distinct attachment identity on each slot.
-    // No simultaneous player activation is claimed by this producer/check test.
-    const shared = join(dir, 'shared-front');
-    cpSync(out, shared, { recursive: true });
-    const sharedParts = readParts(join(shared, 'parts.json'));
-    const first = sharedParts.alternates?.find(a => a.name === 'chest');
-    if (first === undefined) throw new Error('front fixture has no chest alternate');
-    const second = structuredClone(first); second.name = 'second';
-    second.slots = Object.fromEntries(Object.entries(first.slots).map(([slot, name]) => {
-      if (!name.startsWith('chest_')) throw new Error('front fixture attachment prefix unavailable');
-      return [slot, 'second_' + name.slice('chest_'.length)];
-    }));
-    const sharedRigPath = join(shared, 'rig', 'rig.json');
-    const sharedRig = JSON.parse(readFileSync(sharedRigPath, 'utf8')) as {
-      images: string; skins: Record<string, Record<string, Record<string, unknown>>>;
-    };
-    const originalRigPath = join(out, 'rig', 'rig.json');
-    const originalRig = JSON.parse(readFileSync(originalRigPath, 'utf8')) as typeof sharedRig;
-    const originalImageHome = resolve(dirname(originalRigPath), originalRig.images);
-    const clonedImageHome = join(shared, 'rig', 'shared-source-images');
-    cpSync(originalImageHome, clonedImageHome, { recursive: true });
-    sharedRig.images = relative(dirname(sharedRigPath), clonedImageHome);
-    const imageHash = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
-    const originalBindings = Object.entries(originalRig.skins).flatMap(([skin, slots]) =>
-      Object.entries(slots).flatMap(([slot, attachments]) => Object.entries(attachments).map(([name, value]) => {
-        const attachment = value as Record<string, unknown>;
-        if (typeof attachment.image !== 'string') throw new Error('front fixture source image binding unavailable');
-        return { skin, slot, name, attachment: JSON.stringify(attachment), image: attachment.image, sha256: imageHash(resolve(originalImageHome, attachment.image)) };
-      })));
-    const { images: _originalImages, skins: _originalSkins, ...originalGeometry } = originalRig;
-    for (const [slot, oldName] of Object.entries(first.slots)) {
-      const next = second.slots[slot];
-      const attachment = sharedRig.skins.default[slot]?.[oldName];
-      if (attachment === undefined || typeof attachment !== 'object' || attachment === null || !('image' in attachment) || typeof attachment.image !== 'string') throw new Error('front fixture attachment/image binding unavailable');
-      sharedRig.skins.default[slot][next] = { ...(attachment as Record<string, unknown>), image: `${next}.png` };
-      // Rig images may include producer padding. The cropped reference PNG is
-      // a different contract and must never replace that source image closure.
-      copyFileSync(resolve(originalImageHome, attachment.image), join(clonedImageHome, `${next}.png`));
-      copyFileSync(join(shared, 'parts', `${oldName}.png`), join(shared, 'parts', `${next}.png`));
-    }
-    const { images: _clonedImages, skins: _clonedSkins, ...clonedGeometry } = sharedRig;
-    const oldSourceUnchanged = JSON.stringify(originalGeometry) === JSON.stringify(clonedGeometry) && originalBindings.every(binding =>
-      JSON.stringify(sharedRig.skins[binding.skin]?.[binding.slot]?.[binding.name]) === binding.attachment && imageHash(resolve(clonedImageHome, binding.image)) === binding.sha256);
-    const secondSourceExact = Object.entries(first.slots).every(([slot, oldName]) => {
-      const source = sharedRig.skins.default[slot][oldName] as Record<string, unknown>;
-      const next = second.slots[slot];
-      return typeof source.image === 'string' && imageHash(join(clonedImageHome, `${next}.png`)) === imageHash(resolve(originalImageHome, source.image)) &&
-        imageHash(join(shared, 'parts', `${next}.png`)) === imageHash(join(shared, 'parts', `${oldName}.png`));
-    });
-    sharedParts.alternates?.push(second);
-    writeFileSync(join(shared, 'parts.json'), serializeParts(sharedParts));
-    writeFileSync(sharedRigPath, JSON.stringify(sharedRig));
-    const setsPath = join(shared, 'rig', 'sets.json');
-    const sharedSets = JSON.parse(readFileSync(setsPath, 'utf8')) as { sets: Record<string, Record<string, unknown>> };
-    sharedSets.sets.second = { ...sharedSets.sets.chest, slots: second.slots };
-    writeFileSync(setsPath, JSON.stringify(sharedSets));
-    const report = runCheck(join(shared, 'rig'), join(shared, 'zero-band-check'), rigcRunnerAt(suiteRigc(), spawnRigc), shared,
-      undefined, undefined, undefined, false, true, undefined, true, undefined, undefined, undefined, undefined, true);
-    const root = report.motionSeam.roots;
-    const unmeasured = root?.unmeasured?.[0];
-    const names = motionSeamLines(report.motionSeam);
-    say('FS08_VALID_ZERO_SETUP_BAND_IS_A_NAMED_SKIPPED_ROOT_BAR',
-      root?.status === 'SKIP' && root.pairs.length === 0 && root.unmeasured?.length === 1 &&
-        unmeasured?.limb === 'arm_r' && unmeasured.part === 'upperarm_r' && unmeasured.candidates.join(',') === 'torso' &&
-        unmeasured.bone.length > 0 && unmeasured.parent === 'chest' && unmeasured.reason.includes('not measured') &&
-        report.figures.SEAM_OVER_MOTION === report.motionSeam && !report.bars.measured.includes(MOTION_SEAM_LINE) &&
-        report.bars.skipped.some(bar => bar.bar === MOTION_SEAM_LINE && bar.reason.includes('arm_r') && bar.reason.includes('torso')) &&
-        !report.problems.some(problem => problem.code === 'CHECK_MOTION_SEAM_ROOT' || problem.code === 'CHECK_SEAM_OVER_MOTION') &&
-        names.some(line => line.includes('root pair for arm_r') && line.includes('SKIP') && line.includes('torso')),
-      JSON.stringify({ roots: root, bars: report.bars, PASS: report.figures.PASS, lines: names }),
-      'the stock setup reader must prove drawn1/banded0, keep the root block and bar SKIP, and preserve all original front-slot checks and fixture geometry.');
-    say('FS09_TWO_ALTERNATIVE_SETS_REGISTER_DISTINCT_ATTACHMENTS_ON_THE_SAME_FRONT_SLOT',
-      oldSourceUnchanged && secondSourceExact && originalBindings.length > 0 && second.slots.forearm_r_front !== first.slots.forearm_r_front &&
-      Object.keys(report.figures.sets ?? {}).join(',') === 'chest,second' &&
-      Object.values(report.figures.sets ?? {}).every(row => row.PASS && row.seam_scope?.mode === 'source-grid/affected-set' && row.seam_scope.unavailable === undefined),
-      JSON.stringify({ oldSourceUnchanged, secondSourceExact, oldBindings: originalBindings, slots: [first.slots, second.slots], sets: report.figures.sets }),
-      'both alternatives compile/gate on their shared front slot without a new cross-set refusal; all old source attachment definitions, geometry and original rig image bytes survive the clone, while cropped parts are copied separately. FS05 retains same-set and keyed-front negatives. setSet/setSets player selection is documented from source, not executed here.');
-
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
+  return runFrontSlotSuiteImpl(suiteRigc, spawnRigc);
 }
 
 function runArmSplitUpgradeSuite(): number {
-  section('arm-split-upgrade: a config proposed before the arm split gains only its missing entries');
-  const { say, bad } = counter();
-  const dir = temp('arm-split-upgrade');
-  try {
-    runArmSplitUpgradeChecks(dir, (name, pass, detail) => say(name, pass, detail,
-      'issue #671: a config proposed before 1.37.0 meets the parts the #490 arm split makes; rig names them and the MIGRATION entry, and propose --only-missing adds an entry for each part the config attaches by neither section, every other byte as read'), rigcRunnerAt(suiteRigc(), spawnRigc));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
+  return runArmSplitUpgradeSuiteImpl(suiteRigc, spawnRigc);
 }
 
-// ---- Issue #679: destination attachment ownership and reference resolution -----------------------------------------
-import { mergeConfigProposal, type ConfigJson } from './src/configwrite.ts';
-import { configWriteFixture, configWriteProposal } from './fixtures/configwrite.ts';
-
-function runOnlyMissing679Checks(dir: string, say: (name: string, ok: boolean, detail: string) => void): void {
-  const cfg = limbConfig();
-  const assembly = cfg.assemble as { plan: Array<[string, string, string]> };
-  assembly.plan = [...assembly.plan.map(([n, run, tag]): [string, string, string] => [n === 'arm' ? 'handwear_r' : n, run, tag]), ['face', 'head', 'face']];
-  const limbs = cfg.limbs as Record<string, { segments: Array<{ from: string }> }>;
-  for (const s of limbs.arm_r.segments) s.from = 'handwear_r';
-  (cfg.regions as Record<string, string>).face = 'hip';
-  cfg.motion = { duration: 1, tracks: [{ bone: 'hip', prop: 'rotate', amp: 0, base: 0, period: 1, phase: 0 }] };
-  const fixture = join(dir, 'only-missing-679');
-  writeAssembleFixture(fixture, cfg, flatPainting(), { full: LIMB_FULL, head: HEAD_LAYERS });
-  const config = join(fixture, 'config.json'), parts = join(fixture, 'assembled');
-  assembleStage({ source: join(fixture, 'painting.png'), full: join(fixture, 'full'), head: join(fixture, 'head'), config, seam: 'near-white', project: 'core' },
-    { partsJson: join(parts, 'parts.json'), partsDir: join(parts, 'parts'), recomposite: join(parts, 'recomposite.png'), errorMap: join(parts, 'error.png') }, () => {});
-  const original = readFileSync(config, 'utf8'), mtime = statSync(config).mtimeMs;
-  const rig = (label: string): PartsError | null => refusals(() => rigStage({ config, parts, out: join(fixture, `rig-${label}`) }, rigcRunnerAt(suiteRigc(), spawnRigc), join(fixture, `scratch-${label}`), () => {}));
-  const before = rig('before');
-  const joints = { neck: [64, 12], r_shoulder: [30, 20], r_elbow: [30, 60], r_wrist: [30, 100], r_hip: [68, 20], r_knee: [68, 60], r_ankle: [68, 100], l_hip: [96, 20], l_knee: [96, 60], l_ankle: [96, 100] };
-  const keypoints = join(fixture, 'keypoints.json');
-  writeFileSync(keypoints, JSON.stringify({ spec: KEYPOINTS_SPEC, space: KEYPOINTS_SPACE, width: 128, height: 128, source: 'flat-block joint coordinates', people: [{ id: 'a', joints: Object.fromEntries(Object.entries(joints).map(([k, at]) => [k, { state: 'observed', at }])) }] }));
-  for (const withKeypoints of [false, true]) {
-    const out = join(fixture, withKeypoints ? 'with-keypoints' : 'without-keypoints');
-    const r = runCli(['propose', '--parts', parts, '--source', join(fixture, 'painting.png'), '--out', out, '--write-config', config, '--only-missing', ...(withKeypoints ? ['--keypoints', keypoints] : []), '--no-bust', 'historical fixture: no bust landmarks recorded']);
-    const notes = r.out.split('\n').filter((l) => l.startsWith('note: --only-missing:'));
-    const after = rig(withKeypoints ? 'with' : 'without');
-    const armNote = notes.filter((n) => n.includes('part "handwear_r"') && n.includes('config.limbs.arm_r'));
-    const prop = existsSync(join(out, 'proposal.json')) ? JSON.parse(readFileSync(join(out, 'proposal.json'), 'utf8')) as { limbs?: unknown; notes: string[] } : null;
-    say(`MW679_${withKeypoints ? 'KEYPOINTS' : 'NO_KEYPOINTS'}_KEEPS_A_LIMB_CONFIG_BYTES_MTIME_AND_RIG_GREEN`,
-      before === null && after === null && r.status === 0 && original === readFileSync(config, 'utf8') && statSync(config).mtimeMs === mtime && armNote.length === 1 && prop !== null && (withKeypoints ? prop.limbs !== undefined : prop.limbs === undefined) && prop.notes.some((n) => n.includes('--only-missing: skipped part "handwear_r"')),
-      `propose exit ${r.status}; bytes unchanged ${original === readFileSync(config, 'utf8')}; mtime unchanged ${statSync(config).mtimeMs === mtime}; baseline rig ${codes(before)}, result rig ${codes(after)}; arm skip notes ${armNote.length}; ${r.status === 0 ? notes.join(' | ') : r.out}`);
-  }
-
-  const raw = configWriteFixture();
-  const prop = configWriteProposal();
-  const make = (meshes: Record<string, unknown>, regions: Record<string, string> = {}): ReturnType<typeof mergeConfigProposal> & { notes: string[] } => {
-    const p = { ...prop, meshes: meshes as unknown as Proposal['meshes'], regions, notes: [] as string[] };
-    const result = mergeConfigProposal(raw, { kind: 'proposal-missing', proposal: p, parts: [] });
-    return { ...result, notes: p.notes };
-  };
-  const rejected = (name: string, mesh: unknown, bone: string, region = false): void => {
-    const r = region ? make({}, { [name]: bone }) : make({ [name]: mesh });
-    say(`MW679_${name.toUpperCase()}_IS_SKIPPED_WITH_ITS_REFERENCE_NAMED`, r.changes.length === 0 && r.edits.length === 0 && JSON.stringify(r.config) === JSON.stringify(raw) && r.notes.length === 1 && r.notes[0].includes(`part "${name}"`) && r.notes[0].includes(`"${bone}"`),
-      `${r.changes.length} changes, ${r.edits.length} edits; ${r.notes.join(' | ')}`);
-  };
-  rejected('foreign_region', null, 'leg_r0', true);
-  rejected('foreign_chain', { grid: 8, r: 1, segments: ['draft_chain'] }, 'draft_chain');
-  rejected('foreign_tuple', { grid: 8, r: 1, segments: [['draft_bone', [0, 0], [0, 8]]] }, 'draft_bone');
-  const auto = { ...syntheticPolicy(4), motion: { maxLocalDeformation: 1 }, regions: [{ name: 'local', shape: 'circle', cx: 8, cy: 8, r: 4, maxEdgeLength: 4, transition: 0, grade: 0, minArtSamples: 1, bone: 'body', band: 0 }] };
-  rejected('foreign_auto_bone', { auto: { ...auto, regions: [{ ...auto.regions[0], bone: 'draft_bone' }] }, r: 1, segments: ['hem'] }, 'draft_bone');
-  rejected('foreign_auto_influence', { auto: { ...auto, protect: { influences: ['draft_bone'] } }, r: 1, segments: ['hem0'] }, 'draft_bone');
-  rejected('foreign_auto_region', { auto: { ...auto, protect: { regionBoundaries: ['draft_region'] } }, r: 1, segments: ['hem'] }, 'draft_region');
-  rejected('foreign_contour_bone', { contour: { tolerance: 0, margin: 1, spacing: 4, regions: [{ name: 'local', shape: 'circle', cx: 8, cy: 8, r: 4, spacing: 4, band: 0, bone: 'draft_bone' }] }, r: 1, segments: ['hem'] }, 'draft_bone');
-  const valid = make({ chain: { grid: 8, r: 1, segments: ['hem'] }, link: { grid: 8, r: 1, segments: ['hem1'] }, tuple: { grid: 8, r: 1, segments: [['body', [0, 0], [0, 8]]] }, automatic: { auto: { ...auto, protect: { influences: ['hem0', 'root'], regionBoundaries: ['local'] } }, r: 1, segments: ['hem'] } }, { root_region: 'root' });
-  say('MW679_CONFIG_CHAINS_EXPANDED_LINKS_ROOT_AND_LOCAL_AUTO_REGIONS_RESOLVE', valid.changes.length === 5 && valid.notes.length === 0,
-    `${valid.changes.length} entries added; notes ${JSON.stringify(valid.notes)}; chain, link, explicit bone, root and local auto references read by the loader`);
-  const patchRaw = structuredClone(raw);
-  (patchRaw.assemble as Record<string, unknown>).patches = [{ name: 'painted', box: [0, 0, 8, 8], alpha: 'box', draw: 'front' }];
-  const p = { ...prop, meshes: { painted: { grid: 8, r: 1, segments: ['body'] } }, regions: {}, notes: [] as string[] };
-  const patch = mergeConfigProposal(patchRaw, { kind: 'proposal-missing', proposal: p, parts: [{ name: 'painted', from: 'painting:patch' }] });
-  say('MW679_PATCH_OWNERSHIP_NEVER_DRAFTS_A_MESH', patch.changes.length === 0 && patch.edits.length === 0 && p.notes.length === 1 && p.notes[0].includes('assemble.patches') && p.notes[0].includes('always a region'), `${patch.changes.length} changes; ${p.notes.join(' | ')}`);
-  const missingRaw = structuredClone(raw);
-  (missingRaw.assemble as Record<string, unknown>).plan = [['sleeves', 'full', 'handwear-r']];
-  const missingProp = { ...prop, meshes: {}, regions: { drape_r: 'absent', hand_r: 'body' }, notes: [] as string[] };
-  const selected = mergeConfigProposal(missingRaw, { kind: 'proposal-missing', proposal: missingProp, parts: [{ name: 'drape_r', from: 'full:drape-r' }, { name: 'hand_r', from: 'full:hand-r' }] });
-  say('MW679_A_SKIPPED_SPLIT_ENTRY_GETS_NO_PLAN_ROW_WHILE_A_RESOLVABLE_SIBLING_IS_ADDED',
-    JSON.stringify((selected.config.assemble as { plan: ConfigJson }).plan) === JSON.stringify([['sleeves', 'full', 'handwear-r'], ['hand_r', 'full', 'hand-r']]) && selected.changes.length === 2 && !Object.hasOwn(selected.config.regions as object, 'drape_r') && missingProp.notes.some((n) => n.includes('"absent"')),
-    `${JSON.stringify(selected.changes)}; ${missingProp.notes.join(' | ')}`);
-}
-// ---- End issue #679 controls --------------------------------------------------------------------------------------
-
-/** #356 standalone controls also run through the shared tally and CI shards. */
 function runConfigWriteSuite(): number {
-  section('config-write: owned proposal fields and staged replacement');
-  const { say, bad } = counter();
-  const dir = temp('config-write');
-  try {
-    const morePath1304 = join(dir, 'blink-more-1304.json');
-    const initial1304 = configWriteFixture();
-    writeFileSync(morePath1304, `${JSON.stringify(initial1304, null, 2)}\n`);
-    const proposal1304 = configWriteProposal();
-    const authoredBlink1304: Blink = { t: 1.3, more: [2.3, 3.3], eyes: ['eye'], brows: ['eye'], squash: 0.12, brow_drop: 1 };
-    proposal1304.motion.blink = authoredBlink1304;
-    const staged1304 = stageConfigWrite(readConfigWriteTarget(morePath1304), { kind: 'proposal', proposal: proposal1304, sections: PROPOSAL_CONFIG_SECTIONS });
-    try { staged1304.commit(); } finally { staged1304.cancel(); }
-    const written1304 = loadConfig(morePath1304).motion.blink;
-    say('CWP1304_WRITEBACK_PRESERVES_SCALAR_T_AND_EVERY_MORE_ENTRY',
-      written1304?.t === 1.3 && JSON.stringify(written1304.more) === '[2.3,3.3]' &&
-        JSON.stringify(written1304) === JSON.stringify(proposal1304.motion.blink),
-      JSON.stringify(written1304),
-      'issue #1304: actual staged proposal replacement and the full loader retain the scalar and ordered extra times');
-    const beforeBad1304 = readFileSync(morePath1304, 'utf8');
-    const badProposal1304 = structuredClone(proposal1304);
-    const invalidBlink1304: Blink = { ...authoredBlink1304, more: [3.3, 2.3] };
-    badProposal1304.motion.blink = invalidBlink1304;
-    const badWrite1304 = refusals(() => stageConfigWrite(readConfigWriteTarget(morePath1304), { kind: 'proposal', proposal: badProposal1304, sections: PROPOSAL_CONFIG_SECTIONS }));
-    say('CWP1304_INVALID_MORE_WRITEBACK_REFUSES_WITHOUT_REPLACING_CONFIG',
-      badWrite1304?.problems.length === 1 && badWrite1304.problems[0].code === 'CONFIG_BLINK_MORE_TIMES' &&
-        badWrite1304.problems[0].object === 'config.motion.blink.more[1]' && readFileSync(morePath1304, 'utf8') === beforeBad1304,
-      JSON.stringify(badWrite1304?.problems ?? null),
-      'issue #1304: a nonincreasing proposed list is rejected by the writer validation before the existing config can be replaced');
-    runConfigWriteChecks(dir, (name, ok, detail) => say(name, ok, detail, 'the same pure merge, filesystem and CLI controls as tools/check_configwrite.ts'));
-    runOnlyMissing679Checks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #679: destination attachment coverage, resolvable entries only, and unchanged limb config bytes and rig gate'));
-    const guide = readFileSync(join(ROOT, GUIDE_DOC), 'utf8');
-    for (const code of ['CONFIG_WRITE_TARGET', 'CONFIG_WRITE_CHANGED', 'CONFIG_WRITE_FAILED']) {
-      const answer = runCli(['guide', code]);
-      const row = guideRule(guide, code);
-      const planted = guideRule(guide.split('\n').filter((l) => !l.includes(`<a id="${code}"></a>`)).join('\n'), code);
-      say(`GW_${code}`, answer.status === 0 && 'lines' in row && answer.out === row.lines.join('\n') + '\n' && !('lines' in planted),
-        `guide ${code}: exit ${answer.status}; planted missing row: ${'lines' in planted ? 'still answered' : 'refused'}`,
-        'each newly emitted writer refusal has a callable guide row; deleting that row is a negative control');
-    }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runConfigWriteSuiteImpl(ROOT, runCli, refusals, codes, suiteRigc, spawnRigc);
 }
 
 function runJointContactSuite(): number {
-  section('joint-contact: report-only material connectivity');
-  const { say, bad } = counter();
-  const dir = temp('joint-contact');
-  try {
-    runJointContactChecks(dir, (name, ok, detail) => say(name, ok, detail, 'Synthetic material controls and independent raw/verdict preservation.'));
-    const aggregate = join(dir, 'aggregate');
-    const animations = ['first', 'second'];
-    mkdirSync(aggregate, { recursive: true });
-    writeFileSync(join(aggregate, 'frames.json'), JSON.stringify({ sets: animations.map(animation => ({ animation, dir: animation, sampled: 1, written: 1 })) }));
-    for (const animation of animations) {
-      mkdirSync(join(aggregate, animation), { recursive: true });
-      writeFileSync(join(aggregate, animation, 'seam.json'), JSON.stringify({
-        spec: 'rigc-seam/1', animation, fps: animation === 'first' ? 13 : 12,
-        pairs: [{ a: 'parent', b: 'limb', status: 'read', drawn: 1, banded: 1, opens: [],
-          gap: { frames: [] }, ghost: { frames: [] }, jointContact: { frames: [{ index: 0, time: 0, status: 'unavailable', reason: null }] } }],
-      }));
-    }
-    const worlds: MotionSeamWorldRow[] = [];
-    const error = refusals(() => readMotionSeams(aggregate, animations, 12,
-      [{ pair: 'parent|limb', a: 'parent', b: 'limb', declared: ['synthetic elbow'], joints: ['elbow'] }], {}, worlds));
-    const found = error?.problems ?? [];
-    say('JCT14_CONTACT_ERRORS_JOIN_THE_READERS_EXISTING_PROBLEMS',
-      found.length === 3 && found.every(p => p.code === 'FRAMES_SIDECAR') &&
-      found.some(p => p.detail.includes('fps is 13')) &&
-      animations.every(animation => found.some(p => p.object === join(aggregate, animation, 'seam.json') + ' pairs[0]' && p.detail.startsWith('jointContact:'))) && worlds.length === 0,
-      JSON.stringify({ problems: found, world_rows: worlds.length }),
-      'Two malformed observations and one previously collected fps problem are refused together; malformed contact contributes no row or count.');
-  }
-  finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runJointContactSuiteImpl(refusals);
 }
 
 function runBehindSeamSuite(): number {
@@ -64113,226 +63773,8 @@ function runBehindSeamSuite(): number {
   return bad();
 }
 
-/** A NumPy v1 fixture with literal header fields and little-endian payload bytes. */
-function depthArrayFixture(shape: readonly number[], values: readonly number[], dtype: '<f4' | '<f8' = '<f4', fortran = false, descr: string = dtype): Buffer {
-  const fields = `{'descr': '${descr}', 'fortran_order': ${fortran ? 'True' : 'False'}, 'shape': (${shape.join(', ')}${shape.length === 1 ? ',' : ''}), }`;
-  const padding = (64 - (10 + fields.length + 1) % 64) % 64;
-  const header = Buffer.from(fields + ' '.repeat(padding) + '\n', 'ascii');
-  const prefix = Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, 0, 0]);
-  prefix.writeUInt16LE(header.length, 8);
-  const payload = Buffer.alloc(values.length * (dtype === '<f4' ? 4 : 8));
-  values.forEach((value, i) => {
-    if (dtype === '<f4') payload.writeFloatLE(value, i * 4);
-    else payload.writeDoubleLE(value, i * 8);
-  });
-  return Buffer.concat([prefix, header, payload]);
-}
-
-function runDepthArrayChecks(dir: string, say: FixtureCaseReporter): void {
-  const source = join(dir, 'source'), part = 'face';
-  writeProposeFixture(source, [{ name: part, from: 'full:face', x: 10, y: 10, w: 4, h: 4, colour: [200, 120, 80] }], { w: 100, h: 100 });
-  const prepared = join(dir, "prepared $model's input"), input = join(prepared, 'face.png');
-  const recipe = join(dir, 'recipe.json'), rig = join(dir, 'rig-config.json');
-  const mapName = "model $output's depth.json", mapFile = join(dir, mapName);
-  const receipt = mapFile + '.binding.json';
-  writeFileSync(recipe, JSON.stringify({
-    spec: 'rig-parts-depth/1', prepare: { longSide: 4, paddingFraction: 0, padding: 0 },
-    groups: { head: { near: 'white', zScale: 100, pivot: 30 } },
-    parts: { face: { map: mapName, source: 'depth', frame: 'input', group: 'head', median: 50, relief: 10 } }, clear: [],
-  }));
-  writeFileSync(rig, JSON.stringify({
-    key: 'fixture', assemble: { rig_scale: 1, plan: [['face', 'full', 'face']] },
-    bones: [{ name: 'head', parent: 'root', at: [40, 40] }], meshes: {}, regions: { face: 'head' },
-    motion: { duration: 1, tracks: [] }, turn: { pivot: 30, roles: { face: 'surface' } },
-  }));
-  const preparation = runCli(['depth-prepare', '--parts', source, '--config', recipe, '--out', prepared]);
-  const convert = (name: string, bytes: Uint8Array, out: string, kind: string, padding?: string,
-    { input: inputPath = input, part: partName = part }: { input?: string; part?: string } = {}) => {
-    const array = join(dir, `${name}.npy`);
-    writeFileSync(array, bytes);
-    return runCli(['depth-map', '--array', array, '--input', inputPath, '--kind', kind, '--part', partName, '--out', out,
-      ...(padding === undefined ? [] : ['--padding', padding])]);
-  };
-  const jsonAt = (path: string): unknown => {
-    if (!existsSync(path)) return null;
-    try { return JSON.parse(readFileSync(path, 'utf8')) as unknown; } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      return null;
-    }
-  };
-  const numericMap = (channels: number, data: number[]) => ({ spec: 'rig-parts-map/1', width: 4, height: 4, channels, data });
-  const matchesMap = (actual: unknown, channels: number, expected: number[]): boolean => {
-    const values = (actual as { data?: unknown } | null)?.data;
-    return Array.isArray(values) && values.length === expected.length &&
-      values.every((v: unknown, i) => typeof v === 'number' && Math.abs(v - expected[i]) < 1e-12) &&
-      isDeepStrictEqual(actual, numericMap(channels, values as number[]));
-  };
-
-  const expectedDepth = Array.from({ length: 16 }, (_, i) => i - 7.75);
-  const depthWidth = 12, depthHeight = 15, depthPadding = '1,2,3,1';
-  const depth = Array.from({ length: depthWidth * depthHeight }, (_, i) => {
-    const x = i % depthWidth - 1, y = Math.floor(i / depthWidth) - 2;
-    if (x < 0 || x >= 8 || y < 0 || y >= 12) return NaN;
-    // Three rows of two offsets cancel around the signed quarter-valued ramp.
-    return expectedDepth[Math.floor(y / 3) * 4 + Math.floor(x / 2)] + [-3, -2, -1, 1, 2, 3][(y % 3) * 2 + x % 2] / 4;
-  });
-  const depthShape = [depthHeight, depthWidth];
-  const pooled = convert('float32', depthArrayFixture(depthShape, depth), mapFile, 'depth', depthPadding);
-  const actualDepth = jsonAt(mapFile);
-  say('DPA1573_FLOAT32_PADDED_DEPTH_POOLS_INDEPENDENT_AXES',
-    preparation.status === 0 && pooled.status === 0 && matchesMap(actualDepth, 1, expectedDepth),
-    `prepare ${preparation.status}, map ${pooled.status}; 12x15 to 4x4; ${JSON.stringify(actualDepth)}; ${pooled.out.trim()}`,
-    'Asymmetric model padding holds NaNs. The retained 2x3 blocks average to a signed ramp in image row order.');
-
-  const quoted = (word: string): string[] => [
-    `'${word.replaceAll("'", "'\\''")}'`,
-    `'${word.replaceAll("'", "'\"'\"'")}'`,
-    `"${word.replace(/[\\"$`]/g, '\\$&')}"`,
-  ];
-  const nextPrefix = 'rig-parts depth-bind ';
-  const next = pooled.out.split(/\r?\n/).find(line => line.includes(nextPrefix))?.split(nextPrefix)[1];
-  const safeNext = quoted(mapFile).some(mapArg => quoted(input).some(inputArg => [part, ...quoted(part)].some(partArg =>
-    next?.trim() === `--map ${mapArg} --input ${inputArg} --part ${partArg}`)));
-  say('DPA1573_PRINTS_SHELL_SAFE_BIND_COMMAND_WITHOUT_RECEIPT', pooled.status === 0 && safeNext && !existsSync(receipt),
-    `suggested arguments ${JSON.stringify(next)}; receipt exists ${existsSync(receipt)}`,
-    'Both paths contain spaces, a dollar sign and an apostrophe. Only the separate binding step may create the receipt.');
-
-  const bound = runCli(['depth-bind', '--map', mapFile, '--input', input, '--part', part]);
-  const applied = join(dir, 'applied');
-  const application = runCli(['depth-apply', '--parts', source, '--manifest', join(prepared, 'manifest.json'),
-    '--config', recipe, '--rig-config', rig, '--out', applied]);
-  const sheetFile = join(applied, 'parts', 'face_depth.png');
-  const hashFile = (path: string): string | null => existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null;
-  const actualReceipt = jsonAt(receipt);
-  const sheet = existsSync(sheetFile) ? readPng(sheetFile) : null;
-  // The complete 0..15 ramp has percentile spread 13.5 and a median offset of 7.5 from its first sample.
-  const levels = Uint8ClampedArray.from(expectedDepth, (_value, i) => (50 + 10 * (i - 7.5) / 13.5) * 255 / 100);
-  say('DPA1573_CONVERTED_DEPTH_BINDS_AND_APPLIES_VIA_CLI',
-    bound.status === 0 && application.status === 0 && !application.out.includes('DEPTH_MAP_BINDING_ABSENT') &&
-      isDeepStrictEqual(actualReceipt, { spec: 'rig-parts-depth-map-binding/1', part, mapSha256: hashFile(mapFile), inputSha256: hashFile(input) }) &&
-      sheet?.width === 4 && sheet.height === 4 && sheet.data.every((value, i) => value === (i % 4 === 3 ? 255 : levels[Math.floor(i / 4)])) &&
-      readParts(join(applied, 'parts.json')).parts[0]?.depth?.image === 'face_depth.png',
-    `bind ${bound.status}; apply ${application.status}; ${JSON.stringify(actualReceipt)}; ${JSON.stringify(sheet === null ? null : Array.from(sheet.data))}; ${application.out.trim()}`,
-    'The receipt hashes the exact converted JSON and prepared PNG. The registered sheet matches the hand-computed depth levels.');
-
-  const singletonShape = [4, 4, 1], singleton = join(dir, 'singleton.json');
-  const singletonBytes = depthArrayFixture(singletonShape, expectedDepth);
-  const equal = convert('singleton', singletonBytes, singleton, 'depth');
-  say('DPA1573_EQUAL_SIZE_DEPTH_ACCEPTS_SINGLETON_CHANNEL', equal.status === 0 && isDeepStrictEqual(jsonAt(singleton), numericMap(1, expectedDepth)),
-    `exit ${equal.status}; ${JSON.stringify(jsonAt(singleton))}; ${equal.out.trim()}`,
-    'A rank-three scalar map with a trailing singleton channel keeps its values when the image sizes agree.');
-
-  const normalWidth = 10, normalHeight = 6, normalPadding = '1,1,1,1';
-  const normalShape = [normalHeight, normalWidth, 3];
-  const normals = Array.from({ length: normalWidth * normalHeight }, (_, i) => {
-    const x = i % normalWidth - 1, y = Math.floor(i / normalWidth) - 1;
-    if (x < 0 || x >= 8 || y < 0 || y >= 4) return (i % 2 === 0 ? [NaN, Infinity, 0] : [0, 0, 0]);
-    const sign = y % 2 === 0 ? 1 : -1;
-    return x % 2 === 0 ? [-3 * sign, 0, 0] : [0, -4 * sign, 12];
-  }).flat();
-  const expectedNormals = expectedDepth.flatMap((_, i) => {
-    const sign = Math.floor(i / 4) % 2 === 0 ? 1 : -1;
-    return [-3 * sign / 13, -4 * sign / 13, 12 / 13];
-  });
-  const normalOut = join(dir, 'normals.json');
-  const normalRun = convert('float64', depthArrayFixture(normalShape, normals, '<f8'), normalOut, 'normals', normalPadding);
-  const actualNormals = jsonAt(normalOut);
-  say('DPA1573_FLOAT64_NORMALS_POOL_RAW_SIGNED_XYZ_THEN_NORMALIZE', normalRun.status === 0 && matchesMap(actualNormals, 3, expectedNormals),
-    `exit ${normalRun.status}; ${JSON.stringify(actualNormals)}; ${normalRun.out.trim()}`,
-    'The first vector has length 3 and the second has length sqrt(160). Normalizing their raw sum gives (±3,±4,12)/13. Discarded border vectors are invalid.');
-
-  const tiny = Number.MIN_VALUE, huge = Number.MAX_VALUE;
-  const extremeRow = [huge, 4 * tiny, -huge, 0, huge, huge, huge, huge,
-    -huge, -4 * tiny, huge, 0, -huge, -huge, -huge, -huge];
-  const extremeBytes = depthArrayFixture([4, 16], Array.from({ length: 4 }, () => extremeRow).flat(), '<f8');
-  const extremeOut = join(dir, 'extreme.json');
-  const extreme = convert('float64-extreme', extremeBytes, extremeOut, 'depth');
-  const actualExtreme = jsonAt(extremeOut), extremeExpected = Array.from({ length: 4 }, () => [tiny, huge, -tiny, -huge]).flat();
-  say('DPA1573_FLOAT64_POOL_PRESERVES_SUBNORMAL_RESIDUAL_AND_FINITE_EXTREMES',
-    extreme.status === 0 && isDeepStrictEqual(actualExtreme, numericMap(1, extremeExpected)),
-    `exit ${extreme.status}; ${JSON.stringify(actualExtreme)}; ${extreme.out.trim()}`,
-    'In each row the cancelling four-sample tiles leave ±4 smallest subnormals before division. The same-sign tiles average to ±MAX_VALUE even though their sums exceed binary64 range.');
-
-  type Plant = { name: string; bytes: Uint8Array; kind?: string; padding?: string; pixel?: string; input?: string; part?: string };
-  const check = (name: string, code: string, plants: readonly Plant[]) => {
-    const results = plants.map(plant => {
-      const out = join(dir, `refused-${plant.name}.json`);
-      const run = convert(plant.name, plant.bytes, out, plant.kind ?? 'depth', plant.padding, plant);
-      const line = failLine(run.out, `${code}:`);
-      const emitted = existsSync(out) || existsSync(out + '.binding.json');
-      return { name: plant.name, exit: run.status, emitted, message: line ?? run.out.trim().slice(0, 500),
-        ok: run.status === 1 && line !== null && (plant.pixel === undefined || line.includes(plant.pixel)) && !emitted };
-    });
-    say(name, results.every(result => result.ok), JSON.stringify(results), 'Every plant must produce the named CLI refusal before writing a map or a binding receipt.');
-  };
-  check('DPA1573_FORMAT_REFUSES_UNSUPPORTED_OR_CORRUPT_NUMPY', 'DEPTH_ARRAY_FORMAT', [
-    { name: 'magic', bytes: Buffer.from('not NumPy') },
-    { name: 'fortran', bytes: depthArrayFixture(singletonShape, expectedDepth, '<f4', true) },
-    { name: 'big-endian', bytes: depthArrayFixture(singletonShape, expectedDepth, '<f4', false, '>f4') },
-    { name: 'integer', bytes: depthArrayFixture(singletonShape, expectedDepth, '<f4', false, '<i4') },
-    { name: 'truncated', bytes: singletonBytes.subarray(0, -1) },
-    { name: 'trailing', bytes: Buffer.concat([singletonBytes, Buffer.alloc(1)]) },
-  ]);
-  check('DPA1573_KIND_REFUSES_UNKNOWN_VALUE', 'DEPTH_ARRAY_KIND', [{ name: 'kind', bytes: singletonBytes, kind: 'height' }]);
-  check('DPA1573_SHAPE_REFUSES_BAD_RANK_OR_CHANNELS', 'DEPTH_ARRAY_SHAPE', [
-    { name: 'rank-one', bytes: depthArrayFixture([16], expectedDepth) },
-    { name: 'depth-two-channels', bytes: depthArrayFixture([4, 2, 2], expectedDepth) },
-    { name: 'normals-one-channel', bytes: singletonBytes, kind: 'normals' },
-  ]);
-  check('DPA1573_PADDING_REFUSES_BAD_COUNTS_AND_EMPTY_CROP', 'DEPTH_ARRAY_PADDING', [
-    { name: 'padding-count', bytes: singletonBytes, padding: '0,0,0' },
-    { name: 'padding-negative', bytes: singletonBytes, padding: '-1,0,0,0' },
-    { name: 'padding-fractional', bytes: singletonBytes, padding: '0,1.5,0,0' },
-    { name: 'padding-empty-crop', bytes: singletonBytes, padding: '1,0,3,0' },
-  ]);
-  check('DPA1573_SIZE_REFUSES_NONINTEGRAL_AXES_AND_UPSAMPLING', 'DEPTH_ARRAY_SIZE', [
-    { name: 'fractional-x', bytes: depthArrayFixture([8, 7], Array(56).fill(1)) },
-    { name: 'fractional-y', bytes: depthArrayFixture([7, 8], Array(56).fill(1)) },
-    { name: 'upsampling', bytes: depthArrayFixture([4, 2], expectedDepth.slice(0, 8)) },
-  ]);
-  check('DPA1573_NONFINITE_DEPTH_NAMES_RETAINED_RAW_PIXEL', 'DEPTH_ARRAY_NONFINITE', [
-    { name: 'depth-nonfinite', bytes: depthArrayFixture(depthShape, depth.with(6 * depthWidth + 5, Infinity)), padding: depthPadding, pixel: '(5,6)' },
-  ]);
-  const normalAt = (3 * normalWidth + 5) * 3;
-  const zeroNormal = normals.slice(), nonfiniteNormal = normals.slice(), cancelledNormal = normals.slice();
-  zeroNormal.splice(normalAt, 3, 0, 0, 0);
-  nonfiniteNormal[normalAt + 1] = NaN;
-  cancelledNormal.splice(normalAt, 6, 1, 0, 0, -1, 0, 0);
-  check('DPA1573_NORMAL_REFUSES_ZERO_NONFINITE_AND_CANCELLED_VECTORS_AT_THEIR_PIXELS', 'DEPTH_ARRAY_NORMAL', [
-    { name: 'normal-zero', bytes: depthArrayFixture(normalShape, zeroNormal, '<f8'), kind: 'normals', padding: normalPadding, pixel: '(5,3)' },
-    { name: 'normal-nonfinite', bytes: depthArrayFixture(normalShape, nonfiniteNormal, '<f8'), kind: 'normals', padding: normalPadding, pixel: '(5,3)' },
-    { name: 'normal-cancelled', bytes: depthArrayFixture(normalShape, cancelledNormal, '<f8'), kind: 'normals', padding: normalPadding, pixel: '(2,2)' },
-  ]);
-  const invalidPng = join(dir, 'invalid.png');
-  writeFileSync(invalidPng, 'not a PNG');
-  check('DPA1573_PREPARED_PNG_REFUSES_MISSING_AND_INVALID_INPUT', 'DEPTH_INPUT_PRESENT', [
-    { name: 'missing-png', bytes: singletonBytes, input: join(dir, 'missing.png') },
-    { name: 'invalid-png', bytes: singletonBytes, input: invalidPng },
-  ]);
-  check('DPA1573_BINDING_REFUSES_INVALID_PART_NAME', 'DEPTH_MAP_BINDING', [
-    { name: 'invalid-part', bytes: singletonBytes, part: '../face' },
-  ]);
-  const existingMap = join(dir, 'existing.json'), sentinel = Buffer.from('existing map sentinel\n');
-  writeFileSync(existingMap, sentinel);
-  const existing = convert('existing-map', singletonBytes, existingMap, 'depth');
-  const unchanged = existsSync(existingMap) && readFileSync(existingMap).equals(sentinel);
-  const receiptAbsent = !existsSync(existingMap + '.binding.json');
-  say('DPA1573_EXISTING_MAP_REFUSES_AND_PRESERVES_SENTINEL',
-    existing.status === 1 && failLine(existing.out, 'DEPTH_OUTPUT_EMPTY:') !== null && unchanged && receiptAbsent,
-    `exit ${existing.status}; unchanged ${unchanged}; receipt absent ${receiptAbsent}; ${existing.out.trim()}`,
-    'A valid conversion targeting an existing map preserves its exact bytes and leaves no binding receipt.');
-}
-
 function runDepthMapSuite(): number {
-  section('depth-maps: numeric provider maps and analytic normals');
-  const { say, bad } = counter();
-  const dir = temp('depth-maps');
-  try {
-    runDepthMapChecks(dir, (name, ok, detail) => say(name, ok, detail, 'Independent synthetic controls; private reproduction and visual acceptance are separate.'));
-    runDepthArrayChecks(join(dir, 'model-array'), say);
-  }
-  finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
+  return runDepthMapSuiteImpl(runCli, failLine, writeProposeFixture);
 }
 
 type MovedSuiteKey =
@@ -64349,7 +63791,18 @@ type MovedSuiteKey =
   | 'chain-inherit'
   | 'subset-cover'
   | 'foot-ownership'
-  | 'take-layers';
+  | 'take-layers'
+  | 'joint-contact'
+  | 'limb-slots'
+  | 'limb-layout'
+  | 'hybrid-limb'
+  | 'front-slot'
+  | 'arm-split-upgrade'
+  | 'alternate-tips'
+  | 'alternate-layers'
+  | 'editor-receipts'
+  | 'depth-maps'
+  | 'config-write';
 const MOVED_SUITE_FILES = {
   'raster-components': 'selftest/suites/raster-components.ts',
   'raster-morph': 'selftest/suites/raster-morph.ts',
@@ -64365,6 +63818,17 @@ const MOVED_SUITE_FILES = {
   'subset-cover': 'selftest/suites/subset-cover.ts',
   'foot-ownership': 'selftest/suites/foot-ownership.ts',
   'take-layers': 'selftest/suites/take-layers.ts',
+  'joint-contact': 'selftest/suites/joint-contact.ts',
+  'limb-slots': 'selftest/suites/limb-slots.ts',
+  'limb-layout': 'selftest/suites/limb-layout.ts',
+  'hybrid-limb': 'selftest/suites/hybrid-limb.ts',
+  'front-slot': 'selftest/suites/front-slot.ts',
+  'arm-split-upgrade': 'selftest/suites/arm-split-upgrade.ts',
+  'alternate-tips': 'selftest/suites/alternate-tips.ts',
+  'alternate-layers': 'selftest/suites/alternate-layers.ts',
+  'editor-receipts': 'selftest/suites/editor-receipts.ts',
+  'depth-maps': 'selftest/suites/depth-maps.ts',
+  'config-write': 'selftest/suites/config-write.ts',
 } as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
 const SELFTEST_MODULE_FILES = ['selftest/support.ts', 'selftest/raster-fixtures.ts', 'selftest/temp.ts', ...Object.values(MOVED_SUITE_FILES)];
 
