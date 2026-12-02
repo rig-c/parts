@@ -146,6 +146,10 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/auto-motion.ts', suites: ['auto-motion'], why: 'suite body registered as auto-motion in selftest.ts' },
   { pattern: 'selftest/suites/build-cost.ts', suites: ['build-cost'], why: 'suite body registered as build-cost in selftest.ts' },
   { pattern: 'selftest/suites/winding.ts', suites: ['winding'], why: 'suite body registered as winding in selftest.ts' },
+  { pattern: 'selftest/suites/mesh-draft.ts', suites: ['mesh-draft'], why: 'suite body registered as mesh-draft in selftest.ts' },
+  { pattern: 'selftest/suites/influence.ts', suites: ['influence'], why: 'suite body registered as influence in selftest.ts' },
+  { pattern: 'selftest/suites/remesh.ts', suites: ['remesh'], why: 'suite body registered as remesh in selftest.ts' },
+  { pattern: 'selftest/suites/retune.ts', suites: ['retune'], why: 'suite body registered as retune in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
