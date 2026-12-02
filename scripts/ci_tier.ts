@@ -99,6 +99,12 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/raster-poly.ts', suites: ['raster-poly'], why: 'suite body registered as raster-poly in selftest.ts' },
   { pattern: 'selftest/suites/raster-composite.ts', suites: ['raster-composite'], why: 'suite body registered as raster-composite in selftest.ts' },
   { pattern: 'selftest/suites/png.ts', suites: ['png'], why: 'suite body registered as png in selftest.ts' },
+  { pattern: 'selftest/suites/core-pointer.ts', suites: ['core-pointer'], why: 'suite body registered as core-pointer in selftest.ts' },
+  { pattern: 'selftest/suites/waist.ts', suites: ['waist'], why: 'suite body registered as waist in selftest.ts' },
+  { pattern: 'selftest/suites/chain-inherit.ts', suites: ['chain-inherit'], why: 'suite body registered as chain-inherit in selftest.ts' },
+  { pattern: 'selftest/suites/subset-cover.ts', suites: ['subset-cover'], why: 'suite body registered as subset-cover in selftest.ts' },
+  { pattern: 'selftest/suites/foot-ownership.ts', suites: ['foot-ownership'], why: 'suite body registered as foot-ownership in selftest.ts' },
+  { pattern: 'selftest/suites/take-layers.ts', suites: ['take-layers'], why: 'suite body registered as take-layers in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B

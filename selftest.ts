@@ -56,7 +56,7 @@ import { runRunRecordCliChecks, runRunRecordPureChecks } from './tools/check_run
 import { runTurnUnitPrecedenceChecks } from './tools/check_turn_unit_precedence.ts';
 import { runAuthoredUnitDepthChecks } from './tools/check_authored_unit_depth.ts';
 import { runDepthMapChecks } from './tools/check_depthmaps.ts';
-import { runSplitTakeMetadataChecks, runTakeLayerChecks } from './tools/check_take_layers.ts';
+import { runTakeLayersSuite } from './selftest/suites/take-layers.ts';
 import { runRegionToleranceBindingChecks } from './tools/check_take_region.ts';
 import { runRequirementsNamedChecks } from './tools/check_requirements_named.ts';
 import { prepareSeeThroughInput } from './src/seethrough-transform.ts';
@@ -83,6 +83,7 @@ import { beginPhases, finishPhases, measurePhase, phaseRecord, measurementPayloa
 import { sourceCaseNames } from './scripts/selftest_prefixes.ts';
 import { counter, failText, reportMeasuredCase, section, setSuiteRigcIdentityForReport, threw } from './selftest/support.ts';
 import { px, rgba } from './selftest/raster-fixtures.ts';
+import { newTemp } from './selftest/temp.ts';
 import { runComponentsSuite } from './selftest/suites/raster-components.ts';
 import { runMorphSuite } from './selftest/suites/raster-morph.ts';
 import { runBlurSuite } from './selftest/suites/raster-blur.ts';
@@ -109,8 +110,7 @@ import { runTurnSurfaceStopChecks } from './tools/check_turn_surface_stops.ts';
 import { runBaseAnchorChecks } from './tools/check_base_anchor.ts';
 import { runNeckDraftChecks, runNeckDraftRenderChecks } from './tools/check_neck_draft.ts';
 import { runDepthSheetChecks, runDepthSheetCoreChecks, runDepthSheetStillChecks } from './tools/check_depthsheets.ts';
-import { runWaistChecks } from './tools/check_waist.ts';
-import { runWaistDeclarationChecks } from './tools/check_waist_declaration.ts';
+import { runWaistSuite } from './selftest/suites/waist.ts';
 import { runMotionSeamContractCases, runMotionSeamDocumentationCases, runStoppedMotionSeamCase } from './tools/fixtures/motion_seam_controls.ts';
 import { runExplicitMeshChecks } from './tools/check_explicitmesh.ts';
 import { runAlternateLayerChecks } from './tools/check_alternate_layers.ts';
@@ -125,7 +125,7 @@ import { compareExpected, firstKeyOutOfOrder, keyOrderDigest, machineClass, MACH
 import { composePublicExample } from './tools/regenerate_examples.ts';
 import { runConfigWriteChecks } from './tools/check_configwrite.ts';
 import { readConfigWriteTarget, stageConfigWrite } from './tools/configwrite.ts';
-import { runCorePointerChecks } from './tools/check_corepointer.ts';
+import { runCorePointerSuite } from './selftest/suites/core-pointer.ts';
 import { runLayerBoundsChecks } from './tools/check_layer_bounds.ts';
 import { argvPathFromOut, BUILD_RUN_FILE, CHECK_RUN_FILE, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, readPackageIdentity, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStamp } from './src/runstamp.ts';
 /**
@@ -223,10 +223,10 @@ import { inflateSync } from 'node:zlib';
 import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import { runNamedCutSkirtChecks } from './tools/check_named_cut_skirt.ts';
-import { runChainInheritChecks } from './tools/check_chain_inherit.ts';
-import { runSubsetCoverChecks } from './tools/check_subset_cover.ts';
+import { runChainInheritSuite } from './selftest/suites/chain-inherit.ts';
+import { runSubsetCoverSuite } from './selftest/suites/subset-cover.ts';
 import { runAlternateTipsChecks } from './tools/check_alternate_tips.ts';
-import { runFootOwnershipChecks } from './tools/check_foot_ownership.ts';
+import { runFootOwnershipSuite } from './selftest/suites/foot-ownership.ts';
 import { runLimbSlotChecks } from './tools/check_limb_slots.ts';
 import { runHybridLimbChecks } from './tools/check_hybrid_limb.ts';
 import { runLimbLayoutChecks } from './tools/check_limb_layout.ts';
@@ -1279,7 +1279,7 @@ function checkInputBoundary(scope: CheckReadScope): { copied: boolean; symlinked
 }
 
 function temp(label: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `rig-parts-selftest-${label}-`));
+  const dir = newTemp(label);
   if (checkReadScope !== null) checkReadScope.roots.add(realpathSync(dir));
   return dir;
 }
@@ -63635,46 +63635,6 @@ function runFetchExamplesSuite(): number {
   return bad();
 }
 
-/** #369's same controls run standalone and in this suite, through the canonical tally. */
-function runChainInheritSuite(): number {
-  section('chain-inherit: named link modes and actual rigid plate geometry under thigh scale');
-  const { say, bad } = counter();
-  const dir = temp('chain-inherit');
-  try {
-    runChainInheritChecks(dir, (name, pass, detail) => say(name, pass, detail,
-      'issue #369: explicit per-link inheritance, core-gated region corners, separate foot-level constraint, and unchanged no-option output'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
-}
-
-function runSubsetCoverSuite(): number {
-  section('subset-cover: target-assigned source and cap art under covers');
-  const { say, bad } = counter();
-  const dir = temp('subset-cover');
-  try {
-    runSubsetCoverChecks(dir, (name, pass, detail) => say(name, pass, detail,
-      'issue #637: target ownership in both cap assignment doors, source/cap preservation mutants, coherent provenance counts and unchanged base/no-cover pixels'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
-}
-
-function runFootOwnershipSuite(): number {
-  section('foot-ownership: every segment shares its own source in the set pose');
-  const { say, bad } = counter();
-  const dir = temp('foot-ownership');
-  try {
-    runFootOwnershipChecks(dir, (name, pass, detail) => say(name, pass, detail,
-      'issue #638: post-measurement alternative 3 requires zero foreign-leg components; historical own-cap controls and issue #637 connected source-bound default, never a claim that the original 1% bar passed'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return bad();
-}
-
 function runLimbSlotSuite(): number {
   section('limb-slots: exclusively bound riders close each declared limb block');
   const { say, bad } = counter();
@@ -63688,19 +63648,6 @@ function runLimbSlotSuite(): number {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  return bad();
-}
-
-function runTakeLayersSuite(): number {
-  section('take-layers: exact input identity before cross-run replacement');
-  const { say, bad } = counter();
-  const dir = temp('take-layers');
-  let index = 0;
-  try {
-    runTakeLayerChecks(dir, (name, pass, detail) => say(`TK${String(++index).padStart(2, '0')}_${name}`, pass, detail, 'issues #866, #869: generated rectangles, exact input identity and preserved See-through roles'));
-    runSplitTakeMetadataChecks(join(dir, 'split-meta'), (name, pass, detail) => say(`TK1392_${name}`, pass, detail, 'issue #1392: generated split donor and a stamp without the new field'));
-  }
-  finally { rmSync(dir, { recursive: true, force: true }); }
   return bad();
 }
 
@@ -64118,27 +64065,6 @@ function runConfigWriteSuite(): number {
   return bad();
 }
 
-function runCorePointerSuite(): number {
-  section('core-pointer: compile guide relay');
-  const { say, bad } = counter();
-  const dir = temp('core-pointer');
-  try {
-    runCorePointerChecks(dir, (name, ok, detail) => say(name, ok, detail, 'synthetic core replies measure relay behavior, never a real core verdict'));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
-}
-
-function runWaistSuite(): number {
-  section('waist: generated paired geometry and native package gates');
-  const { say, bad } = counter();
-  const dir = temp('waist');
-  try {
-    runWaistChecks(dir, (name, ok, detail) => say(name, ok, detail, 'generated flat controls; actual consumer storage and walk remain separate acceptance checks'));
-    runWaistDeclarationChecks(dir, (name, ok, detail) => say(name, ok, detail, 'explicit opt-in; generated controls do not establish visual acceptance'));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  return bad();
-}
-
 function runJointContactSuite(): number {
   section('joint-contact: report-only material connectivity');
   const { say, bad } = counter();
@@ -64417,7 +64343,13 @@ type MovedSuiteKey =
   | 'raster-warp'
   | 'raster-poly'
   | 'raster-composite'
-  | 'png';
+  | 'png'
+  | 'core-pointer'
+  | 'waist'
+  | 'chain-inherit'
+  | 'subset-cover'
+  | 'foot-ownership'
+  | 'take-layers';
 const MOVED_SUITE_FILES = {
   'raster-components': 'selftest/suites/raster-components.ts',
   'raster-morph': 'selftest/suites/raster-morph.ts',
@@ -64427,8 +64359,14 @@ const MOVED_SUITE_FILES = {
   'raster-poly': 'selftest/suites/raster-poly.ts',
   'raster-composite': 'selftest/suites/raster-composite.ts',
   'png': 'selftest/suites/png.ts',
+  'core-pointer': 'selftest/suites/core-pointer.ts',
+  'waist': 'selftest/suites/waist.ts',
+  'chain-inherit': 'selftest/suites/chain-inherit.ts',
+  'subset-cover': 'selftest/suites/subset-cover.ts',
+  'foot-ownership': 'selftest/suites/foot-ownership.ts',
+  'take-layers': 'selftest/suites/take-layers.ts',
 } as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
-const SELFTEST_MODULE_FILES = ['selftest/support.ts', 'selftest/raster-fixtures.ts', ...Object.values(MOVED_SUITE_FILES)];
+const SELFTEST_MODULE_FILES = ['selftest/support.ts', 'selftest/raster-fixtures.ts', 'selftest/temp.ts', ...Object.values(MOVED_SUITE_FILES)];
 
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
   ['behind-seams', runBehindSeamSuite],
