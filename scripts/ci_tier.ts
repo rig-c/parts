@@ -150,6 +150,15 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/influence.ts', suites: ['influence'], why: 'suite body registered as influence in selftest.ts' },
   { pattern: 'selftest/suites/remesh.ts', suites: ['remesh'], why: 'suite body registered as remesh in selftest.ts' },
   { pattern: 'selftest/suites/retune.ts', suites: ['retune'], why: 'suite body registered as retune in selftest.ts' },
+  { pattern: 'selftest/suites/propose-corpus.ts', suites: ['propose-corpus'], why: 'suite body registered as propose-corpus in selftest.ts' },
+  { pattern: 'selftest/suites/structure.ts', suites: ['structure'], why: 'suite body registered as structure in selftest.ts' },
+  { pattern: 'selftest/suites/part-sources.ts', suites: ['part-sources'], why: 'suite body registered as part-sources in selftest.ts' },
+  { pattern: 'selftest/suites/ground-examples.ts', suites: ['ground-examples'], why: 'suite body registered as ground-examples in selftest.ts' },
+  { pattern: 'selftest/suites/inputs-examples.ts', suites: ['inputs-examples'], why: 'suite body registered as inputs-examples in selftest.ts' },
+  { pattern: 'selftest/suites/prompt.ts', suites: ['prompt'], why: 'suite body registered as prompt in selftest.ts' },
+  { pattern: 'selftest/suites/corpus.ts', suites: ['corpus'], why: 'suite body registered as corpus in selftest.ts' },
+  { pattern: 'selftest/suites/auto-mesh-examples.ts', suites: ['auto-mesh-examples'], why: 'suite body registered as auto-mesh-examples in selftest.ts' },
+  { pattern: 'selftest/suites/mesh-stats.ts', suites: ['mesh-stats'], why: 'suite body registered as mesh-stats in selftest.ts' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
