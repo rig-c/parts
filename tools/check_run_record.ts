@@ -383,6 +383,89 @@ function sha256File(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+/** Issue #1678: reuse the wrapper controls' all-PSD fixture and its fixed-clock core build. */
+function runBuildAllocationRecordChecks(work: string, coreOut: string, say: Say): void {
+  const allocationFile = 'painting_allocation.json';
+  const isAllocation = (path: string): boolean => /^painting_allocation(?:\.[^/]+)?\.json$/.test(path);
+  const rowsOnDisk = (out: string) => readdirSync(out, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && !/(?:^|-)run\.json$/.test(entry.name))
+    .map(entry => relative(out, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort().map(path => ({ path, sha256: sha256File(join(out, path)) }));
+  const corePath = join(coreOut, BUILD_RUN_FILE);
+  const coreBytes = existsSync(corePath) ? readFileSync(corePath, 'utf8') : '';
+  const coreRows = rowsOnDisk(coreOut);
+  const { name, version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { name: string; version: string };
+  const legacyCore = {
+    spec: 'rig-run/3', package: { name, version }, command: 'build', started_at: FIXED_TIME, finished_at: FIXED_TIME,
+    config: { path: '../inactive-config.json', sha256: sha256File(join(work, 'inactive-config.json')) },
+    inputs: [
+      ['source', 'painting.png'], ['full', 'full.psd'], ['head', 'head.psd'],
+      ['alt[0].source', 'painting.png'], ['alt[0].full', 'full.psd'], ['alt[0].head', 'head.psd'],
+    ].map(([role, file]) => ({ role, path: `../${file}`, sha256: sha256File(join(work, file)) })),
+    outputs: coreRows,
+    argv: ['build', '--config', '../inactive-config.json', '--source', '../painting.png', '--full', '../full.psd',
+      '--head', '../head.psd', '--out', '.', '--alt', 'side=../painting.png:../full.psd:../head.psd', '--no-extremes'],
+  };
+  const coreMatches = coreBytes === `${JSON.stringify(legacyCore, null, 1)}\n`;
+  say('BU1678A_CORE_BUILD_RECORD_MATCHES_LEGACY_BYTES',
+    coreMatches && coreRows.length > 0 && !coreRows.some(row => isAllocation(row.path)),
+    `legacy bytes match=${coreMatches}; ${coreRows.length} independently inventoried output rows`,
+    'issue #1678: the default core build retains the earlier keys, output inventory and encoding at a fixed clock');
+
+  const visibleOut = join(work, 'out-visible-1678');
+  const stale = 'painting_allocation.stale.json';
+  const unlisted = 'painting_allocation.unlisted.json';
+  mkdirSync(visibleOut, { recursive: true });
+  writeFileSync(join(visibleOut, allocationFile), JSON.stringify({ spec: 'rig-parts-painting-allocation/1', written_reports: [stale] }));
+  for (const file of [stale, unlisted]) writeFileSync(join(visibleOut, file), '{}\n');
+  const visibleInputs = ['--config', 'inactive-config.json', '--source', 'painting.png', '--full', 'full.psd', '--head', 'head.psd',
+    '--project', 'visible', '--alt', 'side=painting.png:full.psd:head.psd', '--alt', 'rear=painting.png:full.psd:head.psd'];
+  const visible = cli(['build', ...visibleInputs, '--out', 'out-visible-1678', '--no-extremes'], work, FIXED_EPOCH);
+  const record = readRecord(join(visibleOut, BUILD_RUN_FILE));
+  const allocationPath = join(visibleOut, allocationFile);
+  const report = existsSync(allocationPath) ? JSON.parse(readFileSync(allocationPath, 'utf8')) as { written_reports: unknown } : null;
+  const reports = ['painting_allocation.side.json', 'painting_allocation.rear.json'];
+  const listed = JSON.stringify(report?.written_reports) === JSON.stringify(reports);
+  const allocationFiles = [allocationFile, ...reports].sort();
+  const expectedRows = (out: string, prefix = '') => allocationFiles.map(file => {
+    const path = `${prefix}${file}`;
+    const fullPath = join(out, path);
+    return { path, sha256: existsSync(fullPath) ? sha256File(fullPath) : null };
+  });
+  const wanted = expectedRows(visibleOut);
+  const rows = record?.outputs ?? [];
+  const allocationMatches = (outputs: typeof rows) => wanted.every(row => row.sha256 !== null) &&
+    JSON.stringify(outputs.filter(row => isAllocation(row.path))) === JSON.stringify(wanted);
+  const staleRemoved = !existsSync(join(visibleOut, stale));
+  const neighborRetained = existsSync(join(visibleOut, unlisted));
+  say('BU1678B_VISIBLE_BUILD_BINDS_ONLY_CURRENT_ALLOCATION_OUTPUTS',
+    visible.status === 0 && record?.command === 'build' && record.spec === 'rig-run/3' &&
+      listed && allocationMatches(rows) && staleRemoved && neighborRetained,
+    `build exit=${visible.status}; listed reports=${listed}; allocation rows and hashes match=${allocationMatches(rows)}; stale removed=${staleRemoved}; unlisted on disk=${neighborRetained}` +
+      (visible.status === 0 ? '' : `; ${visible.out.trim().split('\n').at(-1)?.slice(0, 300)}`),
+    'issue #1678: bind the root report and both reports in written_reports to their raw disk bytes');
+
+  const omitted = rows.filter(row => !isAllocation(row.path));
+  say('BU1678C_OLD_ALLOCATION_OMISSION_FAILS_THE_SAME_CHECK',
+    allocationMatches(rows) && !allocationMatches(omitted) && omitted.some(row => row.path === 'edge_residuals.json'),
+    `actual matches=${allocationMatches(rows)}; old output list matches=${allocationMatches(omitted)}; planted omissions=${rows.length - omitted.length}`,
+    'issue #1678: the old output list includes edge_residuals.json and drops the allocation files');
+
+  const assembled = cli(['assemble', ...visibleInputs, '--out', 'out-assemble-1678'], work, FIXED_EPOCH);
+  const assembleOut = join(work, 'out-assemble-1678');
+  const stampPath = join(assembleOut, RUN_STAMP_FILE);
+  const stamp = existsSync(stampPath) ? JSON.parse(readFileSync(stampPath, 'utf8')) as RunStamp : null;
+  const assembleRows = stamp === null ? [] : rowsOnDisk(assembleOut);
+  const standaloneAllocation = expectedRows(assembleOut, 'rig/');
+  say('BU1678D_STANDALONE_ASSEMBLE_KEEPS_ITS_OUTPUT_ROWS',
+    assembled.status === 0 && stamp?.spec === 'rig-run/1' && stamp.command === 'assemble' &&
+      JSON.stringify(stamp.outputs) === JSON.stringify(assembleRows) &&
+      standaloneAllocation.every(row => row.sha256 !== null) &&
+      JSON.stringify(stamp.outputs.filter(row => row.path.startsWith('rig/') && isAllocation(row.path.slice(4)))) === JSON.stringify(standaloneAllocation),
+    `assemble exit=${assembled.status}; ${stamp?.outputs.length ?? 0}/${assembleRows.length} output rows; ${standaloneAllocation.filter(row => row.sha256 !== null).length} allocation files under rig/`,
+    'issue #1678: standalone assemble keeps its complete output inventory and its rig-relative allocation rows');
+}
+
 function runBuildInputRecordChecks(dir: string, out: string, say: Say): void {
   const root = join(realpathSync(dir), 'input-record-1556');
   const target = join(root, 'deep', 'target');
@@ -1037,6 +1120,7 @@ function runBuildWrapperPngRecordChecks(dir: string, greenOut: string, say: Say)
     `exit ${psdRun.status}; keys=${JSON.stringify(psdBuild === undefined ? null : Object.keys(psdBuild))}; has wrapper_pngs=${psdBuild !== undefined && Object.hasOwn(psdBuild, 'wrapper_pngs')}; empty worker array rejected=${badWorkerReceipt}${psdRun.status === 0 ? '' : `; ${psdRun.out.trim().split('\n').slice(-3).join(' | ')}`}`,
     'issue #1669: PSD roles contribute no wrapper_pngs rows and an all-PSD build omits the wrapper_pngs property rather than writing an empty array',
   );
+  if (psdRun.status === 0) runBuildAllocationRecordChecks(work, psdOut, say);
 
   // 5. Refusal: a conflict inside an alternate tuple refuses with ASSEMBLE_WRAPPER_PNG_CONFLICT and leaves no build-run.json,
   //    even when --out held an earlier record; planted escaping path in --alt refuses with ASSEMBLE_WRAPPER_PNG_PATH.
