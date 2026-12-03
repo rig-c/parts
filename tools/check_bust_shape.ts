@@ -48,7 +48,7 @@ export function bustRouteFixture(dir: string): BustRouteFixture {
   const write = (p: string, value: unknown): string => { writeFileSync(p, JSON.stringify(value, null, 2) + '\n'); return p; };
   const first = (r: { stdout: string }): string => r.stdout.split('\n').find(l => l.includes('FAIL  ')) ?? r.stdout.split('\n')[0];
   // The two configs: ordinary (no turn.body), drafted with --no-bust; sampled-neck, its neck drafted after.
-  const files = writeNeckDraftFixture(join(dir, 'fixture'), true, true);
+  const files = writeNeckDraftFixture(join(dir, 'fixture'), true, true, 'waisted');
   const parts0 = join(dir, 'old');
   assembleStage({ source: files.source, full: files.fullDir, head: files.headDir, config: files.configPath, seam: 'near-white', project: 'core' },
     { partsJson: join(parts0, 'parts.json'), partsDir: join(parts0, 'parts'), recomposite: join(parts0, 'recomposite.png'), errorMap: join(parts0, 'error.png') }, () => {});
