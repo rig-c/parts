@@ -19,7 +19,7 @@ import {
   sampleAnimation as sampleRootAnimation,
 } from '@rig-c/core/render-shared';
 import {
-  barsNotMet, DEFAULT_PACK_MODE, findRigc, GATE_PROFILE, MOTION_SEAM_LINE, motionSeamLine,
+  barsNotMet, COMPOSED_CHARACTER_BAR_IDS, DEFAULT_PACK_MODE, findRigc, GATE_PROFILE, MOTION_SEAM_LINE, motionSeamLine,
   packedBuildArgs, PACK_PAGE_SIZE, readFrameSet, readSliderStretch, type RigcRunner, rigcRunnerAt,
   sliderStretchBindings, sliderStretchLine, type SliderStretchProvider, officialRenderer,
 } from '../../src/check.ts';
@@ -4810,6 +4810,193 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             `scaledFalse=${scaledFalse.err?.problems.map(problemLine).join(' | ') ?? 'composes'}, calmSideMatches=${calmSideMatches}, calmOutsideIdle=${calmOutsideIdle}; ` +
             `scaledSilence=${scaledSilence.err?.problems.map(problemLine).join(' | ') ?? 'composes'}`,
           'issue #1485: compose prefixes tracks[].physics and places the clip under its character, refuses cross-character or unknown physics constraint targets and nonzero keyed forces at scale !== 1, and reproduces the standalone physics response within float64 translation rounding (< 1e-12 world units)',
+        );
+
+        // Issue #1679 controls: (A) two-character manifest check + per-character planted defect,
+        // (B) offset + scale mapped seam + standalone check --parts --source, (C) mesh_report.json forwarding for LIMB_ONE_BONE.
+        const writeManifestBuild = (buildHome: string, opts: { limbContour?: boolean; corruptCloth?: boolean } = {}): string => {
+          const built = writeSceneBuild(buildHome, 'plain', {
+            motion: m => {
+              const idle = (m.animations as Record<string, { duration: number; tracks: unknown[] }>).idle;
+              const d = idle.duration;
+              idle.tracks.push({
+                bone: 'body',
+                property: 'translatex',
+                keys: [{ t: 0, v: [0] }, { t: d / 4, v: [5] }, { t: d / 2, v: [0] }, { t: (3 * d) / 4, v: [-5] }, { t: d, v: [0] }],
+              });
+            },
+          });
+          mkdirSync(join(built, 'parts'), { recursive: true });
+          for (const [name, image] of rigImages()) {
+            if (opts.corruptCloth && name === 'cloth') {
+              const badImg = newRaster(image.width, image.height);
+              badImg.data.set(image.data);
+              for (let i = 0; i < badImg.data.length; i += 4) {
+                if (badImg.data[i + 3] > 0) {
+                  badImg.data[i] = 255 - badImg.data[i];
+                  badImg.data[i + 1] = 255 - badImg.data[i + 1];
+                  badImg.data[i + 2] = 255 - badImg.data[i + 2];
+                }
+              }
+              writeFileSync(join(built, 'parts', `${name}.png`), encodePngBytes(badImg));
+            } else {
+              writeFileSync(join(built, 'parts', `${name}.png`), encodePngBytes(image));
+            }
+          }
+          if (opts.limbContour) {
+            const p = rigParts();
+            const cloth = p.parts.find(r => r.name === 'cloth')!;
+            cloth.limb = { name: 'arm_r', segment: 0, of: 'cloth', bone: 'hem0' };
+            writeFileSync(join(built, 'parts.json'), serializeParts(p));
+            writeFileSync(join(built, 'rig', 'mesh_report.json'), rigJsonText([
+              {
+                part: 'cloth',
+                vertices: 12,
+                triangles: 12,
+                hull: 10,
+                bones: ['hem0', 'hem1'],
+                max_influences: 2,
+                mean_influences: 1.5,
+                art_coverage: 1,
+                mode: 'contour',
+                params: { tolerance: 1, margin: 0, spacing: 4, budget: null, stray: null },
+                contour: { loops: 1, vertices: 10, interior: 2 },
+                regions: [{ name: 'lower_tip', bone: 'hem1', reached: 4, whole: 4 }],
+              },
+            ]));
+          }
+          return built;
+        };
+
+        const dir1679 = join(dir, 'issue-1679');
+        const alphaBuild = writeManifestBuild(join(dir1679, 'alpha'));
+        writeManifestBuild(join(dir1679, 'beta'));
+        const twoScene = join(dir1679, 'two.json');
+        writeFileSync(twoScene, sceneText({
+          canvas: { width: 120, height: 56 },
+          characters: [
+            { id: 'alpha', build: 'alpha', offset: [4, 4] },
+            { id: 'beta', build: 'beta', offset: [64, 8] },
+          ],
+          order: ['alpha', 'beta'],
+        }));
+        const twoOut = join(dir1679, 'two-out');
+        const twoRun = runCli(['compose', '--scene', twoScene, '--out', twoOut, '--no-extremes']);
+        const twoFig = readJsonFile(join(twoOut, 'check', 'check.json'));
+        const twoChars = (twoFig?.characters ?? null) as Record<string, Record<string, unknown>> | null;
+        const alphaOutcomes = (twoChars?.alpha?.bar_outcomes ?? null) as Record<string, { status?: string; reason?: string }> | null;
+        const betaOutcomes = (twoChars?.beta?.bar_outcomes ?? null) as Record<string, { status?: string; reason?: string }> | null;
+
+        // Plant on two-character scene: corrupt only beta's cloth part PNG after pre-compose check; alpha stays clean, beta fails seam.
+        const betaCorruptBuild = writeManifestBuild(join(dir1679, 'beta-corrupt'), { corruptCloth: true });
+        const twoCorruptScene = join(dir1679, 'two-corrupt.json');
+        writeFileSync(twoCorruptScene, sceneText({
+          canvas: { width: 120, height: 56 },
+          characters: [
+            { id: 'alpha', build: 'alpha', offset: [4, 4] },
+            { id: 'beta', build: 'beta-corrupt', offset: [64, 8] },
+          ],
+          order: ['alpha', 'beta'],
+        }));
+        const twoCorruptOut = join(dir1679, 'two-corrupt-out');
+        const twoCorruptRun = runCli(['compose', '--scene', twoCorruptScene, '--out', twoCorruptOut, '--no-extremes']);
+        const twoCorruptFig = readJsonFile(join(twoCorruptOut, 'check', 'check.json'));
+        const corruptChars = (twoCorruptFig?.characters ?? null) as Record<string, Record<string, unknown>> | null;
+        const corruptAlphaSeam = (corruptChars?.alpha?.bar_outcomes as Record<string, { status?: string }> | undefined)?.seam?.status;
+        const corruptBetaSeam = (corruptChars?.beta?.bar_outcomes as Record<string, { status?: string }> | undefined)?.seam?.status;
+
+        say(
+          'SC1679A_TWO_CHARACTER_COMPOSED_CHECK_MEASURES_PER_CHARACTER_AND_ISOLATES_PLANTED_DEFECT',
+          twoRun.status === 0 &&
+            twoFig?.PASS === true &&
+            twoChars !== null &&
+            Object.keys(twoChars).join(',') === 'alpha,beta' &&
+            alphaOutcomes !== null && betaOutcomes !== null &&
+            Object.keys(alphaOutcomes).join(',') === COMPOSED_CHARACTER_BAR_IDS.join(',') &&
+            Object.values(alphaOutcomes).every(o => o.reason !== 'no-parts') &&
+            alphaOutcomes.seam?.status === 'PASS' && betaOutcomes.seam?.status === 'PASS' &&
+            alphaOutcomes.BREATH_VISIBLE?.status === 'PASS' && betaOutcomes.BREATH_VISIBLE?.status === 'PASS' &&
+            alphaOutcomes.STILL_REGIONS_DARK?.status === 'PASS' && betaOutcomes.STILL_REGIONS_DARK?.status === 'PASS' &&
+            alphaOutcomes.TIP_OVER_ROOT?.reason === 'no-swing-parts' &&
+            alphaOutcomes.BLINK_NO_HOLE?.reason === 'no-eye-parts' &&
+            twoCorruptRun.status === 1 &&
+            twoCorruptFig?.PASS === false &&
+            corruptAlphaSeam === 'PASS' &&
+            corruptBetaSeam === 'FAIL' &&
+            twoCorruptRun.out.includes('CHECK_SEAM_WITHIN_BAR') &&
+            twoCorruptRun.out.includes('character "beta"'),
+          `green exit ${twoRun.status}, characters=${twoChars === null ? 'none' : Object.keys(twoChars).join(',')}, alpha blink=${alphaOutcomes?.BLINK_NO_HOLE?.reason}; planted beta defect -> exit ${twoCorruptRun.status}, alpha seam=${String(corruptAlphaSeam)}, beta seam=${String(corruptBetaSeam)}`,
+          'issue #1679: compose measures parts-backed bars per character in declaration order with no no-parts skips, keeps character-specific skip reasons, and a defect planted in one character fails only that character',
+        );
+
+        // (B) Scene with offset + scale: seam reads mapped boxes, standalone check --parts binds, planted defect fails seam.
+        const scaledScene = join(dir1679, 'scaled.json');
+        writeFileSync(scaledScene, sceneText({
+          canvas: { width: 96, height: 64 },
+          characters: [{ id: 'hero', build: 'alpha', offset: [18, 12], scale: 0.75 }],
+          order: ['hero'],
+        }));
+        const scaledOut = join(dir1679, 'scaled-out');
+        const scaledRun = runCli(['compose', '--scene', scaledScene, '--out', scaledOut, '--no-extremes']);
+        const scaledFig = readJsonFile(join(scaledOut, 'check', 'check.json'));
+        const heroFig = (scaledFig?.characters as Record<string, Record<string, unknown>> | undefined)?.hero;
+        const standaloneScaledOut = join(dir1679, 'scaled-standalone-check');
+        const standaloneScaledRun = runCli(['check', '--rig', join(scaledOut, 'rig'), '--parts', alphaBuild, '--out', standaloneScaledOut, '--no-extremes']);
+        const standaloneScaledFig = readJsonFile(join(standaloneScaledOut, 'check.json'));
+        const scaledPlantOut = join(dir1679, 'scaled-plant-check');
+        const scaledPlantRun = runCli(['check', '--rig', join(scaledOut, 'rig'), '--parts', betaCorruptBuild, '--out', scaledPlantOut, '--no-extremes']);
+
+        say(
+          'SC1679B_OFFSET_AND_SCALE_COMPOSED_SEAM_READS_MAPPED_BOXES_AND_STANDALONE_CHECK_BINDS',
+          scaledRun.status === 0 &&
+            scaledFig?.PASS === true &&
+            JSON.stringify(heroFig?.offset) === '[18,12]' &&
+            heroFig?.scale === 0.75 &&
+            heroFig?.seam_frame_scale === 0.75 &&
+            (heroFig?.bar_outcomes as Record<string, { status?: string }> | undefined)?.seam?.status === 'PASS' &&
+            standaloneScaledRun.status === 0 &&
+            standaloneScaledFig?.PASS === true &&
+            scaledPlantRun.status === 1 &&
+            scaledPlantRun.out.includes('CHECK_SEAM_WITHIN_BAR'),
+          `scaled compose exit ${scaledRun.status}, hero scale=${String(heroFig?.scale)}, seam_frame_scale=${String(heroFig?.seam_frame_scale)}, seam_mean=${String(heroFig?.seam_mean)}; standalone exit ${standaloneScaledRun.status}; planted mismatched manifest exit ${scaledPlantRun.status}`,
+          'issue #1679: offset and scale map part boxes onto the scene canvas for both compose check and standalone check --parts, and a planted colour mismatch in the mapped box fails CHECK_SEAM_WITHIN_BAR',
+        );
+
+        // (C) mesh_report.json forwarding for LIMB_ONE_BONE contour region_bones + planted omission.
+        const limbBuild = writeManifestBuild(join(dir1679, 'limb-build'), { limbContour: true });
+        const limbScene = join(dir1679, 'limb-scene.json');
+        writeFileSync(limbScene, sceneText({
+          canvas: { width: 64, height: 48 },
+          characters: [{ id: 'limbchar', build: 'limb-build', offset: [8, 4] }],
+          order: ['limbchar'],
+        }));
+        const limbOut = join(dir1679, 'limb-out');
+        const limbRun = runCli(['compose', '--scene', limbScene, '--out', limbOut, '--no-extremes']);
+        const limbFig = readJsonFile(join(limbOut, 'check', 'check.json'));
+        const forwardedMeshReport = existsSync(join(limbOut, 'rig', 'mesh_report.json'));
+        const limbCharBlock = (limbFig?.characters as Record<string, Record<string, unknown>> | undefined)?.limbchar;
+        const limbLineBlock = limbCharBlock?.LIMB_ONE_BONE as { status?: string; parts?: Array<{ part?: string; region_bones?: string[] }> } | undefined;
+
+        const omittedRigDir = join(dir1679, 'limb-omitted-rig', 'rig');
+        mkdirSync(join(dir1679, 'limb-omitted-rig'), { recursive: true });
+        cpSync(join(limbOut, 'rig'), omittedRigDir, { recursive: true });
+        rmSync(join(omittedRigDir, 'mesh_report.json'), { force: true });
+        writeFileSync(join(dir1679, 'limb-omitted-rig', 'scene.json'), readFileSync(join(limbOut, 'scene.json')));
+        const omittedCheckOut = join(dir1679, 'limb-omitted-check');
+        const omittedCheckRun = runCli(['check', '--rig', omittedRigDir, '--parts', limbBuild, '--out', omittedCheckOut, '--no-extremes']);
+
+        say(
+          'SC1679C_COMPOSE_FORWARDS_MESH_REPORT_FOR_LIMB_ONE_BONE_AND_OMISSION_PLANT_FAILS',
+          limbRun.status === 0 &&
+            limbFig?.PASS === true &&
+            forwardedMeshReport &&
+            limbLineBlock?.status === 'PASS' &&
+            JSON.stringify(limbLineBlock.parts?.[0]?.region_bones) === '["limbchar:hem1"]' &&
+            omittedCheckRun.status === 1 &&
+            omittedCheckRun.out.includes('CHECK_LIMB_ONE_BONE') &&
+            omittedCheckRun.out.includes('"limbchar:hem1"'),
+          `with mesh_report.json -> exit ${limbRun.status}, forwarded=${forwardedMeshReport}, LIMB_ONE_BONE=${String(limbLineBlock?.status)}, region_bones=${JSON.stringify(limbLineBlock?.parts?.[0]?.region_bones)}; planted omission -> exit ${omittedCheckRun.status}, names "limbchar:hem1"=${omittedCheckRun.out.includes('"limbchar:hem1"')}`,
+          'issue #1679: compose forwards prefixed rig/mesh_report.json so LIMB_ONE_BONE admits declared contour region_bones, and omitting mesh_report.json fails CHECK_LIMB_ONE_BONE naming the extra region bone',
         );
       }
     }

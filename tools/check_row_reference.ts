@@ -79,6 +79,13 @@ export const CHECK_ROW_TYPE_EXCLUSIONS: Readonly<Record<string, string>> = {
   'TIP_OVER_ROOT.*': 'Open judgement figures; every emitted nested object row is schema checked.',
   'requirements.lines.*.*': 'Open requirement figures; the dictionary rows and nested object arrays are schema checked.',
   'sets.*.RECOMPOSITE_HOLES.*': 'Open alternate reported figures; every emitted nested object row is schema checked.',
+  'characters.*.BLINK_NO_HOLE.*': 'Open character judgement figures; every emitted nested object row is schema checked.',
+  'characters.*.BREATH_VISIBLE.*': 'Open character judgement figures; every emitted nested object row is schema checked.',
+  'characters.*.RECOMPOSITE_HOLES.*': 'Open character reported figures; every emitted nested object row is schema checked.',
+  'characters.*.SETUP_POSE_VS_SOURCE.*': 'Open character reported figures; every emitted nested object row is schema checked.',
+  'characters.*.STILL_REGIONS_DARK.*': 'Open character judgement figures; every emitted nested object row is schema checked.',
+  'characters.*.STRESS_OFF_CHAIN.*': 'Open character judgement figures; every emitted nested object row is schema checked.',
+  'characters.*.TIP_OVER_ROOT.*': 'Open character judgement figures; every emitted nested object row is schema checked.',
 };
 
 /** Exact array paths whose direct entries belong to another report schema. */

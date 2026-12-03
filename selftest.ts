@@ -1296,7 +1296,7 @@ const CHECK_SKIP_REASONS = {
   SETUP_MATCHES_PAINTING: ['undeclared', 'no-limit'],
   BOUNDARY_COLOUR_STEP: ['undeclared'],
   BEHIND_PART_SEAMS: ['undeclared', 'no-complete-threshold-reading'],
-  SEAM_OVER_MOTION: ['no-root-gate', 'no-animation', 'no-complete-root-reading'],
+  SEAM_OVER_MOTION: ['no-parts', 'no-root-gate', 'no-animation', 'no-complete-root-reading'],
 } as const satisfies Record<string, readonly string[]>;
 type CheckBarId = keyof typeof CHECK_SKIP_REASONS;
 

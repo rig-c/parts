@@ -1557,13 +1557,14 @@ pairs and the unmeasured render rows. [Motion seam coverage](AUTHORING.md#motion
 | `SETUP_MATCHES_PAINTING` | Native-grid source vs rendered setup under authored regional mismatch limits | `undeclared`, `no-limit` (at least one region lacks a limit and none fail) |
 | `BOUNDARY_COLOUR_STEP` | Authored allowance for excess colour step between parts in idle | `undeclared` |
 | `BEHIND_PART_SEAMS` | Authored thresholds for standing at setup and motion-opened rear seam cells, including `motion_opened` at requested turn poses | `undeclared`, `no-complete-threshold-reading` (including no eligible pairs or an incomplete non-failing reading) |
-| `SEAM_OVER_MOTION` | Body-root gap plus under-owned ghost floor and required zero-background seam readings | `no-root-gate`, `no-animation`, `no-complete-root-reading` (root evidence unmeasured) |
+| `SEAM_OVER_MOTION` | Body-root gap plus under-owned ghost floor and required zero-background seam readings | `no-parts`, `no-root-gate`, `no-animation`, `no-complete-root-reading` (root evidence unmeasured) |
 
 | SEAM_OVER_MOTION precedence | Declared outcome |
 | --- | --- |
 | Root FAIL or required FAIL | FAIL |
 | Otherwise required PASS | PASS |
 | No required block, root PASS | PASS |
+| No parts manifest read | SKIP with `no-parts` |
 | No required block, root SKIP | SKIP with `no-animation` or `no-complete-root-reading` |
 | Neither root nor required gate present | SKIP with `no-root-gate` |
 
@@ -1572,6 +1573,38 @@ Compose reads `bar_outcomes` on a report that declares this spec (issue
 #1373); on a report without it, and in the remesh/retune input-check
 readers, the historical interpretation is kept, including for reports
 written before this version.
+
+#### Composed character manifest block (`characters.<id>`, issue #1679)
+
+When `check` runs against a composed rig with bound character manifests (every
+`compose` run whose character builds carry `<build>/parts/`, and standalone
+`rig-parts check --rig <composed>/rig --parts <char-build> [--source <painting.png>]`),
+`compose` forwards prefixed `<build>/rig/mesh_report.json` entries to
+`<out>/rig/mesh_report.json` and `check` resolves each character's manifest under
+`<id>:` with part boxes mapped through `offset` and `scale` onto the scene canvas.
+
+`check.json` keeps its top-level `spec`, `bar_outcomes`, `build` and `PASS`
+contract and adds `characters` immediately before `PASS`, keyed in scene
+character declaration order. Each `characters.<id>` object writes keys in this
+fixed order:
+
+1. `offset` (`[x, y]`), and `scale` (present only when `scale !== 1`).
+2. `bar_outcomes`: the 10-bar character map in fixed order (`seam`,
+   `BREATH_VISIBLE`, `BLINK_NO_HOLE`, `TIP_OVER_ROOT`, `STILL_REGIONS_DARK`,
+   `FEET_STAY_LEVEL`, `STRESS_OFF_CHAIN`, `LIMB_ONE_BONE`, `SEAM_OVER_RANGE`,
+   `SEAM_OVER_MOTION`).
+3. `seam_mean`, `seam_px_over_40`, `seam_px_over_80`, `seam_frame_scale`,
+   `seam_scope`, optional `seam_border`, optional `seam_pairs`.
+4. `BREATH_VISIBLE`, `BLINK_NO_HOLE`, `TIP_OVER_ROOT`, `STILL_REGIONS_DARK`.
+5. Optional `FEET_STAY_LEVEL`, `STRESS_OFF_CHAIN`, `LIMB_ONE_BONE`,
+   `SEAM_OVER_RANGE`, `SEAM_OVER_MOTION`, `PHYSICS_CONTRIBUTES`.
+6. `RECOMPOSITE_HOLES`, and optional `SETUP_POSE_VS_SOURCE` (under standalone
+   `--source`).
+
+Top-level `bar_outcomes` aggregates character outcomes across all bound
+characters (`FAIL` if any character fails, else `PASS` if any character passes,
+else `SKIP` preferring an active reading skip reason over an inapplicable one).
+Single-character non-composed builds omit `characters`.
 
 #### Slider stretch diagnostic (issue #1627)
 

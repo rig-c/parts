@@ -566,6 +566,10 @@ export interface CharacterBuild {
   files: RunStampFileEntry[];
   /** Exact parsed input texts for the opted-in pre-emission source gate. */
   repeatSource?: Array<[string, string]>;
+  /** `rig/mesh_report.json` when the build holds one, so `compose` forwards contour `region_bones` to `LIMB_ONE_BONE`. */
+  meshReport?: Array<Record<string, unknown>>;
+  /** Whether `<build>/parts/` is present alongside `parts.json` so composed `check` can measure the manifest. */
+  hasPartsDir: boolean;
   /** The bars its own check failed that were accepted (issue #203), in check's order; empty for a green build. */
   accepted: string[];
 }
@@ -748,6 +752,16 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
   }
   const rigRaw = json('rig/rig.json', "the rig stage's rig.json");
   const motionRaw = json('rig/motion.json', "the rig stage's motion.json");
+  let meshReport: Array<Record<string, unknown>> | undefined;
+  if (existsSync(join(dir, 'rig', 'mesh_report.json'))) {
+    const rawReport = json('rig/mesh_report.json', "the rig stage's mesh_report.json");
+    if (rawReport !== undefined) {
+      if (!Array.isArray(rawReport) || rawReport.some(row => !isRecord(row) || typeof row.part !== 'string')) {
+        problems.push({ code: 'SCENE_BUILD_FIELD_KNOWN', object: `${who} rig/mesh_report.json`, detail: `is ${show(rawReport)}; an array of mesh report rows with string "part" is required` });
+      } else meshReport = rawReport;
+    }
+  }
+  const hasPartsDir = existsSync(join(dir, 'parts')) && statSync(join(dir, 'parts')).isDirectory();
   const unknown = (where: string, obj: unknown, keys: readonly string[]): void => {
     if (!isRecord(obj)) {
       problems.push({ code: 'SCENE_BUILD_FIELD_KNOWN', object: `${who} ${where}`, detail: `is ${show(obj)}; an object is required` });
@@ -956,7 +970,11 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
   }
   if (problems.length > before) return null;
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  return { id: c.id, dir, rig: rigRaw as RigSpec, motion: motionRaw as MotionSpec, rigSize, rigScale, artBox, images, files, accepted, ...(repeating ? { repeatSource } : {}) };
+  return {
+    id: c.id, dir, rig: rigRaw as RigSpec, motion: motionRaw as MotionSpec, rigSize, rigScale, artBox, images, files, hasPartsDir, accepted,
+    ...(meshReport === undefined ? {} : { meshReport }),
+    ...(repeating ? { repeatSource } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,6 +1442,10 @@ export interface ComposedScene {
   /** Compiled timeline addresses checked at the final gate; never serialized. */
   repeatSeams: SceneRepeatSeam[];
   sceneCamera?: ResolvedSceneCamera;
+  /** Prefixed `<out>/rig/mesh_report.json` rows when any character build carries `rig/mesh_report.json`. */
+  meshReport?: Array<Record<string, unknown>>;
+  /** Bound character manifests with `<build>/parts/` present for composed `check`. */
+  characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number }>;
 }
 
 /** The plate image's bytes and size, read by the caller. */
@@ -2118,6 +2140,9 @@ export function composeScene(
   const detached: NonNullable<NonNullable<RigSpec['invariants']>['detached']> = [];
   const axes: NonNullable<NonNullable<RigSpec['invariants']>['axes']> = [];
   const combinations: NonNullable<NonNullable<RigSpec['invariants']>['deformSliderCombinations']> = [];
+  const meshReports: Array<Record<string, unknown>> = [];
+  let anyMeshReport = false;
+  const characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number }> = [];
   scene.characters.forEach((c) => {
     const b = byId.get(c.id) as CharacterBuild;
     const id = c.id;
@@ -2125,6 +2150,20 @@ export function composeScene(
     const [dx, dy] = rootShift(b.rig.skeleton, stage, c.offset, s);
     const pivot = pivots.get(id);
     const rootBinding = pivot?.rootBinding ?? ROOT_BONE;
+    const mapBone = (bone: string): string => bone === ROOT_BONE ? rootBinding : P(id, bone);
+    if (b.hasPartsDir) characterManifests.push({ id, partsHome: b.dir, offset: [c.offset[0], c.offset[1]], scale: s });
+    if (b.meshReport !== undefined) {
+      anyMeshReport = true;
+      for (const row of b.meshReport) {
+        meshReports.push({
+          ...row,
+          part: prefixed(id, String(row.part)),
+          ...(Array.isArray(row.bones) ? { bones: row.bones.map(bn => typeof bn === 'string' ? mapBone(bn) : bn) } : {}),
+          ...(Array.isArray(row.regions) ? { regions: row.regions.map(reg => isRecord(reg) && typeof reg.bone === 'string' ? { ...reg, bone: mapBone(reg.bone) } : reg) } : {}),
+          ...(isRecord(row.reach) && typeof row.reach.nearest === 'string' ? { reach: { ...row.reach, nearest: mapBone(row.reach.nearest) } } : {}),
+        });
+      }
+    }
     if (pivot !== undefined) {
       bones.push({ name: pivot.name, parent: ROOT_BONE, x: 0, y: 0 });
       if (pivot.rootBinding !== undefined) bones.push({ name: pivot.rootBinding, parent: pivot.name, x: 0, y: 0 });
@@ -2377,7 +2416,8 @@ export function composeScene(
     ...(scene.repeats === undefined ? {} : { repeats: { ...scene.repeats } }),
   };
   return {
-    rig, motion, images, report, repeatSeams,
+    rig, motion, images, report, repeatSeams, characterManifests,
+    ...(anyMeshReport ? { meshReport: meshReports } : {}),
     ...(sceneAnimations === undefined ? {} : { sceneAnimations }),
     ...(sceneCamera === undefined ? {} : { sceneCamera }),
     ...(sceneChannels === undefined ? {} : { sceneChannels }),
@@ -2797,8 +2837,9 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   mkdirSync(join(rigDir, 'images'), { recursive: true });
   for (const [file, bytes] of composed.images) writeFileSync(join(rigDir, 'images', file), bytes);
   for (const [file, text] of texts) writeFileSync(join(rigDir, file), text);
+  if (composed.meshReport !== undefined) writeFileSync(join(rigDir, 'mesh_report.json'), rigJsonText(composed.meshReport));
   const reportPath = join(input.out, SCENE_REPORT_FILE);
-  const wroteRig = `wrote ${join(rigDir, 'rig.json')}, motion.json and ${composed.images.length} image(s) under ${join(rigDir, 'images')}`;
+  const wroteRig = `wrote ${join(rigDir, 'rig.json')}, motion.json${composed.meshReport === undefined ? '' : ', mesh_report.json'} and ${composed.images.length} image(s) under ${join(rigDir, 'images')}`;
   if (gated.camera === undefined) {
     writeFileSync(reportPath, rigJsonText(r));
     say(`${wroteRig}, and ${reportPath}`);
@@ -2849,6 +2890,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   try {
     report = checkStage({
       rig: rigDir, out: join(input.out, 'check'), pageEdges: mode.pageEdges, packShape: mode.packShape,
+      ...(composed.characterManifests.length === 0 ? {} : { characters: composed.characterManifests }),
       ...(pageSize === undefined ? {} : { pageSize }),
       ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
       ...(input.loopSeam === undefined ? {} : { loopSeam: input.loopSeam }),
@@ -2868,8 +2910,8 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
     return refused('compose', new PartsError([{ code: 'SCENE_CAMERA_BACKDROP', object: 'check/build', detail: 'the checked model did not bind to the green camera audit; an exact packed artifact match is required' }]));
   }
   writeCameraReport();
-  // Issue #203: a character taken with an accepted failing bar never makes the scene green, even where the composed
-  // rig's check cannot measure that bar (no parts.json: the seam and four judgement lines say SKIP).
+  // Issue #203: a character taken with an accepted failing bar never makes the scene green, even when the composed
+  // rig's check passes or skips that bar.
   const taken = r.characters.filter((c) => c.accepted !== undefined).map((c) => `"${c.id}" (${(c.accepted as string[]).join(', ')})`);
   const acceptedLine = taken.length === 0 ? '' : `; accepted failing bar(s) of ${taken.join(', ')} — not green, whatever the composed check reads`;
   if (!report.figures.PASS) {
