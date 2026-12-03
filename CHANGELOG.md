@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.73.0 (2026-12-04)
+
+A config for the authored layered-file route no longer needs See-through run settings it never uses: `seethrough: { "resolution": N }` is enough.
+
+**Read before upgrading:**
+
+* **`config.seethrough.steps`, `.seed` and `.offload` are optional.** When present, they are checked exactly as before. `resolution` stays required, because the single-run route pads to it. A config that loaded on 2.72.0 still loads and produces the same bytes. A config that leaves the three out is an authored-route config, with no placeholder values. ([#1672](https://github.com/rig-c/parts/issues/1672))
+* **`comfy seethrough --config` refuses an omitted run setting.** When the config lacks `steps`, `seed` or `offload` and no flag (`--steps`, `--seed`, `--offload`/`--no-offload`) supplies it, the run is refused once with `CONFIG_FIELD_PRESENT`, naming the field and the flag, before any request is made. A printed source reads `config.seethrough.<key>` only when the config holds that key. Without `--config`, the defaults are unchanged. ([#1672](https://github.com/rig-c/parts/issues/1672))
+* **`rig-parts --version` and the `package.version` field in run stamps and run records now read `2.73.0`.** The version bump changes those receipt bytes. The receipt fields and output hashes keep their meaning. Since 2.72.0, no expected file changes: no tracked file is a run receipt. ([#1672](https://github.com/rig-c/parts/issues/1672))
+
 ## 2.72.0 (2026-12-03)
 
 A wrapper `build` now binds the PNG bytes it decoded in `build-run.json`, so a downstream recorder can verify every layer image the built rig came from, and `check --clip-stretch` no longer fails on advisory slider rows.
