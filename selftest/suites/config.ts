@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { RIG_BONE_INHERIT, RIG_KEYS, RIG_SKIN_CONSTRAINT_KEYS } from '@rig-c/core/rig';
+import { ARTIST_SIDE, artistConfig, writeArtistFixture } from '../../fixtures/artist.ts';
 import { limbConfig } from '../../fixtures/assemble_fixture.ts';
+import { blankRigcRunClock, RIGC_RENDER_RUN_FILE } from '../../fixtures/rigc_run_clock.ts';
 import { syntheticPolicy } from '../../fixtures/automesh.ts';
 import { withPolicyMotion } from '../../fixtures/automotion.ts';
 import { clothRecipe } from '../../fixtures/cloth.ts';
@@ -13,7 +15,8 @@ import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { validationInput } from '../../fixtures/validation_cache.ts';
 import { measurePhase } from '../../scripts/selftest_measure.ts';
 import { build as originalBuild, rigStage } from '../../src/build.ts';
-import { DEFAULT_PAGE_EDGES, type RigcRunner } from '../../src/check.ts';
+import { DEFAULT_PAGE_EDGES, type RigcRunner, rigcRunnerAt } from '../../src/check.ts';
+import { spawnRigc, suiteRigc } from '../../selftest.ts';
 import {
   CONFIG_SECTIONS, CONSTRAINT_BONE_FIELDS, type ConfigSection, configFileReferences, contourRegionsOf,
   isDoorKey, loadClothConfig, loadConfig, loadConfigAndAnimations, loadEarlyConfig,
@@ -459,6 +462,143 @@ function runConfigSuite(
     `head_box [10, 10, 60, 61] -> ${codes(e5)}: ${e5?.problems[0]?.detail ?? ''}`,
     'the reference maps the head run back with ONE scale taken from the box width, so a box a pixel taller than wide is a vertical error nothing reports; its own head-box proposer rounds each corner separately and produces exactly this',
   );
+
+  // Issue #1672: config.seethrough.steps, .seed and .offload are optional in the loader; resolution stays required,
+  // present values keep their checks and messages, and an authored single-run config with only resolution builds to
+  // the same bytes as the same config carrying placeholder See-through run settings.
+  {
+    const dir1672 = temp('seethrough-authored-1672');
+    try {
+      const placeholderCfg = artistConfig();
+      const authoredCfg: Record<string, unknown> = { ...artistConfig(), seethrough: { resolution: ARTIST_SIDE } };
+      const authoredFile = join(dir1672, 'authored-config.json');
+      writeFileSync(authoredFile, `${JSON.stringify(authoredCfg, null, 2)}\n`);
+      const doorLoads = [
+        refusals(() => parseEarlyConfig(authoredCfg, 'layers')),
+        refusals(() => parseEarlyConfig(authoredCfg, 'assemble')),
+        refusals(() => parseConfig(authoredCfg)),
+        refusals(() => loadEarlyConfig(authoredFile, 'layers')),
+        refusals(() => loadEarlyConfig(authoredFile, 'assemble')),
+        refusals(() => loadConfig(authoredFile)),
+      ];
+
+      writeArtistFixture(join(dir1672, 'authored'), { config: authoredCfg });
+      writeArtistFixture(join(dir1672, 'placeholder'), { config: placeholderCfg });
+      const mutatedCfg: Record<string, unknown> = {
+        ...authoredCfg,
+        motion: { duration: 1, tracks: [{ bone: 'chest', prop: 'translatey', amp: 2, period: 1, phase: 0 }] },
+      };
+      writeArtistFixture(join(dir1672, 'mutated'), { config: mutatedCfg });
+      const bin1672 = suiteRigc();
+      const runner1672 = rigcRunnerAt(bin1672, spawnRigc);
+      const runSingleBuild = (sub: string) => {
+        const subDir = join(dir1672, sub);
+        const scratch = join(subDir, 'scratch');
+        mkdirSync(scratch, { recursive: true });
+        return build(
+          {
+            config: join(subDir, 'config.json'),
+            source: join(subDir, 'painting.png'),
+            full: join(subDir, 'art.psd'),
+            head: null,
+            out: join(subDir, 'out'),
+            loop: false,
+            pageEdges: DEFAULT_PAGE_EDGES,
+            noExtremes: true,
+          },
+          { rig: runner1672, check: runner1672, checkBin: bin1672, scratch },
+          () => {},
+        );
+      };
+      const builtAuthored = runSingleBuild('authored');
+      const builtPlaceholder = runSingleBuild('placeholder');
+      const builtMutated = runSingleBuild('mutated');
+
+      const walkFiles = (baseDir: string): string[] => {
+        if (!existsSync(baseDir)) return [];
+        const out: string[] = [];
+        const visit = (cur: string): void => {
+          for (const entry of readdirSync(cur).sort()) {
+            const full = join(cur, entry);
+            if (statSync(full).isDirectory()) visit(full);
+            else out.push(relative(baseDir, full));
+          }
+        };
+        visit(baseDir);
+        const set = new Set(out);
+        return out.filter((f) => !(f.startsWith(`check${sep}`) && basename(f) === RIGC_RENDER_RUN_FILE && set.has(join(dirname(f), 'frames.json'))));
+      };
+      const normCheckConfig = (bytes: Buffer, file: string): Buffer => {
+        const unclocked = blankRigcRunClock(bytes, file);
+        if (file !== join('check', 'check.json')) return unclocked;
+        const { config: _cfgRec, ...rest } = JSON.parse(unclocked.toString('utf8')) as Record<string, unknown>;
+        return Buffer.from(JSON.stringify(rest));
+      };
+      const compareTrees = (a: string, b: string): string[] => {
+        const fa = walkFiles(a);
+        const fb = walkFiles(b);
+        if (fa.length === 0) return [`${a} holds nothing`];
+        const diffs: string[] = [];
+        for (const f of [...new Set([...fa, ...fb])].sort()) {
+          if (!fa.includes(f) || !fb.includes(f)) {
+            diffs.push(`${f}: only under ${fa.includes(f) ? a : b}`);
+            continue;
+          }
+          if (!normCheckConfig(readFileSync(join(a, f)), f).equals(normCheckConfig(readFileSync(join(b, f)), f))) diffs.push(f);
+        }
+        return diffs;
+      };
+      const buildDiff = compareTrees(join(dir1672, 'authored', 'out'), join(dir1672, 'placeholder', 'out'));
+      const partsIdentical = readFileSync(join(dir1672, 'authored', 'out', 'parts.json')).equals(readFileSync(join(dir1672, 'placeholder', 'out', 'parts.json')));
+      const rigIdentical = readFileSync(join(dir1672, 'authored', 'out', 'rig', 'rig.json')).equals(readFileSync(join(dir1672, 'placeholder', 'out', 'rig', 'rig.json')));
+      const plantedBuildDiff = compareTrees(join(dir1672, 'authored', 'out'), join(dir1672, 'mutated', 'out'));
+      say(
+        'CF1672A_AUTHORED_SEETHROUGH_CONFIG_LOADS_ON_EVERY_DOOR_AND_BUILDS_SINGLE_RUN_TO_IDENTICAL_BYTES',
+        doorLoads.every((e) => e === null) &&
+          builtAuthored.stoppedAt === null &&
+          builtPlaceholder.stoppedAt === null &&
+          builtMutated.stoppedAt === null &&
+          partsIdentical &&
+          rigIdentical &&
+          buildDiff.length === 0 &&
+          plantedBuildDiff.length > 0,
+        `doors [layers, assemble, full] x [parse, load]: ${doorLoads.map(codes).join(', ')}; authored vs placeholder build diff: ${buildDiff.length === 0 ? '0 file(s) (parts.json and rig.json byte-identical)' : buildDiff.join(', ')}; planted amp 1->2 diff: [${plantedBuildDiff.join(', ')}]`,
+        'issue #1672: an authored layered-file config needs only seethrough.resolution; omitting steps, seed and offload loads across layers, assemble and full and emits the exact same single-run build bytes',
+      );
+
+      const doors1672: ReadonlyArray<readonly [string, (raw: unknown) => unknown]> = [
+        ['layers', (raw) => parseEarlyConfig(raw, 'layers')],
+        ['assemble', (raw) => parseEarlyConfig(raw, 'assemble')],
+        ['full', (raw) => parseConfig(raw)],
+      ];
+      const badCases1672: ReadonlyArray<readonly [string, Record<string, unknown>, string, string, string]> = [
+        ['steps 0', { resolution: ARTIST_SIDE, steps: 0 }, 'CONFIG_FIELD_TYPE', 'config.seethrough.steps', 'is 0; an integer at or above 1 is required'],
+        ['seed -1', { resolution: ARTIST_SIDE, seed: -1 }, 'CONFIG_FIELD_TYPE', 'config.seethrough.seed', 'is -1; an integer at or above 0 is required'],
+        ['offload "no"', { resolution: ARTIST_SIDE, offload: 'no' }, 'CONFIG_FIELD_TYPE', 'config.seethrough.offload', 'is "no"; true or false is required'],
+        ['missing resolution', {}, 'CONFIG_FIELD_PRESENT', 'config.seethrough.resolution', 'is absent and required'],
+      ];
+      const badFaults1672: string[] = [];
+      for (const [label, st, wantCode, wantObj, wantDetail] of badCases1672) {
+        for (const [doorName, load] of doors1672) {
+          const err = refusals(() => load({ ...authoredCfg, seethrough: st }));
+          const p = err?.problems;
+          if (p === undefined || p.length !== 1 || p[0].code !== wantCode || p[0].object !== wantObj || p[0].detail !== wantDetail) {
+            badFaults1672.push(`${label} on ${doorName}: got ${err === null ? 'OK' : err.problems.map((x) => `${x.code} ${x.object}: ${x.detail}`).join(' | ')}`);
+          }
+        }
+      }
+      say(
+        'CF1672B_PRESENT_SEETHROUGH_RUN_SETTINGS_AND_MISSING_RESOLUTION_KEEP_EXACT_REFUSALS',
+        badFaults1672.length === 0,
+        badFaults1672.length === 0
+          ? `${badCases1672.length} planted cases x ${doors1672.length} doors refused with exact code, object and detail`
+          : badFaults1672.join('; '),
+        'issue #1672: making steps, seed and offload optional does not relax their validation when present or relax resolution',
+      );
+    } finally {
+      rmSync(dir1672, { recursive: true, force: true });
+    }
+  }
 
   // assemble.patches (issue #28): one entry that loads, then every malformed
   // one alone, each refused exactly once under its code and its object.

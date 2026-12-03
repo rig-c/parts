@@ -156,6 +156,66 @@ function runComfySuite(
       );
     }
 
+    const noSteps = R['st-config-no-steps'];
+    const noStepsFail = fail(noSteps, 'CONFIG_FIELD_PRESENT: config.seethrough.steps');
+    const noStepsFails = (noSteps?.out ?? '').split('\n').filter((l) => l.startsWith('  FAIL  '));
+    const authoredMissing = R['st-config-authored-missing'];
+    const authoredFails = (authoredMissing?.out ?? '').split('\n').filter((l) => l.startsWith('  FAIL  '));
+    say(
+      'CY1672A_SEETHROUGH_CONFIG_OMITTING_RUN_SETTINGS_WITHOUT_FLAGS_REFUSES_BY_NAME_BEFORE_ANY_REQUEST',
+      noSteps?.status === 1 &&
+        noStepsFail !== null &&
+        noStepsFail.includes('--steps') &&
+        noStepsFails.length === 1 &&
+        noSteps.paths.length === 0 &&
+        nothingSent(noSteps) &&
+        leftovers('st-config-no-steps').length === 0 &&
+        authoredMissing?.status === 1 &&
+        authoredFails.length === 3 &&
+        authoredFails[0]?.includes('CONFIG_FIELD_PRESENT: config.seethrough.steps') === true &&
+        authoredFails[0]?.includes('--steps') === true &&
+        authoredFails[1]?.includes('CONFIG_FIELD_PRESENT: config.seethrough.seed') === true &&
+        authoredFails[1]?.includes('--seed') === true &&
+        authoredFails[2]?.includes('CONFIG_FIELD_PRESENT: config.seethrough.offload') === true &&
+        authoredFails[2]?.includes('--offload') === true &&
+        authoredFails[2]?.includes('--no-offload') === true &&
+        authoredMissing.paths.length === 0 &&
+        nothingSent(authoredMissing) &&
+        leftovers('st-config-authored-missing').length === 0,
+      `no steps -> exit ${String(noSteps?.status)}, ${noStepsFails.length} FAIL (${JSON.stringify(noStepsFail ?? '')}), requests ${String(noSteps?.paths.length)}; authored (resolution only) -> exit ${String(authoredMissing?.status)}, ${authoredFails.length} FAIL(s), requests ${String(authoredMissing?.paths.length)}`,
+      'issue #1672: comfy seethrough --config refuses omitted steps, seed and offload when no CLI flag supplies them, collecting all problems and sending no request',
+    );
+
+    const noStepsCli = R['st-config-no-steps-cli'];
+    const noStepsCliSent = JSON.parse(readFileSync(join(dir, 'st-config-no-steps-cli.prompts.json'), 'utf8')) as Array<Record<string, { inputs: Record<string, unknown> }>>;
+    const noStepsCliMeta = readJsonFile(join(dir, 'st-config-no-steps-cli', 'meta.json'));
+    const authoredCli = R['st-config-authored-cli'];
+    const authoredCliSent = JSON.parse(readFileSync(join(dir, 'st-config-authored-cli.prompts.json'), 'utf8')) as Array<Record<string, { inputs: Record<string, unknown> }>>;
+    const authoredCliMeta = readJsonFile(join(dir, 'st-config-authored-cli', 'meta.json'));
+    const expected1672 = { resolution: 512, steps: 3, seed: 7, offload: true };
+    const graphMatches1672 = (sent: Array<Record<string, { inputs: Record<string, unknown> }>>, m: Record<string, unknown> | null): boolean =>
+      sent.length === 1 &&
+      sent[0]['3'].inputs.resolution === expected1672.resolution &&
+      sent[0]['3'].inputs.num_inference_steps === expected1672.steps &&
+      sent[0]['3'].inputs.seed === expected1672.seed &&
+      sent[0]['5'].inputs.seed === expected1672.seed &&
+      sent[0]['2'].inputs.group_offload === expected1672.offload &&
+      sent[0]['4'].inputs.group_offload === expected1672.offload &&
+      Object.entries(expected1672).every(([k, v]) => m?.[k] === v);
+    say(
+      'CY1672B_SEETHROUGH_CLI_FLAGS_SUPPLY_OMITTED_CONFIG_FIELDS_AND_RECORD_CLI_AS_SOURCE',
+      noStepsCli?.status === 0 &&
+        graphMatches1672(noStepsCliSent, noStepsCliMeta) &&
+        noStepsCli.out.includes('resolution 512 (source=config.seethrough.resolution), steps 3 (source=cli), seed 7 (source=config.seethrough.seed), offload true (source=config.seethrough.offload)') &&
+        !noStepsCli.out.includes('config.seethrough.steps') &&
+        authoredCli?.status === 0 &&
+        graphMatches1672(authoredCliSent, authoredCliMeta) &&
+        authoredCli.out.includes('resolution 512 (source=config.seethrough.resolution), steps 3 (source=cli), seed 7 (source=cli), offload true (source=cli)') &&
+        ['steps', 'seed', 'offload'].every((k) => !authoredCli.out.includes(`config.seethrough.${k}`)),
+      `no-steps + --steps 3 -> exit ${String(noStepsCli?.status)}, steps source=cli; authored + --steps/--seed/--offload -> exit ${String(authoredCli?.status)}, all three source=cli`,
+      'issue #1672: when CLI flags supply fields omitted from config.seethrough, the run succeeds and never labels an omitted field config.seethrough.<key>',
+    );
+
     for (const [name, field, value] of [
       ['st-config1', 'config.seethrough.resolution', 1],
       ['st-config63', 'config.seethrough.resolution', 63],

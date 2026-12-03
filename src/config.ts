@@ -194,9 +194,9 @@ export interface SeeThrough {
   /** Issue #439: arm separation when both arms overlap in the full run. */
   arm_split?: ArmSplit;
   resolution: number;
-  steps: number;
-  seed: number;
-  offload: boolean;
+  steps?: number;
+  seed?: number;
+  offload?: boolean;
 }
 
 export type Run = 'full' | 'head';
@@ -2537,7 +2537,7 @@ function checkHeadBox(c: Check, path: string, b: Json): void {
 }
 
 function checkSeeThrough(c: Check, v: Json): void {
-  const s = c.object('config.seethrough', v, ['resolution', 'steps', 'seed', 'offload'], ['head_box', 'arm_split']);
+  const s = c.object('config.seethrough', v, ['resolution'], ['steps', 'seed', 'offload', 'head_box', 'arm_split']);
   if (s === null) return;
   const p = 'config.seethrough';
   const res = 'resolution' in s && c.int(`${p}.resolution`, s.resolution, 1) ? (s.resolution as number) : null;

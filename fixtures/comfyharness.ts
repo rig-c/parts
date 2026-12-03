@@ -131,6 +131,8 @@ for (const [name, seethrough] of Object.entries({
   resolution1: { resolution: 1, steps: 1, seed: 0, offload: false },
   resolution63: { resolution: 63, steps: 1, seed: 0, offload: false },
   invalid: { resolution: 1024, steps: 30, seed: -1, offload: true },
+  'no-steps': { resolution: 512, seed: 7, offload: true },
+  authored: { resolution: 512 },
 })) writeFileSync(join(work, `st-${name}.json`), JSON.stringify({ key: 'fixture', seethrough, assemble: { rig_scale: 1 } }));
 
 writeFileSync(join(work, 'config.json'), readFileSync(join(work, 'st-high.json')));
@@ -219,6 +221,10 @@ const scenarios: Scenario[] = [
   { name: 'st-conflicting-offload', mode: 'ok', args: (u, o) => [...st(u, o), '--no-offload'] },
   { name: 'st-invalid-config', mode: 'ok', args: (u, o) => [...st(u, o), '--config', join(work, 'st-invalid.json')] },
   { name: 'st-invalid-seed', mode: 'ok', args: (u, o) => ['comfy', 'seethrough', '--image', image, '--out', o, '--host', u, '--config', join(work, 'st-high.json'), '--seed', '-1'] },
+  { name: 'st-config-no-steps', mode: 'ok', args: (u, o) => ['comfy', 'seethrough', '--image', image, '--out', o, '--host', u, '--config', join(work, 'st-no-steps.json')] },
+  { name: 'st-config-authored-missing', mode: 'ok', args: (u, o) => ['comfy', 'seethrough', '--image', image, '--out', o, '--host', u, '--config', join(work, 'st-authored.json')] },
+  { name: 'st-config-no-steps-cli', mode: 'ok', args: (u, o) => ['comfy', 'seethrough', '--image', image, '--out', o, '--host', u, '--config', join(work, 'st-no-steps.json'), '--steps', '3', '--wait', '2', ...fast] },
+  { name: 'st-config-authored-cli', mode: 'ok', args: (u, o) => ['comfy', 'seethrough', '--image', image, '--out', o, '--host', u, '--config', join(work, 'st-authored.json'), '--steps', '3', '--seed', '7', '--offload', '--wait', '2', ...fast] },
   { name: 'st-busy', mode: 'busy', args: (u, o) => st(u, o) },
   { name: 'st-behind', mode: 'behind', args: (u, o) => st(u, o, '0.3') },
   { name: 'st-no-outputs', mode: 'no-outputs', args: (u, o) => st(u, o) },
