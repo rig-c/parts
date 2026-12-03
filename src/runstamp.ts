@@ -251,8 +251,7 @@ export function rigOutputFiles(rig: RigOutput): string[] {
   ]);
 }
 
-function writtenAllocationReports(outDir: string): string[] {
-  const allocationPath = join(outDir, 'rig', PAINTING_ALLOCATION_FILE);
+function writtenAllocationReports(allocationPath: string): string[] {
   if (!existsSync(allocationPath)) return [];
   try {
     const parsed: unknown = JSON.parse(readFileSync(allocationPath, 'utf8'));
@@ -263,13 +262,19 @@ function writtenAllocationReports(outDir: string): string[] {
       Array.isArray(parsed.written_reports)
     ) {
       return parsed.written_reports
-        .filter((f): f is string => typeof f === 'string' && f.startsWith('painting_allocation.') && f.endsWith('.json') && basename(f) === f)
-        .map((f) => `rig/${f}`);
+        .filter((f): f is string => typeof f === 'string' && f.startsWith('painting_allocation.') && f.endsWith('.json') && basename(f) === f);
     }
   } catch {
     return [];
   }
   return [];
+}
+
+/** Build writes the allocation beside parts.json and names its current alternate reports there. */
+export function buildAllocationOutputFiles(outDir: string): string[] {
+  const allocationPath = join(outDir, PAINTING_ALLOCATION_FILE);
+  if (!existsSync(allocationPath)) return [];
+  return [PAINTING_ALLOCATION_FILE, ...writtenAllocationReports(allocationPath)];
 }
 
 /** The exact relative output paths `assembleStage` writes under `--out`, derived from its returned `AssembleResult`. */
@@ -281,7 +286,10 @@ export function assembleOutputFiles(outDir: string, result: AssembleResult): str
     `rig/${SUPPORT_DOMAINS_FILE}`,
     ...(result.stageMap === undefined ? [] : [`rig/${STAGE_MAP_FILE}`]),
     ...(result.edgeResiduals === undefined ? [] : [`rig/${EDGE_RESIDUAL_FILE}`]),
-    ...(result.paintingEdges?.allocation === undefined ? [] : [`rig/${PAINTING_ALLOCATION_FILE}`, ...writtenAllocationReports(outDir)]),
+    ...(result.paintingEdges?.allocation === undefined ? [] : [
+      `rig/${PAINTING_ALLOCATION_FILE}`,
+      ...writtenAllocationReports(join(outDir, 'rig', PAINTING_ALLOCATION_FILE)).map((file) => `rig/${file}`),
+    ]),
     ...(existsSync(join(outDir, 'rig', CUT_MATERIAL_SOURCES)) ? [`rig/${CUT_MATERIAL_SOURCES}`] : []),
     ...result.parts.parts.flatMap((p) => [`rig/parts/${p.name}.png`, ...(p.depth === undefined ? [] : [`rig/parts/${p.depth.image}`]), ...(p.source_state_map === undefined ? [] : [`rig/parts/${p.source_state_map.image}`])]),
     ...(result.parts.alternates ?? []).flatMap((alt) =>
