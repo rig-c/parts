@@ -7076,6 +7076,15 @@ outside the consumed inputs.
 | <a id="PARTS_INVENTED_EXPOSURE"></a>`PARTS_INVENTED_EXPOSURE` | HOLE: `check-parts` reads an assembled directory, which has no rig, motion or build to pose. The measurement lives in `check`, as [`SOURCE_EXPOSURE`](#SOURCE_EXPOSURE), over the gated build's setup pose and every animation | run `rig-parts check` on the rig, and read its `SOURCE_EXPOSURE` line |
 | <a id="PARTS_DRAW_ORDER_INVERTED"></a>`PARTS_DRAW_ORDER_INVERTED` | REPORTED for each recorded pair of overlapping parts: inverted pixels, where the [record](#draw-order-inversions-source_overlaps-issue-1474) shows the part drawn behind and hides the part drawn in front, with the other classes of the shared pixels. Never a pass; a set with no record has no row. | read the inverted pixels; move the material to a layer drawn in front, or change the plan order |
 
+Whether a route can ever measure a quality class that `check-parts` reports as a HOLE:
+
+| HOLE | See-through route | authored layered-file route |
+| --- | --- | --- |
+| `PARTS_PLATE_GHOST`, `PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR`, `PARTS_PLATE_STEPS` | HOLE on every input: no measure exists, and `check-parts` reads no plate | HOLE on every input, for the same reason |
+| `PARTS_INVENTED_MATERIAL` | REPORTED when the parts carry the [See-through visibility record](#see-through-layer-visibility), which only `comfy seethrough` writes | HOLE: no producer writes that record for an artist's file |
+| `PARTS_INVENTED_EXPOSURE` | HOLE here; measured by `check` as [`SOURCE_EXPOSURE`](#SOURCE_EXPOSURE) | HOLE here, and `SOURCE_EXPOSURE` has no visibility record to read |
+| `PARTS_PAINTING_ALLOCATION` | a config choice: `assemble.project: "visible"` writes `painting_allocation.json`; the default `core` does not | the same config choice |
+
 ### check and build
 
 | rule | means | change |
