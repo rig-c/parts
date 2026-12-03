@@ -22,7 +22,7 @@
  * tag in `from`, never the name.
  *
  * {@link STRAND_PARTS} is a second set for the hanging-strand rule, on its own
- * 100x90 canvas ({@link STRAND_RIG}): a face 30,40 40x50 with two eyes and two
+ * 100x203 canvas ({@link STRAND_RIG}): a face 30,40 40x50 with two eyes and two
  * brows, and a `crown` (head:headwear) at 0,0, 100x56, drawn as three
  * rectangles (rig px, which at 0,0 are also its own pixels) — a body 0,0 100x16 and two tassels 5,16 5x40
  * and 90,16 5x40. Its rows are 100 px wide for 16 rows and 10 px (two tassels)
@@ -188,8 +188,22 @@ export const LONG_ROBE_PARTS: ProposeFixturePart[] = [
   { name: 'face', from: 'head:face', x: 80, y: 40, w: 40, h: 50, colour: [240, 210, 190] },
 ];
 
-/** The strand fixtures' canvas: the figure spans it, so `check`'s setup render sits near scale 1 (see fixtures/checkrig.ts). */
-export const STRAND_RIG = { w: 100, h: 90 };
+/** The strand fixtures' canvas, extended below the head to hold the body. */
+export const STRAND_RIG = { w: 100, h: 203 };
+
+/**
+ * Give the head controls a measurable waist without changing their head art.
+ * The shirt is short and dark so its edge shows the breath in `check`. The
+ * narrower legwear reaches row 202 so its first row, 101, is at the figure's
+ * middle and can serve as the waist. This keeps the figure mesh spacing at 5.
+ */
+function withFixtureBody(centreX: number, head: ProposeFixturePart[]): ProposeFixturePart[] {
+  return [
+    ...head,
+    { name: 'shirt', from: 'full:topwear', x: centreX - 8, y: 94, w: 16, h: 7, colour: [0, 0, 0] },
+    { name: 'legs', from: 'full:legwear', x: centreX - 3, y: 101, w: 6, h: STRAND_RIG.h - 101, colour: [70, 110, 200] },
+  ];
+}
 
 /**
  * A face with two eyes and two brows, so the proposed blink names a member in
@@ -205,7 +219,7 @@ const STRAND_HEAD: ProposeFixturePart[] = [
   { name: 'brow_b', from: 'head:eyebrow-l', x: 54, y: 54, w: 10, h: 2, colour: [60, 40, 30] },
 ];
 
-export const STRAND_PARTS: ProposeFixturePart[] = [
+export const STRAND_PARTS: ProposeFixturePart[] = withFixtureBody(50, [
   ...STRAND_HEAD,
   {
     name: 'crown',
@@ -221,19 +235,20 @@ export const STRAND_PARTS: ProposeFixturePart[] = [
       [90, 16, 5, 40],
     ],
   },
-];
+]);
 
-export const BARE_CROWN_PARTS: ProposeFixturePart[] = [...STRAND_HEAD, { name: 'crown', from: 'head:headwear', x: 0, y: 0, w: 100, h: 16, colour: [220, 180, 60] }];
+const BARE_CROWN: ProposeFixturePart = { name: 'crown', from: 'head:headwear', x: 0, y: 0, w: 100, h: 16, colour: [220, 180, 60] };
+export const BARE_CROWN_PARTS: ProposeFixturePart[] = withFixtureBody(50, [...STRAND_HEAD, BARE_CROWN]);
 
 /**
  * Issue #35, on the strand canvas: the bare crown and the face with no
  * eyewhite and no eyebrow part, so nothing feeds the blink's `eyes` group and
  * the proposal writes no blink.
  */
-export const NO_EYE_PARTS: ProposeFixturePart[] = [STRAND_HEAD[0], BARE_CROWN_PARTS[BARE_CROWN_PARTS.length - 1]];
+export const NO_EYE_PARTS: ProposeFixturePart[] = withFixtureBody(50, [STRAND_HEAD[0], BARE_CROWN]);
 
 /** Issue #35: the same face with its two eyewhites and no eyebrow, so the blink is written with no `brows` group. */
-export const NO_BROW_PARTS: ProposeFixturePart[] = [STRAND_HEAD[0], STRAND_HEAD[1], STRAND_HEAD[2], BARE_CROWN_PARTS[BARE_CROWN_PARTS.length - 1]];
+export const NO_BROW_PARTS: ProposeFixturePart[] = withFixtureBody(50, [STRAND_HEAD[0], STRAND_HEAD[1], STRAND_HEAD[2], BARE_CROWN]);
 
 /** Issue #45: an iris inside where the right eyewhite would be, and a left lash above where the left one would be — on the strand canvas. */
 const EYE_FEATURES: ProposeFixturePart[] = [
@@ -245,10 +260,10 @@ const EYE_FEATURES: ProposeFixturePart[] = [
  * Issue #45: the face, an iris and a lash, and no eyewhite on either side — so
  * no eye bone is made, and the iris and the lash have none to ride.
  */
-export const IRIS_NO_EYEWHITE_PARTS: ProposeFixturePart[] = [STRAND_HEAD[0], ...EYE_FEATURES, BARE_CROWN_PARTS[BARE_CROWN_PARTS.length - 1]];
+export const IRIS_NO_EYEWHITE_PARTS: ProposeFixturePart[] = withFixtureBody(50, [STRAND_HEAD[0], ...EYE_FEATURES, BARE_CROWN]);
 
 /** Issue #45: the same, with the right eyewhite only — `eye_r` is made and blinks, the left lash still has no eye bone. */
-export const ONE_EYEWHITE_PARTS: ProposeFixturePart[] = [STRAND_HEAD[0], STRAND_HEAD[1], ...EYE_FEATURES, BARE_CROWN_PARTS[BARE_CROWN_PARTS.length - 1]];
+export const ONE_EYEWHITE_PARTS: ProposeFixturePart[] = withFixtureBody(50, [STRAND_HEAD[0], STRAND_HEAD[1], ...EYE_FEATURES, BARE_CROWN]);
 
 /**
  * Every other branch of the strand rule at once, on the 200x300 canvas with the
@@ -270,7 +285,8 @@ export const ONE_EYEWHITE_PARTS: ProposeFixturePart[] = [STRAND_HEAD[0], STRAND_
  * - `drops` (full:earwear, all pendant) 60,120 40x40: two strands 0,0 5x40 and
  *   35,0 5x40 (rig x 62 and 97) — one chain each, hung from the head.
  */
-export const MIXED_STRAND_PARTS: ProposeFixturePart[] = [
+// Put the legwear just to the right of the earring's last column, x 99.
+export const MIXED_STRAND_PARTS: ProposeFixturePart[] = withFixtureBody(103, [
   { name: 'face', from: 'head:face', x: 80, y: 40, w: 40, h: 50, colour: [240, 210, 190] },
   {
     name: 'crown',
@@ -314,7 +330,7 @@ export const MIXED_STRAND_PARTS: ProposeFixturePart[] = [
       [95, 120, 5, 40],
     ],
   },
-];
+]);
 
 function solid(w: number, h: number, colour: [number, number, number]): Raster {
   const r = newRaster(w, h);
