@@ -23,7 +23,8 @@ import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type Confi
  *   hip would sit above `HIP_MIN_FRACTION` of the figure's height (a long
  *   robe tagged `bottomwear` starts at the collar): then `hip` is the waist,
  *   the narrowest torso row between the shoulder line and the figure's
- *   middle, and 0.32 of the figure height when no row narrows enough. With
+ *   middle, and 0.32 of the figure height when no row narrows enough.
+ *   Without `bottomwear`, start with the same waist rule. With
  *   `cloth.bottomwear.part` naming a dress (issue #402), a `bottomwear` part
  *   lying on the dress's tree links rides them (issue #416), by the rule a
  *   layer on a tail does (below), and gets no trees of its own.
@@ -1618,19 +1619,14 @@ export function proposeWithBasis(
     hip = [bw[0].x + bw[0].w / 2, bw[0].y + 0.14 * fh];
     hipRule = `the top of ${bw[0].name} (bottomwear) + 0.14 face heights`;
     hipWhy = placement('ratio', `the top of ${bw[0].name} (bottomwear) + 0.14 face heights, at the centre x of its box`, { parts: [bw[0].name], frame: ['face_box'], constants: [konst('face_heights_below_top', 0.14)] });
-  } else if (bw.length === 0) {
-    hip = [axis, ftop + 0.32 * (fbot - ftop)];
-    hipRule = '0.32 of the figure height, on the eye axis (no bottomwear)';
-    hipWhy = placement('ratio', '0.32 of the figure height below its top row, on the eye axis', { frame: ['figure', 'eye_axis'], constants: [konst('of_figure_height', 0.32)], fallback: 'no bottomwear part' });
-    notes.push('no bottomwear: hip from 0.32 of figure height');
   } else {
-    // A long under-robe tagged bottomwear starts at the collar: its top edge
-    // is not the waist, and a hip read off it sits at the shoulders with the
-    // chest above it by half a neck. The waist is read off the figure instead.
-    const limit = ftop + HIP_MIN_FRACTION * (fbot - ftop);
-    notes.push(
-      `hip: ${bw[0].name} (${bw[0].from}) starts at y=${bw[0].y}, so its top + 0.14 face heights (y=${pyFixed(bw[0].y + 0.14 * fh, 0)}) is above ${HIP_MIN_FRACTION} of the figure height (y=${pyFixed(limit, 0)}, figure y ${ftop}..${fbot}): its top edge is not the waist`,
-    );
+    if (bw.length > 0) {
+      // A long under-robe starts at the collar: its top edge is not the waist.
+      const limit = ftop + HIP_MIN_FRACTION * (fbot - ftop);
+      notes.push(
+        `hip: ${bw[0].name} (${bw[0].from}) starts at y=${bw[0].y}, so its top + 0.14 face heights (y=${pyFixed(bw[0].y + 0.14 * fh, 0)}) is above ${HIP_MIN_FRACTION} of the figure height (y=${pyFixed(limit, 0)}, figure y ${ftop}..${fbot}): its top edge is not the waist`,
+      );
+    }
     const waist = shoulders === null ? null : waistOf(torso, shoulders, ftop + 0.5 * (fbot - ftop));
     if (shoulders !== null && waist !== null) {
       hip = [waist.cx, waist.y + 0.14 * fh];
@@ -1641,6 +1637,11 @@ export function proposeWithBasis(
         constants: [konst('face_heights_below_waist', 0.14), konst('waist_max_of_shoulders', WAIST_MAX_OF_SHOULDERS)],
       });
       notes.push(`hip from the waist: silhouette narrowest at y=${waist.y} (width ${waist.width} px, shoulders ${shoulders.width} px at y=${shoulders.y}), hip 0.14 face heights below it`);
+    } else if (bw.length === 0) {
+      hip = [axis, ftop + 0.32 * (fbot - ftop)];
+      hipRule = '0.32 of the figure height, on the eye axis (no bottomwear; no waist found)';
+      hipWhy = placement('ratio', '0.32 of the figure height below its top row, on the eye axis', { frame: ['figure', 'eye_axis'], constants: [konst('of_figure_height', 0.32)], fallback: 'no bottomwear part' });
+      notes.push('no bottomwear: hip from 0.32 of figure height');
     } else {
       hip = [axis, ftop + 0.32 * (fbot - ftop)];
       hipRule = '0.32 of the figure height, on the eye axis (no waist found)';
@@ -1657,6 +1658,19 @@ export function proposeWithBasis(
   // down the screen, because the torso need not be upright.
   const chestAlong = neckJ !== null || hipFromJoints;
   const chest: [number, number] = chestAlong ? [(neckAt[0] + hip[0]) / 2, (neckAt[1] + hip[1]) / 2] : [hip[0], neckY + 0.5 * (hip[1] - neckY)];
+  if (!hipFromJoints) {
+    // Lint reads the rounded bone origins in the draft.
+    const hipRow = rnd(hip)[1];
+    const chestRow = rnd(chest)[1];
+    const limit = ftop + HIP_MIN_FRACTION * (fbot - ftop);
+    if (hip[1] <= neckY || hipRow <= chestRow || hipRow < limit) {
+      refuseIfAny([{
+        code: 'PROPOSE_HIP_PLACEMENT',
+        object: 'bone "hip"',
+        detail: `${hipRule} put hip at y=${hip[1]} and neck is at y=${neckY}; the draft rounds hip to y=${hipRow} and chest to y=${chestRow}. The hip must be below the neck and draft chest, with a draft y of at least ${limit} (${HIP_MIN_FRACTION} of the figure height). Give --keypoints with hip joints, or a bottomwear part`,
+      }]);
+    }
+  }
   // Issue #243: on that same line, neck -> hip, the trunk parts' fixed segments are laid too (neck, topwear,
   // bottomwear; {@link trunkSegments}), not down the screen through the bones' x. Without a joint at either end,
   // today's verticals; with the two ends on one point the line has no direction, and a note says the verticals stay.

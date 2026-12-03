@@ -276,6 +276,81 @@ function runWindRiderCases(
   );
 }
 
+/** The screen-y torso guard on a figure with legwear and no bottomwear (issue #1675). */
+function runHipPlacementCases(
+  dir: string,
+  say: (name: string, ok: boolean, detail: string, why: string) => void,
+  { boneAt, failLines, proposalConfig, runCli, writeProposeFixture }: ProposeSuiteDependencies,
+): void {
+  const draft = (label: string, faceHeight: number, top: number, bottom: number, waist?: number) => {
+    const parts: ProposeFixturePart[] = [
+      {
+        name: 'legs', from: 'full:legwear', x: 60, y: top, w: 80, h: bottom - top + 1, colour: [70, 110, 200],
+        rects: waist === undefined ? undefined : [
+          [60, top, 80, waist - top],
+          [75, waist, 51, 12],
+          [60, waist + 12, 80, bottom - waist - 11],
+        ],
+      },
+      { name: 'face', from: 'head:face', x: 45, y: 0, w: 110, h: faceHeight, colour: [240, 210, 190] },
+    ];
+    const home = join(dir, `hip-placement-${label}`);
+    const source = writeProposeFixture(home, parts, LONG_ROBE_RIG);
+    const args = ['propose', '--parts', home, '--source', source];
+    const out = join(home, 'draft');
+    return { args, home, out, parts, result: runCli([...args, '--out', out]) };
+  };
+
+  // On rows 0..239 the legacy proportion puts hip at 76.48, above neck at 100.8.
+  // Row 112 narrows from 80 px to 51. Adding 0.14 * 90 places hip at 124.6 and chest at 112.7.
+  const waist = draft('waist', 90, 101, 239, 112);
+  const proposalPath = join(waist.out, 'proposal.json');
+  const proposal = existsSync(proposalPath) ? JSON.parse(readFileSync(proposalPath, 'utf8')) as Proposal : null;
+  const hip = proposal === null ? 'absent' : boneAt(proposal.bones, 'hip');
+  const chest = proposal === null ? 'absent' : boneAt(proposal.bones, 'chest');
+  const overlay = join(waist.home, 'lint');
+  let checked: ReturnType<typeof runCli> | null = null;
+  if (waist.result.status === 0 && proposal !== null) {
+    const config = join(waist.home, 'draft-config.json');
+    writeFileSync(config, JSON.stringify(proposalConfig(waist.parts, proposal)));
+    checked = runCli([...waist.args, '--out', overlay, '--from-config', config]);
+  }
+  const lines = (result: ReturnType<typeof runCli>): string => result.out.trim().split('\n').join(' | ');
+  say('PR1675_LEGWEAR_WITH_A_LARGE_HEAD_DRAFTS_A_WAIST_THAT_LINTS_CLEAN',
+    waist.result.status === 0 && hip === '[100,125]' && chest === '[100,113]' &&
+      checked?.status === 0 && /^0 LINT line\(s\)/m.test(checked.out) && existsSync(join(overlay, 'render', 'landmarks_config.png')),
+    `draft exit ${waist.result.status}, hip ${hip}, chest ${chest}; --from-config exit ${checked?.status ?? 'not run'}; ${checked === null ? lines(waist.result) : lines(checked)}`,
+    'the waist places the serialized hip below the chest on the same silhouette that put the 0.32 hip above the neck');
+
+  const refused = (name: string, plant: Pick<ReturnType<typeof draft>, 'out' | 'result'>, rule: string, rows: string, why: string): void => {
+    const failures = failLines(plant.result.out);
+    const line = failures[0] ?? '';
+    const wrote = existsSync(plant.out);
+    say(name,
+      plant.result.status === 1 && failures.length === 1 && line.startsWith('FAIL  PROPOSE_HIP_PLACEMENT: bone "hip"') &&
+        line.includes(rule) && line.includes(rows) && line.includes('--keypoints') && line.includes('bottomwear') && !wrote,
+      `draft exit ${plant.result.status}, output ${wrote ? 'present' : 'absent'}; ${lines(plant.result)}`,
+      why);
+  };
+  refused('PR1675_NO_WAIST_AND_A_PROPORTION_ABOVE_THE_NECK_REFUSE_BEFORE_WRITING',
+    draft('no-waist', 90, 101, 239), '0.32', 'rounds hip to y=76 and chest to y=89',
+    'filling the waist leaves every torso row 80 px wide and the 0.32 hip at 76.48, above neck at 100.8');
+  refused('PR1675_A_HIP_AND_CHEST_ROUNDED_TO_THE_SAME_ROW_REFUSE_BEFORE_WRITING',
+    draft('rounded', 90, 101, 316), '0.32', 'rounds hip to y=101 and chest to y=101',
+    'the 0.32 hip at 101.12 clears neck at 100.8 before rounding, but it and chest at 100.96 both serialize to row 101');
+  refused('PR1675_A_WAIST_HIP_ABOVE_THE_QUARTER_HEIGHT_LINE_REFUSES_BEFORE_WRITING',
+    draft('band', 50, 56, 399, 91), 'waist', 'rounds hip to y=98 and chest to y=77',
+    'the measured waist puts the hip at 98, below neck at 56 and above the figure quarter at 99.75');
+
+  const headOnly = join(dir, 'hip-placement-head-only');
+  const headSource = writeProposeFixture(headOnly, NO_EYE_PARTS.filter((p) => p.from.startsWith('head:')), STRAND_RIG, true);
+  const headOut = join(headOnly, 'draft');
+  refused('PR1675_A_HEAD_WITHOUT_A_BODY_REFUSES_BEFORE_WRITING',
+    { out: headOut, result: runCli(['propose', '--parts', headOnly, '--source', headSource, '--out', headOut]) },
+    '0.32 of the figure height', 'rounds hip to y=28 and chest to y=62',
+    'the face and crown alone span rows 0..89, so the 0.32 hip at 28.48 would sit above neck at 96');
+}
+
 function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
   const {
     boneAt,
@@ -863,6 +938,7 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
       `hip under chest -> ${lintOf(aboveChest).join(' | ') || 'no line'}; hip at y 120 -> ${lintOf(tooHigh).join(' | ') || 'no line'}; --from-config exits ${cliRobe.status} on the proposal, ${cliAbove.status} and ${cliHigh.status} planted`,
       "issue #22: no LINT line or note flagged a hip at shoulder height, and a mesh lint cannot see it — every chain link was on its art. The two lines are separate because a proposal's chest is half-way to the neck, so a hip at the collar is still below its chest (the issue's hip y 270 under chest y 259): only the height line catches that case",
     );
+    runHipPlacementCases(dir, say, dependencies);
 
     // Clasped hands vs the three shapes that must keep the sleeve rule: the same hands moved off the axis (20,160: centre 32,
     // 68 px from the axis, over 0.25*80 = 20), widened to 50 px at the axis (75,160 50x24: over 0.5*80 = 40), and PR01's two blobs.
@@ -2783,15 +2859,18 @@ function runStrandCases(
   const P = readPartSet(sdir);
   const prop = propose(P, undefined, undefined, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' });
   const again = serializeProposal(propose(readPartSet(sdir), undefined, undefined, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' }));
+  // The shared body contributes the two shirt chains. Every other chain and track must still match the strand controls.
+  const isRobeChain = (name: string): boolean => name === 'robe_r' || name === 'robe_l';
+  const accessoryChains = (p: Proposal): string[] => p.bones.flatMap((b) => 'chain' in b && !isRobeChain(b.chain) ? [JSON.stringify(b)] : []);
   // Hand-derived from fixtures/propose.ts: strands at column centroids 7 and 92, rows 16..55, 5 wide;
   // each chain's links at the strand's top and 0.45 x 40 = 18 rows down, its tip on the last row.
   const wantNote = 'crown (head:headwear): 2 hanging strands at x=7,92, y 16-55,16-55, width 5,5 -> pendulum chains hairpin_strand0_, hairpin_strand1_';
-  const chains = prop.bones.filter((b) => 'chain' in b).map((b) => JSON.stringify(b));
+  const chains = accessoryChains(prop);
   const wantChains = [
     '{"chain":"hairpin_strand0_","parent":"hairpin","points":[[7,16],[7,34]],"tip":[7,55]}',
     '{"chain":"hairpin_strand1_","parent":"hairpin","points":[[92,16],[92,34]],"tip":[92,55]}',
   ];
-  const strandTracks = prop.motion.tracks.filter((t) => 'chain' in t).map((t) => JSON.stringify(t));
+  const strandTracks = prop.motion.tracks.flatMap((t) => 'chain' in t && !isRobeChain(t.chain) ? [JSON.stringify(t)] : []);
   // The drafted 2 s period, scaled with the idle from the reference's 4 s to 40 frames at 12 fps (issue #252): 20/12 s.
   const wantTrack = (c: string): string => `{"chain":"${c}","amps":[4,7],"period":${20 / 12},"phase":0.2,"lag":0.12}`;
   // The body: 100 px wide, rows 0..15 -> its mean row 7.5, which rounds to even 8; the hold segment spans it.
@@ -2814,7 +2893,7 @@ function runStrandCases(
   const bdir = join(dir, 'bare-crown');
   writeProposeFixture(bdir, BARE_CROWN_PARTS, STRAND_RIG, true);
   const bare = propose(readPartSet(bdir), undefined, undefined, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' });
-  const bareChains = bare.bones.filter((b) => 'chain' in b).map((b) => ('chain' in b ? b.chain : ''));
+  const bareChains = accessoryChains(bare);
   say(
     'PR13_A_STRAND_FREE_CROWN_GETS_NO_STRAND_NOTE_AND_NO_CHAIN',
     bare.notes.every((n) => !n.includes('strand')) && bareChains.length === 0 && JSON.stringify(bare.meshes.crown?.segments) === '[["hairpin",[22,7],[0,7]],["hairpin",[99,-5],[22,25]]]',
@@ -2867,7 +2946,7 @@ function runStrandCases(
     'drops (full:earwear): 2 hanging strands at x=62,97, y 120-159,120-159, width 5,5 -> pendulum chains earring_strand0_, earring_strand1_',
   ];
   const got = X.notes.filter((n) => n.includes('hanging strand'));
-  const xchains = X.bones.filter((b) => 'chain' in b).map((b) => JSON.stringify(b));
+  const xchains = accessoryChains(X);
   const wantX = [
     '{"chain":"hairpin_strand0_","parent":"hairpin","points":[[52,20],[52,47]],"tip":[52,79]}',
     '{"chain":"earring_strand0_","parent":"head","points":[[62,120],[62,138]],"tip":[62,159]}',
