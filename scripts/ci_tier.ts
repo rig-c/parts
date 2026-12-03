@@ -464,7 +464,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'fixtures/alternate_cut_layers.ts', suites: ['assemble', 'alternate-layers', 'tree'], why: 'imported by assemble and alternate-layers' },
   { pattern: 'fixtures/alternate_layers.ts', suites: ['alternate-layers', 'take-layers', 'tree'], why: 'imported by alternate-layers and take-layers' },
   { pattern: 'fixtures/arm_split_upgrade.ts', suites: ['arm-split-upgrade', 'layers-wrapper', 'rig', 'propose', 'tree'], why: 'imported by arm-split-upgrade, layers-wrapper, rig, propose' },
-  { pattern: 'fixtures/artist.ts', suites: ['cli', 'assemble', 'build', 'tree'], why: 'imported by cli, assemble, build' },
+  { pattern: 'fixtures/artist.ts', suites: ['cli', 'assemble', 'build', 'config', 'tree'], why: 'imported by cli, assemble, build, config' },
   { pattern: 'fixtures/authored_unit_depth.ts', suites: ['layers-wrapper', 'tree'], why: 'imported by check_authored_unit_depth in layers-wrapper' },
   { pattern: 'fixtures/bust.ts', suites: ['contour-wiring', 'tree'], why: 'imported by contour-wiring' },
   { pattern: 'fixtures/busy_ground.ts', suites: ['config', 'assemble', 'ground-examples', 'tree'], why: 'imported by check_ground in config, assemble, ground-examples' },
