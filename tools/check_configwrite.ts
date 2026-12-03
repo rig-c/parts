@@ -8,7 +8,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { configWriteFixture, configWriteProposal } from '../fixtures/configwrite.ts';
 import { CLOTH_PARTS, CLOTH_RIG, clothRecipe } from '../fixtures/cloth.ts';
 import { PROPOSE_PARTS, writeProposeFixture } from '../fixtures/propose.ts';
-import { writeWrapperFixture } from '../fixtures/synthetic.ts';
+import { WRAPPER_LAYERS, writeWrapperFixture } from '../fixtures/synthetic.ts';
 import { block } from '../fixtures/rig.ts';
 import { mergeConfigProposal, type ConfigJson, type ConfigObject, type ConfigWritePatch } from '../src/configwrite.ts';
 import { parseConfig } from '../src/config.ts';
@@ -367,13 +367,21 @@ export function runConfigWriteChecks(dir: string, report: (name: string, ok: boo
   freshFail.cancel();
   // A single config follows the documented writer steps, not three isolated
   // merge calls: the saved head box feeds inputs/plan, and that plan feeds rig parts.
+  const sequenceFull = join(dir, 'sequence-full');
+  writeWrapperFixture(sequenceFull, [
+    ...WRAPPER_LAYERS,
+    { name: 'topwear', left: 20, top: 18, width: 24, height: 10, depth: 0.7, colour: [0, 0, 0], painted: 240, layout: 'flat' },
+    { name: 'legwear', left: 28, top: 28, width: 8, height: 36, depth: 0.6, colour: [70, 110, 200], painted: 288, layout: 'flat' },
+  ]);
+  const sequenceManifest = join(sequenceFull, 'layers.json');
+  save(sequenceManifest, { ...read(sequenceManifest), height: 64 });
   const sequenceConfig = join(dir, 'sequence-config.json'); save(sequenceConfig, early);
   const sequenceWork = join(dir, 'sequence-work');
   const sequenceCalls = [
     cli([...headArgs, '--write-config', sequenceConfig]),
     cli(['inputs', '--source', painting, '--config', sequenceConfig, '--out', join(dir, 'sequence-inputs')]),
-    cli(['assemble', '--propose-plan', '--source', painting, '--full', layers, '--head', layers, '--config', sequenceConfig, '--write-config', sequenceConfig]),
-    cli(['assemble', '--source', painting, '--full', layers, '--head', layers, '--config', sequenceConfig, '--out', sequenceWork]),
+    cli(['assemble', '--propose-plan', '--source', painting, '--full', sequenceFull, '--head', layers, '--config', sequenceConfig, '--write-config', sequenceConfig]),
+    cli(['assemble', '--source', painting, '--full', sequenceFull, '--head', layers, '--config', sequenceConfig, '--out', sequenceWork]),
     cli(['propose', '--parts', join(sequenceWork, 'rig'), '--source', painting, '--out', sequenceWork, '--write-config', sequenceConfig, '--no-bust', 'historical fixture: no bust landmarks recorded']),
   ];
   const sequence = read(sequenceConfig);

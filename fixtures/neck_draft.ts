@@ -11,18 +11,34 @@ import { armSplitConfigText } from './arm_split_upgrade.ts';
 import { MERGED_ARM_KEY_SKELETON, MERGED_ARM_SLEEVE_RGB, MERGED_ARM_HAND_RGB, MERGED_ARM_DISTINCT_DRAPE_RGB } from './assemble_fixture.ts';
 
 /** `chest` (issue #1436) raises the topwear block to y26 so it covers the drafted chest bone: a chest carrier. */
-export function neckDraftFixture(strip = true, chest = false) {
+export function neckDraftFixture(strip = true, chest = false, shirtShape: 'block' | 'waisted' = 'block') {
   const N = 64;
+  const fill = (p: Raster, x: number, y: number, w: number, h: number, rgb: number[]): void => {
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) p.data.set([...rgb, 255], (j * N + i) * 4);
+  };
   const block = (x: number, y: number, w: number, h: number, rgb: number[]): Raster => {
     const p = newRaster(N, N);
-    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) p.data.set([...rgb, 255], (j * N + i) * 4);
+    fill(p, x, y, w, h, rgb);
     return p;
   };
   const skin = [220, 160, 100], ink = [30, 40, 50];
   const clean = block(28, 24, 8, 14, skin), dirty = { ...clean, data: clean.data.slice() };
   if (strip) for (let y = 38; y < 40; y++) for (let x = 24; x < 32; x++) dirty.data.set([...ink, 255], (y * N + x) * 4);
   const makeLayer = (name: string, pixels: Raster, depth: number, drawOrder: number): Layer => ({ name, tag: readLayerTag(name)!, pixels, file: null, left: 0, top: 0, right: N, bottom: N, depth, drawOrder, opaquePx: pixels.data.filter((v, i) => i % 4 === 3 && v > 8).length });
-  const full: LayerSet = { source: 'public-full', form: 'wrapper', canvas: { w: N, h: N }, hidden: [], layers: [makeLayer('topwear', chest ? block(16, 26, 32, 34, [70, 100, 160]) : block(16, 38, 32, 22, [70, 100, 160]), 0.7, 0), makeLayer('neck', clean, 0.5, 1), makeLayer('face', block(24, 8, 16, 16, skin), 0.3, 2)] };
+  const shirtColor = [70, 100, 160];
+  const shirtTop = chest ? 26 : 38;
+  const shirt = block(16, shirtTop, 32, 60 - shirtTop, shirtColor);
+  if (shirtShape === 'waisted') {
+    // The proposer sees 40 px at the shoulder and 32 px at y33, inside the waist search ending at y33.5.
+    fill(shirt, 12, 31, 8, 2, shirtColor);
+    fill(shirt, 44, 31, 8, 2, shirtColor);
+    if (!chest) {
+      // Join the straps to the lower block while leaving the chest point inside the open neckline.
+      fill(shirt, 16, 33, 4, 5, shirtColor);
+      fill(shirt, 44, 33, 4, 5, shirtColor);
+    }
+  }
+  const full: LayerSet = { source: 'public-full', form: 'wrapper', canvas: { w: N, h: N }, hidden: [], layers: [makeLayer('topwear', shirt, 0.7, 0), makeLayer('neck', clean, 0.5, 1), makeLayer('face', block(24, 8, 16, 16, skin), 0.3, 2)] };
   const head: LayerSet = { ...full, source: 'public-head', layers: [makeLayer('neck', dirty, 0.5, 0), makeLayer('face', block(24, 8, 16, 16, skin), 0.3, 1)] };
   const geometry: Geometry = { sourceW: N, sourceH: N, resolution: N, headBox: [0, 0, N, N], rigScale: 1 };
   const plan: PlanEntry[] = [['shirt', 'full', 'topwear'], ['throat', 'head', 'neck'], ['portrait', 'head', 'face']];
@@ -30,8 +46,8 @@ export function neckDraftFixture(strip = true, chest = false) {
 }
 
 /** Actual wrapper files for CLI/readers; scalar levels are constant and hand-computable. */
-export function writeNeckDraftFixture(dir: string, strip = true, chest = false) {
-  const f = neckDraftFixture(strip, chest);
+export function writeNeckDraftFixture(dir: string, strip = true, chest = false, shirtShape: 'block' | 'waisted' = 'block') {
+  const f = neckDraftFixture(strip, chest, shirtShape);
   const fullDir = join(dir, 'full'), headDir = join(dir, 'head');
   for (const [home, set] of [[fullDir, f.full], [headDir, f.head]] as const) {
     mkdirSync(home, { recursive: true });

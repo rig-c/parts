@@ -14,7 +14,8 @@ type Json = Record<string, unknown>;
 
 /**
  * Issue #1436: the chest-only write on a sampled body-turn neck config. The fixture is the neck-draft blocks with the
- * topwear raised to cover the drafted chest bone (64x64 rig, chest at [32, 28]), drafted the way such a config is made:
+ * topwear covering the drafted chest bone (64x64 rig). A waisted shirt puts the drafted hip below the neck.
+ * The config is drafted the way such a config is made:
  * `propose --write-config --no-bust` before `turn.body`, `turn.body` by hand, then the neck draft. The chest act rows
  * are written here by hand (apex_r [20, 46], apex_l [44, 46], cleavage [32, 47]); every expected value is from them.
  */
@@ -28,7 +29,7 @@ export function runNeckBustChecks(dir: string, say: (name: string, pass: boolean
   const first = (r: { stdout: string }): string => r.stdout.split('\n')[0];
 
   // The chest-carrier fixture and the parts assembled from its authored config.
-  const files = writeNeckDraftFixture(join(dir, 'fixture'), true, true);
+  const files = writeNeckDraftFixture(join(dir, 'fixture'), true, true, 'waisted');
   const assembleTo = (config: string, out: string, from: { source: string; fullDir: string; headDir: string } = files): string => {
     assembleStage({ source: from.source, full: from.fullDir, head: from.headDir, config, seam: 'near-white', project: 'core' },
       { partsJson: join(out, 'parts.json'), partsDir: join(out, 'parts'), recomposite: join(out, 'recomposite.png'), errorMap: join(out, 'error.png') }, () => {});
@@ -119,8 +120,8 @@ export function runNeckBustChecks(dir: string, say: (name: string, pass: boolean
     removed.status === 0 && read(removing) === drafted && removed.stdout.includes('propose: chest-only write on the sampled body-turn neck config: meshes.shirt.contour.bust and bones boob_r, boob_l removed where present (--no-bust: rigid breastplate); every other entry as read\n'),
     `exit ${removed.status}; config ${read(removing) === drafted ? 'back to the neck draft byte for byte' : 'differs from the neck draft'}`);
 
-  // A sampled-neck config with no chest carrier: the neck-draft fixture as it stands, its topwear below the chest.
-  const bare = writeNeckDraftFixture(join(dir, 'bare'), true, false);
+  // The same waist measurement with a neckline open at the drafted chest point.
+  const bare = writeNeckDraftFixture(join(dir, 'bare'), true, false, 'waisted');
   const bareParts = assembleTo(bare.configPath, join(dir, 'bare-old'), bare);
   const bareBefore = read(bare.configPath);
   const refusedOn = (cfg: string, parts: string, source: string, out: string, ...more: string[]) => {
@@ -130,8 +131,8 @@ export function runNeckBustChecks(dir: string, say: (name: string, pass: boolean
   const noCarrier = refusedOn(bare.configPath, bareParts, bare.source, 'p6', '--bust-landmarks', hand);
   const noCarrierNoBust = refusedOn(bare.configPath, bareParts, bare.source, 'p6b', '--no-bust', 'none');
   say('NBL06_NO_CHEST_CARRIER_IS_REFUSED_AS_THE_ORDINARY_ROUTE_WORDS_IT',
-    noCarrier.r.status === 1 && first(noCarrier.r).startsWith('  FAIL  PROPOSE_BUST_INPUT: chest carrier — no topwear art covers chest at [32.0, 28.2]. A chest-holding topwear part is required for the declared bust input') &&
-      noCarrierNoBust.r.status === 1 && first(noCarrierNoBust.r).startsWith('  FAIL  PROPOSE_BUST_INPUT: chest carrier — no topwear art covers chest at [32, 28]. A chest-holding topwear part is required for the declared bust input') &&
+    noCarrier.r.status === 1 && first(noCarrier.r).startsWith('  FAIL  PROPOSE_BUST_INPUT: chest carrier — no topwear art covers chest at [31.5, 33.6]. A chest-holding topwear part is required for the declared bust input') &&
+      noCarrierNoBust.r.status === 1 && first(noCarrierNoBust.r).startsWith('  FAIL  PROPOSE_BUST_INPUT: chest carrier — no topwear art covers chest at [32, 34]. A chest-holding topwear part is required for the declared bust input') &&
       read(bare.configPath) === bareBefore && !noCarrier.wrote && !noCarrierNoBust.wrote,
     `${first(noCarrier.r).trim()} | ${first(noCarrierNoBust.r).trim()}; config ${read(bare.configPath) === bareBefore ? 'unchanged' : 'CHANGED'}`);
 
@@ -154,7 +155,7 @@ export function runNeckBustChecks(dir: string, say: (name: string, pass: boolean
 
   // No cleavage in the file: derived from the config's own neck [32, 32] -> hip midline, not the draft's. With the hip
   // moved by hand to [34, 24], the midline meets y = 46 at x = 32 + 2 * (46 - 32) / -8 = 28.5; the draft's (neck
-  // [32, 31] -> hip [32, 24]) would give x = 32.
+  // [32, 31] -> hip [32, 35]) would give x = 32.
   const tilted = (hip: number[], name: string): string => {
     const c = JSON.parse(drafted) as { bones: Json[] };
     c.bones.find(b => b.name === 'hip')!.at = hip;

@@ -1658,7 +1658,7 @@ export function proposeWithBasis(
   // down the screen, because the torso need not be upright.
   const chestAlong = neckJ !== null || hipFromJoints;
   const chest: [number, number] = chestAlong ? [(neckAt[0] + hip[0]) / 2, (neckAt[1] + hip[1]) / 2] : [hip[0], neckY + 0.5 * (hip[1] - neckY)];
-  if (!hipFromJoints) {
+  if (!hipFromJoints && bw.length === 0) {
     // Lint reads the rounded bone origins in the draft.
     const hipRow = rnd(hip)[1];
     const chestRow = rnd(chest)[1];
