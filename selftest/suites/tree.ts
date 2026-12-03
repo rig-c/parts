@@ -1736,6 +1736,67 @@ function runTreeSuite(_corpus: string | null = null, pre = false): number {
       `; planted: the residual line dropped -> ${plants14[0].join('; ') || 'not found'} | a field the loader lacks -> ${plants14[1].join('; ') || 'not found'} | a field only the loader has -> ${plants14[2].join('; ') || 'not found'} | a key list named by a constant the reader does not resolve -> ${plants14[3].join('; ') || 'not found'} | a stray line in the list -> ${plants14[4].join('; ') || 'not found'}`,
     "issue #126 item 7: the config contract is the loader's, so the page's field names are read off it in both directions; a key list the reader cannot resolve is named rather than skipped, so a new object check cannot pass this unread. It holds the names, not their nesting or which are required: the config suite holds those, refusal by refusal",
   );
+
+  // TY1672 — issue #1672: checkSeeThrough's required/optional split agrees with docs/STABILITY.md and docs/AUTHORING.md §3/§4.
+  {
+    const seeThroughDocFaults = (cfgSrc: string, stabDoc: string, authDoc: string): string[] => {
+      const faults: string[] = [];
+      const m = /function checkSeeThrough\([\s\S]*?c\.object\('config\.seethrough',\s*v,\s*\[([^\]]*)\],\s*\[([^\]]*)\]\)/.exec(cfgSrc);
+      if (m === null) return ['src/config.ts checkSeeThrough c.object call cannot be read'];
+      const req = quotedNames(m[1]).sort();
+      const opt = quotedNames(m[2]).sort();
+      const stabLine = (stableBlock(stabDoc, 'config') ?? '').split('\n').find((l) => l.startsWith('- **seethrough** — '));
+      if (stabLine === undefined) faults.push('docs/STABILITY.md stable:config has no seethrough line');
+      else {
+        const [reqHalf = '', optHalf = ''] = stabLine.split('; optional:');
+        const stabReq = [...reqHalf.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map((x) => x[1]).sort();
+        const stabOpt = [...optHalf.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map((x) => x[1]).sort();
+        if (stabReq.join(',') !== req.join(',')) faults.push(`STABILITY seethrough required [${stabReq.join(', ')}] != loader [${req.join(', ')}]`);
+        if (stabOpt.join(',') !== opt.join(',')) faults.push(`STABILITY seethrough optional [${stabOpt.join(', ')}] != loader [${opt.join(', ')}]`);
+      }
+      const row3 = authDoc.split('\n').find((l) => l.startsWith('| `seethrough.steps`, `.seed`, `.offload` |')) ?? '';
+      if (!row3.includes('comfy seethrough') || !row3.includes('optional')) {
+        faults.push('AUTHORING §3 seethrough.steps/.seed/.offload row does not state optional and comfy seethrough');
+      }
+      const sec4Start = authDoc.indexOf('## 4. The command order');
+      const artistsStart = authDoc.indexOf('### For artists: your own layered file');
+      const loopStart = authDoc.indexOf('### The correction loop');
+      const tableZone = sec4Start >= 0 && artistsStart > sec4Start ? authDoc.slice(sec4Start, artistsStart) : '';
+      const artistsZone = artistsStart >= 0 && loopStart > artistsStart ? authDoc.slice(artistsStart, loopStart) : '';
+      if (!tableZone.includes('`seethrough: { "resolution": N }`')) {
+        faults.push('AUTHORING §4 requirements section does not state `seethrough: { "resolution": N }`');
+      }
+      if (!artistsZone.includes('`seethrough: { "resolution": N }`')) {
+        faults.push('AUTHORING §4 For artists section does not state `seethrough: { "resolution": N }`');
+      }
+      return faults;
+    };
+    const live1672 = seeThroughDocFaults(loaderText, stabilityText, guideText);
+    const plantLoader1672 = seeThroughDocFaults(
+      loaderText.replace("['resolution'], ['steps',", "['resolution', 'steps'], ["),
+      stabilityText,
+      guideText,
+    );
+    const plantStab1672 = seeThroughDocFaults(
+      loaderText,
+      stabilityText.replace('required: `resolution`; optional: `steps`, ', 'required: `resolution`, `steps`; optional: '),
+      guideText,
+    );
+    const plantAuth1672 = seeThroughDocFaults(
+      loaderText,
+      stabilityText,
+      guideText.replaceAll('`seethrough: { "resolution": N }`', '`seethrough`'),
+    );
+    say(
+      'TY1672_SEETHROUGH_OPTIONAL_RUN_SETTINGS_HOLD_ACROSS_LOADER_STABILITY_AND_AUTHORING',
+      live1672.length === 0 &&
+        plantLoader1672.length === 2 &&
+        plantStab1672.length === 2 &&
+        plantAuth1672.length === 2,
+      `live faults: ${live1672.join('; ') || 'none'}; planted loader steps required -> ${plantLoader1672.join(' | ')}; planted STABILITY steps required -> ${plantStab1672.join(' | ')}; planted AUTHORING §4 without resolution-only block -> ${plantAuth1672.join(' | ')}`,
+      'issue #1672: checkSeeThrough, STABILITY.md and AUTHORING.md §3/§4 agree that only resolution is required in config.seethrough while steps, seed and offload are optional for comfy seethrough',
+    );
+  }
   runAliasControls(say);
   runRepublishControls(say);
   runPushProvenanceControls(say);

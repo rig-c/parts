@@ -946,9 +946,10 @@ usage:
       --timeout s), and writes <out> only after the layer reader accepts what
       came back.
       --lama turns the wrapper's LaMa inpainting on and --nf4 its nf4
-      quantisation; both are off unless given. Resolution, steps, seed and offload
-      use explicit flags first, then --config's seethrough block, then defaults
-      1024, 30, 42 and false. The resolved resolution must be an integer of at
+      quantisation; both are off unless given. Without --config, resolution, steps,
+      seed and offload default to 1024, 30, 42 and false; with --config, explicit
+      flags override config.seethrough, and an omitted steps, seed or offload with
+      no matching flag is refused (CONFIG_FIELD_PRESENT). The resolved resolution must be an integer of at
       least 64, including config values. --no-offload overrides a config's true; it cannot
       be combined with --offload. Each value prints its source. No config is
       discovered automatically: give --config <config.json> to use its settings.
@@ -2511,17 +2512,32 @@ async function cmdComfy(args: string[]): Promise<number> {
     const depthRun = v.get('--depth-run');
     if (sub === 'seethrough' && depthConfig !== undefined && depthRun !== 'full' && depthRun !== 'head') return usage('active config.depth requires --depth-run <full|head>; the source run is not inferred');
     if (sub === 'seethrough' && depthConfig === undefined && depthRun !== undefined) return usage('--depth-run requires --config with an explicit depth block');
-    const host = resolveHost(v.get('--host'), process.env.COMFY_HOST);
-    const client = new ComfyClient(host, { poll: poll as number, request: 30, wait: wait as number });
     if (sub === 'seethrough') {
       const image = v.get('--image');
       if (image === undefined) return usage('comfy seethrough needs --image <png>');
       const resolution = intFlag(v, '--resolution', early?.seethrough.resolution ?? 1024, 64, 'config.seethrough.resolution');
-      const steps = intFlag(v, '--steps', early?.seethrough.steps ?? 30, 1);
-      const seed = intFlag(v, '--seed', early?.seethrough.seed ?? 42, 0);
+      const steps = v.has('--steps') || early === undefined ? intFlag(v, '--steps', 30, 1) : early.seethrough.steps;
+      const seed = v.has('--seed') || early === undefined ? intFlag(v, '--seed', 42, 0) : early.seethrough.seed;
       for (const x of [resolution, steps, seed]) if (typeof x === 'string') return usage(x);
       const prefix = v.get('--prefix') ?? 'spine_parts';
       if (!/^[A-Za-z0-9_-]+$/.test(prefix)) return usage(`--prefix ${prefix} is not letters, digits, "_" and "-"`);
+      const cliOffload = on.has('--offload') || on.has('--no-offload');
+      if (early !== undefined) {
+        const missing: Problem[] = [];
+        if (!v.has('--steps') && early.seethrough.steps === undefined) {
+          missing.push({ code: 'CONFIG_FIELD_PRESENT', object: 'config.seethrough.steps', detail: 'is absent and required by comfy seethrough; set config.seethrough.steps or pass --steps <n>' });
+        }
+        if (!v.has('--seed') && early.seethrough.seed === undefined) {
+          missing.push({ code: 'CONFIG_FIELD_PRESENT', object: 'config.seethrough.seed', detail: 'is absent and required by comfy seethrough; set config.seethrough.seed or pass --seed <n>' });
+        }
+        if (!cliOffload && early.seethrough.offload === undefined) {
+          missing.push({ code: 'CONFIG_FIELD_PRESENT', object: 'config.seethrough.offload', detail: 'is absent and required by comfy seethrough; set config.seethrough.offload or pass --offload or --no-offload' });
+        }
+        if (missing.length > 0) throw new PartsError(missing);
+      }
+      const offload = on.has('--offload') ? true : on.has('--no-offload') ? false : (early?.seethrough.offload ?? false);
+      const host = resolveHost(v.get('--host'), process.env.COMFY_HOST);
+      const client = new ComfyClient(host, { poll: poll as number, request: 30, wait: wait as number });
       const run = {
         image,
         out,
@@ -2529,7 +2545,7 @@ async function cmdComfy(args: string[]): Promise<number> {
         resolution: resolution as number,
         steps: steps as number,
         seed: seed as number,
-        offload: on.has('--offload') ? true : on.has('--no-offload') ? false : (early?.seethrough.offload ?? false),
+        offload,
         lama: on.has('--lama'),
         quant: on.has('--nf4') ? ('nf4' as const) : ('none' as const),
         wait: wait as number,
@@ -2537,8 +2553,11 @@ async function cmdComfy(args: string[]): Promise<number> {
         ...(depthConfig === undefined ? {} : { depth: { config: depthConfig, run: depthRun as 'full' | 'head', base: dirname(resolve(configPath as string)) } }),
       };
       console.log(`rig-parts comfy seethrough: ${image} -> ${out}`);
-      const source = (key: 'resolution' | 'steps' | 'seed' | 'offload'): string =>
-        v.has(`--${key}`) || (key === 'offload' && (on.has('--offload') || on.has('--no-offload'))) ? 'cli' : early === undefined ? 'default' : `config.seethrough.${key}`;
+      const source = (key: 'resolution' | 'steps' | 'seed' | 'offload'): string => {
+        if (v.has(`--${key}`) || (key === 'offload' && cliOffload)) return 'cli';
+        if (early !== undefined && Object.hasOwn(early.seethrough, key) && early.seethrough[key] !== undefined) return `config.seethrough.${key}`;
+        return 'default';
+      };
       console.log(`  resolution ${run.resolution} (source=${source('resolution')}), steps ${run.steps} (source=${source('steps')}), seed ${run.seed} (source=${source('seed')}), offload ${run.offload} (source=${source('offload')}); lama ${run.lama}, quant ${run.quant}; wait <= ${run.wait} s, timeout ${run.timeout} s`);
       if (early === undefined) console.log('  no config loaded; give --config <config.json> to use config.seethrough settings; explicit CLI flags override them');
       const r = await runSeeThrough(client, run, (l) => console.log(l));
@@ -2546,6 +2565,8 @@ async function cmdComfy(args: string[]): Promise<number> {
       console.log(`  wrote ${join(out, 'layers.json')}, meta.json, parts/ (${r.layers.length} PNG) and previews/ (${r.previews.length} PNG); GPU job ended`);
       return EXIT_OK;
     }
+    const host = resolveHost(v.get('--host'), process.env.COMFY_HOST);
+    const client = new ComfyClient(host, { poll: poll as number, request: 30, wait: wait as number });
     if (cfg === null) return usage('comfy paint needs --config <config.json>');
     const seeds = intFlag(v, '--seeds', 1, 1);
     if (typeof seeds === 'string') return usage(seeds);
