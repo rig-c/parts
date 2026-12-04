@@ -53,7 +53,7 @@
  * `y * 0.5` (a 1664x2432 painting on an 832x1216 rig).
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { type Problem, refuseIfAny } from './errors.ts';
+import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { KEYPOINT_NAMES, type KeypointName } from './skeleton.ts';
 
 /** The spec tag a keypoint file carries. */
@@ -225,14 +225,21 @@ export function parseKeypoints(raw: unknown, label: string): KeypointFile {
 
 /** Read and validate a keypoint file from disk. */
 export function loadKeypoints(path: string): KeypointFile {
+  return loadKeypointsWithBytes(path).keypoints;
+}
+
+/** Keep the same bytes for parsing and for a caller's source binding. */
+export function loadKeypointsWithBytes(path: string): { keypoints: KeypointFile; bytes: Buffer } {
   if (!existsSync(path)) refuseIfAny([{ code: 'KEYPOINTS_FILE_PRESENT', object: path, detail: 'no such file; --keypoints names a keypoint file' }]);
+  let bytes: Buffer;
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
+    bytes = readFileSync(path);
+    raw = JSON.parse(bytes.toString('utf8'));
   } catch (err) {
-    refuseIfAny([{ code: 'KEYPOINTS_IS_JSON', object: path, detail: `does not parse as JSON: ${(err as Error).message}` }]);
+    throw new PartsError([{ code: 'KEYPOINTS_IS_JSON', object: path, detail: `does not parse as JSON: ${(err as Error).message}` }]);
   }
-  return parseKeypoints(raw, path);
+  return { keypoints: parseKeypoints(raw, path), bytes };
 }
 
 /**

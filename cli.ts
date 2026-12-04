@@ -23,7 +23,8 @@ import { replaceParts } from './src/replaceparts.ts';
  *   2  a usage error, or a command this version does not implement
  */
 import { runBuildProcess, processRigcRunner as rigcRunner } from './tools/build-process.ts';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { DEFAULT_PROJECT_RULE, DEFAULT_SEAM_RULE, headGarmentOverlaps, headGarmentWarning, HOLES_LISTED, PROJECT_RULES, type ProjectRule, proposeFields, proposePlan, proposeSinglePlan, SEAM_RULES, type SeamRule } from './src/assemble.ts';
@@ -44,7 +45,7 @@ import { headCropPreflight, headCropPreflightLines } from './src/headcroppreflig
 import { makeInputs } from './src/inputs.ts';
 import { idleKeysOf, isIdleKeys } from './src/rig.ts';
 import { bodyCoreBox, bodyOpaqueBox, CORE_ALPHA, depthSkipLine, exportLayers, figuresPhrase, hiddenLayerLine, implausibleRules, layerCoreBox, layerFigures, layerOpaqueBox, type LayerSet, layerSetDiff, type OpaqueBox, OPAQUE_ALPHA_ABOVE, pct, readLayers, readLayersForExport, readWrapperLayers, ruleSummary, templateLayerNames, templatePsdBytes, times } from './src/layers.ts';
-import { checkImageSize, choosePerson, KEYPOINTS_SPEC, loadKeypoints, type RigJoints, toRigJoints } from './src/keypoints.ts';
+import { checkImageSize, choosePerson, KEYPOINTS_SPEC, loadKeypoints, loadKeypointsWithBytes, type RigJoints, toRigJoints } from './src/keypoints.ts';
 import { checkPartsStage } from './src/partscheck.ts';
 import { withinPartsPath } from './src/partsfiles.ts';
 import { basisLines, branchSqueezeLine, bustCleavage, checkProposal, compare, compareLines, DEFAULT_GRID_RULE, draftTurn, drawLandmarks, FIGURE_GRID_DIVISOR, FRINGE_STEP_PX, GRID_RULES, type GridRule, type BustDraft, type Proposal, HIP_MIN_FRACTION, type DraftLintFinding, lint, lintLine, type PartSet, PROPOSAL_CONFIG_SECTIONS, proposalAsConfig, proposeWithBasis, readBustLandmarks, readPartSet, serializeProposal, withTurn, WRIST_ON_PART_PX } from './src/propose.ts';
@@ -1881,6 +1882,35 @@ function cmdHeadCropPreflight(args: string[]): number {
   } catch (err) { return printRefusal(err); }
 }
 
+const PROPOSE_WRITE_RECEIPT_FILE = 'propose-write-config.json';
+
+function proposalWriteReceiptProblem(path: string, action: string, error: unknown): PartsError {
+  return new PartsError([{ code: 'PROPOSE_WRITE_CONFIG_RECEIPT', object: path, detail: `${action}: ${error instanceof Error ? error.message : String(error)}; check the output directory and permissions` }]);
+}
+
+function publishProposalWriteReceipt(path: string, keypointsPath: string, keypointsBytes: Buffer, configPath: string, configBytes: Buffer): void {
+  const identity = (file: string, bytes: Buffer) => ({ file: basename(file), sha256: createHash('sha256').update(bytes).digest('hex') });
+  const record = {
+    spec: 'rig-parts-propose-write-config/1',
+    operation: 'propose --write-config',
+    keypoints: identity(keypointsPath, keypointsBytes),
+    config: identity(configPath, configBytes),
+  };
+  const temporary = join(dirname(path), `.${PROPOSE_WRITE_RECEIPT_FILE}.${randomUUID()}.tmp`);
+  let staged = false;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+    staged = true;
+    renameSync(temporary, path);
+  } catch (error) {
+    const failure = proposalWriteReceiptProblem(path, 'publishing the receipt failed', error);
+    if (!staged && error instanceof Error && 'code' in error && error.code === 'EEXIST') throw failure;
+    try { rmSync(temporary, { force: true }); }
+    catch (cleanup) { throw new PartsError([...failure.problems, ...proposalWriteReceiptProblem(temporary, 'removing the staged receipt failed', cleanup).problems]); }
+    throw failure;
+  }
+}
+
 function cmdPropose(args: string[]): number {
   const flags = new Map<string, string>();
   let headBox = false;
@@ -1912,18 +1942,36 @@ function cmdPropose(args: string[]): number {
   // Issue #671: --only-missing adds entries to an existing config for the parts it attaches by neither section; it
   // belongs to the ordinary proposal's --write-config alone.
   const fromConfigTakes = '(takes --parts, --source, --out, --from-config and optional --keypoints [--person] only)';
-  if (onlyMissing) {
-    const mode = 'propose --parts … --write-config <config.json> --only-missing';
-    if (headBox) return usage(`--only-missing belongs to ${mode}; --head-box writes seethrough.head_box only`);
-    if (!flags.has('--parts')) return usage(`--only-missing belongs to ${mode}; give --parts <dir>, the parts the entries are drafted from`);
-    if (flags.has('--from-config')) return usage(`--only-missing belongs to ${mode}; --from-config proposes nothing ${fromConfigTakes}`);
-    if (flags.has('--cloth')) return usage(`--only-missing belongs to ${mode}; --cloth writes a new config with the recipe's entries spliced in`);
-    if (!flags.has('--write-config')) return usage(`--only-missing belongs to ${mode}; give --write-config <config.json>, the existing config the entries are added to`);
-  }
+  const out = flags.get('--out');
+  const writeArg = flags.get('--write-config');
+  const kpPath = flags.get('--keypoints');
+  const receiptPath = !headBox && out !== undefined && writeArg !== undefined ? join(out, PROPOSE_WRITE_RECEIPT_FILE) : undefined;
   let staged: StagedConfigWrite | null = null;
   // Issue #1382: the landmarks file's record, marked applied beside the config write that applies its pending shape.
   let sidecarStaged: StagedBustLandmarks | null = null;
   try {
+    if (receiptPath !== undefined) {
+      try {
+        const physicalEntry = (path: string) => join(realWhereItExists(dirname(resolve(path))), basename(path));
+        const reserved = physicalEntry(receiptPath);
+        const existing = existsSync(receiptPath) ? realpathSync(receiptPath) : reserved;
+        for (const flag of ['--write-config', '--keypoints', '--cloth', '--from', '--parts', '--source', '--compare', '--from-config', '--full', '--head', '--bust-landmarks']) {
+          const path = flags.get(flag);
+          if (path !== undefined && (physicalEntry(path) === reserved || (existsSync(path) && realpathSync(path) === existing))) {
+            throw new Error(`${flag} names the reserved receipt path; choose another file`);
+          }
+        }
+        rmSync(receiptPath, { force: true });
+      } catch (error) { throw proposalWriteReceiptProblem(receiptPath, 'clearing the previous receipt failed', error); }
+    }
+    if (onlyMissing) {
+      const mode = 'propose --parts … --write-config <config.json> --only-missing';
+      if (headBox) return usage(`--only-missing belongs to ${mode}; --head-box writes seethrough.head_box only`);
+      if (!flags.has('--parts')) return usage(`--only-missing belongs to ${mode}; give --parts <dir>, the parts the entries are drafted from`);
+      if (flags.has('--from-config')) return usage(`--only-missing belongs to ${mode}; --from-config proposes nothing ${fromConfigTakes}`);
+      if (flags.has('--cloth')) return usage(`--only-missing belongs to ${mode}; --cloth writes a new config with the recipe's entries spliced in`);
+      if (writeArg === undefined) return usage(`--only-missing belongs to ${mode}; give --write-config <config.json>, the existing config the entries are added to`);
+    }
     if (headBox) {
       const stray = [...flags.keys()].filter((f) => f !== '--full' && f !== '--canvas' && f !== '--write-config');
       if (stray.length > 0) return usage(`--head-box takes --full, --canvas and optional --write-config only; got ${stray.join(', ')}`);
@@ -1959,7 +2007,6 @@ function cmdPropose(args: string[]): number {
     if (flags.has('--canvas')) return usage('--canvas belongs to --head-box');
     const partsArg = flags.get('--parts');
     const source = flags.get('--source');
-    const out = flags.get('--out');
     if (partsArg === undefined) return usage('propose needs --parts <dir>, the directory holding parts.json and parts/');
     if (source === undefined) return usage('propose needs --source <painting.png>, drawn under the overlay');
     if (out === undefined) return usage('propose needs --out <dir>');
@@ -1988,7 +2035,6 @@ function cmdPropose(args: string[]): number {
     const clothArg = flags.get('--cloth');
     if (clothArg !== undefined && flags.has('--from-config')) return usage(`--cloth drafts trees while proposing; --from-config proposes nothing ${fromConfigTakes}`);
     // Issue #537: the --cloth config's own text with what its recipe drafts spliced in, beside proposal.json.
-    const writeArg = flags.get('--write-config');
     if (writeArg !== undefined && flags.has('--from-config')) return usage(`--write-config writes what the recipe drafts into its config; --from-config proposes nothing ${fromConfigTakes}`);
     // Issue #571: the config the recipe is changed from; an entry equal to its recipe's draft is the recipe's, not a hand edit.
     const fromArg = flags.get('--from');
@@ -2041,10 +2087,11 @@ function cmdPropose(args: string[]): number {
     const P = readPartSet(partsDir);
     const painting = readPng(source);
     // Issue #75: the keypoint file, held to this painting's size and taken to rig px by the overlay's map.
-    const kpPath = flags.get('--keypoints');
     let joints: RigJoints | undefined;
+    let keypointsBytes: Buffer | undefined;
     if (kpPath !== undefined) {
-      const kp = loadKeypoints(kpPath);
+      const { keypoints: kp, bytes } = loadKeypointsWithBytes(kpPath);
+      keypointsBytes = bytes;
       checkImageSize(kp, painting.width, painting.height, kpPath, source);
       joints = toRigJoints(kp, choosePerson(kp, flags.get('--person'), kpPath), P.W, P.H);
     }
@@ -2171,10 +2218,11 @@ function cmdPropose(args: string[]): number {
     writeFileSync(join(out, BASIS_FILE), serializeBasis(bfile));
     writePng(join(render, 'landmarks.png'), img.full);
     if (img.head !== null) writePng(join(render, 'landmarks_head.png'), img.head);
+    let configBytes: Buffer | undefined;
     if (staged !== null) {
       const marked = sidecarStaged;
       if (marked !== null) { marked.commit(); sidecarStaged = null; }
-      try { staged.commit(); }
+      try { configBytes = staged.commit(); }
       catch (error) {
         if (marked === null) throw error;
         const problems = error instanceof PartsError ? [...error.problems] : [];
@@ -2217,6 +2265,9 @@ function cmdPropose(args: string[]): number {
       }
     }
     if (cfg !== null) for (const l of compareLines(compare(prop.bones, cfg.bones))) console.log(l);
+    if (receiptPath !== undefined && kpPath !== undefined && keypointsBytes !== undefined && writeArg !== undefined && configBytes !== undefined) {
+      publishProposalWriteReceipt(receiptPath, kpPath, keypointsBytes, writeArg, configBytes);
+    }
     return EXIT_OK;
   } catch (err) {
     if (sidecarStaged !== null) {
