@@ -211,6 +211,32 @@ function runWrapperSuite(
     const back = readWrapperLayers(exp);
     const roundTrip = layerSetDiff(psdSet, back);
     const xmanifest = JSON.parse(readFileSync(written.manifest, 'utf8')) as { layers: Array<{ name: string; filename: string; depth_median: unknown }> };
+    const oldManifest = readFileSync(written.manifest);
+    const source = { path: 'missing.psd', sha256: 'a'.repeat(64), format: 'psd', parts_version: '1.0.0', command: 'rig-parts layers --export' };
+    const readSource = (block: unknown) => {
+      writeFileSync(written.manifest, JSON.stringify({ ...xmanifest, source: block }));
+      return readWrapperLayers(exp);
+    };
+    const unchanged = JSON.stringify(back) === JSON.stringify(readSource(source));
+    const plants: Array<[unknown, string[]]> = [
+      [null, ['source']],
+      [[], ['source']],
+      [{ ...source, path: 2, sha256: 'g'.repeat(64), extra: true }, ['source.path', 'source.sha256', 'source.extra']],
+      [{ ...source, sha256: 'A'.repeat(64), format: 'png', parts_version: null, command: 'layers' }, ['source.sha256', 'source.format', 'source.parts_version', 'source.command']],
+      [{ path: source.path, format: source.format, parts_version: source.parts_version, command: source.command }, ['source.sha256']],
+    ];
+    const rejected = plants.map(([block, fields]) => {
+      const problems = refusals(() => readSource(block))?.problems ?? [];
+      return problems.length === fields.length && fields.every((field) =>
+        problems.some((p) => p.code === 'LAYERS_EXPORT_SOURCE' && p.object.endsWith(`field "${field}"`)));
+    });
+    writeFileSync(written.manifest, oldManifest);
+    say(
+      'LW1689_OPTIONAL_EXPORT_SOURCE_PRESERVES_THE_WRAPPER_READING_AND_REFUSES_BAD_FIELDS',
+      !('source' in xmanifest) && roundTrip === null && unchanged && rejected.every(Boolean),
+      `old manifest round trip ${roundTrip ?? 'equal'}; valid block yields the same reading ${unchanged}; named refusals ${rejected.filter(Boolean).length}/${plants.length}`,
+      'issue #1689: the provenance is optional, is checked by field, and the recorded path need not exist to read the wrapper',
+    );
     const brow = join(exp, xmanifest.layers.find((l) => l.name === 'eyebrow-l')?.filename ?? 'none');
     const browPx = readPng(brow);
     browPx.data[0] = browPx.data[0] === 0 ? 1 : 0;

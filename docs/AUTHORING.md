@@ -4795,6 +4795,13 @@ an inspection and structural-authoring interface:
    takes as "the manifest's order is the draw order". The export is read back at
    once and must reproduce the file's reading — layers, boxes, pixels, order — or
    it is refused (`LAYERS_EXPORT_ROUND_TRIP`).
+   The manifest's `source` records the input path as typed, the format, the
+   digest, the Parts version and the export command. For PSD input, compare
+   `source.sha256` against the original PSD bytes. For a wrapper directory or
+   a direct `layers.json` input, compare it against the input manifest bytes.
+   A wrapper re-export records its immediate input manifest. Its digest
+   excludes the PNGs, and later edits to the output do not update the record.
+   Older and hand-written manifests can omit `source`.
 2. **Read.** `rig-parts layers work` (the table and its `WARN` lines),
    `assemble --full work …` (the part lines, `recomposite vs source`, the
    `uncovered hole` and `uncovered:` lines) and `render/recomposite_error_rig.png`
@@ -4808,6 +4815,10 @@ an inspection and structural-authoring interface:
    that needs an author layer, keep its PNG and `layers.json` box together (`LAYERS_PNG_MATCHES_BBOX`
    otherwise).
 4. **Re-run** from step 2 on `work`.
+
+| rule | when it fires | what to correct |
+| --- | --- | --- |
+| <a id="LAYERS_EXPORT_SOURCE"></a>`LAYERS_EXPORT_SOURCE` | a wrapper manifest has a malformed `source` block, with the offending field named | re-export from the original input to regenerate the record |
 
 **A historical reader control**, not a repair prescription (the selftest's, `fixtures/artist.ts`): a 128-px file whose
 right eyewhite was painted half into `back hair` — the 8 x 10 patch at

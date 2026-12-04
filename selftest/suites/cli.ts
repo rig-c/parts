@@ -4,6 +4,7 @@ import { runExternalReceiptChecks } from '../../tools/check_external_receipt.ts'
 import { counter, section } from '../support.ts';
 import { selftestCliArgs } from '../../fixtures/check_options.ts';
 import { parseAltArg } from '../../tools/alternate-cli.ts';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -937,6 +938,56 @@ function cliCaseGroups(): readonly CliCaseGroup[] {
       planRows === 'full,full,full,full,full,full',
     `layers on the PSD exit ${shownArt.status}, SKIP depth line ${shownArt.out.includes('  SKIP  depth: ') ? 'printed' : 'MISSING'}; --export exit ${exported.status}, ${exported.out.split('\n').find((l) => l.startsWith('rig-parts layers --export'))?.slice(-80) ?? 'no line'}; --template exit ${tpl.status}, bytes ${existsSync(tplPath) && Buffer.from(readFileSync(tplPath)).equals(Buffer.from(templatePsdBytes(64, 64))) ? 'templatePsdBytes\'s' : 'DIFFERENT'}; no --canvas, a stray --canvas, a path beside --template -> exit ${[noCanvas, strayCanvas, withPath].map((r) => r.status).join(', ')}; --propose-plan with no --head exit ${plan1.status}, runs ${planRows}`,
     'issue #359: an agent drives the artist route from the command line, so each new form is checked there — what it writes, what it prints, and that a form it does not take is a usage error before anything is written',
+  );
+
+  const exportFromFixture = (output: string, input: string): number =>
+    spawnSync('bun', [join(ROOT, 'cli.ts'), 'layers', '--export', output, input], { cwd: artCl }).status ?? 1;
+  const psdArg = './art.psd';
+  const firstDir = join(artCl, 'source-first');
+  const replayDir = join(artCl, 'source-replay');
+  const changedDir = join(artCl, 'source-changed');
+  const first = exportFromFixture(firstDir, psdArg);
+  const replay = exportFromFixture(replayDir, psdArg);
+  const originalPsd = readPsdLayers(psd);
+  const originalBytes = readFileSync(psd);
+  const changedBytes = Buffer.concat([originalBytes, Buffer.from([0])]);
+  writeFileSync(psd, changedBytes);
+  const changed = exportFromFixture(changedDir, psdArg);
+  writeFileSync(psd, originalBytes);
+  const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+  const manifestBytes = (folder: string): Buffer => readFileSync(join(folder, 'layers.json'));
+  const sourceOf = (folder: string): Record<string, unknown> | undefined =>
+    (JSON.parse(manifestBytes(folder).toString('utf8')) as { source?: Record<string, unknown> }).source;
+  const partsVersion = runCli(['--version']).out.trim();
+  const sameReceipt = first === 0 && replay === 0 && manifestBytes(firstDir).equals(manifestBytes(replayDir));
+  const sameLayers = changed === 0 && layerSetDiff(originalPsd, readWrapperLayers(changedDir)) === null;
+  const psdSource = (bytes: Buffer) => ({ path: psdArg, sha256: hash(bytes), format: 'psd', parts_version: partsVersion, command: 'rig-parts layers --export' });
+  say(
+    'CL1689_PSD_EXPORT_BINDS_THE_TYPED_PATH_AND_DECODED_BYTES',
+    sameReceipt && sameLayers && hash(originalBytes) !== hash(changedBytes) &&
+      JSON.stringify(sourceOf(firstDir)) === JSON.stringify(psdSource(originalBytes)) &&
+      JSON.stringify(sourceOf(changedDir)) === JSON.stringify(psdSource(changedBytes)),
+    `export/replay/changed exit ${first}/${replay}/${changed}; identical replay ${sameReceipt}; identical changed-source layers ${sameLayers}; digests ${first === 0 ? sourceOf(firstDir)?.sha256 : '-'} / ${changed === 0 ? sourceOf(changedDir)?.sha256 : '-'}`,
+    'issue #1689: a trailing PSD byte changes the input digest while the decoded layers stay the same',
+  );
+  const wrapperArg = './source-first';
+  const manifestArg = `${wrapperArg}/layers.json`;
+  const wrapperDir = join(dir, 'source-wrapper');
+  const manifestDir = join(dir, 'source-manifest');
+  const wrapper = exportFromFixture(wrapperDir, wrapperArg);
+  const manifest = exportFromFixture(manifestDir, manifestArg);
+  const wrapperMatches = (folder: string, path: string, format: string): boolean => {
+    const expected = { path, sha256: hash(manifestBytes(firstDir)), format, parts_version: partsVersion, command: 'rig-parts layers --export' };
+    return JSON.stringify(sourceOf(folder)) === JSON.stringify(expected) &&
+      layerSetDiff(originalPsd, readWrapperLayers(folder)) === null;
+  };
+  const wrapperOk = wrapper === 0 && wrapperMatches(wrapperDir, wrapperArg, 'wrapper-directory');
+  const manifestOk = manifest === 0 && wrapperMatches(manifestDir, manifestArg, 'layers.json');
+  say(
+    'CL1690_WRAPPER_REEXPORT_BINDS_ITS_IMMEDIATE_MANIFEST',
+    wrapperOk && manifestOk,
+    `directory/file export exit ${wrapper}/${manifest}; immediate manifest hash, format, typed path and layer round trip match ${wrapperOk}/${manifestOk}`,
+    'issue #1689: both wrapper input forms digest the immediate manifest instead of copying its PSD record',
   );
 
   // CL180 — issue #366: the portrait file from the command line. `assemble --propose-plan` with no --head over the

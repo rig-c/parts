@@ -195,10 +195,49 @@ function describe(v: unknown): string {
 // the wrapper form
 // ---------------------------------------------------------------------------
 
-const MANIFEST_KEYS = ['prefix', 'timestamp', 'layers', 'width', 'height'] as const;
+const MANIFEST_KEYS = ['prefix', 'timestamp', 'layers', 'width', 'height', 'source'] as const;
 const MANIFEST_REQUIRED = ['layers', 'width', 'height'] as const;
 const LAYER_KEYS = ['name', 'filename', 'left', 'top', 'right', 'bottom', 'depth_median', 'depth_filename'] as const;
 const LAYER_REQUIRED = ['name', 'filename', 'left', 'top', 'right', 'bottom', 'depth_median'] as const;
+const EXPORT_SOURCE_FORMATS = ['psd', 'wrapper-directory', 'layers.json'] as const;
+const EXPORT_COMMAND = 'rig-parts layers --export';
+
+interface LayerExportSource {
+  path: string;
+  sha256: string;
+  format: typeof EXPORT_SOURCE_FORMATS[number];
+  parts_version: string;
+  command: typeof EXPORT_COMMAND;
+}
+
+function checkExportSource(value: unknown, manifestPath: string, problems: Problem[]): void {
+  const refuse = (field: string, detail: string): void => {
+    problems.push({ code: 'LAYERS_EXPORT_SOURCE', object: `${manifestPath} field "${field}"`, detail });
+  };
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    refuse('source', `is ${describe(value)}; an object is required`);
+    return;
+  }
+  const source = value as Record<string, unknown>;
+  const fields = {
+    path: 'a non-empty string',
+    sha256: '64 lowercase hexadecimal digits',
+    format: `one of ${EXPORT_SOURCE_FORMATS.join(', ')}`,
+    parts_version: 'a non-empty string',
+    command: JSON.stringify(EXPORT_COMMAND),
+  } satisfies Record<keyof LayerExportSource, string>;
+  for (const key of Object.keys(source)) {
+    if (!Object.hasOwn(fields, key)) refuse(`source.${key}`, `is unknown; known keys are ${Object.keys(fields).join(', ')}`);
+  }
+  const invalid = (key: keyof LayerExportSource): void => {
+    refuse(`source.${key}`, `${Object.hasOwn(source, key) ? `is ${describe(source[key])}` : 'is absent'}; required: ${fields[key]}`);
+  };
+  if (typeof source.path !== 'string' || source.path.length === 0) invalid('path');
+  if (typeof source.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.sha256)) invalid('sha256');
+  if (typeof source.format !== 'string' || !(EXPORT_SOURCE_FORMATS as readonly string[]).includes(source.format)) invalid('format');
+  if (typeof source.parts_version !== 'string' || source.parts_version.length === 0) invalid('parts_version');
+  if (source.command !== EXPORT_COMMAND) invalid('command');
+}
 
 export interface WrapperManifestReading {
   path: string;
@@ -292,7 +331,9 @@ export function readWrapperLayers(
   if ('layers' in m && !Array.isArray(m.layers)) {
     refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "layers"`, `is ${describe(m.layers)}; an array is required`);
   }
-  refuseIfAny(problems);
+  const malformedManifest = problems.length > 0;
+  if ('source' in m) checkExportSource(m.source, manifestPath, problems);
+  if (malformedManifest) refuseIfAny(problems);
   const W = width as number;
   const H = height as number;
   const entries = m.layers as unknown[];
@@ -489,6 +530,10 @@ function stubCanvas(): void {
 const PSD_RGB = 3;
 
 export function readPsdLayers(path: string): LayerSet {
+  return readPsdInput(path);
+}
+
+function readPsdInput(path: string, recordSource?: (bytes: Buffer) => void): LayerSet {
   const problems: Problem[] = [];
   const refuse = (code: string, object: string, detail: string): void => {
     problems.push({ code, object, detail });
@@ -500,7 +545,9 @@ export function readPsdLayers(path: string): LayerSet {
   stubCanvas();
   let psd;
   try {
-    psd = readPsd(readFileSync(path), {
+    const bytes = readFileSync(path);
+    recordSource?.(bytes);
+    psd = readPsd(bytes, {
       useImageData: true,
       skipCompositeImageData: true,
       skipThumbnail: true,
@@ -605,7 +652,11 @@ export function readPsdLayers(path: string): LayerSet {
 
 /** Read whichever form `path` is: a `.psd` file, or a wrapper directory / `layers.json`. */
 export function readLayers(path: string, binding?: DepthBinding, readings?: WrapperReadings): LayerSet {
-  if (/\.psd$/i.test(path)) { const set = readPsdLayers(path); return binding === undefined ? set : bindDepthRun(set, binding.run, binding.config, binding.base); }
+  return readLayerInput(path, binding, readings);
+}
+
+function readLayerInput(path: string, binding?: DepthBinding, readings?: WrapperReadings, recordPsd?: (bytes: Buffer) => void): LayerSet {
+  if (/\.psd$/i.test(path)) { const set = readPsdInput(path, recordPsd); return binding === undefined ? set : bindDepthRun(set, binding.run, binding.config, binding.base); }
   if (existsSync(path) && (statSync(path).isDirectory() || basename(path) === 'layers.json')) return readWrapperLayers(path, binding, undefined, readings);
   refuseIfAny([
     {
@@ -623,6 +674,20 @@ export function readLayers(path: string, binding?: DepthBinding, readings?: Wrap
 // the export and the template (issue #359)
 // ---------------------------------------------------------------------------
 
+/** Capture the exact PSD or manifest bytes consumed by the export's read. */
+export function readLayersForExport(path: string, partsVersion: string): { set: LayerSet; source: LayerExportSource } {
+  const readings: WrapperReadings = { pngs: [] };
+  let psdSha256: string | undefined;
+  const set = readLayerInput(path, undefined, readings, (bytes) => {
+    psdSha256 = createHash('sha256').update(bytes).digest('hex');
+  });
+  const manifest = readings.manifest;
+  const sha256 = psdSha256 ?? manifest?.sha256;
+  if (sha256 === undefined) throw new Error('layers export read did not capture its source bytes');
+  const format = set.form === 'psd' ? 'psd' : manifest?.givenAsDirectory ? 'wrapper-directory' : 'layers.json';
+  return { set, source: { path, sha256, format, parts_version: partsVersion, command: EXPORT_COMMAND } };
+}
+
 /**
  * The file a layer is exported to: its index in the manifest, zero-padded to
  * the width of the last index (at least two digits), then its name with every
@@ -636,7 +701,7 @@ export function exportFileName(index: number, count: number, name: string): stri
 }
 
 /** The wrapper manifest `exportLayers` writes, as text: fixed key order, two-space indent, a trailing newline. */
-export function exportManifestText(set: LayerSet, binding?: DepthBinding): string {
+export function exportManifestText(set: LayerSet, binding?: DepthBinding, source?: LayerExportSource): string {
   set = bindDepthRun(set, binding?.run ?? 'full', binding?.config, binding?.base ?? '');
   const all: Array<{ name: string; left: number; top: number; right: number; bottom: number; depth: number | null; depthSheet?: SourceDepthSheet }> = [
     ...set.layers.map((l) => ({ name: l.name, left: l.left, top: l.top, right: l.right, bottom: l.bottom, depth: l.depth, ...(l.depthSheet === undefined ? {} : { depthSheet: l.depthSheet }) })),
@@ -646,6 +711,7 @@ export function exportManifestText(set: LayerSet, binding?: DepthBinding): strin
     width: set.canvas.w,
     height: set.canvas.h,
     layers: all.map((l, i) => ({ name: l.name, filename: exportFileName(i, all.length, l.name), left: l.left, top: l.top, right: l.right, bottom: l.bottom, depth_median: l.depth, ...(l.depthSheet === undefined ? {} : { depth_filename: exportFileName(i, all.length, `${l.name}_depth`) }) })),
+    ...(source === undefined ? {} : { source: { path: source.path, sha256: source.sha256, format: source.format, parts_version: source.parts_version, command: source.command } }),
   };
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
@@ -666,7 +732,7 @@ export function exportManifestText(set: LayerSet, binding?: DepthBinding): strin
  * `parts/<name>.png` the reader also looks for — could be read in place of
  * the one written now. Writes nothing until that has passed.
  */
-export function exportLayers(set: LayerSet, dir: string, binding?: DepthBinding): { manifest: string; files: string[] } {
+export function exportLayers(set: LayerSet, dir: string, binding?: DepthBinding, source?: LayerExportSource): { manifest: string; files: string[] } {
   if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length > 0)) {
     refuseIfAny([
       {
@@ -677,7 +743,7 @@ export function exportLayers(set: LayerSet, dir: string, binding?: DepthBinding)
     ]);
   }
   set = bindDepthRun(set, binding?.run ?? 'full', binding?.config, binding?.base ?? '');
-  const text = exportManifestText(set, binding);
+  const text = exportManifestText(set, binding, source);
   const entries = (JSON.parse(text) as { layers: Array<{ filename: string }> }).layers;
   const pixels = [...set.layers.map((l) => l.pixels), ...set.hidden.map((h) => h.pixels)];
   mkdirSync(dir, { recursive: true });
