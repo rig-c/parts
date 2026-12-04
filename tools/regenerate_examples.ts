@@ -34,7 +34,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { flattenRig, rigJsonText, type RigSpec } from '../src/rig.ts';
 import { readParts } from '../src/parts.ts';
-import { COMPOSE_RUN_FILE } from '../src/runstamp.ts';
+import { BUILD_RUN_FILE, COMPOSE_RUN_FILE } from '../src/runstamp.ts';
 import { SCENE_SPEC } from '../src/scene.ts';
 import { checkExampleInputs, pinnedExamplesCommit } from '../scripts/example_inputs.ts';
 import { VALIDATION_VARIANTS, validationBuild, validationHead } from '../fixtures/validation_cache.ts';
@@ -64,6 +64,22 @@ function exampleBuild(key: string, config: string): (scratch: string) => string 
     if (r.status !== 0) throw new Error(`EXPECTED_BUILD_GREEN: examples/${key}/${config} — build exit ${String(r.status)}; ${((r.stdout ?? '') + (r.stderr ?? '')).split('\n').slice(-6).join(' | ')}`);
     return out;
   };
+}
+
+/** Verify that a build run without `--lead-in` emits no `loop-seam/` directory or run-record entry. */
+export function noLeadInBuildSeamFault(label: string, outDir: string): string | null {
+  if (existsSync(join(outDir, 'loop-seam'))) {
+    return `EXPECTED_NO_LEAD_IN_SEAM: ${label} — build wrote loop-seam/ without --lead-in`;
+  }
+  const runPath = join(outDir, BUILD_RUN_FILE);
+  if (existsSync(runPath)) {
+    const rec = JSON.parse(readFileSync(runPath, 'utf8')) as { outputs?: Array<{ path?: unknown }> };
+    const hit = (rec.outputs ?? []).find((row) => row.path === 'loop-seam' || (typeof row.path === 'string' && row.path.startsWith('loop-seam/')));
+    if (hit !== undefined) {
+      return `EXPECTED_NO_LEAD_IN_SEAM: ${label} — ${BUILD_RUN_FILE} outputs[] names ${String(hit.path)} without --lead-in`;
+    }
+  }
+  return null;
 }
 
 /** Compose the already-built example through the real CLI at its native stage size. */
@@ -153,13 +169,13 @@ function main(): number {
   const scratch = mkdtempSync(join(tmpdir(), 'rig-parts-examples-'));
   let ok = false;
   try {
-    const produced: Array<{ target: Target; out: Map<string, string | Uint8Array> }> = [];
+    const produced: Array<{ target: Target; buildOut: string; out: Map<string, string | Uint8Array> }> = [];
     for (const target of targets) {
       const started = performance.now();
       const out = target.build(scratch);
       const files = new Map(target.files.map((f) => [f.name, f.produce(out)] as const));
       if (target.checkJson) files.set(MACHINE_CLASS_FILE, machineClassLine(files.get('check.json') as string));
-      produced.push({ target, out: files });
+      produced.push({ target, buildOut: out, out: files });
       console.log(`built ${target.label} in ${((performance.now() - started) / 1000).toFixed(1)} s`);
       if (args.check && target.example !== undefined) {
         const startedCompose = performance.now();
@@ -197,6 +213,10 @@ function main(): number {
     }
     const faults: string[] = [], machine: string[] = [];
     let compared = 0;
+    for (const { target, buildOut } of produced) {
+      const leak = noLeadInBuildSeamFault(target.label, buildOut);
+      if (leak !== null) faults.push(leak);
+    }
     for (const { target, out } of produced) for (const [name, data] of out) {
       const rel = `${target.dir}/${name}`, path = join(ROOT, rel);
       compared++;

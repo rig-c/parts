@@ -43,6 +43,7 @@ import { runCoincideMutants } from '../../tools/check_coincide.ts';
 import { rowTableFaults, checkRowTypeInventory } from '../../tools/check_row_reference.ts';
 import { CORE_LOOP_SEAM_SERIES_PATH, runCheckRowSchemaChecks, runCheckRowGuardChecks } from '../../tools/check_row_scope.ts';
 import { compareExpected, firstKeyOutOfOrder, keyOrderDigest, machineClass, MACHINE_CLASS_FILE, machineClassLine, recordedKeyOrder } from '../../tools/expected_form.ts';
+import { noLeadInBuildSeamFault } from '../../tools/regenerate_examples.ts';
 import { runMotionSeamDocumentationCases } from '../../tools/fixtures/motion_seam_controls.ts';
 import { readDocument } from '../../tools/fixtures/read_document.ts';
 import { counter, section } from '../support.ts';
@@ -735,6 +736,39 @@ function expectedFormCases(text: ReadonlyArray<readonly [string, string]>, say: 
   say('EXP04_SAME_VALUES_IN_OTHER_BYTES_ARE_NOT_THE_BUILD', okBytes,
     JSON.stringify({ indentLinux: indentLinux.faults, indentMac: indentMac.faults, partsRespaced: partsRespaced.faults, otherWriter: otherWriter.faults }),
     'issue #1439 review: with no value difference the bytes are compared with the build\'s, on every platform; with machine-class differences only, the serializer must first reproduce the built bytes');
+
+  const trackedExampleLoopSeams = text.filter(([f]) => f.startsWith('examples/') && f.includes('loop-seam'));
+  const seamCheckDir = temp('exp1699-seam');
+  let cleanOutFault: string | null = 'not run';
+  let plantedDirFault: string | null = null;
+  let plantedRunFault: string | null = null;
+  try {
+    const cleanDir = join(seamCheckDir, 'clean');
+    mkdirSync(cleanDir, { recursive: true });
+    writeFileSync(join(cleanDir, 'build-run.json'), JSON.stringify({ outputs: [{ path: 'parts.json', sha256: '0'.repeat(64) }] }));
+    cleanOutFault = noLeadInBuildSeamFault('demo', cleanDir);
+
+    const plantedDir = join(seamCheckDir, 'planted-dir');
+    mkdirSync(join(plantedDir, 'loop-seam'), { recursive: true });
+    writeFileSync(join(plantedDir, 'loop-seam', 'receipt.json'), '{}\n');
+    plantedDirFault = noLeadInBuildSeamFault('demo', plantedDir);
+
+    const plantedRun = join(seamCheckDir, 'planted-run');
+    mkdirSync(plantedRun, { recursive: true });
+    writeFileSync(join(plantedRun, 'build-run.json'), JSON.stringify({ outputs: [{ path: 'loop-seam/first.png', sha256: '0'.repeat(64) }] }));
+    plantedRunFault = noLeadInBuildSeamFault('demo', plantedRun);
+  } finally {
+    rmSync(seamCheckDir, { recursive: true, force: true });
+  }
+  say(
+    'EXP1699_PUBLIC_EXAMPLE_BUILDS_WITHOUT_LEAD_IN_FORBID_LOOP_SEAM_OUTPUTS',
+    trackedExampleLoopSeams.length === 0 &&
+      cleanOutFault === null &&
+      plantedDirFault?.includes('build wrote loop-seam/ without --lead-in') === true &&
+      plantedRunFault?.includes('build-run.json outputs[] names loop-seam/first.png without --lead-in') === true,
+    `tracked example loop-seam files: ${trackedExampleLoopSeams.length}; clean out -> ${cleanOutFault ?? 'null'}; planted loop-seam/ -> ${plantedDirFault ?? 'missed'}; planted build-run.json output -> ${plantedRunFault ?? 'missed'}`,
+    'issue #1699: public example builds run without --lead-in, so tools/regenerate_examples.ts --check holds their expected files byte-identical and refuses any unsolicited loop-seam/ directory or build-run.json entry',
+  );
 }
 
 function readTreeText(files: readonly string[]): Array<readonly [string, string]> {

@@ -34,11 +34,12 @@ import {
   setIslandSources as setIslandSourcesOf608, setExclusions as setExclusionsOf603,
 } from '../../src/assemble.ts';
 import {
-  BUILD_REPORT_FILE, findRigc, FOLD_LINE, frameToRigMap, GEOMETRY_FILE, MOTION_SEAM_LINE,
+  BUILD_REPORT_FILE, findRigc, FOLD_LINE, frameToRigMap, GEOMETRY_FILE, maxRgbDiff, MOTION_SEAM_LINE,
   type MotionSeamLine, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, readFrameSet, rigcRunnerAt,
   SEAM_DIR, SOURCE_LINE, STILL_DIR,
 } from '../../src/check.ts';
 import { buildHeaderProblem } from '../../tools/atlas_population.ts';
+import { noLeadInBuildSeamFault } from '../../tools/regenerate_examples.ts';
 import { IDLE_FPS, type MotionSpec } from '../../src/motion.ts';
 import { type Limb, loadConfig, parseConfig } from '../../src/config.ts';
 import { PartsError } from '../../src/errors.ts';
@@ -48,7 +49,7 @@ import {
   connectedComponents, encodePngBytes, newMask, newRaster, type Raster, readPng,
 } from '../../src/raster/index.ts';
 import {
-  type AttachmentSetsFile, expandSetAttachmentKeys, type RegionAttachment, type RigSpec,
+  type AttachmentSetsFile, expandSetAttachmentKeys, type RegionAttachment, rigJsonText, type RigSpec,
 } from '../../src/rig.ts';
 import type { BuildSuiteDependencies, GeometryBone, RiderPose } from '../../selftest.ts';
 
@@ -57,6 +58,210 @@ function sameOutputFiles(actual: readonly string[], expected: readonly string[])
   return actual.length === expected.length && actual.every((file, i) =>
     existsSync(file) && statSync(file).isFile() && existsSync(expected[i]) && statSync(expected[i]).isFile() &&
     realpathSync.native(file) === realpathSync.native(expected[i]));
+}
+
+const LOOP_SEAM_RECEIPT_KEYS = [
+  'spec', 'animation', 'render_animation', 'fps', 'period', 'period_frames', 'warmup_periods',
+  'metric', 'unit', 'max_channel_delta', 'differing_pixels', 'pixels_over', 'first', 'wrap',
+] as const;
+const LOOP_SEAM_ENDPOINT_KEYS = ['path', 'source_frame', 'index', 'time', 'sha256'] as const;
+
+function rgbPixelsOver(a: Raster, b: Raster, level: number): number {
+  let count = 0;
+  for (let p = 0; p < a.width * a.height; p++) {
+    const d = Math.max(
+      Math.abs(a.data[p * 4] - b.data[p * 4]),
+      Math.abs(a.data[p * 4 + 1] - b.data[p * 4 + 1]),
+      Math.abs(a.data[p * 4 + 2] - b.data[p * 4 + 2]),
+    );
+    if (d > level) count++;
+  }
+  return count;
+}
+
+/** Verify the `rig-parts-loop-seam/1` invariants on `<outDir>/loop-seam/` and optional console output. */
+function loopSeamProblems(outDir: string, logText?: string): string[] {
+  const problems: string[] = [];
+  const seamDir = join(outDir, 'loop-seam');
+  if (!existsSync(seamDir) || !fs.lstatSync(seamDir).isDirectory()) {
+    return ['loop-seam/ directory is absent or not a regular directory'];
+  }
+  const names = readdirSync(seamDir).sort();
+  if (JSON.stringify(names) !== JSON.stringify(['first.png', 'receipt.json', 'wrap.png'])) {
+    problems.push(`loop-seam/ holds [${names.join(', ')}]; expected [first.png, receipt.json, wrap.png]`);
+    return problems;
+  }
+  for (const name of names) {
+    const st = fs.lstatSync(join(seamDir, name));
+    if (st.isSymbolicLink() || !st.isFile()) problems.push(`loop-seam/${name} is not a regular file`);
+  }
+  if (problems.length > 0) return problems;
+
+  const rawText = readFileSync(join(seamDir, 'receipt.json'), 'utf8');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    return [`receipt.json invalid JSON: ${(err as Error).message}`];
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return ['receipt.json root is not an object'];
+  }
+  const doc = parsed as Record<string, unknown>;
+  if (rigJsonText(doc) !== rawText) problems.push('receipt.json formatting differs from rigJsonText');
+  if (JSON.stringify(Object.keys(doc)) !== JSON.stringify(LOOP_SEAM_RECEIPT_KEYS)) {
+    problems.push(`receipt.json keys ${JSON.stringify(Object.keys(doc))} !== ${JSON.stringify(LOOP_SEAM_RECEIPT_KEYS)}`);
+  }
+  if (doc.spec !== 'rig-parts-loop-seam/1') problems.push(`spec is ${JSON.stringify(doc.spec)}`);
+  if (doc.animation !== 'idle') problems.push(`animation is ${JSON.stringify(doc.animation)}`);
+  if (typeof doc.render_animation !== 'string' || doc.render_animation === '') {
+    problems.push(`render_animation is ${JSON.stringify(doc.render_animation)}`);
+  }
+  if (doc.metric !== 'max_rgb_channel_delta') problems.push(`metric is ${JSON.stringify(doc.metric)}`);
+  if (doc.unit !== 'uint8_channel') problems.push(`unit is ${JSON.stringify(doc.unit)}`);
+
+  const fps = doc.fps;
+  const period = doc.period;
+  const periodFrames = doc.period_frames;
+  const warmup = doc.warmup_periods;
+  const maxDelta = doc.max_channel_delta;
+  const diffPx = doc.differing_pixels;
+  if (typeof fps !== 'number' || !Number.isFinite(fps) || fps <= 0) problems.push(`invalid fps ${JSON.stringify(fps)}`);
+  if (typeof periodFrames !== 'number' || !Number.isSafeInteger(periodFrames) || periodFrames < 1) {
+    problems.push(`invalid period_frames ${JSON.stringify(periodFrames)}`);
+  }
+  if (typeof warmup !== 'number' || !Number.isSafeInteger(warmup) || warmup < 1) {
+    problems.push(`invalid warmup_periods ${JSON.stringify(warmup)}`);
+  }
+  if (typeof fps === 'number' && typeof periodFrames === 'number' && period !== periodFrames / fps) {
+    problems.push(`period ${JSON.stringify(period)} !== period_frames / fps (${periodFrames / fps})`);
+  }
+  if (typeof maxDelta !== 'number' || !Number.isSafeInteger(maxDelta) || maxDelta < 0 || maxDelta > 255) {
+    problems.push(`invalid max_channel_delta ${JSON.stringify(maxDelta)}`);
+  }
+  if (typeof diffPx !== 'number' || !Number.isSafeInteger(diffPx) || diffPx < 0) {
+    problems.push(`invalid differing_pixels ${JSON.stringify(diffPx)}`);
+  }
+
+  const pixelsOverObj = doc.pixels_over;
+  let overCount = -1;
+  if (pixelsOverObj === null || typeof pixelsOverObj !== 'object' || Array.isArray(pixelsOverObj)) {
+    problems.push('pixels_over is not an object');
+  } else {
+    const po = pixelsOverObj as Record<string, unknown>;
+    if (JSON.stringify(Object.keys(po)) !== JSON.stringify(['delta', 'count'])) {
+      problems.push(`pixels_over keys ${JSON.stringify(Object.keys(po))} !== ["delta","count"]`);
+    }
+    if (po.delta !== 40) problems.push(`pixels_over.delta is ${JSON.stringify(po.delta)}; required 40`);
+    if (typeof po.count !== 'number' || !Number.isSafeInteger(po.count) || po.count < 0) {
+      problems.push(`invalid pixels_over.count ${JSON.stringify(po.count)}`);
+    } else {
+      overCount = po.count;
+    }
+  }
+
+  const firstBytes = readFileSync(join(seamDir, 'first.png'));
+  const wrapBytes = readFileSync(join(seamDir, 'wrap.png'));
+  const firstSha = createHash('sha256').update(firstBytes).digest('hex');
+  const wrapSha = createHash('sha256').update(wrapBytes).digest('hex');
+  const receiptSha = createHash('sha256').update(Buffer.from(rawText, 'utf8')).digest('hex');
+
+  const checkEndpoint = (label: 'first' | 'wrap', expectedPath: string, expectedIndex: number, expectedSha: string): string => {
+    const ep = doc[label];
+    if (ep === null || typeof ep !== 'object' || Array.isArray(ep)) {
+      problems.push(`${label} is not an object`);
+      return '';
+    }
+    const rec = ep as Record<string, unknown>;
+    if (JSON.stringify(Object.keys(rec)) !== JSON.stringify(LOOP_SEAM_ENDPOINT_KEYS)) {
+      problems.push(`${label} keys ${JSON.stringify(Object.keys(rec))} !== ${JSON.stringify(LOOP_SEAM_ENDPOINT_KEYS)}`);
+    }
+    if (rec.path !== expectedPath) problems.push(`${label}.path is ${JSON.stringify(rec.path)}; expected ${expectedPath}`);
+    if (typeof rec.source_frame !== 'string' || !rec.source_frame.endsWith('.png') || rec.source_frame.includes('/')) {
+      problems.push(`${label}.source_frame is ${JSON.stringify(rec.source_frame)}`);
+    }
+    if (rec.index !== expectedIndex) problems.push(`${label}.index is ${JSON.stringify(rec.index)}; expected ${expectedIndex}`);
+    if (typeof fps === 'number' && rec.time !== expectedIndex / fps) {
+      problems.push(`${label}.time is ${JSON.stringify(rec.time)}; expected ${expectedIndex / fps}`);
+    }
+    if (typeof rec.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(rec.sha256) || rec.sha256 !== expectedSha) {
+      problems.push(`${label}.sha256 ${JSON.stringify(rec.sha256)} !== disk sha256 ${expectedSha}`);
+    }
+    return typeof rec.source_frame === 'string' ? rec.source_frame : '';
+  };
+  const expectedFirstIndex = typeof warmup === 'number' && typeof periodFrames === 'number' ? warmup * periodFrames : -1;
+  const expectedWrapIndex = typeof warmup === 'number' && typeof periodFrames === 'number' ? (warmup + 1) * periodFrames : -1;
+  const firstSource = checkEndpoint('first', 'first.png', expectedFirstIndex, firstSha);
+  const wrapSource = checkEndpoint('wrap', 'wrap.png', expectedWrapIndex, wrapSha);
+
+  const runPath = join(outDir, BUILD_RUN_FILE);
+  if (existsSync(runPath)) {
+    const runDoc = JSON.parse(readFileSync(runPath, 'utf8')) as { outputs?: Array<{ path?: string; sha256?: string }> };
+    const byPath = new Map((runDoc.outputs ?? []).map((row) => [row.path ?? '', row.sha256 ?? '']));
+    for (const [rel, sha] of [
+      ['loop-seam/first.png', firstSha],
+      ['loop-seam/receipt.json', receiptSha],
+      ['loop-seam/wrap.png', wrapSha],
+    ] as const) {
+      if (byPath.get(rel) !== sha) {
+        problems.push(`${BUILD_RUN_FILE} outputs[${rel}] is ${JSON.stringify(byPath.get(rel))}; expected ${sha}`);
+      }
+    }
+  }
+
+  try {
+    const firstImg = readPng(join(seamDir, 'first.png'));
+    const wrapImg = readPng(join(seamDir, 'wrap.png'));
+    if (firstImg.width !== wrapImg.width || firstImg.height !== wrapImg.height || firstImg.width <= 0 || firstImg.height <= 0) {
+      problems.push(`PNG dimensions differ or non-positive: ${firstImg.width}x${firstImg.height} vs ${wrapImg.width}x${wrapImg.height}`);
+    } else {
+      const total = firstImg.width * firstImg.height;
+      const calcMax = maxRgbDiff(firstImg, wrapImg).max;
+      const calcDiff = rgbPixelsOver(firstImg, wrapImg, 0);
+      const calcOver40 = rgbPixelsOver(firstImg, wrapImg, 40);
+      if (maxDelta !== calcMax) problems.push(`max_channel_delta ${String(maxDelta)} !== PNG RGB diff ${calcMax}`);
+      if (diffPx !== calcDiff) problems.push(`differing_pixels ${String(diffPx)} !== PNG RGB diff count ${calcDiff}`);
+      if (overCount !== calcOver40) problems.push(`pixels_over.count ${overCount} !== PNG RGB >40 count ${calcOver40}`);
+      if (typeof maxDelta === 'number' && typeof diffPx === 'number' && (maxDelta > 0) !== (diffPx > 0)) {
+        problems.push(`(max_channel_delta > 0) !== (differing_pixels > 0): ${maxDelta} vs ${diffPx}`);
+      }
+      if (typeof maxDelta === 'number' && overCount >= 0 && (maxDelta > 40) !== (overCount > 0)) {
+        problems.push(`(max_channel_delta > 40) !== (pixels_over.count > 0): ${maxDelta} vs ${overCount}`);
+      }
+      if (typeof diffPx === 'number' && overCount >= 0 && !(overCount <= diffPx && diffPx <= total)) {
+        problems.push(`count ordering violated: over40=${overCount}, differing=${diffPx}, total=${total}`);
+      }
+    }
+  } catch (err) {
+    problems.push(`PNG decode failed: ${(err as Error).message}`);
+  }
+
+  if (logText !== undefined) {
+    const leadLines = logText.split('\n').filter((l) => l.includes('lead-in: ') && l.includes(' — the jump at the wrap'));
+    if (leadLines.length !== 3) {
+      problems.push(`expected 3 [loop] lead-in lines, found ${leadLines.length}`);
+    }
+    const re = /lead-in: (\d+) period\(s\) of the idle played ahead, physics running; ([^–]+)–([^\s]+) kept \((\d+) frame\(s\), the last period\); ([^,]+), one period after ([^,]+), differs from it by max \|d\| (\d+), (\d+) px over 40 — the jump at the wrap/;
+    for (const line of leadLines) {
+      const m = re.exec(line);
+      if (m === null) {
+        problems.push(`unparseable lead-in log line: ${line}`);
+        continue;
+      }
+      if (
+        Number(m[1]) !== warmup ||
+        `${m[2]}.png` !== firstSource ||
+        Number(m[4]) !== periodFrames ||
+        `${m[5]}.png` !== wrapSource ||
+        m[6] !== m[2] ||
+        Number(m[7]) !== maxDelta ||
+        Number(m[8]) !== overCount
+      ) {
+        problems.push(`logged figures mismatch receipt on line: ${line.trim()}`);
+      }
+    }
+  }
+  return problems;
 }
 
 export function runBuildSuite({
@@ -279,7 +484,7 @@ export function runBuildSuite({
     const out = join(dir, 'out');
     const green = runBuildCli([...buildArgs(dir, out), '--loop']);
     const tail = lastLines(green.out, 4);
-    const expectedTree = [...BUILD_OWNS, 'part_support_domains.json'].sort();
+    const expectedTree = [...BUILD_OWNS.filter((f) => f !== 'loop-seam'), 'part_support_domains.json'].sort();
     const tree = entries(out);
     const artifacts = tail.slice(1).map((l) => l.trim());
     const expectedArtifacts = ['skeleton.json', 'skeleton.atlas', 'skeleton.png'].map((name) => join(out, 'check', 'build', name));
@@ -1184,6 +1389,189 @@ export function runBuildSuite({
         shortErr !== null && shortErr.problems.some((p) => p.code === 'LOOP_LEAD_IN_IDLE') && noLoop.status === 2 && zero.status === 2,
       `--lead-in 1 exit ${lead.status}: ${leadLine.trim() || 'no lead-in line'}; ${encoded(lead.out)} frame(s) encoded against the plain --loop build's ${encoded(green.out)}; repeatIdle keys ${lk.map((k) => k.t).join(',')}, the second copy's curve ${JSON.stringify(lk[2].curve)}; planted: a track ending at 0.5 of 1 -> ${shortErr === null ? 'accepted' : shortErr.problems.map((p) => p.code).join(', ')}; --lead-in without --loop exit ${noLoop.status}; --lead-in 0 exit ${zero.status}`,
       "issue #224's follow-up: rigc's render resets physics at frame 0, so a rig with physics does not end its idle where it starts; the lead-in plays the idle on and keeps the last period. On an idle with nothing to settle the last period is the first, so the flag must change nothing there, and an idle the repeat would have to invent a value for is refused by name",
+    );
+
+    // Issue #1699 controls:
+    // 1. Non-lead-in builds omit loop-seam/ and stay byte-identical; planted unsolicited loop-seam/ or byte drift fails.
+    const plainLoopAgainOut = join(dir, 'out-plain-loop-again');
+    const plainLoopAgain = runBuildCli([...buildArgs(dir, plainLoopAgainOut), '--loop']);
+    const nonLeadDiff = treeDiff(out, plainLoopAgainOut);
+    const nonLeadClean =
+      noLeadInBuildSeamFault('out', out) === null &&
+      noLeadInBuildSeamFault('wideOut', wideOut) === null &&
+      noLeadInBuildSeamFault('plainLoopAgain', plainLoopAgainOut) === null;
+    const plantedLeakDir = join(dir, 'out-planted-leak');
+    cpSync(plainLoopAgainOut, plantedLeakDir, { recursive: true });
+    mkdirSync(join(plantedLeakDir, 'loop-seam'), { recursive: true });
+    writeFileSync(join(plantedLeakDir, 'loop-seam', 'receipt.json'), '{}\n');
+    const plantedLeakFault = noLeadInBuildSeamFault('plantedLeak', plantedLeakDir);
+    const plantedLeakTreeDiff = treeDiff(out, plantedLeakDir);
+    say(
+      'BU1699A_NON_LEAD_IN_BUILDS_OMIT_LOOP_SEAM_AND_KEEP_OUTPUT_BYTES',
+      plainLoopAgain.status === 0 &&
+        nonLeadDiff.length === 0 &&
+        nonLeadClean &&
+        plantedLeakFault?.includes('wrote loop-seam/ without --lead-in') === true &&
+        plantedLeakTreeDiff.some((d) => d.includes('loop-seam')),
+      `plain --loop replay exit ${plainLoopAgain.status}, ${nonLeadDiff.length} product file difference(s), leak check clean=${nonLeadClean}; planted loop-seam/ -> ${plantedLeakFault ?? 'missed'} (treeDiff: ${plantedLeakTreeDiff.join(', ')})`,
+      'issue #1699: builds without --lead-in write no loop-seam/ directory or build-run.json entry and preserve every product byte',
+    );
+
+    // 2. A lead-in build followed by a plain build into the same --out leaves no loop-seam/; planted uncleaned dir fails.
+    const reuseOut = join(dir, 'lead-then-plain');
+    cpSync(leadOut, reuseOut, { recursive: true });
+    const hadLeadSeamBefore = existsSync(join(reuseOut, 'loop-seam', 'receipt.json'));
+    const uncleanedFault = noLeadInBuildSeamFault('uncleaned', reuseOut);
+    const plainOverLead = runBuildCli(buildArgs(dir, reuseOut));
+    const expectedPlainTree = expectedTree.filter((f) => !f.startsWith('idle'));
+    say(
+      'BU1699B_PLAIN_REBUILD_INTO_SAME_OUT_CLEARS_STALE_LOOP_SEAM',
+      hadLeadSeamBefore &&
+        uncleanedFault !== null &&
+        plainOverLead.status === 0 &&
+        !existsSync(join(reuseOut, 'loop-seam')) &&
+        noLeadInBuildSeamFault('rebuilt', reuseOut) === null &&
+        entries(reuseOut).join(',') === expectedPlainTree.join(','),
+      `before plain rebuild: receipt present=${hadLeadSeamBefore} (planted uncleaned check -> ${uncleanedFault ?? 'missed'}); after plain rebuild: exit ${plainOverLead.status}, entries=[${entries(reuseOut).join(', ')}]`,
+      'issue #1699: loop-seam is in BUILD_OWNS, so a subsequent build without --lead-in into the same --out removes stale loop-seam/ files and omits them from build-run.json',
+    );
+
+    // 3. Closed lead-in receipt schema, PNG sha256 tamper detection, alpha-dropped RGB metric, and logged-figure equality.
+    const closedSeamProblems = loopSeamProblems(leadOut, lead.out);
+    const closedReceipt = readJsonFile(join(leadOut, 'loop-seam', 'receipt.json'));
+    const alphaA = newRaster(2, 2);
+    const alphaB = newRaster(2, 2);
+    for (let i = 0; i < alphaA.data.length; i += 4) {
+      alphaA.data.set([40, 90, 140, 255], i);
+      alphaB.data.set([40, 90, 140, 0], i);
+    }
+    const alphaOnlyReadsZero = maxRgbDiff(alphaA, alphaB).max === 0 && rgbPixelsOver(alphaA, alphaB, 0) === 0 && rgbPixelsOver(alphaA, alphaB, 40) === 0;
+
+    const tamperCopy = (name: string, mutate: (copyDir: string) => void): string[] => {
+      const copyDir = join(dir, `seam-plant-${name}`);
+      cpSync(leadOut, copyDir, { recursive: true });
+      mutate(copyDir);
+      return loopSeamProblems(copyDir, lead.out);
+    };
+    const tamperedPngProblems = tamperCopy('png', (copyDir) => {
+      const p = join(copyDir, 'loop-seam', 'wrap.png');
+      const b = Buffer.from(readFileSync(p));
+      b[b.length - 5] ^= 0xff;
+      writeFileSync(p, b);
+    });
+    const extraFileProblems = tamperCopy('extra', (copyDir) => {
+      writeFileSync(join(copyDir, 'loop-seam', 'extra.txt'), 'x');
+    });
+    const keyOrderProblems = tamperCopy('key-order', (copyDir) => {
+      const p = join(copyDir, 'loop-seam', 'receipt.json');
+      const doc = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+      doc.pixels_over = { count: 0, delta: 40 };
+      writeFileSync(p, rigJsonText(doc));
+    });
+    const figureTamperProblems = tamperCopy('figure', (copyDir) => {
+      const p = join(copyDir, 'loop-seam', 'receipt.json');
+      const doc = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+      doc.max_channel_delta = 5;
+      writeFileSync(p, rigJsonText(doc));
+    });
+    const logMismatchProblems = loopSeamProblems(
+      leadOut,
+      lead.out.replace('max |d| 0, 0 px over 40', 'max |d| 2, 1 px over 40'),
+    );
+    say(
+      'BU1699C_LOOP_SEAM_RECEIPT_BINDS_PNG_DIGESTS_SCHEMA_ALPHA_DROP_AND_LOGGED_FIGURES',
+      closedSeamProblems.length === 0 &&
+        closedReceipt?.max_channel_delta === 0 &&
+        closedReceipt?.differing_pixels === 0 &&
+        JSON.stringify(closedReceipt?.pixels_over) === '{"delta":40,"count":0}' &&
+        alphaOnlyReadsZero &&
+        tamperedPngProblems.some((p) => p.includes('wrap.sha256')) &&
+        extraFileProblems.some((p) => p.includes('expected [first.png, receipt.json, wrap.png]')) &&
+        keyOrderProblems.some((p) => p.includes('pixels_over keys')) &&
+        figureTamperProblems.some((p) => p.includes('max_channel_delta')) &&
+        logMismatchProblems.some((p) => p.includes('logged figures mismatch')),
+      `closed lead-in problems=${JSON.stringify(closedSeamProblems)}; alpha-only zero=${alphaOnlyReadsZero}; planted: wrap.png byte flip -> ${JSON.stringify(tamperedPngProblems)}; extra file -> ${JSON.stringify(extraFileProblems)}; pixels_over key swap -> ${JSON.stringify(keyOrderProblems)}; max_channel_delta tamper -> ${JSON.stringify(figureTamperProblems)}; mutated log -> ${JSON.stringify(logMismatchProblems)}`,
+      'issue #1699: receipt.json holds the 14 ordered keys, pixels_over {delta,count}, RGB-only figures matching the [loop] lead-in line, and SHA-256 digests binding first.png and wrap.png',
+    );
+
+    // 4. An open physics-on seam is recorded with exit 0, and a refused lead-in rebuild leaves no loop-seam/.
+    const openPhysCfg = JSON.parse(JSON.stringify(hang)) as Record<string, unknown>;
+    openPhysCfg.constraints = [
+      {
+        type: 'physics',
+        name: 'skirt_physics',
+        bone: 'skirt0',
+        rotate: 1,
+        inertia: 1,
+        strength: 20,
+        damping: 0.98,
+        mass: 1,
+        wind: 2,
+        gravity: 0,
+        mix: 1,
+      },
+    ];
+    writeFileSync(join(dir, 'hang-open-physics.json'), `${JSON.stringify(openPhysCfg, null, 2)}\n`);
+    const openSeamOut = join(dir, 'lead-open-physics');
+    const openRun = runBuildCli([...buildArgs(dir, openSeamOut, 'hang-open-physics.json'), '--loop', '--lead-in', '1']);
+    const openProblems = loopSeamProblems(openSeamOut, openRun.out);
+    const openReceipt = readJsonFile(join(openSeamOut, 'loop-seam', 'receipt.json')) as {
+      max_channel_delta?: number;
+      differing_pixels?: number;
+      pixels_over?: { delta?: number; count?: number };
+      first?: { sha256?: string };
+      wrap?: { sha256?: string };
+    } | null;
+    const openCheck = readJsonFile(join(openSeamOut, 'check', 'check.json')) as {
+      PASS?: boolean;
+      skipped?: { loop?: string };
+    } | null;
+    const openTamperDir = join(dir, 'lead-open-tampered');
+    cpSync(openSeamOut, openTamperDir, { recursive: true });
+    copyFileSync(join(openTamperDir, 'loop-seam', 'first.png'), join(openTamperDir, 'loop-seam', 'wrap.png'));
+    const openOverwriteProblems = loopSeamProblems(openTamperDir, openRun.out);
+
+    writeFileSync(
+      join(dir, 'clash-lead-in.json'),
+      `${JSON.stringify(
+        {
+          spec: 'rigc-motion/1',
+          animations: {
+            [LEAD_IN_ANIMATION]: {
+              duration: 1,
+              tracks: [{ bone: 'chest', property: 'translatey', keys: [{ t: 0, v: [0] }, { t: 1, v: [0] }] }],
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const clashCfg = JSON.parse(JSON.stringify(openPhysCfg)) as Record<string, unknown> & { motion: Record<string, unknown> };
+    clashCfg.motion = { ...clashCfg.motion, animations_from: 'clash-lead-in.json' };
+    writeFileSync(join(dir, 'hang-lead-clash.json'), `${JSON.stringify(clashCfg, null, 2)}\n`);
+    const refusedLeadOut = join(dir, 'lead-refused-after-open');
+    cpSync(openSeamOut, refusedLeadOut, { recursive: true });
+    const refusedLead = runBuildCli([...buildArgs(dir, refusedLeadOut, 'hang-lead-clash.json'), '--loop', '--lead-in', '1']);
+    say(
+      'BU1699D_OPEN_PHYSICS_SEAM_RECORDS_WITH_EXIT_ZERO_AND_REFUSED_REBUILD_LEAVES_NONE',
+      openRun.status === 0 &&
+        openCheck?.PASS === true &&
+        openCheck?.skipped?.loop === 'physics-omitted' &&
+        openProblems.length === 0 &&
+        typeof openReceipt?.max_channel_delta === 'number' &&
+        openReceipt.max_channel_delta > 0 &&
+        typeof openReceipt?.differing_pixels === 'number' &&
+        openReceipt.differing_pixels > 0 &&
+        openReceipt.first?.sha256 !== undefined &&
+        openReceipt.first.sha256 !== openReceipt.wrap?.sha256 &&
+        openOverwriteProblems.some((p) => p.includes('wrap.sha256')) &&
+        refusedLead.status === 1 &&
+        refusedLead.out.includes('LOOP_LEAD_IN_IDLE') &&
+        !existsSync(join(refusedLeadOut, 'loop-seam')) &&
+        noLeadInBuildSeamFault('refusedLead', refusedLeadOut) === null,
+      `open physics exit ${openRun.status}, check PASS=${String(openCheck?.PASS)} (skipped.loop=${String(openCheck?.skipped?.loop)}), max_channel_delta=${String(openReceipt?.max_channel_delta)}, differing_pixels=${String(openReceipt?.differing_pixels)}, over40=${String(openReceipt?.pixels_over?.count)}, problems=${JSON.stringify(openProblems)}; planted wrap overwrite -> ${JSON.stringify(openOverwriteProblems)}; refused loop rebuild exit ${refusedLead.status}, loop-seam exists=${existsSync(join(refusedLeadOut, 'loop-seam'))}`,
+      'issue #1699: an unsettled physics-on seam is recorded with exit 0 so downstream callers can judge settling from receipt.json + PNGs, while a refused loop stage leaves no loop-seam/ directory',
     );
 
     // BU167 — issue #359: a single-run build. The artist fixture's PSD as --full and no --head, its config holding no

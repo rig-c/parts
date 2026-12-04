@@ -1289,6 +1289,7 @@ execution in historical evidence is inferred from a current export.
 | keyed scene camera | `compose` | optional `camera` in `spine-parts-scene/1` (issue #1596). A camera scene writes `spine-parts-scene-report/2` at the existing `scene.json` path with its keyed camera, sampled coverage and framing verdict, and packed model SHA-256. Scenes without a camera write report /1. Both report specs include `scene_driven` on new writes. The camera path uses Core animation easing and the posed backdrop at each sampled frame. Rig, motion and stock check outputs retain their existing semantics. The compose input receipt stays `rig-compose-run/1`. See [Keyed scene camera](AUTHORING.md#keyed-scene-camera-issue-1596) |
 | physics clips and scene repeats | `compose` | Issue #1615 adds `characters[].with_idle` and top-level `repeats` to `spine-parts-scene/1`. Each physics-only side clip requires literal `false` at any character scale or a safe integer count of at least 1 at scale 1. Numeric declarations fold whole periods into `idle` with exact duration equality. Both values retain `<id>:<clip>` subject to the character's scale checks, and the character report row echoes `with_idle` when declared. A scene repeat count is a safe integer of at least 2 on an authored take. Its duration remains the whole take length. Its tracks, deforms and camera keys use the exact duration divided by the count as their period. Repeated camera keys are expanded in report /2, with coverage on the full take clock and per-frame figure measurements. See [Physics clips and scene repeats](AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) |
 | `idle.png`, `idle-indexed.png`, `idle.gif` | `loop`, `build --loop` | APNG and GIF encodings of the rendered idle |
+| `loop-seam/receipt.json`, `loop-seam/first.png`, `loop-seam/wrap.png` | `build --loop --lead-in` | spec `rig-parts-loop-seam/1` (issue #1699, additive): the hash-bound physics-on wrap reading between the first encoded frame and the wrap frame one idle period later. Written only after `check` passes and all three loop files and the packed artifact succeed; cleared at the start of every `build` (`BUILD_OWNS`) so a later plain or non-lead-in rebuild leaves none; covered by `build-run.json`'s `outputs[]`. See [Lead-in loop seam receipt](#lead-in-loop-seam-receipt). |
 | `run.json` | `rig`, `assemble` | spec `rig-run/1` (issue #1165, additive): `spec`, `package` (`name`, `version`), `command` (`"rig"` or `"assemble"`), `started_at` and `finished_at` (UTC ISO-8601 millisecond timestamps ending in `Z`, read in the CLI layer), `config` (`path` relative to `--out`, `sha256` of the config file on disk), `parts_input` on standalone `rig` (`path`, `sha256`, issue #1636), `inputs` on `assemble` (issues #1316, #1554), `wrapper_pngs` on standalone `assemble` with a wrapper (issue #1645), and `outputs` (`path` relative to `--out`, `sha256` of each written output file on disk, sorted by `path` in code-unit order and excluding `run.json` itself). See the [run stamp contract](#run-stamp-runjson-spec-rig-run1) for the input bindings. The stamp is written only after the command's gate is green. |
 | `check-run.json` | `check` | spec `rig-run/2`. Fixed keys in order are `spec`, `package`, `command`, `started_at`, `finished_at`, optional `parts_input` (`path`, `sha256`, issue #1636), `outputs` and `argv`. See the [run record contract](#run-record-check-runjson-and-build-runjson-spec-rig-run2). |
 | the difference inventory (`--out`) | `diff-components` | spec `rig-parts-diff-components/1` by default (issue #1005: `stack`, `painting`, `definition`, `error_px`, `uncovered_error_px`, `components` — each `id`, `px`, `box`, `coverage`, `uncovered_px`, `borders` — and `below_floor`, byte-identical to 2.38.1), and spec `rig-parts-diff-components/2` under `--owners` (issue #1291: adds `owners` — each `{part, px}`, the topmost `parts.json` part above `COVERED_ALPHA` per covered pixel, back to front — before `borders` on every component); `--verify` verifies both `/1` and `/2` reports (with `--owners`, `/2` is required), while a `/1`-only reader (`readDiffComponents(text, input, [DIFF_COMPONENTS_SPEC])`) refuses `/2` by name |
@@ -2118,6 +2119,69 @@ including when that filename is a link. On Windows the path is rebased as spelle
 paths use `/` separators. A file on another Windows drive is recorded by its
 file path as given, with `layers.json` appended when the argument names a directory.
 The paths are relative to the build's `--out` root.
+
+### Lead-in loop seam receipt
+
+`build --loop --lead-in <periods>` writes `<out>/loop-seam/receipt.json`,
+`<out>/loop-seam/first.png`, and `<out>/loop-seam/wrap.png` (spec
+`rig-parts-loop-seam/1`, issue #1699). It writes them only after `check` passes,
+all three loop encodings (`idle.png`, `idle-indexed.png`, `idle.gif`) succeed,
+and the packed artifact paths resolve; a refusal at any stage leaves no
+`loop-seam/` directory behind. `loop-seam` is in `BUILD_OWNS`, so every `build`
+invocation clears any earlier `<out>/loop-seam/` at startup (a plain `build` or
+`build --loop` into the same `--out` removes a stale receipt), and a completed
+`--loop --lead-in` build lists all three files in `build-run.json`'s `outputs[]`.
+Builds without `--lead-in` and standalone `loop --frames` write no `loop-seam/`
+directory and keep their existing output bytes.
+
+The receipt records the physics-on wrap jump rather than gating it: an unsettled
+seam (`max_channel_delta > 0`) still exits `0` when the build's own bars pass,
+and `check/check.json` keeps its physics-omitted `loop` behaviour unchanged.
+Both PNGs are encoded directly from the same two decoded rasters that the
+`[loop] lead-in:` console line measures before scratch cleanup.
+
+`receipt.json` is UTF-8 JSON with two-space indentation and a trailing newline,
+holding these 14 top-level keys in exact order:
+
+| # | field | type / value | meaning |
+| --- | --- | --- | --- |
+| 1 | `spec` | `"rig-parts-loop-seam/1"` | schema identifier |
+| 2 | `animation` | `"idle"` | the looping animation encoded into `idle.png`, `idle-indexed.png`, and `idle.gif` |
+| 3 | `render_animation` | string | the rendered lead-in animation name from the frame set (`"idle_lead_in"`) |
+| 4 | `fps` | number | positive finite frame rate from the lead-in `frames.json` (`12`) |
+| 5 | `period` | number | one idle period in seconds, `period_frames / fps` |
+| 6 | `period_frames` | integer >= 1 | frame count kept in the encoded last period |
+| 7 | `warmup_periods` | integer >= 1 | `--lead-in` periods played ahead of the encoded period |
+| 8 | `metric` | `"max_rgb_channel_delta"` | pixel-difference definition |
+| 9 | `unit` | `"uint8_channel"` | channel unit (`0..255`) |
+| 10 | `max_channel_delta` | integer `0..255` | largest per-pixel `max(\|R_first - R_wrap\|, \|G_first - G_wrap\|, \|B_first - B_wrap\|)` over RGB with alpha dropped, matching `maxRgbDiff` and the `max \|d\|` figure on the `[loop] lead-in:` line; an alpha-only change reads `0` |
+| 11 | `differing_pixels` | integer >= 0 | pixels whose largest RGB channel delta (alpha dropped) is strictly above `0` |
+| 12 | `pixels_over` | `{ delta, count }` | keys in exact order `delta`, `count`: `delta` is the integer threshold `40`, and `count` is the number of pixels whose largest RGB channel delta (alpha dropped) is strictly above `delta`, matching `px over 40` on the `[loop] lead-in:` line |
+| 13 | `first` | `{ path, source_frame, index, time, sha256 }` | keys in exact order: `path` is `"first.png"` (relative to `loop-seam/`), `source_frame` is the exact filename `rigc render` wrote for the first kept frame (copied as is), `index` is its zero-based frame index, `time` is `index / fps` in seconds, and `sha256` is the 64-char lowercase hex SHA-256 of `<out>/loop-seam/first.png` |
+| 14 | `wrap` | `{ path, source_frame, index, time, sha256 }` | same five keys in exact order: `path` is `"wrap.png"`, `source_frame` is the exact filename `rigc render` wrote for the dropped end frame one period after `first` (copied as is), `index` is its zero-based frame index, `time` is `index / fps` in seconds, and `sha256` is the 64-char lowercase hex SHA-256 of `<out>/loop-seam/wrap.png` |
+
+No verifier function is exported; a consumer can validate `<out>/loop-seam/`
+from `sha256` and the receipt fields alone without re-rendering:
+
+- Directory inventory: the sorted entries of `<out>/loop-seam/` are exactly
+  `["first.png", "receipt.json", "wrap.png"]`, each a regular file (no symlinks).
+- Digest binding: `first.sha256` and `wrap.sha256` are 64 lowercase hex digits
+  matching the raw file bytes of `<out>/loop-seam/first.png` and
+  `<out>/loop-seam/wrap.png` (and matching their rows in `build-run.json`'s
+  `outputs[]` when `build-run.json` is present).
+- Frame and time arithmetic: `first.index === warmup_periods * period_frames`,
+  `wrap.index === (warmup_periods + 1) * period_frames`,
+  `period === period_frames / fps`, `first.time === first.index / fps`, and
+  `wrap.time === wrap.index / fps`.
+- Pixel-count consistency: `pixels_over.delta === 40`,
+  `0 <= pixels_over.count <= differing_pixels`,
+  `(max_channel_delta > 0) === (differing_pixels > 0)`, and
+  `(max_channel_delta > pixels_over.delta) === (pixels_over.count > 0)`. When
+  the two PNGs are decoded, they have identical positive dimensions `width` and
+  `height`, `differing_pixels <= width * height`, and recomputing RGB differences
+  with alpha dropped reproduces `max_channel_delta`, `differing_pixels`, and
+  `pixels_over.count` (an alpha-only difference between the two PNGs contributes
+  `0` to all three figures).
 
 ## Environment
 
