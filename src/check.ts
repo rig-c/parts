@@ -1420,6 +1420,26 @@ function readLoopSeamSidecar(path: string): Record<string, unknown> {
   return isRecord(raw) ? raw : sidecarProblem(path, 'a JSON object is required');
 }
 
+/**
+ * One 60 fps frame (`1 / 60` s): Core's `FRAME` in `a09.ts:18`, the maximum
+ * undershoot `A09_ANIMATION_DURATION_MATCHES_SPEC` allows between a declared
+ * duration and an animation's packed float32 last-key duration. Core exports it
+ * on no named `@rig-c/core` entry; `CK1714` pins it via `rigc validate --cut`.
+ */
+export const CORE_A09_FRAME = 1 / 60;
+
+/**
+ * Binary32 grid spacing `2 ** (floor(log2(|t|)) - 23)` at `t`, matching Core's
+ * `float32Step` in `timelines.ts:132-136`, the maximum overshoot `A09` allows
+ * past a declared duration. Core exports it on no named `@rig-c/core` entry;
+ * `CK1714` pins it via `rigc validate --cut`.
+ */
+export function float32Step(t: number): number {
+  const magnitude = Math.abs(t);
+  if (!Number.isFinite(magnitude) || magnitude === 0) return 0;
+  return 2 ** (Math.floor(Math.log2(magnitude)) - 23);
+}
+
 /** Bind Core's report to the retained take before any bar can use it. */
 function readLoopSeam(root: string, duration: number, request: LoopSeamRequest): { frames: FrameSet; report: LoopSeamReport } {
   const frameIndexPath = join(root, 'frames.json');
@@ -1436,13 +1456,33 @@ function readLoopSeam(root: string, duration: number, request: LoopSeamRequest):
   if (report.spec !== LOOP_SEAM_SPEC || report.status !== 'met') {
     return sidecarProblem(path, `spec ${JSON.stringify(report.spec)}, status ${JSON.stringify(report.status)}; ${LOOP_SEAM_SPEC} with status "met" is required`);
   }
-  if (report.animation !== 'idle' || frames.animation !== 'idle' || report.fps !== IDLE_FPS || frames.fps !== IDLE_FPS ||
-      typeof period !== 'number' || !Number.isFinite(period) || period <= 0 ||
-      Math.abs(period - duration) > TIME_SLACK || Math.abs(period - frames.duration) > TIME_SLACK) {
-    return sidecarProblem(path,
+  const spacing = float32Step(duration);
+  const expectedLastIndex =
+    typeof period === 'number' && Number.isFinite(period) && period > 0 ? Math.round(period * IDLE_FPS) : -1;
+  const lastIndex = frames.frames[frames.frames.length - 1]?.index;
+  const expectedFramesDuration = expectedLastIndex * (1 / IDLE_FPS);
+  if (
+    report.animation !== 'idle' ||
+    frames.animation !== 'idle' ||
+    report.fps !== IDLE_FPS ||
+    frames.fps !== IDLE_FPS ||
+    typeof period !== 'number' ||
+    !Number.isFinite(period) ||
+    period <= 0 ||
+    duration - period > CORE_A09_FRAME ||
+    period - duration > spacing ||
+    !Number.isSafeInteger(expectedLastIndex) ||
+    frames.sampled !== expectedLastIndex + 1 ||
+    lastIndex !== expectedLastIndex ||
+    frames.duration !== expectedFramesDuration
+  ) {
+    return sidecarProblem(
+      path,
       `report animation ${JSON.stringify(report.animation)}, fps ${JSON.stringify(report.fps)}, period ${JSON.stringify(period)}; ` +
-      `frames.json animation ${JSON.stringify(frames.animation)}, fps ${frames.fps}, duration ${frames.duration}s; ` +
-      `both must name idle at ${IDLE_FPS} fps and agree with the declared idle duration ${duration}s (within ${TIME_SLACK}s)`);
+        `frames.json animation ${JSON.stringify(frames.animation)}, fps ${frames.fps}, sampled ${frames.sampled} (last index ${JSON.stringify(lastIndex)}), duration ${frames.duration}s; ` +
+        `both must name idle at ${IDLE_FPS} fps, keep period within [${duration - CORE_A09_FRAME}, ${duration + spacing}]s of declared ${duration}s, ` +
+        `and match expected last frame ${expectedLastIndex} (${expectedLastIndex + 1} sampled, duration ${expectedFramesDuration}s)`,
+    );
   }
   if (!isRecord(viewport) || (Object.keys(frames.viewport) as Array<keyof Viewport>).some(key => viewport[key] !== frames.viewport[key])) {
     return sidecarProblem(path, `viewport ${JSON.stringify(viewport)} must match frames.json viewport ${JSON.stringify(frames.viewport)}`);

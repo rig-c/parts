@@ -1321,8 +1321,11 @@ function shippedLoopSeamFaults(checkDir: string, fig: Record<string, unknown> | 
   const core = readJsonFile(join(idleDir, set.dir, 'loop-seam.json'));
   const faults: string[] = [];
   if (JSON.stringify(seam) !== JSON.stringify(core)) faults.push('differs from shipped Core report');
+  const expectedLastIndex =
+    typeof seam.period === 'number' && Number.isFinite(seam.period) && seam.period > 0 ? Math.round(seam.period * IDLE_FPS) : -1;
   if (seam.spec !== 'rigc-loop-seam/1' || seam.status !== 'met' || seam.animation !== 'idle' || set.animation !== 'idle' ||
-      seam.fps !== IDLE_FPS || seam.fps !== set.fps || typeof seam.period !== 'number' || seam.period <= 0 || seam.period !== set.duration ||
+      seam.fps !== IDLE_FPS || seam.fps !== set.fps || typeof seam.period !== 'number' || !Number.isFinite(seam.period) || seam.period <= 0 ||
+      !Number.isSafeInteger(expectedLastIndex) || set.sampled !== expectedLastIndex + 1 || set.duration !== expectedLastIndex * (1 / IDLE_FPS) ||
       JSON.stringify(seam.viewport) !== JSON.stringify(frames?.viewport)) faults.push('schema, verdict or take identity');
   const bar = seam.bar;
   if (!isDriveRecord(bar) || bar.channelDelta !== 255 || bar.pixelsAbove !== 0 || seam.cap !== cap) faults.push('declared bar or cap');
