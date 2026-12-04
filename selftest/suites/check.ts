@@ -30,7 +30,7 @@ import { loadCandidate as loadRootCandidate, throughPoser as throughRootPoser, s
 import { Plate } from '@rig-c/core/plate';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { ERROR_LIMIT as ASSEMBLE_ERROR_LIMIT } from '../../src/assemble.ts';
-import { finishVisibleSway, requireVisibleSwayModel, resolveVisibleSwaySubject, visibleSwayCentroidDelta, type ResolvedComposedCharacter,
+import { finishVisibleSway, requireVisibleSwayModel, requireVisibleSwayThreshold, resolveVisibleSwaySubject, visibleSwayCentroidDelta, type ResolvedComposedCharacter,
   ACCEPTABLE_BARS, attachmentPoses, BARS, barsNotMet, BLINK_ANIMATION, checkStatuses, requirementsNotPass,
   type CheckFigures, blackRig, BREATH_ANIMATION, BREATH_TORSO_MEAN_FLOOR, type BreathPair, breathPairProblem,
   breathTracks, BUILD_REPORT_FILE, buildGateLines, causeLines, chainDirection, chainRootsBelowArtClause,
@@ -3917,6 +3917,24 @@ function runVisibleSwayCases(dir: string, say: ReturnType<typeof counter>['say']
   writeFileSync(file, JSON.stringify({ spec: REQUIREMENTS_SPEC, requirements: [], visible_sway: { ...request, threshold_px: undefined } }));
   say('VS06_VISIBLE_SWAY_REQUIRES_EXPLICIT_THRESHOLD', read?.threshold_px === 0 && refused(() => readRequirements(file), 'REQUIREMENTS_FIELD'),
     'zero retained; omitted threshold refused', 'the declared threshold has no default');
+  if (subpixel.status === 'SKIP') throw new Error('VS07 requires the measured VS02 residual');
+  const residual = subpixel.excursion_px;
+  const bits = new DataView(new ArrayBuffer(8));
+  bits.setFloat64(0, residual);
+  bits.setBigUint64(0, bits.getBigUint64(0) + 1n);
+  const above = bits.getFloat64(0);
+  requireVisibleSwayThreshold(above);
+  let diagnostic = '';
+  try { requireVisibleSwayThreshold(residual); }
+  catch (error) {
+    if (error instanceof PartsError) {
+      diagnostic = error.problems.find(problem => problem.code === 'CHECK_VISIBLE_SWAY_THRESHOLD')?.detail ?? '';
+    } else throw error;
+  }
+  say('VS07_VISIBLE_SWAY_THRESHOLD_REFUSES_RASTER_RESIDUAL',
+    diagnostic.includes(`found ${residual} output px; required > ${residual} output px (VS02`) && above > residual,
+    `at residual: ${diagnostic || 'not refused'}; next float ${above}: accepted`,
+    'the exact VS02 residual is refused and the next representable number is accepted without an epsilon');
 }
 
 /** Every fixture group runs under runCheckSuite's generated-input guard in its own root. */

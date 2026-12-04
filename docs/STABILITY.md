@@ -1721,7 +1721,8 @@ The fixed raster grid can produce a nonzero reading for a rigid subpixel
 translation. In the Core 3.13.0 `VS02` control, translations of 0 and 1 output
 pixel produce an excursion of 0 px. Including a sample at 0.5 output pixel
 produces a 0.5 px excursion from raster sampling. The verdict uses the measured
-excursion directly.
+excursion directly. A reading at or below the residual cannot establish sway,
+so a request whose threshold is at or below the residual is refused.
 
 #### Composed character manifest block (`characters.<id>`, issue #1679)
 

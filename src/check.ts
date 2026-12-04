@@ -7393,7 +7393,10 @@ export function runCheck(
     refuseIfAny(refused);
   }
   const visibleSwayRequest = reqFile?.visible_sway;
-  if (visibleSwayRequest !== undefined) rmSync(join(out, 'check.json'), { force: true });
+  if (visibleSwayRequest !== undefined) {
+    rmSync(join(out, 'check.json'), { force: true });
+    requireVisibleSwayThreshold(visibleSwayRequest.threshold_px);
+  }
   const visibleSwayTarget = visibleSwayRequest === undefined ? undefined
     : resolveVisibleSwaySubject(inp, visibleSwayRequest, reqFile?.rises ?? []);
   // Issue #1473: every source-state map is verified before anything is built; a rig without one reads nothing here.
@@ -9391,6 +9394,16 @@ export function finishVisibleSway(values: readonly (number | null)[], threshold:
 
 function swayRefusal(code: string, object: string, detail: string): never {
   throw new PartsError([{ code, object, detail }]);
+}
+
+/** VS02 measured this rigid subpixel excursion on Core 3.13.0, in output pixels. */
+const VISIBLE_SWAY_RASTER_RESIDUAL_PX = 0.5;
+
+export function requireVisibleSwayThreshold(threshold: number): void {
+  if (threshold <= VISIBLE_SWAY_RASTER_RESIDUAL_PX) {
+    swayRefusal('CHECK_VISIBLE_SWAY_THRESHOLD', 'requirements.visible_sway.threshold_px',
+      `found ${threshold} output px; required > ${VISIBLE_SWAY_RASTER_RESIDUAL_PX} output px (VS02 rigid raster control)`);
+  }
 }
 
 export function resolveVisibleSwaySubject(inp: Pick<CheckInputs, 'rig' | 'parts' | 'stage' | 'composedCharacters'>, request: VisibleSwayRequest, rises: readonly string[]) {
