@@ -7567,25 +7567,29 @@ export function runCheck(
       }
       loop = maxRgbDiff(idle.frames[0].image, last.image);
       loopSet = idle;
-      // The keyed loop (issue #183): with a physics constraint, the same rig and motion with every one left out, built
-      // the same way and rendered the same way, is what frame 0 and the frame at the duration are read from.
+      // The keyed loop (issues #183, #1704): with a physics constraint, the same rig and motion with every one left out,
+      // built the same way and rendered at frames 0 and last.index only, is what frame 0 and the frame at the duration
+      // are read from.
       if (stripped !== null) {
         loopPhysics = stripped.physics;
         const what = 'the idle with its physics constraint(s) left out';
-        const lr = rigc(['render', '--candidate', keyedBuild(what), '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--out', join(loopDir, 'frames')]);
-        if (lr.status !== 0) refuseIfAny(rigcFailed(`render --animation idle (${what})`, lr, lr.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
+        const selected = last.index === 0 ? [0] : [0, last.index];
+        const framesAt = selected.join(',');
+        const lr = rigc(['render', '--candidate', keyedBuild(what), '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--frames-at', framesAt, '--out', join(loopDir, 'frames')]);
+        if (lr.status !== 0) refuseIfAny(rigcFailed(`render --animation idle --frames-at ${framesAt} (${what})`, lr, lr.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
         const kept = readFrameSet(join(loopDir, 'frames'));
+        const keptFirst = kept.frames[0];
         const keptLast = kept.frames[kept.frames.length - 1];
-        if (kept.stride !== 1 || kept.written !== kept.sampled || keptLast.index !== last.index) {
+        if (kept.stride !== 1 || kept.sampled !== idle.sampled || kept.written !== selected.length || keptFirst?.index !== 0 || keptLast?.index !== last.index) {
           refuseIfAny([
             {
               code: 'CHECK_LOOP_LAST_FRAME_AT_DURATION',
-              object: `idle frame ${keptLast.name} (${what})`,
+              object: `idle frame ${keptLast?.name ?? last.name} (${what})`,
               detail: `rigc sampled ${kept.sampled} frame(s), wrote ${kept.written} at stride ${kept.stride}; the idle as written ends at ${last.name}, and the loop compares frame 0 with that frame`,
             },
           ]);
         }
-        loop = maxRgbDiff(kept.frames[0].image, keptLast.image);
+        loop = maxRgbDiff(keptFirst.image, keptLast.image);
         loopSet = kept;
       }
       if (!previewIdle) {
