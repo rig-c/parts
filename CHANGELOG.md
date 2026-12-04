@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.74.0 (2026-12-04)
+
+A composed scene's output check now measures the parts-backed bars per character instead of skipping them, so those bars can now FAIL on a composed direction. Separately, `propose` drafts a hip from the waist when there is no bottomwear, and a wrapper `build` binds its painting allocation reports in its run record.
+
+**Read before upgrading:**
+
+* **`compose`'s output `check` measures the parts-backed bars per bound character.** `compose` forwards each character build's `parts.json`, `parts/*.png` and prefixed `rig/mesh_report.json`, and `check` measures those bars under `<id>:` prefixes, mapped through `offset` and `scale`. Per-character readings are written under `check.json`'s `characters.<id>`, in `scene.json` order. The top-level `bar_outcomes` keeps its keys and aggregates per character: FAIL beats PASS, PASS beats SKIP. A take that passed on 2.73.0 because these bars were skipped can now FAIL. ([#1679](https://github.com/rig-c/parts/issues/1679))
+* **Build exceptions are forwarded, and each one names its build.** `not_swinging`, `rises`, `rests` and `not_planted` are read only from each character build's hash-bound `check/check.json`, prefixed `<id>:`. They are listed under `forwarded_from_build` with the build they came from. Nothing is declared at scene level by this path. When every swinging part of a character is excepted, `TIP_OVER_ROOT` is `SKIP` (`no-reading`), not PASS. ([#1679](https://github.com/rig-c/parts/issues/1679))
+* **`STILL_REGIONS_DARK` leaves out slots that an idle-keyed slider dial moves.** It names them under `face.slider_driven_slots`, with the dial that drives each one. When no still slot is left, the bar is `SKIP` (`no-eligible-region`), not PASS. ([#1679](https://github.com/rig-c/parts/issues/1679))
+* **`SKIP` counts change when `parts.json` is absent.** `bar_outcomes.SEAM_OVER_MOTION.reason` is now `no-parts` (it was `no-root-gate`). Four `no-parts` bars that were silent now print and count in `bars.skipped`: `FEET_STAY_LEVEL`, `STRESS_OFF_CHAIN`, `LIMB_ONE_BONE` and `SEAM_OVER_RANGE`. For example, idle with `--source` reads `3 of 16 measured, 13 skipped` (it was `3 of 11, 8 skipped`). ([#1679](https://github.com/rig-c/parts/issues/1679))
+* **`compose`'s check is slower.** It now builds and renders each character's stills, breath pairs and motion seams. On small takes it was measured at about 7 s before and 62 s after. Reusing the composed geometry is tracked in [#1684](https://github.com/rig-c/parts/issues/1684). ([#1679](https://github.com/rig-c/parts/issues/1679))
+* **`propose` drafts the hip from the waist when no `bottomwear` part or hip joint is present.** It keeps the 0.32-of-figure-height fallback for when no waist is found. On that path, a hip at or above the neck or the chest, or above 0.25 of the figure height, is refused by `PROPOSE_HIP_PLACEMENT` before anything is written. A head-only part set that used to draft a torso failing lint (`hip-not-below-chest`) is now refused by name. The bottomwear and joint routes are unchanged. ([#1675](https://github.com/rig-c/parts/issues/1675))
+* **`build` run records bind the painting allocation.** When `painting_allocation.json` sits beside `parts.json`, the run record carries SHA-256 rows for it and for each report it names in `written_reports`. Core-route records are byte-identical. ([#1678](https://github.com/rig-c/parts/issues/1678))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.74.0`.** No tracked expected file is a run receipt, so none changes for the version. ([#1679](https://github.com/rig-c/parts/issues/1679))
+
 ## 2.73.0 (2026-12-04)
 
 A config for the authored layered-file route no longer needs See-through run settings it never uses: `seethrough: { "resolution": N }` is enough.
