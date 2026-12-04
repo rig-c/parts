@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkStage, RIGC_MODEL_DOCUMENT } from '../../src/build.ts';
-import { COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_REQUEST } from '../../src/compose-seams.ts';
+import { COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_REQUEST, writeComposeSeams } from '../../src/compose-seams.ts';
 import {
   loadCandidate as loadRootCandidate, throughPoser as throughRootPoser,
   sampleAnimation as sampleRootAnimation,
@@ -5867,6 +5867,254 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           `compose exit=${noBand.status}; verified exit=${skipVerified.status}; verdict=${JSON.stringify(skipped?.verdict)}; first row=${JSON.stringify(skipped?.pairs[0]?.frames[0])}`,
           'Both slots draw through the take and Core returns zero banded samples. Every frame is a named skip and required coverage fails.',
           { label: 'no-band compose', run: noBand, check: readJsonFile(checkPath) }, { label: 'no-band verifier', run: skipVerified });
+
+        // Issue #1713: motion-seams inventory carries declared_duration from skeleton.model.json beside packed duration.
+        const requestAct12 = join(dir1679, 'motion-seams-act-12.json');
+        writeFileSync(requestAct12, rigJsonText({ spec: COMPOSE_SEAMS_REQUEST, animation: 'act', fps: 12 }));
+        const writeDigestedInventory = (outDir: string, nextInventory: Record<string, unknown>): void => {
+          const seamDir = join(outDir, COMPOSE_SEAMS_DIR);
+          const invText = rigJsonText(nextInventory);
+          writeFileSync(join(seamDir, 'inventory.json'), invText);
+          const repPath = join(seamDir, 'report.json');
+          const repRaw = JSON.parse(readFileSync(repPath, 'utf8')) as Record<string, unknown>;
+          delete repRaw.binding_sha256;
+          repRaw.inventory_sha256 = sha(Buffer.from(invText));
+          writeFileSync(repPath, rigJsonText({ ...repRaw, binding_sha256: sha(Buffer.from(rigJsonText(repRaw))) }));
+        };
+
+        const declaredThirds = 10 / 3;
+        const packedThirds = Math.fround(declaredThirds);
+        const thirdsScene = join(dir1679, 'thirds-scene.json');
+        writeFileSync(thirdsScene, sceneText({
+          canvas: { width: 48, height: 48 },
+          characters: [{ id: 'limbhero', build: 'limb-seam-closed', offset: [4, 4] }],
+          order: ['limbhero'],
+          animations: {
+            idle: { duration: 1, loop: true, tracks: [d3Breath] },
+            act: {
+              duration: declaredThirds,
+              loop: false,
+              tracks: [{
+                bone: 'limbhero:arm0',
+                property: 'translatey',
+                keys: [{ t: 0, v: [0] }, { t: 1, v: [2] }, { t: declaredThirds, v: [0] }],
+              }],
+            },
+          },
+        }));
+        const thirdsOut = join(dir1679, 'thirds-out');
+        const thirdsRun = runCli(['compose', '--scene', thirdsScene, '--out', thirdsOut, '--requirements', seamReqPath, '--no-extremes', '--motion-seams', requestAct12]);
+        const thirdsVerify = verifyBound(thirdsOut, requestAct12);
+        const thirdsInvPath = join(thirdsOut, COMPOSE_SEAMS_DIR, 'inventory.json');
+        const thirdsRepPath = join(thirdsOut, COMPOSE_SEAMS_DIR, 'report.json');
+        const thirdsInv = (existsSync(thirdsInvPath) ? JSON.parse(readFileSync(thirdsInvPath, 'utf8')) : null) as Record<string, unknown> | null;
+        const expectedInvKeys = ['spec', 'animation', 'fps', 'duration', 'declared_duration', 'frame_count', 'frames'];
+        let thirdsDurationPlant = { status: -1, out: '' };
+        if (thirdsInv !== null && existsSync(thirdsRepPath)) {
+          const origInvBytes = readFileSync(thirdsInvPath);
+          const origRepBytes = readFileSync(thirdsRepPath);
+          try {
+            writeDigestedInventory(thirdsOut, { ...thirdsInv, duration: declaredThirds });
+            thirdsDurationPlant = verifyBound(thirdsOut, requestAct12);
+          } finally {
+            writeFileSync(thirdsInvPath, origInvBytes);
+            writeFileSync(thirdsRepPath, origRepBytes);
+          }
+        }
+        const thirdsDurationRestored = verifyBound(thirdsOut, requestAct12);
+        saySeamCase(
+          'SC1713A_DECLARED_DURATION_RECONCILES_FLOAT32_THIRD_SECOND_TAKE',
+          thirdsRun.status === 0 && thirdsVerify.status === 0 && thirdsInv !== null &&
+            isDeepStrictEqual(Object.keys(thirdsInv), expectedInvKeys) &&
+            thirdsInv.duration === packedThirds && thirdsInv.declared_duration === declaredThirds &&
+            thirdsInv.duration !== thirdsInv.declared_duration && thirdsInv.frame_count === 41 &&
+            thirdsDurationPlant.status === 1 && thirdsDurationPlant.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') &&
+            thirdsDurationPlant.out.includes(`packed duration ${packedThirds}s`) && thirdsDurationRestored.status === 0,
+          `compose exit=${thirdsRun.status}; verify exit=${thirdsVerify.status}; keys=${JSON.stringify(thirdsInv === null ? null : Object.keys(thirdsInv))}; duration=${String(thirdsInv?.duration)}; declared_duration=${String(thirdsInv?.declared_duration)}; plant exit=${thirdsDurationPlant.status}; restored exit=${thirdsDurationRestored.status}`,
+          'issue #1713: a 10/3 s take records both packed float32 duration and declared binary64 duration in fixed key order, while substituting the binary64 value into duration fails inventory validation',
+          { label: '10/3 compose', run: thirdsRun }, { label: '10/3 verifier', run: thirdsVerify },
+          { label: 'binary64-in-duration plant', run: thirdsDurationPlant }, { label: 'restored verifier', run: thirdsDurationRestored },
+        );
+
+        const holdDeclared = 1.045;
+        const holdLastKey = 1.035;
+        const holdScene = join(dir1679, 'hold-scene.json');
+        writeFileSync(holdScene, sceneText({
+          canvas: { width: 48, height: 48 },
+          characters: [{ id: 'limbhero', build: 'limb-seam-closed', offset: [4, 4] }],
+          order: ['limbhero'],
+          animations: {
+            idle: { duration: 1, loop: true, tracks: [d3Breath] },
+            act: {
+              duration: holdDeclared,
+              loop: false,
+              tracks: [{
+                bone: 'limbhero:arm0',
+                property: 'translatey',
+                keys: [{ t: 0, v: [0] }, { t: 0.5, v: [2] }, { t: holdLastKey, v: [0] }],
+              }],
+            },
+          },
+        }));
+        const holdOut = join(dir1679, 'hold-out');
+        const holdRun = runCli(['compose', '--scene', holdScene, '--out', holdOut, '--requirements', seamReqPath, '--no-extremes', '--motion-seams', requestAct12]);
+        const holdVerify = verifyBound(holdOut, requestAct12);
+        const holdInvPath = join(holdOut, COMPOSE_SEAMS_DIR, 'inventory.json');
+        const holdRepPath = join(holdOut, COMPOSE_SEAMS_DIR, 'report.json');
+        const holdInv = (existsSync(holdInvPath) ? JSON.parse(readFileSync(holdInvPath, 'utf8')) : null) as Record<string, unknown> | null;
+        let holdFroundPlant = { status: -1, out: '' };
+        if (holdInv !== null && existsSync(holdRepPath)) {
+          const origInvBytes = readFileSync(holdInvPath);
+          const origRepBytes = readFileSync(holdRepPath);
+          try {
+            writeDigestedInventory(holdOut, { ...holdInv, duration: Math.fround(holdDeclared) });
+            holdFroundPlant = verifyBound(holdOut, requestAct12);
+          } finally {
+            writeFileSync(holdInvPath, origInvBytes);
+            writeFileSync(holdRepPath, origRepBytes);
+          }
+        }
+        const holdRestored = verifyBound(holdOut, requestAct12);
+        saySeamCase(
+          'SC1713B_HOLD_TAKE_PACKED_DURATION_DIFFERS_FROM_FROUND_DECLARED',
+          holdRun.status === 0 && holdVerify.status === 0 && holdInv !== null &&
+            holdInv.declared_duration === holdDeclared && holdInv.duration === Math.fround(holdLastKey) &&
+            holdInv.duration !== Math.fround(holdDeclared) &&
+            holdInv.frame_count === 13 && Math.round(Math.fround(holdDeclared) * 12) + 1 === 14 &&
+            holdFroundPlant.status === 1 && holdFroundPlant.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') &&
+            holdFroundPlant.out.includes(`packed duration ${Math.fround(holdLastKey)}s`) && holdRestored.status === 0,
+          `compose exit=${holdRun.status}; verify exit=${holdVerify.status}; duration=${String(holdInv?.duration)}; fround(declared)=${Math.fround(holdDeclared)}; declared_duration=${String(holdInv?.declared_duration)}; frame_count=${String(holdInv?.frame_count)}; plant exit=${holdFroundPlant.status}`,
+          'issue #1713: when the last key sits before declared_duration within A09 hold slack, Core packs the timeline span rather than Math.fround(declared_duration)',
+          { label: 'hold compose', run: holdRun }, { label: 'hold verifier', run: holdVerify },
+          { label: 'fround(declared) plant', run: holdFroundPlant }, { label: 'restored hold verifier', run: holdRestored },
+        );
+
+        let legacyOmittedVerify = { status: -1, out: '' };
+        let alteredDeclaredVerify = { status: -1, out: '' };
+        let nonNumericDeclaredVerify = { status: -1, out: '' };
+        if (thirdsInv !== null && existsSync(thirdsRepPath)) {
+          const origInvBytes = readFileSync(thirdsInvPath);
+          const origRepBytes = readFileSync(thirdsRepPath);
+          try {
+            const legacyInv = { ...thirdsInv };
+            delete legacyInv.declared_duration;
+            writeDigestedInventory(thirdsOut, legacyInv);
+            legacyOmittedVerify = verifyBound(thirdsOut, requestAct12);
+
+            writeDigestedInventory(thirdsOut, { ...thirdsInv, declared_duration: packedThirds });
+            alteredDeclaredVerify = verifyBound(thirdsOut, requestAct12);
+
+            writeDigestedInventory(thirdsOut, { ...thirdsInv, declared_duration: null });
+            nonNumericDeclaredVerify = verifyBound(thirdsOut, requestAct12);
+          } finally {
+            writeFileSync(thirdsInvPath, origInvBytes);
+            writeFileSync(thirdsRepPath, origRepBytes);
+          }
+        }
+        const verifierRestored = verifyBound(thirdsOut, requestAct12);
+        saySeamCase(
+          'SC1713C_VERIFIER_REFUSES_ALTERED_DECLARED_DURATION_AND_ACCEPTS_LEGACY_OMISSION',
+          legacyOmittedVerify.status === 0 &&
+            alteredDeclaredVerify.status === 1 && alteredDeclaredVerify.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') &&
+            alteredDeclaredVerify.out.includes(`declared_duration is ${packedThirds}; model "act" declares ${declaredThirds}s`) &&
+            nonNumericDeclaredVerify.status === 1 && nonNumericDeclaredVerify.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') &&
+            nonNumericDeclaredVerify.out.includes(`declared_duration is null; model "act" declares ${declaredThirds}s`) &&
+            verifierRestored.status === 0,
+          `legacy omitted exit=${legacyOmittedVerify.status}; altered float32 exit=${alteredDeclaredVerify.status}; null exit=${nonNumericDeclaredVerify.status}; restored exit=${verifierRestored.status}`,
+          'issue #1713: --verify-motion-seams accepts older inventories without declared_duration and refuses any present declared_duration that differs from skeleton.model.json',
+          { label: 'legacy omitted verifier', run: legacyOmittedVerify },
+          { label: 'altered declared_duration verifier', run: alteredDeclaredVerify },
+          { label: 'null declared_duration verifier', run: nonNumericDeclaredVerify },
+          { label: 'restored verifier', run: verifierRestored },
+        );
+
+        const thirdsModelPath = join(thirdsOut, 'check', 'build', 'skeleton.model.json');
+        const thirdsCheckPath = join(thirdsOut, 'check', 'check.json');
+        let missingModelVerify = { status: -1, out: '' };
+        let nonNumberModelVerify = { status: -1, out: '' };
+        let negativeModelVerify = { status: -1, out: '' };
+        let modelDurationRestored = { status: -1, out: '' };
+        let missingModelWriteCode = '';
+        let missingModelWriteDetail = '';
+        if (existsSync(thirdsModelPath) && existsSync(thirdsCheckPath) && existsSync(thirdsRepPath)) {
+          const origModelBytes = readFileSync(thirdsModelPath);
+          const origCheckBytes = readFileSync(thirdsCheckPath);
+          const origInvBytes = readFileSync(thirdsInvPath);
+          const origRepBytes = readFileSync(thirdsRepPath);
+          const plantModelDuration = (mutate: (entry: Record<string, unknown>) => void): string => {
+            const modelObj = JSON.parse(origModelBytes.toString('utf8')) as { animations: Array<Record<string, unknown>> };
+            const actEntry = modelObj.animations.find(entry => entry.name === 'act');
+            if (actEntry !== undefined) mutate(actEntry);
+            const nextModelText = rigJsonText(modelObj);
+            writeFileSync(thirdsModelPath, nextModelText);
+            const nextModelSha = sha(Buffer.from(nextModelText));
+            const checkObj = JSON.parse(origCheckBytes.toString('utf8')) as Record<string, unknown>;
+            checkObj.build = { ...(checkObj.build as Record<string, unknown>), model_sha256: nextModelSha };
+            const nextCheckText = rigJsonText(checkObj);
+            writeFileSync(thirdsCheckPath, nextCheckText);
+            const nextCheckSha = sha(Buffer.from(nextCheckText));
+            const repObj = JSON.parse(origRepBytes.toString('utf8')) as Record<string, unknown>;
+            delete repObj.binding_sha256;
+            repObj.sources = {
+              ...(repObj.sources as Record<string, unknown>),
+              model_sha256: nextModelSha,
+              check_sha256: nextCheckSha,
+            };
+            writeFileSync(thirdsRepPath, rigJsonText({ ...repObj, binding_sha256: sha(Buffer.from(rigJsonText(repObj))) }));
+            return nextModelSha;
+          };
+          try {
+            plantModelDuration(entry => { delete entry.duration; });
+            missingModelVerify = verifyBound(thirdsOut, requestAct12);
+            plantModelDuration(entry => { entry.duration = null; });
+            nonNumberModelVerify = verifyBound(thirdsOut, requestAct12);
+            plantModelDuration(entry => { entry.duration = -1; });
+            negativeModelVerify = verifyBound(thirdsOut, requestAct12);
+          } finally {
+            writeFileSync(thirdsModelPath, origModelBytes);
+            writeFileSync(thirdsCheckPath, origCheckBytes);
+            writeFileSync(thirdsInvPath, origInvBytes);
+            writeFileSync(thirdsRepPath, origRepBytes);
+          }
+          modelDurationRestored = verifyBound(thirdsOut, requestAct12);
+          try {
+            const missingSha = plantModelDuration(entry => { delete entry.duration; });
+            try {
+              writeComposeSeams(
+                thirdsOut,
+                { spec: COMPOSE_SEAMS_REQUEST, animation: 'act', fps: 12 },
+                { figures: { build: { model_sha256: missingSha } }, motionSeam: { pairs: [] } },
+                () => ({ minX: 0, minY: 0, maxX: 48, maxY: 48, scale: 1, width: 48, height: 48 }),
+              );
+            } catch (err) {
+              if (err instanceof PartsError && err.problems[0] !== undefined) {
+                missingModelWriteCode = err.problems[0].code;
+                missingModelWriteDetail = err.problems[0].detail;
+              }
+            }
+          } finally {
+            writeFileSync(thirdsModelPath, origModelBytes);
+            writeFileSync(thirdsCheckPath, origCheckBytes);
+          }
+        }
+        saySeamCase(
+          'SC1713D_MISSING_OR_INVALID_MODEL_DURATION_IS_REFUSED_BY_NAME',
+          missingModelVerify.status === 1 && missingModelVerify.out.includes('COMPOSE_MOTION_SEAMS_BUILD') &&
+            missingModelVerify.out.includes('animation "act" duration is missing; a finite nonnegative number is required') &&
+            missingModelWriteCode === 'COMPOSE_MOTION_SEAMS_BUILD' &&
+            missingModelWriteDetail === 'animation "act" duration is missing; a finite nonnegative number is required' &&
+            nonNumberModelVerify.status === 1 && nonNumberModelVerify.out.includes('COMPOSE_MOTION_SEAMS_BUILD') &&
+            nonNumberModelVerify.out.includes('animation "act" duration is null; a finite nonnegative number is required') &&
+            negativeModelVerify.status === 1 && negativeModelVerify.out.includes('COMPOSE_MOTION_SEAMS_BUILD') &&
+            negativeModelVerify.out.includes('animation "act" duration is -1; a finite nonnegative number is required') &&
+            modelDurationRestored.status === 0,
+          `missing verify exit=${missingModelVerify.status}; write code=${missingModelWriteCode}; null verify exit=${nonNumberModelVerify.status}; negative verify exit=${negativeModelVerify.status}; restored exit=${modelDurationRestored.status}`,
+          'issue #1713: both producer and verifier read animations[<name>].duration from skeleton.model.json directly and refuse missing or invalid durations with COMPOSE_MOTION_SEAMS_BUILD instead of falling back to 0',
+          { label: 'missing model duration verifier', run: missingModelVerify },
+          { label: 'null model duration verifier', run: nonNumberModelVerify },
+          { label: 'negative model duration verifier', run: negativeModelVerify },
+          { label: 'restored model duration verifier', run: modelDurationRestored },
+        );
 
         // (I) Fix D4 control: PHYSICS_CONTRIBUTES residuals at scale !== 1 normalize to the character's source rig units.
         const physCharDir = writeManifestBuild(join(dir1679, 'phys-char'));

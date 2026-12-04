@@ -1419,8 +1419,8 @@ these files after a completed reading, including a read with a FAIL verdict.
 
 | File | Contract |
 | --- | --- |
-| `frames/f0000.png`, … | Transparent RGBA PNGs in sample order, with no stride. The endpoint-inclusive count is `round(compiled duration × fps) + 1`. |
-| `inventory.json` | `rig-parts-motion-seams-frames/1` with `animation`, `fps`, compiled `duration`, `frame_count` and ordered `frames`. Each row has `index`, Core `time` in seconds, `viewport`, relative `path` and SHA-256 of the PNG bytes. |
+| `frames/f0000.png`, … | Transparent RGBA PNGs in sample order, with no stride. The endpoint-inclusive count is `round(duration × fps) + 1` from the packed timeline `duration`. |
+| `inventory.json` | `rig-parts-motion-seams-frames/1` with keys in the order `spec`, `animation`, `fps`, `duration`, `declared_duration`, `frame_count`, `frames` (issue #1713). `duration` is the packed float32 timeline duration that schedules `round(duration × fps) + 1`, which can sit below `declared_duration` by Core's `A09` hold slack; `declared_duration` is the take's declared `duration` from `check/build/skeleton.model.json`. Each row has `index`, `time` (`index × (1 / fps)` in seconds, matching `report.json` `pairs[].frames[].time`), `viewport`, relative `path` and SHA-256 of the PNG bytes. |
 | `report.json` | `rig-parts-motion-seams/1` with `core`, `animation`, `fps`, `frame_count`, `request_sha256`, `sources`, `inventory_sha256`, `required`, `unmeasured_roots`, `pairs`, `verdict` and `binding_sha256`. |
 
 `sources` binds the raw packed model, skeleton, atlas, named page PNGs,
@@ -1452,7 +1452,9 @@ requires full coverage and preserves explicit and internal-joint warnings.
 `compose --verify-motion-seams <out> --motion-seams <request.json>`
 requires the recorded Core version and recomputes the binding from the
 consumer request, inventory and build. It checks frame identities and
-hashes the exact PNG roster. It checks pair classes and unmeasured roots
+hashes the exact PNG roster, refuses a present `declared_duration` that
+differs from the model's declared take duration, and accepts an inventory
+without `declared_duration` written by older Parts. It checks pair classes and unmeasured roots
 against compose check, validates each frame's finding or skip reason, and
 recomputes the aggregate verdict. It prints the bound verdict and digest
 and exits 0 for a verified PASS. A verified FAIL
@@ -1568,6 +1570,7 @@ pair with default diagnostics or `--no-extremes`. With `--output-profile preview
 
 The optional `loop_seam` follows `loop_max_diff` and any `loop_physics` in the
 report. It contains Core's exact `rigc-loop-seam/1` object with `status: "met"`.
+`loop_seam.period` and `loop_seam.wrap.time` are Core's packed float32 duration.
 Parts verifies its schema, render identity, declared bar and
 cap, and the SHA-256 of its first and wrap PNGs in `idle_frames/`. The object
 retains Core's per-take `series` and the selected take's pixel figures. A met
