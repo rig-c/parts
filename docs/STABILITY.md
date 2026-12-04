@@ -2066,9 +2066,10 @@ in the package.
 
 ## rig-c
 
-`dependencies` takes `@rig-c/core` `3.12.0` exactly. Core supplies the idle
-render's `--loop-seam-bar` and `--loop-seam-cap` support and the `poseSlider`
-reading used for independent dial samples. Bun 1.4 or later
+`dependencies` takes `@rig-c/core` `3.13.0` exactly. Core supplies the idle
+render's `--loop-seam-bar` and `--loop-seam-cap` support, `render --frames-at`
+frame selection for the keyed loop check, and the `poseSlider` reading used for
+independent dial samples. Bun 1.4 or later
 is the declared floor (`engines.bun` `>=1.4.0`; older 1.4 releases are not tested in
 CI, which runs `latest`, and compatibility with an older 1.4 release is handled when
 reported as an issue). What this package relies on in rig-c, every import

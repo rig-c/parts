@@ -5,7 +5,7 @@
     "": {
       "name": "@rig-c/parts",
       "dependencies": {
-        "@rig-c/core": "3.12.0",
+        "@rig-c/core": "3.13.0",
         "ag-psd": "^31.0.2",
       },
       "devDependencies": {
@@ -52,7 +52,7 @@
 
     "@keyv/serialize": ["@keyv/serialize@1.1.1", "", {}, "sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA=="],
 
-    "@rig-c/core": ["@rig-c/core@3.12.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-kCxB2cIPSyXuxHiuoaEi/6Ji1skE6Q79XGb4auG+x0uFJhcFS+Gv15tRjNhiIW2f89JXCvBOGPJu82pYGkajCw=="],
+    "@rig-c/core": ["@rig-c/core@3.13.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-zQ1JdHYKhQtDveGnR44dR8tseBBcpSB0FS5aOvU4359CUogp0GoVzepMKsMq9nAng8E64Dxd3jIC5lld584tDA=="],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 

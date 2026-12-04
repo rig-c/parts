@@ -7053,6 +7053,69 @@ function runCheckFixtureCases(inputScope: CheckReadScope): number {
       'issue #1590: the physics-off posed loop closes while the shipped physics-on idle_frames/ differ at the wrap; check must NOT report loop PASS, must name the omitted constraint, and must say physics-on frames were not measured while keeping top-level PASS true',
     );
 
+    const physIdleSet = readFrameSet(join(dir, 'phys-out', 'idle_frames'));
+    const physLastIdx = physIdleSet.frames[physIdleSet.frames.length - 1]?.index ?? -1;
+    const expectedSelectedFiles = [`f0000.png`, `f${String(physLastIdx).padStart(4, '0')}.png`];
+    const loopRenderCalls: Array<{ args: string[]; files: string[]; setRecord: Record<string, unknown> | null }> = [];
+    const live1704 = rigcRunnerAt(suiteRigc(), spawnRigc);
+    const tap1704: RigcRunner = (args) => {
+      const r = live1704(args);
+      const outIdx = args.indexOf('--out');
+      const outArg = outIdx >= 0 ? args[outIdx + 1] ?? '' : '';
+      if (args[0] === 'render' && outArg.replaceAll('\\', '/').endsWith('/_loop/frames') && r.status === 0) {
+        const sidecar = readJsonFile(join(outArg, 'frames.json'));
+        const setRecord = sidecar !== null && Array.isArray(sidecar.sets) && isDriveRecord(sidecar.sets[0]) ? sidecar.sets[0] : null;
+        const setDir = setRecord !== null && typeof setRecord.dir === 'string' ? join(outArg, setRecord.dir) : '';
+        const files = setDir !== '' && existsSync(setDir) ? readdirSync(setDir).sort() : [];
+        loopRenderCalls.push({ args: [...args], files, setRecord });
+      }
+      return r;
+    };
+    const tap1704Out = join(dir, 'phys-1704-out');
+    const tap1704Report = runCheck(
+      closedPhys, tap1704Out, tap1704, undefined, DEFAULT_PACK_MODE, undefined, undefined,
+      false, false, undefined, false, undefined, undefined, undefined, undefined, true,
+    );
+    const plantedFull1704Out = join(dir, 'phys-1704-planted-full');
+    const plantedFull1704 = refusals(() => runCheck(
+      closedPhys, plantedFull1704Out,
+      (args) => {
+        const outIdx = args.indexOf('--out');
+        const outArg = outIdx >= 0 ? args[outIdx + 1] ?? '' : '';
+        if (args[0] === 'render' && outArg.replaceAll('\\', '/').endsWith('/_loop/frames')) {
+          const atIdx = args.indexOf('--frames-at');
+          const strippedArgs = atIdx < 0 ? args : [...args.slice(0, atIdx), ...args.slice(atIdx + 2)];
+          return live1704(strippedArgs);
+        }
+        return live1704(args);
+      },
+      undefined, DEFAULT_PACK_MODE, undefined, undefined,
+      false, false, undefined, false, undefined, undefined, undefined, undefined, true,
+    ));
+    const call1704 = loopRenderCalls[0];
+    const framesAtArg = call1704 === undefined ? undefined : call1704.args[call1704.args.indexOf('--frames-at') + 1];
+    const setFrames = call1704?.setRecord?.frames;
+    say(
+      'CK1704_KEYED_LOOP_RENDER_SELECTS_ONLY_FRAMES_0_AND_LAST',
+      physLastIdx > 1 &&
+        loopRenderCalls.length === 1 &&
+        framesAtArg === `0,${physLastIdx}` &&
+        ['--geometry', '--loop-seam', '--loop-seam-bar', '--loop-seam-cap'].every(flag => !call1704.args.includes(flag)) &&
+        isDeepStrictEqual(call1704.files, expectedSelectedFiles) &&
+        call1704.setRecord?.sampled === physIdleSet.sampled &&
+        call1704.setRecord?.written === 2 &&
+        Array.isArray(setFrames) &&
+        setFrames.length === 2 &&
+        !existsSync(join(tap1704Out, '_loop')) &&
+        tap1704Report.figures.PASS === true &&
+        tap1704Report.figures.loop_max_diff === 0 &&
+        plantedFull1704 !== null &&
+        plantedFull1704.problems.some(p => p.code === 'CHECK_LOOP_LAST_FRAME_AT_DURATION') &&
+        !existsSync(join(plantedFull1704Out, 'check.json')),
+      `calls=${loopRenderCalls.length}, --frames-at=${String(framesAtArg)}, files=${JSON.stringify(call1704?.files ?? null)}, sampled=${String(call1704?.setRecord?.sampled)}, written=${String(call1704?.setRecord?.written)}; planted unselected full render -> ${plantedFull1704?.problems.map(p => p.code).join(',') || 'PASSED'}, check.json=${existsSync(join(plantedFull1704Out, 'check.json'))}`,
+      'issue #1704: the keyed loop render requests only frames 0 and last.index via --frames-at (writing no middle frames and no contact.png), while a planted unselected full render is refused by CHECK_LOOP_LAST_FRAME_AT_DURATION',
+    );
+
     const declaredOut = join(dir, 'declared-loop-seam');
     const declaredArgs = ['check', '--rig', closedPhys, '--out', declaredOut];
     const met = runCli([...declaredArgs, '--loop-seam-bar', '255,0', '--loop-seam-cap', '2']);
