@@ -43,7 +43,7 @@ import { proposeHeadBox, type Box } from './src/headbox.ts';
 import { headCropPreflight, headCropPreflightLines } from './src/headcroppreflight.ts';
 import { makeInputs } from './src/inputs.ts';
 import { idleKeysOf, isIdleKeys } from './src/rig.ts';
-import { bodyCoreBox, bodyOpaqueBox, CORE_ALPHA, depthSkipLine, exportLayers, figuresPhrase, hiddenLayerLine, implausibleRules, layerCoreBox, layerFigures, layerOpaqueBox, type LayerSet, layerSetDiff, type OpaqueBox, OPAQUE_ALPHA_ABOVE, pct, readLayers, readWrapperLayers, ruleSummary, templateLayerNames, templatePsdBytes, times } from './src/layers.ts';
+import { bodyCoreBox, bodyOpaqueBox, CORE_ALPHA, depthSkipLine, exportLayers, figuresPhrase, hiddenLayerLine, implausibleRules, layerCoreBox, layerFigures, layerOpaqueBox, type LayerSet, layerSetDiff, type OpaqueBox, OPAQUE_ALPHA_ABOVE, pct, readLayers, readLayersForExport, readWrapperLayers, ruleSummary, templateLayerNames, templatePsdBytes, times } from './src/layers.ts';
 import { checkImageSize, choosePerson, KEYPOINTS_SPEC, loadKeypoints, type RigJoints, toRigJoints } from './src/keypoints.ts';
 import { checkPartsStage } from './src/partscheck.ts';
 import { withinPartsPath } from './src/partsfiles.ts';
@@ -1475,7 +1475,10 @@ function cmdLayers(args: string[]): number {
   if (flags.has('--canvas')) return usage('--canvas belongs to --template');
   if (paths.length !== 1) return usage(`layers takes one path; got ${paths.length}`);
   try {
-    const set = readLayers(paths[0]);
+    const dir = flags.get('--export');
+    const { set, source } = dir === undefined
+      ? { set: readLayers(paths[0]), source: undefined }
+      : readLayersForExport(paths[0], version());
     printLayerTable(set);
     const context = ['--full', '--source', '--config'];
     if (context.some(f => flags.has(f))) {
@@ -1485,9 +1488,8 @@ function cmdLayers(args: string[]): number {
       const g = { sourceW: source.width, sourceH: source.height, ...proposeFields(cfg) };
       for (const w of headGarmentOverlaps(full, set, g, cfg.assemble.plan)) console.log(`  ${headGarmentWarning(w)}`);
     }
-    const dir = flags.get('--export');
     if (dir !== undefined) {
-      const w = exportLayers(set, dir);
+      const w = exportLayers(set, dir, undefined, source);
       // The round trip, read now: what was written must read back as what was read.
       const back = readWrapperLayers(dir);
       const diff = layerSetDiff(set, back);
