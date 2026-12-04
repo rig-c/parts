@@ -58,6 +58,17 @@ import { checkClipStretch } from '../../src/clipstretch.ts';
 import { physicsOnlyClips } from '../../src/physics-clips.ts';
 import type { FixtureCaseReporter, FixtureChildDiagnostic, SceneSuiteDependencies } from '../../selftest.ts';
 
+const REFUSAL_FILE = 'compose-refusal.json';
+
+function readComposeRefusal(out: string) {
+  const file = join(out, REFUSAL_FILE);
+  if (!existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, 'utf8')) as {
+    spec: string; parts_version: string; scene: { path: string; sha256: string | null };
+    stage: string; count: number; findings: Array<Problem & { data: unknown }>;
+  };
+}
+
 /** A compose FAIL line for `code`, as compose prints it under its `[compose]` prefix, or null. */
 function composeFail(out: string, code: string): string | null {
   return out.split('\n').find((l) => l.startsWith(`[compose]   FAIL  ${code}`)) ?? null;
@@ -294,7 +305,8 @@ export function runSceneOwnershipControls(
     }));
     return { ...runCli(['compose', '--scene', source, '--out', out, '--output-profile', 'preview']), outDir: out, source };
   };
-  const closed = (result: ReturnType<typeof run>) => result.status === 1 && sceneOutputFiles(result.outDir).length === 0;
+  const closed = (result: ReturnType<typeof run>) =>
+    result.status === 1 && isDeepStrictEqual(sceneOutputFiles(result.outDir), [REFUSAL_FILE]);
   const shared = (result: ReturnType<typeof run>) => result.out.split('\n').filter(line => line.startsWith('[compose]   FAIL  SCENE_CHANNEL_SHARED:'));
   const axis = keyed('a:eye', 'translate', [0, 0]);
   const overlap = run('overlap', [axis, ...['ik_out', 'slider_out', 'physics_out'].map(name => keyed(`a:${name}`, 'rotate', [0]))]);
@@ -303,8 +315,11 @@ export function runSceneOwnershipControls(
   const writerLines: Array<[string, string]> = [['ik', 'aim', 'ik_out'], ['slider', 'slider', 'slider_out'], ['physics', 'spring', 'physics_out']]
     .map(([family, name, bone]) => [`scene.animations.idle bone "a:${bone}"`, `the scene producer keys "rotate"; the character producer's ${family} constraint "a:${name}" writes this bone`]);
   const expected = [...axisLines, ...writerLines].map(([object, detail]) => ({ code: 'SCENE_CHANNEL_SHARED', object, detail }));
+  const overlapRefusal = readComposeRefusal(overlap.outDir);
   say('SC1621_SCENE_CHANNEL_SHARED_NAMES_AXIS_AND_RIG_CONSTRAINT_WRITERS',
-    closed(overlap) && isDeepStrictEqual(shared(overlap), expected.map(problem => `[compose] ${printedFailLine(problem)}`)),
+    closed(overlap) && isDeepStrictEqual(shared(overlap), expected.map(problem => `[compose] ${printedFailLine(problem)}`)) &&
+      overlapRefusal?.count === expected.length &&
+      isDeepStrictEqual(overlapRefusal.findings, expected.map(problem => ({ ...problem, data: null }))),
     `exit ${overlap.status}; ${shared(overlap).join(' | ') || lastLines(overlap.out, 5).join(' | ')}`, why);
 
   const readOnly = composeFromFiles(overlap.source).sceneChannels?.problems;
@@ -415,7 +430,7 @@ function runCanvasClipSceneControls(
       'issue #1491: explicit clipping records the placed box and canvas intersection through the real gate and check, and preserves every consumed PNG byte');
     return out;
   };
-  green(smallDir, small.source, 'SC141_SMALL_CANVAS_CLIP_COMPOSES_WITH_PLACEMENT_AND_NATIVE_ART', [-2, -2, 14, 16], [0, 0, 12, 14]);
+  const smallOut = green(smallDir, small.source, 'SC141_SMALL_CANVAS_CLIP_COMPOSES_WITH_PLACEMENT_AND_NATIVE_ART', [-2, -2, 14, 16], [0, 0, 12, 14]);
   const exactOut = green(exactDir, exact.source, 'SC142_EXACT_CANVAS_CLIP_COMPOSES_WITH_PLACEMENT_AND_NATIVE_ART',
     [-88, -99, 1832, 981], [0, 0, 1744, 981], true);
 
@@ -456,7 +471,7 @@ function runCanvasClipSceneControls(
     const line = composeFail(run.out, code);
     const failures = run.out.split('\n').filter(l => l.startsWith('[compose]   FAIL  '));
     const emitted = entries(out);
-    say(name, run.status === 1 && failures.length === 1 && line !== null && matches(line) && emitted.length === 0,
+    say(name, run.status === 1 && failures.length === 1 && line !== null && matches(line) && isDeepStrictEqual(emitted, [REFUSAL_FILE]),
       `exit ${run.status}; ${failures.length} refusal(s); ${emitted.length} output entries; ${(line ?? lastLines(run.out, 3).join(' | ')).slice(0, 420)}`,
       'issue #1491: a refused placement names the offending declaration before gate or output');
   };
@@ -482,6 +497,44 @@ function runCanvasClipSceneControls(
   plant('nonfinite', 'SCENE_CHARACTER_CLIP_BOUNDS', 'SC144_CANVAS_CLIP_REFUSES_NONFINITE_BOUNDS', { build: 'nonfinite-build' });
   plant('contained', 'SCENE_CHARACTER_CLIP_UNUSED', 'SC145_CANVAS_CLIP_REFUSES_FULL_CONTAINMENT_AT_THE_EDGE',
     { offset: [-10, -10] }, { canvas: { width: 16, height: 18 } });
+  const contained = join(smallDir, 'contained.json');
+  const readOutput = (file: string) => existsSync(file) ? readFileSync(file) : null;
+  const greenPath = join(smallOut, COMPOSE_RUN_FILE);
+  const redPath = join(smallOut, REFUSAL_FILE);
+  const initialGreen = readOutput(greenPath);
+  const initiallyExclusive = !existsSync(redPath);
+  const red = compose(contained, smallOut);
+  const refusal = readComposeRefusal(smallOut);
+  const [finding] = refusal?.findings ?? [];
+  const redBytes = readOutput(redPath);
+  const refusedOnly = isDeepStrictEqual(entries(smallOut), [REFUSAL_FILE]);
+  const matchingConsole = finding !== undefined && red.out.includes(`[compose] ${printedFailLine(finding)}\n`) &&
+    red.out.includes('[compose] refused: 1 problem(s)');
+  const sceneHash = createHash('sha256').update(readFileSync(contained)).digest('hex');
+  const keyOrder = (row: object | undefined) => Object.keys(row ?? {}).join(',');
+  say('SC1690_CONTAINED_CLIP_REFUSAL_BINDS_ONE_FINDING_AND_THE_SCENE_BYTES',
+    red.status === 1 && refusal?.spec === 'rig-compose-refusal/1' && refusal.stage === 'compose' &&
+      refusal.scene.path === contained && refusal.scene.sha256 === sceneHash && refusal.count === 1 &&
+      refusal.findings.length === 1 && finding?.code === 'SCENE_CHARACTER_CLIP_UNUSED' &&
+      finding.object.startsWith('scene.characters[0]') && finding.data === null && matchingConsole &&
+      keyOrder(refusal) === 'spec,parts_version,scene,stage,count,findings' &&
+      keyOrder(refusal.scene) === 'path,sha256' && keyOrder(finding) === 'code,object,detail,data',
+    `exit ${red.status}; stage ${refusal?.stage}; count ${refusal?.count}; finding ${finding?.code}; console agrees ${matchingConsole}; SHA-256 ${sceneHash}`,
+    'issue #1690: the report records the single canvas-clip decision in fixed order from the attempted scene');
+  const replay = compose(contained, smallOut);
+  const replayBytes = readOutput(redPath);
+  const replayMatches = redBytes !== null && replayBytes !== null && redBytes.equals(replayBytes);
+  say('SC1690_EXACT_REFUSAL_REPLAY_PRESERVES_BYTES',
+    red.status === 1 && replay.status === 1 && replayMatches,
+    `exit ${red.status}/${replay.status}; ${redBytes?.length ?? 0} bytes; equal ${replayMatches}`,
+    'issue #1690: exact replay leaves identical refusal bytes');
+  const restored = compose(small.source, smallOut);
+  const restoredGreen = readOutput(greenPath);
+  const greenMatches = initialGreen !== null && restoredGreen !== null && initialGreen.equals(restoredGreen);
+  say('SC1690_REFUSAL_AND_GREEN_RECORDS_REPLACE_EACH_OTHER',
+    initiallyExclusive && red.status === 1 && refusedOnly && restored.status === 0 && !existsSync(redPath) && greenMatches,
+    `green to red to green exits 0/${red.status}/${restored.status}; refused output exclusive ${refusedOnly}; green bytes match ${greenMatches}`,
+    'issue #1690: reusing one output directory clears the prior verdict in both directions');
   plant('edge-only', 'SCENE_CHARACTER_CLIP_EMPTY', 'SC146_CANVAS_CLIP_REFUSES_EDGE_ONLY_INTERSECTION', { offset: [-26, -12] });
   plant('false', 'SCENE_FIELD_TYPE', 'SC147_CANVAS_CLIP_REQUIRES_LITERAL_TRUE', { canvas_clip: false }, {}, 'scene.characters[0].canvas_clip');
 
@@ -532,7 +585,7 @@ export function runPlacementPivotSceneControls(
   };
   const named = (err: PartsError | null, code: string, ...fragments: string[]) => err?.problems.some(problem =>
     problem.code === code && fragments.every(fragment => problemLine(problem).includes(fragment))) === true;
-  const noFiles = (run: ReturnType<typeof cli>) => sceneOutputFiles(run.dir).length === 0;
+  const onlyRefusal = (run: ReturnType<typeof cli>) => isDeepStrictEqual(sceneOutputFiles(run.dir), [REFUSAL_FILE]);
   const reportRow = (run: ReturnType<typeof cli>) =>
     (readJsonFile(join(run.dir, SCENE_REPORT_FILE))?.characters as Array<Record<string, unknown>> | undefined)?.[0];
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -546,7 +599,7 @@ export function runPlacementPivotSceneControls(
     rigRun.status === 0 && checkRun.status === 0 && readJsonFile(join(build, 'check', 'check.json'))?.PASS === true &&
       sourceRig?.bones.find(b => b.name === 'hip')?.parent === 'root' && sourceRig.slots.find(s => s.name === 'cloth')?.bone === 'hip' &&
       cloth?.weights.flat().some(bind => bind.bone === 'hip') === true && direct.status === 1 && direct.out.includes(a15) &&
-      composeFail(direct.out, 'COMPOSE_RIGC_GREEN') !== null && noFiles(direct),
+      composeFail(direct.out, 'COMPOSE_RIGC_GREEN') !== null && onlyRefusal(direct),
     `source rig/check ${rigRun.status}/${checkRun.status}; direct compose ${direct.status}; files ${sceneOutputFiles(direct.dir).length}; ` +
       (rigRun.status === 0 && checkRun.status === 0 ? errorLines(direct) : lastLines(rigRun.out + checkRun.out, 4).join(' | ').slice(0, 500)), why);
   if (sourceRig === null || checkRun.status !== 0) return;
@@ -692,7 +745,7 @@ export function runPlacementPivotSceneControls(
   const open = cli('unclosed', { ...posed, animations: idle(track(pivot, 'translatex', [[0], [1]])) });
   const duration = refused({ ...posed, animations: { idle: { ...motion.idle, duration: 2 } } });
   say('SPV13_PIVOT_TRACKS_KEEP_IDLE_DURATION_AND_POSED_ENDPOINT_CHECKS',
-    open.status === 1 && composeFail(open.out, 'SCENE_ANIMATION_LOOP_CLOSES')?.includes(pivot) === true && noFiles(open) &&
+    open.status === 1 && composeFail(open.out, 'SCENE_ANIMATION_LOOP_CLOSES')?.includes(pivot) === true && onlyRefusal(open) &&
       named(duration, 'SCENE_DURATION_AGREES', 'scene.animations.idle.duration'),
     `open endpoint ${open.status}; files ${sceneOutputFiles(open.dir).length}; wrong duration ${codes(duration)}; ${errorLines(open)}`, why);
 
@@ -720,7 +773,7 @@ export function runPlacementPivotSceneControls(
   const missingDeclaration = (run: ReturnType<typeof cli>, index: number, group?: string): boolean => {
     const via = group === undefined ? '' : ` through group "${group}"`;
     const detail = `SCENE_PIVOT_DECLARED: scene.animations.idle.tracks[${index}] — keys bone "${pivot}"${via}; declare "placement_pivot": true on character "figure"`;
-    return run.status === 1 && run.out.includes(detail) && !run.out.includes('COMPOSE_RIGC_GREEN') && noFiles(run);
+    return run.status === 1 && run.out.includes(detail) && !run.out.includes('COMPOSE_RIGC_GREEN') && onlyRefusal(run);
   };
   const undeclared = cli('undeclared', { ...base, animations: motion });
   say('SPVD01_UNDECLARED_PIVOT_NAMES_THE_REQUIRED_OPT_IN', missingDeclaration(undeclared, 0),
@@ -728,7 +781,7 @@ export function runPlacementPivotSceneControls(
   const unknown = cli('unknown-bone', { ...base, animations: idle(track('figure:missing')) });
   say('SPVD02_OTHER_UNKNOWN_BONES_KEEP_THE_CORE_REFUSAL',
     unknown.status === 1 && unknown.out.includes('COMPOSE_RIGC_GREEN') && unknown.out.includes('CE_COMPILE_ANIMATION_BONE_UNKNOWN') &&
-      unknown.out.includes('keys unknown bone "figure:missing"') && !unknown.out.includes('SCENE_PIVOT_DECLARED') && noFiles(unknown),
+      unknown.out.includes('keys unknown bone "figure:missing"') && !unknown.out.includes('SCENE_PIVOT_DECLARED') && onlyRefusal(unknown),
     `exit ${unknown.status}; files ${sceneOutputFiles(unknown.dir).length}; ${errorLines(unknown)}`, declarationWhy);
 
   const groupBuild = join(dir, 'pivot-group-build');
@@ -907,7 +960,7 @@ export function runSceneRepeatControls(
   const snapshot = (out: string) => new Map(sceneOutputFiles(out).map(file => [file, readFileSync(join(out, file))]));
   const refusal = (run: ReturnType<typeof compose>, code: string, ...fields: string[]) => {
     const line = composeFail(run.out, code + ':');
-    return { ok: run.status === 1 && line !== null && fields.every(field => line.includes(field)) && sceneOutputFiles(run.dir).length === 0,
+    return { ok: run.status === 1 && line !== null && fields.every(field => line.includes(field)) && isDeepStrictEqual(sceneOutputFiles(run.dir), [REFUSAL_FILE]),
       line: line ?? lastLines(run.out, 3).join(' | ') };
   };
   const legacy = compose('legacy', body('closed'));
@@ -1079,7 +1132,8 @@ function runSceneWindControls(
     const lines = run.out.split('\n').filter(line => line.startsWith('[compose]   FAIL  '));
     const line = lines.find(line => parts.every(part => typeof part === 'string' ? line.includes(part) : part.test(line)));
     const files = sceneOutputFiles(run.dir);
-    return { ok: run.status === 1 && line !== undefined && files.length === 0,
+    return { ok: run.status === 1 && line !== undefined && isDeepStrictEqual(files, [REFUSAL_FILE]),
+      report: readComposeRefusal(run.dir),
       detail: `exit ${run.status}, ${files.length} files; ${line ?? (lines.join(' | ') || lastLines(run.out, 5).join(' | '))}` };
   };
   const readMotion = (run: ReturnType<typeof compose>) => readJsonFile(join(run.dir, 'rig', 'motion.json')) as unknown as MotionSpec | null;
@@ -1223,6 +1277,11 @@ function runSceneWindControls(
     `physics "${constraint}" wind`, 'keys wind with a nonzero value');
   say('SC1615_SCALED_WIND_REFUSES_AND_NAMES_THE_SCALE_ONE_REQUIREMENT',
     foldedGreen && scaledDeclaration.ok && scaledWind.ok, `${scaledDeclaration.detail} | ${scaledWind.detail}`, why);
+  const scaleFinding = scaledDeclaration.report?.findings.find(f => f.code === 'SCENE_SCALE_EXACT' && f.object === 'scene.characters[0].with_idle');
+  say('SC1690_SCALED_WITH_IDLE_REFUSAL_NAMES_THE_DECLARATION',
+    scaledDeclaration.report?.stage === 'compose' && scaleFinding?.data === null,
+    `${scaleFinding?.code} at ${scaleFinding?.object}; data ${JSON.stringify(scaleFinding?.data)}`,
+    'issue #1690: a reader identifies scale eligibility using the finding code and object');
 
   const badClips = [
     refusal(plant('bone-clip', sceneWindBody({ ...tiledOptions, withIdle: { wind: windRepeats, nod: windRepeats } })),
@@ -1302,6 +1361,17 @@ function runSceneWindControls(
     'motion.animations_from', 'motion.duration');
   say('SC1615_LENGTH_REFUSAL_SUGGESTS_THE_SMALLEST_EXACT_PAIR_OR_SOURCE_RETIMING',
     foldedGreen && smallPair.ok && beyondBound.ok, `${smallPair.detail} | ${beyondBound.detail}`, why);
+  const timing = (report: ReturnType<typeof readComposeRefusal>) =>
+    report?.findings.find(f => f.code === 'SCENE_WITH_IDLE_DURATION' && f.object === 'scene.characters[0].with_idle["wind"]');
+  const found = timing(smallPair.report), limited = timing(beyondBound.report);
+  say('SC1690_REFUSAL_RECORDS_THE_FOUND_PERIOD_PAIR',
+    smallPair.report?.stage === 'compose' && isDeepStrictEqual(found?.data,
+      { idle_period: 5 / 6, clip_period: windPeriod, search: { limit: 10000, result: { found: { idle_repeats: 9, with_idle: 5 } } } }),
+    JSON.stringify(found?.data) ?? 'missing structured advice', 'issue #1690: the repeat pair is machine-readable');
+  say('SC1690_REFUSAL_RECORDS_THE_SEARCH_LIMIT',
+    beyondBound.report?.stage === 'compose' && isDeepStrictEqual(limited?.data,
+      { idle_period: 1 + 2 ** -20, clip_period: windPeriod, search: { limit: 10000, result: { none: 'limit' } } }),
+    JSON.stringify(limited?.data) ?? 'missing structured advice', 'issue #1690: a bounded miss is distinct from a found pair');
 
   const untiledAdvice = refusal(plant('untiled-idle-advice', sceneWindBody({ withIdle: { wind: 1 } })),
     'SCENE_WITH_IDLE_DURATION:', 'Write idle_repeats: 3, with_idle.wind: 2, scene.repeats.idle: 3, and scene.animations.idle.duration: 3 ' +
@@ -2108,6 +2178,38 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         greenSpec && packedDefects > 0 && packed.stoppedAt !== null && packedFailure?.includes('minimum alpha 254') === true && noSuccess(packedOut),
         `planted atlas texels ${packedDefects}; stage ${packed.stoppedAt}; ${packedFailure ?? lastLines(packedLogs.join('\n'), 3).join(' | ')}`,
         `${why}: only the atlas bytes returned from the green gate have lowered alpha`);
+
+      const cameraReports = [false, true].map(damageBinding => {
+        const label = damageBinding ? 'binding-fail' : 'check-build-fail';
+        const target = join(dir, label);
+        const check: RigcRunner = args => {
+          if (args[0] !== 'build') return runner(args);
+          if (!damageBinding) return { status: 1, out: '  FAIL  CORE_PLANT: check build refusal' };
+          const result = runner(args);
+          if (result.status === 0) {
+            const model = join(args[args.indexOf('--out') + 1], 'skeleton.model.json');
+            writeFileSync(model, readFileSync(model, 'utf8') + '\n');
+          }
+          return result;
+        };
+        const result = composeStage({ scene: source, out: target },
+          { rig: runner, check, checkBin: bin, scratch: join(dir, `gate-${label}`) }, () => {});
+        return { target, result, refusal: readComposeRefusal(target) };
+      });
+      const [early, bindingFailure] = cameraReports;
+      const checkFinding = early.refusal?.findings[0];
+      say('SC1690_CAMERA_CHECK_REFUSAL_BEFORE_BINDING_KEEPS_RIG_WITHOUT_SCENE_REPORT',
+        early.result.stoppedAt === 'check' && early.refusal?.stage === 'check' && early.refusal.count === 1 &&
+          checkFinding?.code === 'CHECK_RIGC_GREEN' && checkFinding.data === null &&
+          existsSync(join(early.target, 'rig', 'rig.json')) && noSuccess(early.target),
+        `stage ${early.refusal?.stage}; finding ${checkFinding?.code}; scene.json ${existsSync(join(early.target, SCENE_REPORT_FILE))}`,
+        'issue #1690: camera evidence is emitted only after the checked build binds');
+      const bindingFiles = readdirSync(bindingFailure.target);
+      say('SC1690_CAMERA_BINDING_REFUSAL_SURVIVES_COMPOSE_OUTPUT_CLEAR',
+        bindingFailure.result.stoppedAt === 'compose' && bindingFailure.refusal?.stage === 'compose' &&
+          bindingFailure.refusal.findings[0]?.code === 'SCENE_CAMERA_BACKDROP' && isDeepStrictEqual(bindingFiles, [REFUSAL_FILE]),
+        `stage ${bindingFailure.refusal?.stage}; finding ${bindingFailure.refusal?.findings[0]?.code}; output ${bindingFiles.join(', ')}`,
+        'issue #1690: the camera binding mismatch clears the rig and check artifacts before writing the refusal');
 
       const trackCode = 'SCENE_CAMERA_TRACK';
       const malformed = [
@@ -2932,13 +3034,13 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
     const missingOut = join(dir, 'receipt-missing');
     const missingReceipt = runCli(['compose', '--scene', scene(receipted({ required: true, receipts: [] })), '--out', missingOut]);
     say('SC47_A_REQUIRED_PLATE_RECEIPT_IS_REFUSED_BEFORE_WRITING',
-      missingReceipt.status === 1 && missingReceipt.out.includes('SCENE_EDITOR_RECEIPT_MISSING') && missingReceipt.out.includes('scene.plate.image') && missingReceipt.out.includes('scene.plate.editor_receipts.required') && (!existsSync(missingOut) || readdirSync(missingOut).length === 0),
+      missingReceipt.status === 1 && missingReceipt.out.includes('SCENE_EDITOR_RECEIPT_MISSING') && missingReceipt.out.includes('scene.plate.image') && missingReceipt.out.includes('scene.plate.editor_receipts.required') && isDeepStrictEqual(entries(missingOut), [REFUSAL_FILE]),
       `exit ${missingReceipt.status}; missing named ${missingReceipt.out.includes('SCENE_EDITOR_RECEIPT_MISSING')}; output exists ${existsSync(missingOut)}`,
       'issue #966: required is opt-in, and a missing plate receipt must refuse before any output');
     const wrongOut = join(dir, 'receipt-wrong');
     const wrong = runCli(['compose', '--scene', scene(receipted({ receipts: [{ ...receipt, sha256: '1'.repeat(64) }] })), '--out', wrongOut]);
     say('SC48_A_PLATE_RECEIPT_HASH_MISMATCH_IS_REFUSED_WITHOUT_REQUIRED',
-      wrong.status === 1 && wrong.out.includes('SCENE_EDITOR_RECEIPT_SHA256') && wrong.out.includes(plateSha) && wrong.out.includes('1'.repeat(64)) && (!existsSync(wrongOut) || readdirSync(wrongOut).length === 0),
+      wrong.status === 1 && wrong.out.includes('SCENE_EDITOR_RECEIPT_SHA256') && wrong.out.includes(plateSha) && wrong.out.includes('1'.repeat(64)) && isDeepStrictEqual(entries(wrongOut), [REFUSAL_FILE]),
       `exit ${wrong.status}; mismatch named ${wrong.out.includes('SCENE_EDITOR_RECEIPT_SHA256')}; output exists ${existsSync(wrongOut)}`,
       'issue #966: a declared receipt is verified even without required');
     const matching = compose(receipted({ required: true, receipts: [receipt] }));
@@ -4656,7 +4758,8 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const previewSeamOutputs = entries(previewSeamOut);
         say('SC1610_PREVIEW_REFUSES_VALID_REQUIRED_LOOP_SEAM_BEFORE_PRODUCT_OUTPUT',
           physCli.status === 0 && physCheck?.PASS === true && physSeamFaults.length === 0 &&
-            previewSeam.status === 1 && previewSeamRefusal !== null && previewSeamOutputs.length === 0,
+            previewSeam.status === 1 && previewSeamRefusal !== null && isDeepStrictEqual(previewSeamOutputs, [REFUSAL_FILE]) &&
+            readComposeRefusal(previewSeamOut)?.findings[0]?.code === 'COMPOSE_PREVIEW_REQUIRED_CHECK',
           `full exit ${physCli.status}; preview exit ${previewSeam.status}; output entries ${previewSeamOutputs.join(', ') || 'none'}; ` +
             (previewSeamRefusal ?? lastLines(previewSeam.out, 3).join(' | ')),
           'issue #1610: the same paired thresholds measure the shipped idle in full compose and are refused by name before preview emits products');

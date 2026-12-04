@@ -59,7 +59,7 @@ import { decodePngBytes, readPng, writePng } from './src/raster/png.ts';
 import { REQUIREMENTS_SENTENCE } from './src/requirements.ts';
 import { replacementTreeDigest } from './src/replacementrecord.ts';
 import { clearComposeSeams, readComposeSeamRequest, verifyComposeSeams } from './src/compose-seams.ts';
-import { type ComposeInput, composeStage, IMAGE_SEP, PLATE, PROVENANCES, refusePreviewLoopSeam, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, SCENE_REPORT_SPEC, SCENE_SPEC } from './src/scene.ts';
+import { clearComposeRefusal, type ComposeInput, composeStage, IMAGE_SEP, isComposePreviewWithLoopSeam, PLATE, PROVENANCES, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, SCENE_REPORT_SPEC, SCENE_SPEC } from './src/scene.ts';
 import { buildSheet, defaultCaption, type Tile, tilesFrom } from './src/sheet.ts';
 import { loadComparison, requiredProblems, structureLines } from './src/structure.ts';
 import { type ArgvTable, assembleOutputFiles, bindAssembleWrapperInputs, buildAllocationOutputFiles, BUILD_RUN_FILE, type BuildWrapperRole, CHECK_RUN_FILE, clearComposeRun, clearRunRecord, clearRunStamp, readPackageIdentity, realWhereItExists, recordArgv, rigOutputFiles, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStampFileEntry, type RunStampInputEntry, writeRunRecord, writeRunStamp } from './src/runstamp.ts';
@@ -1691,8 +1691,7 @@ function cmdRig(args: string[]): number {
  * version ({@link rigcRunnerAt}, issue #337), and every refusal quoting it says so.
  */
 /** Read the command's required and optional `--flag value` pairs, and collect its bare switches in `on` when supplied. A string is a usage error. */
-function flags(args: string[], command: Command, required: readonly string[], on?: Set<string>): Map<string, string> | string {
-  const got = new Map<string, string>();
+function flags(args: string[], command: Command, required: readonly string[], on?: Set<string>, got = new Map<string, string>()): Map<string, string> | string {
   const switches: readonly string[] = TAKES[command].switches;
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
@@ -2720,7 +2719,11 @@ function cmdBuild(args: string[]): number {
 
 function cmdCompose(args: string[]): number {
   const on = new Set<string>();
-  const f = flags(args, 'compose', [], on);
+  // Keep an output that was parsed before a later syntax error so this invocation clears its stale refusal.
+  const values = new Map<string, string>();
+  const f = flags(args, 'compose', [], on, values);
+  const out = values.get('--out');
+  if (out !== undefined) clearComposeRefusal(out);
   if (typeof f === 'string') return usage(f);
   const seamRequest = f.get('--motion-seams');
   const verifySeams = f.get('--verify-motion-seams');
@@ -2734,13 +2737,14 @@ function cmdCompose(args: string[]): number {
       return printRefusal(err);
     }
   }
-  for (const required of ['--scene', '--out']) if (!f.has(required)) return usage(`compose needs ${required} <value>`);
+  const scene = f.get('--scene');
+  if (scene === undefined) return usage('compose needs --scene <value>');
+  if (out === undefined) return usage('compose needs --out <value>');
   const profile = f.get('--output-profile');
   if (profile !== undefined && profile !== 'preview') return usage(`--output-profile ${JSON.stringify(profile)}; preview is required when this flag is given`);
   const outputProfile = profile ?? (on.has('--no-extremes') ? 'no-extremes' : undefined);
   const loopSeam = parseLoopSeamFlags(f);
   if (typeof loopSeam === 'string') return usage(loopSeam);
-  const out = f.get('--out') as string;
   clearComposeRun(out);
   clearComposeSeams(out);
   let input: ComposeInput;
@@ -2750,15 +2754,18 @@ function cmdCompose(args: string[]): number {
     const accept = f.get('--accept');
     const motionSeams = seamRequest === undefined ? undefined : readComposeSeamRequest(seamRequest);
     input = {
-      scene: f.get('--scene') as string, out, ...(size === undefined ? {} : { pageSize: size }),
+      scene, out, ...(size === undefined ? {} : { pageSize: size }),
       ...(req === undefined ? {} : { requirements: req }), ...(accept === undefined ? {} : { accept: accept.split(',') }),
       ...(loopSeam === undefined ? {} : { loopSeam }),
       ...(motionSeams === undefined ? {} : { motionSeams }),
       ...(outputProfile === undefined ? {} : { outputProfile }),
     };
-    refusePreviewLoopSeam(input);
   } catch (err) {
     return printRefusal(err);
+  }
+  if (isComposePreviewWithLoopSeam(input)) {
+    const r = composeStage(input, printRefusal, console.log);
+    return r.stoppedAt === null ? EXIT_OK : EXIT_REFUSED;
   }
   let bin: string;
   try {

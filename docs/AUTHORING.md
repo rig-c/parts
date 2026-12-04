@@ -8969,6 +8969,43 @@ byte changes its input entry's hash. If multiple entries reference one physical 
 each reference changes. Missing scene, build and plate files retain their named
 `SCENE_FILE`, `SCENE_BUILD_PRESENT` and `SCENE_PLATE_PRESENT` refusals.
 
+#### Compose refusal report (issue #1690)
+
+`compose` writes `<out>/compose-refusal.json` with spec
+`rig-compose-refusal/1` when a scene or its inputs cause a compose or check
+stage refusal. The report covers refusals about the scene and its inputs,
+not about the invocation or the environment.
+
+The fixed top-level key order is `spec`, `parts_version`, `scene`, `stage`,
+`count`, and `findings`. The contract is `spec`, `stage`, `count`, `scene`,
+and each finding's `code`, `object` and `data`. `detail` is the console
+sentence for a reader. It may be reworded in any release, and a consumer
+must not parse it.
+
+The `scene` entry is `{path, sha256}`. It records the path as supplied and the
+SHA-256 of the scene file's bytes. An unreadable scene file is reported as a
+finding and has a null hash. `stage` is `"compose"` or `"check"`. `count`
+counts the findings in emission order, each with keys `code`, `object`,
+`detail`, and `data`.
+
+| Code | `data` |
+| --- | --- |
+| `SCENE_WITH_IDLE_DURATION` | `{idle_period, clip_period, search: {limit, result}}`. Periods are in seconds. The limit is 10000 copies of each period. The result is `{found: {idle_repeats, with_idle}}`, `{none: "limit"}`, or `{none: "non_finite"}`. |
+
+`data` is null for every code not in the table. Adding a `data` shape for
+another code later is additive. Changing a listed shape is breaking. A
+consumer treats an unknown code as an unknown refusal, not as an error in
+the report.
+
+At `stage: "check"`, the composed `rig/` is present. `scene.json` is present
+for a scene without a camera. For a camera scene, `scene.json` is present
+only if the check's packed build bound to the camera audit before the
+check refused. Otherwise it is absent. `compose-run.json` is absent.
+
+The two report files are mutually exclusive. A refusal following a green
+run in the same output directory leaves only `compose-refusal.json` of the
+pair. A subsequent green run leaves only `compose-run.json` of the pair.
+
 
 ### Declared requirements (`--requirements`)
 
