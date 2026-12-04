@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkStage, RIGC_MODEL_DOCUMENT } from '../../src/build.ts';
+import { COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_REQUEST } from '../../src/compose-seams.ts';
 import {
   loadCandidate as loadRootCandidate, throughPoser as throughRootPoser,
   sampleAnimation as sampleRootAnimation,
@@ -4409,7 +4410,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       const composeBogus = runCli(['compose', '--bogus']);
       const composeHelpBogus = runCli(['compose', '--help', '--bogus']);
       const bogusFlags = /^  FAIL  USAGE: compose does not take "--bogus"; it takes (.+) \(see rig-parts guide USAGE\)$/.exec(failLine(composeBogus.out, 'USAGE:') ?? '')?.[1];
-      const composeFlags = ['--scene', '--out', '--requirements', '--accept', '--page-size', '--loop-seam-bar', '--loop-seam-cap', '--no-extremes', '--output-profile', '--help'];
+      const composeFlags = ['--scene', '--out', '--requirements', '--accept', '--page-size', '--loop-seam-bar', '--loop-seam-cap', '--no-extremes', '--output-profile', '--motion-seams', '--verify-motion-seams', '--help'];
       const unpairedOut = join(dir, 'compose-unpaired-loop-seam');
       const unpaired = runCli(['compose', '--scene', sceneFile, '--out', unpairedOut, '--loop-seam-cap', '2']);
       const unpairedLine = failLine(unpaired.out, 'USAGE');
@@ -4419,7 +4420,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           composeShortHelp.status === 0 &&
           composeHelp.out === composeShortHelp.out &&
           composeHelp.out.startsWith('  rig-parts compose --scene <scene.json> --out <dir> [--requirements <file.json>] [--accept <bar>[,<bar>...]] [--page-size <px>]') &&
-          ['--loop-seam-bar <channel-delta,pixels>', '--loop-seam-cap <loops>', '--no-extremes', '--output-profile', 'preview'].every(flag => composeHelp.out.includes(flag)) &&
+          ['--loop-seam-bar <channel-delta,pixels>', '--loop-seam-cap <loops>', '--no-extremes', '--output-profile', 'preview', '--motion-seams <request.json>', '--verify-motion-seams <compose-out>'].every(flag => composeHelp.out.includes(flag)) &&
           composeHelp.out.replace(/\s+/g, ' ').includes('scene.json (spec "spine-parts-scene-report/1" without a camera, "spine-parts-scene-report/2" with a camera)') &&
           composeHelp.out.trimEnd().endsWith('Exit 0 when the check is PASS and nothing was accepted, 1 otherwise.') &&
           composeBogus.status === 2 &&
@@ -5351,7 +5352,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         );
 
         // (H) Fix D3 control: composed scene with seam_over_motion.required: true passes when closed and fails with seam-cells.json when open.
-        const writeMotionSeamPairBuild = (buildHome: string, openGap: boolean): string => {
+        const writeMotionSeamPairBuild = (buildHome: string, openGap: boolean, duration = 1, separateAtSetup = false): string => {
           const cfg: Record<string, unknown> = {
             ...rigConfig(),
             assemble: { rig_scale: 0.5, plan: [['upper', 'full', 'topwear'], ['lower', 'full', 'handwear-r']] },
@@ -5362,7 +5363,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             meshes: {},
             regions: { upper: 'arm0', lower: 'arm1' },
             motion: {
-              duration: 1,
+              duration,
               tracks: [
                 openGap
                   ? { bone: 'arm1', prop: 'translatey', amp: 14, period: 1, phase: 0 }
@@ -5373,7 +5374,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           const p = rigParts();
           p.parts = [
             { ...p.parts[0], name: 'upper', from: 'full:topwear', x: 14, y: 10, w: 12, h: 14, opaque_px: 12 * 14 },
-            { ...p.parts[0], name: 'lower', from: 'full:handwear-r', x: 14, y: 18, w: 12, h: 14, opaque_px: 12 * 14 },
+            { ...p.parts[0], name: 'lower', from: 'full:handwear-r', x: separateAtSetup ? 28 : 14, y: 18, w: 12, h: 14, opaque_px: 12 * 14 },
           ];
           const imgs = new Map([['upper', block(12, 14)], ['lower', block(12, 14)]]);
           const builtRig = buildRig(parseConfig(cfg), p, imgs);
@@ -5434,7 +5435,12 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           },
         }));
         const d3OpenOut = join(dir1679, 'd3-open-out');
-        const d3OpenRun = runCli(['compose', '--scene', d3OpenScene, '--out', d3OpenOut, '--requirements', seamReqPath, '--no-extremes']);
+        const request24 = join(dir1679, 'motion-seams-24.json');
+        const request12 = join(dir1679, 'motion-seams-12.json');
+        for (const [fps, path] of [[24, request24], [12, request12]] as const) {
+          writeFileSync(path, rigJsonText({ spec: COMPOSE_SEAMS_REQUEST, animation: 'idle', fps }));
+        }
+        const d3OpenRun = runCli(['compose', '--scene', d3OpenScene, '--out', d3OpenOut, '--requirements', seamReqPath, '--no-extremes', '--motion-seams', request24]);
         const d3OpenFig = readJsonFile(join(d3OpenOut, 'check', 'check.json'));
         const d3CellsPath = join(d3OpenOut, 'check', 'seam-cells.json');
         const d3Cells = existsSync(d3CellsPath) ? readJsonFile(d3CellsPath) : null;
@@ -5453,6 +5459,170 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           `closed exit=${d3ClosedRun.status}, required=${String(d3ClosedReq?.status)}; open exit=${d3OpenRun.status}, cellsWritten=${existsSync(d3CellsPath)}, firstPair=${String(d3FirstFrame?.pair)}`,
           'issue #1679: composed check evaluates seam_over_motion.required on per-character seam renders rather than failing on the stock no-parts placeholder, and writes prefixed seam-cells.json evidence when a seam opens to background',
         );
+
+        type BoundReport = {
+          fps: number; frame_count: number; inventory_sha256: string; binding_sha256: string; unmeasured_roots: unknown[];
+          verdict: { status: string; measured: number; skipped: number; failing_frames: number };
+          pairs: Array<{ a: string; b: string; class: string; frames: Array<{
+            index: number; time: number; status: string; finding?: string; reason?: string;
+            gap_open?: { px: number; cell: number; box: number[] };
+          }> }>;
+        };
+        const boundReport = (out: string): BoundReport | null =>
+          readJsonFile(join(out, COMPOSE_SEAMS_DIR, 'report.json')) as BoundReport | null;
+        const verifyBound = (out: string, request: string) => runCli(['compose', '--verify-motion-seams', out, '--motion-seams', request]);
+        const openBound = boundReport(d3OpenOut);
+        const background = openBound?.pairs[0]?.frames.find(row => row.finding === 'REQUIRED_BACKGROUND');
+        const provedFail = verifyBound(d3OpenOut, request24);
+        say('SC1682A_BOUND_RENDER_REPORTS_REQUIRED_BACKGROUND_WITH_FRAME_AND_CELLS',
+          openBound?.verdict.status === 'FAIL' && openBound.frame_count === 25 && (background?.gap_open?.px ?? 0) > 0 &&
+            provedFail.status === 1 && provedFail.out.includes('bound motion seams: FAIL — OPENING'),
+          `verified exit=${provedFail.status}; first background=${JSON.stringify(background ?? null)}; failing pair/frames=${openBound?.verdict.failing_frames}`,
+          'The bound verdict reads Core gapOpen on the full scene and retains the failed frame, cell count, world cell size and box.');
+
+        writeMotionSeamPairBuild(join(dir1679, 'bound-closed'), false, 4);
+        const boundScene = join(dir1679, 'bound-scene.json');
+        const boundSceneBody = {
+          canvas: { width: 48, height: 48 },
+          characters: [{ id: 'limbhero', build: 'bound-closed', offset: [4, 4] }],
+          order: ['limbhero'],
+        };
+        writeFileSync(boundScene, sceneText(boundSceneBody));
+        const boundOut = join(dir1679, 'bound-out');
+        const boundDir = join(boundOut, COMPOSE_SEAMS_DIR);
+        const boundArgs = ['compose', '--scene', boundScene, '--out', boundOut, '--requirements', seamReqPath, '--no-extremes'];
+        mkdirSync(boundDir, { recursive: true });
+        writeFileSync(join(boundDir, 'report.json'), 'stale');
+        const unbound = runCli(boundArgs);
+        const staleCleared = !existsSync(boundDir);
+        const checkPath = join(boundOut, 'check', 'check.json');
+        const legacyPaths = [checkPath, join(boundOut, 'scene.json'), join(boundOut, COMPOSE_RUN_FILE)];
+        const before = legacyPaths.map(path => existsSync(path) ? readFileSync(path) : null);
+        const bound24 = runCli([...boundArgs, '--motion-seams', request24]);
+        const read24 = boundReport(boundOut);
+        const ok24 = verifyBound(boundOut, request24);
+        const inventoryPath = join(boundDir, 'inventory.json');
+        const inventory24 = existsSync(inventoryPath) ? readFileSync(inventoryPath) : Buffer.from('');
+        const inventoryRows = inventory24.length === 0 ? [] : (JSON.parse(inventory24.toString()) as {
+          frames: Array<{ path: string; sha256: string }>;
+        }).frames;
+        const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+        say('SC1682B_FOUR_SECONDS_AT_24_FPS_MEASURES_ALL_97_PNG_FRAMES',
+          bound24.status === 0 && ok24.status === 0 && read24?.fps === 24 && read24.frame_count === 97 &&
+            read24.verdict.status === 'PASS' && read24.verdict.measured === 97 && read24.verdict.skipped === 0 &&
+            read24.pairs.length === 1 && read24.pairs[0].a === 'limbhero:upper' && read24.pairs[0].b === 'limbhero:lower' &&
+            read24.pairs[0].frames.every((row, index) => row.status === 'MEASURED' && row.index === index && row.time === index * (1 / 24)) &&
+            read24.inventory_sha256 === sha(inventory24) && inventoryRows.length === 97 &&
+            inventoryRows.every(row => existsSync(join(boundDir, row.path)) && sha(readFileSync(join(boundDir, row.path))) === row.sha256),
+          `compose exit=${bound24.status}; verify exit=${ok24.status}; frame count=${read24?.frame_count}; verdict=${JSON.stringify(read24?.verdict)}; inventory_sha256=${read24?.inventory_sha256}`,
+          'Literal prefixed slot names resolve on the actual gated compose build; every endpoint-inclusive sample supplies both geometry and the published PNG.');
+        say('SC1682C_FLAG_OFF_NAMES_UNJUDGED_FRAMES_AND_LEGACY_OUTPUTS_MATCH',
+          unbound.status === 0 && staleCleared &&
+            unbound.out.includes('COMPOSE_MOTION_SEAMS_NOT_JUDGED — bound render frames were not judged') &&
+            !bound24.out.includes('COMPOSE_MOTION_SEAMS_NOT_JUDGED') &&
+            before.every((bytes, i) => bytes !== null && existsSync(legacyPaths[i]) && bytes.equals(readFileSync(legacyPaths[i]))),
+          `flag off exit=${unbound.status}; flag on exit=${bound24.status}; stale bundle cleared=${staleCleared}`,
+          'Only the compose console carries the flag-off reason. The composed check report, scene report and compose receipt are byte identical.');
+
+        const firstPng = join(boundDir, 'frames', 'f0000.png');
+        let changedPng = { status: -1, out: '' };
+        if (existsSync(firstPng)) {
+          const original = readFileSync(firstPng);
+          const changed = Buffer.from(original);
+          changed[changed.length - 1] ^= 1;
+          try {
+            writeFileSync(firstPng, changed);
+            changedPng = verifyBound(boundOut, request24);
+          } finally {
+            writeFileSync(firstPng, original);
+          }
+        }
+        const okRestored = verifyBound(boundOut, request24);
+        const bound12 = runCli([...boundArgs, '--motion-seams', request12]);
+        const read12 = boundReport(boundOut);
+        const ok12 = verifyBound(boundOut, request12);
+        const wrongFps = verifyBound(boundOut, request24);
+        say('SC1682D_CONSUMER_REFUSES_12_FOR_24_AND_CHANGED_PNG_WITH_SAME_FPS',
+          changedPng.status === 1 && changedPng.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') && changedPng.out.includes('f0000.png') &&
+            okRestored.status === 0 && bound12.status === 0 && ok12.status === 0 && read12?.frame_count === 49 &&
+            wrongFps.status === 1 && wrongFps.out.includes('COMPOSE_MOTION_SEAMS_FPS') && wrongFps.out.includes('12 fps; consumer requires 24 fps'),
+          `changed PNG exit=${changedPng.status}; restored exit=${okRestored.status}; 12 fps compose exit=${bound12.status}, count=${read12?.frame_count}; 12-for-24 exit=${wrongFps.status}` +
+            `; 12 fps verdict=${JSON.stringify(read12?.verdict)}; inventory_sha256=${read12?.inventory_sha256}; binding_sha256=${read12?.binding_sha256}`,
+          'The same-fps byte plant holds its report and inventory fixed, while the fps plant substitutes a real, individually verifiable 49-frame bundle.');
+
+        const reportPath = join(boundDir, 'report.json');
+        const semanticPlants: Array<readonly [string, (report: Omit<BoundReport, 'binding_sha256'>) => void]> = [
+          ['aggregate verdict', report => { report.verdict.measured--; }],
+          ['disagrees with the composed check class', report => { report.pairs[0].class = 'body-root'; }],
+          ['unmeasured roots', report => { report.unmeasured_roots.push({ part: 'limbhero:lower' }); }],
+          ['disagrees with the measured cells', report => { report.pairs[0].frames[0].finding = 'REQUIRED_BACKGROUND'; }],
+          ['skipped frames require a named reason', report => {
+            const { index, time } = report.pairs[0].frames[0];
+            report.pairs[0].frames[0] = { index, time, status: 'SKIP', reason: 'UNKNOWN_REASON' };
+          }],
+        ];
+        const semanticRefusals: boolean[] = [];
+        if (read12 !== null && read12.pairs[0]?.frames[0] !== undefined) {
+          const original = readFileSync(reportPath);
+          try {
+            for (const [reason, plant] of semanticPlants) {
+              const body = { ...structuredClone(read12) } as Omit<BoundReport, 'binding_sha256'> & { binding_sha256?: string };
+              delete body.binding_sha256;
+              plant(body);
+              writeFileSync(reportPath, rigJsonText({ ...body, binding_sha256: sha(Buffer.from(rigJsonText(body))) }));
+              const result = verifyBound(boundOut, request12);
+              semanticRefusals.push(result.status === 1 && result.out.includes('COMPOSE_MOTION_SEAMS_BINDING') && result.out.includes(reason));
+            }
+          } finally {
+            writeFileSync(reportPath, original);
+          }
+        }
+        const semanticsRestored = verifyBound(boundOut, request12);
+        say('SC1682H_CONSUMER_REJECTS_SELF_DIGESTED_SEMANTIC_MISMATCHES',
+          ok12.status === 0 && semanticRefusals.length === semanticPlants.length && semanticRefusals.every(Boolean) && semanticsRestored.status === 0,
+          `before exit=${ok12.status}; rejected=${semanticRefusals.join(', ')}; restored exit=${semanticsRestored.status}`,
+          'Each plant recomputes the binding digest while leaving the packed build and frame bytes fixed.');
+
+        writeFileSync(boundScene, sceneText({
+          ...boundSceneBody,
+          animations: { idle: { duration: 4, loop: true, tracks: [{
+            bone: 'limbhero:arm1', property: 'translatey',
+            keys: [{ t: 0, v: [0] }, { t: 1 / 24, v: [-14] }, { t: 1 / 12, v: [0] }, { t: 4, v: [0] }],
+          }] } },
+        }));
+        const betweenSamples = runCli([...boundArgs, '--motion-seams', request24]);
+        const spike = boundReport(boundOut);
+        const failedRows = spike?.pairs[0]?.frames.filter(row => row.finding === 'REQUIRED_BACKGROUND');
+        say('SC1682E_ONLY_THE_CONSUMER_GRID_SEES_A_BETWEEN_SAMPLE_OPENING',
+          betweenSamples.status === 0 && readJsonFile(checkPath)?.PASS === true && spike?.verdict.status === 'FAIL' &&
+            failedRows?.length === 1 && failedRows[0].index === 1 && failedRows[0].time === 1 / 24 && (failedRows[0].gap_open?.px ?? 0) > 0,
+          `compose exit=${betweenSamples.status}; bound verdict=${spike?.verdict.status}; failures=${JSON.stringify(failedRows ?? [])}`,
+          'A scene-authored downstroke at frame 1 of 24 fps is between the existing 12 fps samples. Its bound verdict has its own failure while compose check stays green.');
+
+        writeFileSync(boundScene, sceneText({
+          ...boundSceneBody,
+          animations: { idle: { duration: 4, loop: true, tracks: [{ bone: 'limbhero:arm0', property: 'translatey', keys: [{ t: 0, v: [0] }, { t: 4, v: [4] }] }] } },
+        }));
+        const openLoop = runCli([...boundArgs, '--motion-seams', request24]);
+        say('SC1682F_BOUND_RENDER_PRESERVES_COMPOSE_LOOP_CLOSURE',
+          openLoop.status === 1 && openLoop.out.includes('SCENE_ANIMATION_LOOP_CLOSES') && !existsSync(boundDir) && !existsSync(checkPath),
+          `open loop exit=${openLoop.status}; bundle present=${existsSync(boundDir)}; check present=${existsSync(checkPath)}`,
+          'An authored open endpoint fails the compose loop gate before a bound render can be published.');
+
+        writeMotionSeamPairBuild(join(dir1679, 'bound-no-band'), false, 1, true);
+        writeFileSync(boundScene, sceneText({
+          ...boundSceneBody,
+          characters: [{ id: 'limbhero', build: 'bound-no-band', offset: [4, 4] }],
+        }));
+        const noBand = runCli([...boundArgs, '--motion-seams', request12]);
+        const skipped = boundReport(boundOut);
+        const skipVerified = verifyBound(boundOut, request12);
+        say('SC1682G_DRAWN_WITHOUT_A_SETUP_BAND_IS_NAMED_AND_CANNOT_PASS_REQUIRED',
+          noBand.status === 1 && skipped?.verdict.status === 'FAIL' && skipped.verdict.skipped === 13 && skipped.verdict.measured === 0 &&
+            skipped.pairs.length === 1 && skipped.pairs[0].frames.every(row => row.status === 'SKIP' && row.reason === 'NO_SETUP_BAND') &&
+            skipVerified.status === 1 && skipVerified.out.includes('bound motion seams: FAIL — INCOMPLETE'),
+          `compose exit=${noBand.status}; verified exit=${skipVerified.status}; verdict=${JSON.stringify(skipped?.verdict)}; first row=${JSON.stringify(skipped?.pairs[0]?.frames[0])}`,
+          'Both slots draw through the take and Core returns zero banded samples. Every frame is a named skip and required coverage fails.');
 
         // (I) Fix D4 control: PHYSICS_CONTRIBUTES residuals at scale !== 1 normalize to the character's source rig units.
         const physCharDir = writeManifestBuild(join(dir1679, 'phys-char'));

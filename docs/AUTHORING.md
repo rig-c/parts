@@ -8515,6 +8515,48 @@ Both files must remain under `check/idle_frames/` for readers to verify the
 seam evidence after the run. This refusal clears `rig/`, `check/`, `scene.json` and
 `compose-run.json` under `--out` before the gate.
 
+#### Bound composed motion seams (issue #1682)
+
+Use `--motion-seams` on the compose command that produces the scene you intend
+to play. Declare neighbour pairs through the usual compose check inputs, such
+as a `motion_seams` declaration with `part: "actor:upper"` and
+`neighbour: "actor:lower"` in the requirements file. The bundle uses the
+literal resolved slot names and pair classes selected by compose. Write the
+consumer's sampling choices in `seam-request.json`.
+
+```json
+{
+  "spec": "rig-parts-motion-seams-request/1",
+  "animation": "idle",
+  "fps": 24
+}
+```
+
+```sh
+rig-parts compose --scene scene.json --out composed \
+  --requirements requirements.json --motion-seams seam-request.json
+rig-parts compose --verify-motion-seams composed --motion-seams seam-request.json
+```
+
+The consumer uses `composed/motion-seams/frames/f0000.png` and subsequent PNGs
+in `composed/motion-seams/inventory.json` order. Its verdict is
+`composed/motion-seams/report.json`. Verification requires the expected request,
+the composed build and the exact PNG bytes. Use the verification exit before
+consuming the PNGs. Keep the bundle and the composed output together.
+
+Use `preroll` for a positive whole number of Core warm-up loops. Omit it for
+the render from rest. Use `viewport: [x, y, width, height]` for a fixed,
+one-pixel-per-world-unit view with a bottom-left origin and whole pixel
+dimensions. Without a viewport request, the render uses the scene canvas and
+follows the keyed camera for a take with a camera track. The inventory records
+the view at each sample. A different frame rate, preroll or viewport requires
+its own render and verdict. The bundle attests to the PNGs it publishes.
+
+The stock compose check retains its own result. Its `--loop-seam-bar` and
+`--loop-seam-cap` still select the separate Core loop-closure evidence.
+Without `--motion-seams`, the compose console says that bound render frames
+were not judged. See the [file and verification contract](STABILITY.md#bound-composed-motion-seams).
+
 #### Physics clips and scene repeats (issue #1615)
 
 A physics-only side clip typically enters a character build through

@@ -112,7 +112,8 @@ import { documentPageLookup, readModel, type ModelPageRegion } from '@rig-c/core
 import { CandidateAtlasError, CandidatePairError, CoreInputError, loadCandidate, PoserChoiceError, projector, renderFrame, SpineRuntimeError, throughPoser, type Piece, type Quad, type Viewport } from '@rig-c/core/render-shared';
 import { deformSliderCombinationProblem, type RigStop } from '@rig-c/core/rig';
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
-import { ACCEPTABLE_BARS, barsNotMet, CHECK_SPEC, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, type PackMode, parsePageSize, requirementsNotPass, type RigcRunner } from './check.ts';
+import { ACCEPTABLE_BARS, barsNotMet, CHECK_SPEC, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, requirementsNotPass, type RigcRunner } from './check.ts';
+import { COMPOSE_SEAMS_CORE, COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_OFF, type ComposeSeamRequest, writeComposeSeams } from './compose-seams.ts';
 import { CONSTRAINT_BONE_FIELDS, editorReceiptProblems, ROOT_BONE } from './config.ts';
 import { cropToSpineY } from './coords.ts';
 import { failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
@@ -163,7 +164,7 @@ export const PROVENANCES = ['observed', 'generated', 'unknown'] as const;
 export type Provenance = (typeof PROVENANCES)[number];
 
 /** Every path `compose` writes under `--out`, relative — and so every path it clears first. */
-export const COMPOSE_OWNS: readonly string[] = ['rig', 'check', SCENE_REPORT_FILE, COMPOSE_RUN_FILE];
+export const COMPOSE_OWNS: readonly string[] = ['rig', 'check', SCENE_REPORT_FILE, COMPOSE_RUN_FILE, COMPOSE_SEAMS_DIR];
 
 /** `<id>:<name>`. */
 export function prefixed(id: string, name: string): string {
@@ -2729,6 +2730,8 @@ export interface ComposeInput {
   requirements?: string;
   /** Declared RGBA loop seam bar and warm-up cap for the composed idle render (issue #1590). */
   loopSeam?: LoopSeamRequest;
+  /** Render and judge the same frames on the published, gated composed build. */
+  motionSeams?: ComposeSeamRequest;
   /** The selected output profile, absent for the full diagnostics (issue #1610). */
   outputProfile?: ComposeRun['output_profile'];
   /** `--accept`: the bars every character's own check may fail and still be composed (issue #203). */
@@ -2746,7 +2749,7 @@ export interface ComposeRunners {
 export type ComposeStage = 'compose' | 'check';
 
 export interface ComposeResult {
-  stoppedAt: ComposeStage | null;
+  stoppedAt: ComposeStage | 'motion-seams' | null;
   composed: ComposedScene | null;
   check: CheckReport | null;
 }
@@ -2796,6 +2799,16 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   }
   mkdirSync(input.out, { recursive: true });
   for (const p of COMPOSE_OWNS) rmSync(join(input.out, p), { recursive: true, force: true });
+  if (input.motionSeams !== undefined) {
+    const version = run.rig(['--version']);
+    const found = version.out.trim().split('\n')[0];
+    if (version.status !== 0 || found !== COMPOSE_SEAMS_CORE) {
+      return refused('compose', new PartsError([{
+        code: 'COMPOSE_MOTION_SEAMS_CORE', object: 'rigc --version',
+        detail: `exit ${version.status}, printed ${show(found)}; ${COMPOSE_SEAMS_CORE} is required to gate the bound render`,
+      }]));
+    }
+  }
   const mode: PackMode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE, ...(pageSize === undefined ? {} : { pageSize }) };
   log(`rig-parts compose: ${input.scene} -> ${input.out}, page edges ${mode.pageEdges}, pack shape ${mode.packShape}`);
   let composed: ReturnType<typeof composeFromFiles>;
@@ -2935,7 +2948,10 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   };
   const preview = input.outputProfile === 'preview';
   const noExtremes = input.outputProfile !== undefined;
-  const checkLog = prefix('check');
+  const checkLog: Log = line => {
+    const suffix = input.motionSeams === undefined && line.startsWith(`  ${MOTION_SEAM_LINE}:`) ? `; ${COMPOSE_SEAMS_OFF}` : '';
+    log(`[check] ${line}${suffix}`);
+  };
   if (noExtremes) {
     const flag = preview ? '--output-profile preview' : '--no-extremes';
     checkLog(`  extremes: SKIP — ${flag} omits the extra diagnostic renders`);
@@ -2965,6 +2981,32 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
     return refused('compose', new PartsError([{ code: 'SCENE_CAMERA_BACKDROP', object: 'check/build', detail: 'the checked model did not bind to the green camera audit; an exact packed artifact match is required' }]));
   }
   writeCameraReport();
+  if (input.motionSeams !== undefined) {
+    const request = input.motionSeams;
+    const track = camera?.tracks.get(request.animation);
+    const viewport = request.viewport;
+    const canvas = composed.rig.skeleton;
+    const frameView = (time: number, duration: number): Viewport => {
+      if (viewport !== undefined) {
+        const [x, y, width, height] = viewport;
+        return { minX: x, minY: y, maxX: x + width, maxY: y + height, scale: 1, width, height };
+      }
+      const authored = duration === 0 || time >= duration ? track?.duration ?? 0 : time / duration * (track?.duration ?? 0);
+      const view = cameraViewport(canvas, track?.sample(authored) ?? { pan: [0, 0], zoom: 1 });
+      if (view === null) throw new PartsError([{ code: 'COMPOSE_MOTION_SEAMS_VIEWPORT', object: request.animation,
+        detail: `frame at ${time}s requires a finite, positive view` }]);
+      return view;
+    };
+    try {
+      const { animation, fps, frame_count, verdict } = writeComposeSeams(input.out, request, report, frameView);
+      say(`  bound motion seams: ${verdict.status} — ${show(animation)} at ${fps} fps, ${frame_count} frame(s), ${verdict.measured} measured, ${verdict.skipped} skipped, ${verdict.failing_frames} failing pair/frame(s); wrote ${join(input.out, COMPOSE_SEAMS_DIR, 'report.json')}`);
+    } catch (err) {
+      if (!(err instanceof PartsError)) throw err;
+      for (const problem of err.problems) say(failLine(problem));
+      log('compose: stopped at motion-seams; the composed rig and its check were written');
+      return { stoppedAt: 'motion-seams', composed, check: report };
+    }
+  }
   // Issue #203: a character taken with an accepted failing bar never makes the scene green, even when the composed
   // rig's check passes or skips that bar.
   const taken = r.characters.filter((c) => c.accepted !== undefined).map((c) => `"${c.id}" (${(c.accepted as string[]).join(', ')})`);
