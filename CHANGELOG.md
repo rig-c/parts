@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.75.0 (2026-12-04)
+
+`compose` can now judge motion seams on the consumer's own rendered frames, its composed check rebuilds less, and `layers --export` records which input it read.
+
+**Read before upgrading:**
+
+* **`compose --motion-seams <request.json>` is a new opt-in flag.** The request (`rig-parts-motion-seams-request/1`) names an animation and an fps. Compose renders the composed direction once at that fps. It measures the declared pairs on those same frames through Core's typed seam API, which takes composed slot names literally. It writes `motion-seams/inventory.json` (the frames and their digests) and `motion-seams/report.json`, bound to the inventory by `binding_sha256`. `compose --verify-motion-seams <dir> --motion-seams <request.json>` re-checks a bundle. A changed fps is refused with `COMPOSE_MOTION_SEAMS_FPS`, and a changed frame with `COMPOSE_MOTION_SEAMS_INVENTORY`. The flag requires the Core version this package depends on. Without the flag, status and `check.json` bytes are unchanged. The console `SEAM_OVER_MOTION` line gains a `COMPOSE_MOTION_SEAMS_NOT_JUDGED` suffix saying the bound frames were not judged. ([#1682](https://github.com/rig-c/parts/issues/1682))
+* **`compose`'s check is 2–16 % faster, and its outcomes are unchanged.** Each character's check now reuses the composed idle's geometry instead of building and rendering an isolated copy of the character. A scoped build is made only where a reading needs another raster. Outcomes are byte-identical on the five scenes measured. On the public demo example, the check stage still takes about 43–51 s. The largest optional cost is the eight diagnostic `extremes` renders (median 11.6 s), which `--no-extremes` leaves out without changing any bar or `check.json` byte. The remaining time is the builds and renders the bars read. ([#1684](https://github.com/rig-c/parts/issues/1684))
+* **`layers --export` records its source in `layers.json`.** After `layers`, the manifest carries `source`: `path` as typed, `sha256`, `format` (`psd`, `wrapper-directory` or `layers.json`), `parts_version` and `command`. The digest covers the PSD bytes, or the immediate `layers.json` bytes for a wrapper input. Referenced PNGs are not covered. Exact replays write identical manifests. The wrapper reader still accepts a manifest without `source`, and refuses a malformed one with `LAYERS_EXPORT_SOURCE`. **An older Parts refuses a manifest that carries `source`** (an unknown key), so read new exports with 2.75.0 or later. ([#1689](https://github.com/rig-c/parts/issues/1689))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.75.0`.** No tracked expected file is a run receipt, so none changes for the version. ([#1689](https://github.com/rig-c/parts/issues/1689))
+
 ## 2.74.0 (2026-12-04)
 
 A composed scene's output check now measures the parts-backed bars per character instead of skipping them, so those bars can now FAIL on a composed direction. Separately, `propose` drafts a hip from the waist when there is no bottomwear, and a wrapper `build` binds its painting allocation reports in its run record.
