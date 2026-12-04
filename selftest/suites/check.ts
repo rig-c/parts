@@ -28,6 +28,7 @@ import type { ClothRecipes } from '../../src/cloth.ts';
 import type { ProposeFixturePart } from '../../fixtures/propose.ts';
 import { loadCandidate as loadRootCandidate, throughPoser as throughRootPoser, sampleAnimation as sampleRootAnimation, projector, renderFrame, type Mesh as SwayMesh } from '@rig-c/core/render-shared';
 import { Plate } from '@rig-c/core/plate';
+import { f32 as coreF32 } from '@rig-c/core/compile';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { ERROR_LIMIT as ASSEMBLE_ERROR_LIMIT } from '../../src/assemble.ts';
 import { finishVisibleSway, requireVisibleSwayModel, requireVisibleSwayThreshold, resolveVisibleSwaySubject, visibleSwayCentroidDelta, type ResolvedComposedCharacter,
@@ -35,9 +36,9 @@ import { finishVisibleSway, requireVisibleSwayModel, requireVisibleSwayThreshold
   type CheckFigures, blackRig, BREATH_ANIMATION, BREATH_TORSO_MEAN_FLOOR, type BreathPair, breathPairProblem,
   breathTracks, BUILD_REPORT_FILE, buildGateLines, causeLines, chainDirection, chainRootsBelowArtClause,
   chainLagWindows, chainLine, CLOTH_FLOOR_TEXT, CLOTH_LEVERS_TEXT, CLOTH_LINE, CLOTH_SETTLE_FLOOR,
-  clothChains, type ClothLine, clothLine, clothRow, clothWarnText, DEFAULT_PACK_MODE, DEFAULT_PAGE_EDGES,
+  clothChains, type ClothLine, clothLine, clothRow, clothWarnText, CORE_A09_FRAME, DEFAULT_PACK_MODE, DEFAULT_PAGE_EDGES,
   drawingTurn, edgeBonesText, ENVIRONMENT_RULE, environmentLine, findRigc, figureOpeningLines,
-  figureOpeningWarnText, flatComposite, FOLD_GROUPS_SHOWN, FOLD_LINE, FOLD_TRIANGLES_SHOWN, foldBonesText,
+  figureOpeningWarnText, flatComposite, float32Step, FOLD_GROUPS_SHOWN, FOLD_LINE, FOLD_TRIANGLES_SHOWN, foldBonesText,
   type FoldsLine, foldsLine, frameRuns, type FrameSet, frameToRigMap, GATE_PROFILE, gateGreen, GEOMETRY_FILE,
   headBoneOf, readFigurePairOpenings, IDLE_MAX_PX, JUDGEMENT_LINES, type JudgementLine, LEVEL_BAR_DEGREES,
   LEVEL_LINE, LIMB_LINE, limbLine, maxRgbDiff, MOTION_SEAM_FLOOR, MOTION_SEAM_LINE, type MotionSeamLine,
@@ -7288,6 +7289,222 @@ function runCheckFixtureCases(inputScope: CheckReadScope): number {
     say('CK1590_MALFORMED_OR_UNPAIRED_LOOP_SEAM_FLAGS_REFUSE_BEFORE_OUTPUT',
       badLoopFlags.every(row => row.ok), JSON.stringify(badLoopFlags),
       'issue #1590: both flags are required. Channel deltas above 255, negative pixel counts and fractional caps cannot reach the gated build.');
+
+    // Issue #1714: pin CORE_A09_FRAME (1/60) and float32Step against Core's live A09 validator at both ends of a 4 s clip,
+    // and verify non-float32-exact (10/3 s), hold-inside-A09, 4 s, out-of-window period, and frames.json count/time controls.
+    {
+      const liveRunner1714 = rigcRunnerAt(suiteRigc(), spawnRigc);
+      const pinRig = join(dir, 'a09-pin-rig');
+      writeCheckRig(pinRig, { duration: 4 });
+      const pinOut = join(dir, 'a09-pin-build');
+      const pinBuild = liveRunner1714([
+        'build', '--rig', join(pinRig, 'rig.json'), '--motion', join(pinRig, 'motion.json'),
+        '--images', join(pinRig, 'images'), '--profile', GATE_PROFILE, '--out', pinOut,
+      ]);
+      const pinCuts = join(dir, 'a09-pin-cuts.json');
+      writeFileSync(pinCuts, `${JSON.stringify({
+        probe: { rig: join(pinRig, 'rig.json'), motion: join(pinRig, 'motion.json'), out: pinOut },
+      }, null, 2)}\n`);
+      const pinBaseSkel = readJsonFile(join(pinOut, 'skeleton.json'));
+      const pinBaseModel = readJsonFile(join(pinOut, 'skeleton.model.json'));
+      const lowEdgeStep = float32Step(4 - CORE_A09_FRAME);
+      const highEdgeStep = float32Step(4);
+      const pinCases = [
+        { label: 'low-in', keyTime: coreF32(Math.fround(4 - CORE_A09_FRAME + lowEdgeStep)), wantPass: true },
+        { label: 'low-out', keyTime: coreF32(Math.fround(4 - CORE_A09_FRAME - lowEdgeStep)), wantPass: false },
+        { label: 'high-in', keyTime: coreF32(4 + highEdgeStep), wantPass: true },
+        { label: 'high-out', keyTime: coreF32(4 + 2 * highEdgeStep), wantPass: false },
+      ].map(({ label, keyTime, wantPass }) => {
+        const skel = structuredClone(pinBaseSkel) as { animations: { idle: { bones: { root: { translatex: Array<{ time?: number }> } } } } };
+        skel.animations.idle.bones.root.translatex[2].time = keyTime;
+        const skelText = `${JSON.stringify(skel)}\n`;
+        writeFileSync(join(pinOut, 'skeleton.json'), skelText);
+        if (isDriveRecord(pinBaseModel)) {
+          const model = structuredClone(pinBaseModel) as {
+            animations: Array<{ bones: Array<{ timelines: Array<{ keys: Array<{ time: number }> }> }> }>;
+            spine?: { sha256?: string };
+          };
+          model.animations[0].bones[0].timelines[0].keys[2].time = keyTime;
+          if (model.spine !== undefined) model.spine.sha256 = createHash('sha256').update(skelText).digest('hex');
+          writeFileSync(join(pinOut, 'skeleton.model.json'), `${JSON.stringify(model)}\n`);
+        }
+        const v = liveRunner1714(['validate', '--cut', 'probe', '--cuts', pinCuts, '--profile', GATE_PROFILE]);
+        const a09Pass = v.status === 0 && v.out.includes('PASS  A09_ANIMATION_DURATION_MATCHES_SPEC');
+        const a09Fail = v.status !== 0 && v.out.includes('FAIL  A09_ANIMATION_DURATION_MATCHES_SPEC');
+        return { label, keyTime, stored: Math.fround(keyTime), status: v.status, ok: wantPass ? a09Pass : a09Fail };
+      });
+      const pinAllOk = pinBuild.status === 0 && pinCases.every(c => c.ok);
+      say(
+        'CK1714_CORE_A09_WINDOW_PIN_HOLDS_FRAME_AND_FLOAT32_STEP',
+        pinAllOk,
+        pinAllOk
+          ? pinCases.map(c => `${c.label}@${c.stored}:exit=${c.status}`).join(', ')
+          : `Core's A09 window moved; update CORE_A09_FRAME / float32Step (${JSON.stringify(pinCases)})`,
+        "issue #1714: Core's A09 window moved; update CORE_A09_FRAME / float32Step when adjacent float32 keys at 4 - 1/60 and 4 + float32Step(4) no longer bracket A09_ANIMATION_DURATION_MATCHES_SPEC",
+      );
+
+      const seamReq1714 = { channelDelta: 255, pixelsAbove: 0, cap: 2 } as const;
+      const nonExactDur = 10 / 3;
+      const nonExactRig = join(dir, 'loop-seam-10-3');
+      writeCheckRig(nonExactRig, { duration: nonExactDur });
+      withPhysics(nonExactRig);
+      const nonExactOut = join(dir, 'loop-seam-10-3-out');
+      const nonExactCli = runCli(['check', '--rig', nonExactRig, '--out', nonExactOut, '--loop-seam-bar', '255,0', '--loop-seam-cap', '2', '--no-extremes']);
+      const nonExactFig = readJsonFile(join(nonExactOut, 'check.json'));
+      const nonExactSeam = nonExactFig?.loop_seam;
+      const nonExactFaults = shippedLoopSeamFaults(nonExactOut, nonExactFig, 2);
+
+      const fourSecRig = join(dir, 'loop-seam-4s');
+      writeCheckRig(fourSecRig, { duration: 4 });
+      withPhysics(fourSecRig);
+      const fourSecOut = join(dir, 'loop-seam-4s-out');
+      const fourSecReport = checkStage({ rig: fourSecRig, out: fourSecOut, noExtremes: true, loopSeam: seamReq1714 }, liveRunner1714, suiteRigc(), () => {});
+      const fourSecFig = readJsonFile(join(fourSecOut, 'check.json'));
+      const fourSecFaults = shippedLoopSeamFaults(fourSecOut, fourSecFig, 2);
+
+      const withMutatedIdleRender = (mutate: (idleDir: string) => void): RigcRunner => (args) => {
+        const res = liveRunner1714(args);
+        if (res.status === 0 && args[0] === 'render' && args.includes('--loop-seam-bar')) {
+          const outIdx = args.indexOf('--out');
+          if (outIdx >= 0 && args[outIdx + 1] !== undefined) mutate(args[outIdx + 1]);
+        }
+        return res;
+      };
+      const rewriteLoopPeriod = (newPeriod: number) => (idleDir: string): void => {
+        const seamPath = join(idleDir, 'idle', 'loop-seam.json');
+        const doc = JSON.parse(readFileSync(seamPath, 'utf8')) as { period: number; wrap: { time: number } };
+        doc.period = newPeriod;
+        doc.wrap.time = newPeriod;
+        writeFileSync(seamPath, `${JSON.stringify(doc, null, 2)}\n`);
+      };
+
+      const nonExactLowBound = nonExactDur - CORE_A09_FRAME;
+      const nonExactHighBound = nonExactDur + float32Step(nonExactDur);
+      const expectedWindowClause = `keep period within [${nonExactLowBound}, ${nonExactHighBound}]s of declared ${nonExactDur}s`;
+      let periodLowIn = Math.fround(nonExactLowBound);
+      if (nonExactDur - periodLowIn > CORE_A09_FRAME) periodLowIn = Math.fround(periodLowIn + float32Step(periodLowIn));
+      const periodLowOut = Math.fround(periodLowIn - float32Step(periodLowIn));
+      let periodHighIn = Math.fround(nonExactHighBound);
+      if (periodHighIn - nonExactDur > float32Step(nonExactDur)) periodHighIn = Math.fround(periodHighIn - float32Step(nonExactDur));
+      const periodHighOut = Math.fround(periodHighIn + float32Step(periodHighIn));
+
+      const lowInOut = join(dir, 'loop-seam-10-3-low-in');
+      const lowInReport = checkStage({ rig: nonExactRig, out: lowInOut, noExtremes: true, loopSeam: seamReq1714 }, withMutatedIdleRender(rewriteLoopPeriod(periodLowIn)), suiteRigc(), () => {});
+      const highInOut = join(dir, 'loop-seam-10-3-high-in');
+      const highInReport = checkStage({ rig: nonExactRig, out: highInOut, noExtremes: true, loopSeam: seamReq1714 }, withMutatedIdleRender(rewriteLoopPeriod(periodHighIn)), suiteRigc(), () => {});
+
+      const lowOutDir = join(dir, 'loop-seam-10-3-low-out');
+      const lowOutRefusal = refusals(() => checkStage({ rig: nonExactRig, out: lowOutDir, noExtremes: true, loopSeam: seamReq1714 }, withMutatedIdleRender(rewriteLoopPeriod(periodLowOut)), suiteRigc(), () => {}));
+      const highOutDir = join(dir, 'loop-seam-10-3-high-out');
+      const highOutRefusal = refusals(() => checkStage({ rig: nonExactRig, out: highOutDir, noExtremes: true, loopSeam: seamReq1714 }, withMutatedIdleRender(rewriteLoopPeriod(periodHighOut)), suiteRigc(), () => {}));
+
+      say(
+        'CK1714_NON_FLOAT32_EXACT_AND_FOUR_SECOND_IDLES_PASS_AND_PERIOD_ONE_STEP_OUTSIDE_WINDOW_REFUSES',
+        nonExactCli.status === 0 && nonExactFig?.PASS === true && checkBarIs(nonExactFig, 'loop', 'PASS') && nonExactFaults.length === 0 &&
+          isDriveRecord(nonExactSeam) && nonExactSeam.period === Math.fround(nonExactDur) && nonExactSeam.period !== nonExactDur && nonExactSeam.period !== 40 * (1 / IDLE_FPS) &&
+          fourSecReport.figures.PASS === true && fourSecFig?.PASS === true && checkBarIs(fourSecFig, 'loop', 'PASS') && fourSecFaults.length === 0 &&
+          lowInReport.figures.PASS === true && highInReport.figures.PASS === true &&
+          lowOutRefusal !== null && lowOutRefusal.problems.length === 1 && lowOutRefusal.problems[0].code === 'FRAMES_SIDECAR' &&
+          lowOutRefusal.problems[0].detail.includes(expectedWindowClause) && !existsSync(join(lowOutDir, 'check.json')) &&
+          highOutRefusal !== null && highOutRefusal.problems.length === 1 && highOutRefusal.problems[0].code === 'FRAMES_SIDECAR' &&
+          highOutRefusal.problems[0].detail.includes(expectedWindowClause) && !existsSync(join(highOutDir, 'check.json')),
+        `10/3s exit=${nonExactCli.status} period=${String(isDriveRecord(nonExactSeam) ? nonExactSeam.period : null)} faults=${nonExactFaults.length}; ` +
+          `4s PASS=${String(fourSecFig?.PASS)} faults=${fourSecFaults.length}; edges in=[${periodLowIn}, ${periodHighIn}] PASS; ` +
+          `1-step out=[${periodLowOut} -> ${lowOutRefusal?.problems[0]?.code ?? 'PASSED'}, ${periodHighOut} -> ${highOutRefusal?.problems[0]?.code ?? 'PASSED'}]`,
+        'issue #1714: 10/3 s (non-float32-exact) and 4 s idles pass with loop-seam budgets and intact endpoint bindings, while periods 1 float32 step outside [declared - 1/60, declared + spacing] are refused with FRAMES_SIDECAR',
+      );
+
+      const holdRig = join(dir, 'loop-seam-hold');
+      writeCheckRig(holdRig, { duration: nonExactDur });
+      withPhysics(holdRig);
+      const holdMotionPath = join(holdRig, 'motion.json');
+      const holdMotion = JSON.parse(readFileSync(holdMotionPath, 'utf8')) as { animations: { idle: { tracks: Array<{ keys: Array<{ t: number }> }> } } };
+      const holdLastKey = nonExactDur - 0.01;
+      holdMotion.animations.idle.tracks[0].keys[2].t = holdLastKey;
+      writeFileSync(holdMotionPath, `${JSON.stringify(holdMotion, null, 2)}\n`);
+      const holdOut = join(dir, 'loop-seam-hold-out');
+      const holdReport = checkStage({ rig: holdRig, out: holdOut, noExtremes: true, loopSeam: seamReq1714 }, liveRunner1714, suiteRigc(), () => {});
+      const holdFig = readJsonFile(join(holdOut, 'check.json'));
+      const holdSeam = holdFig?.loop_seam;
+      const holdFaults = shippedLoopSeamFaults(holdOut, holdFig, 2);
+      const holdPlantedDir = join(dir, 'loop-seam-hold-planted-out');
+      const holdPlantedRefusal = refusals(() => checkStage(
+        { rig: holdRig, out: holdPlantedDir, noExtremes: true, loopSeam: seamReq1714 },
+        withMutatedIdleRender(rewriteLoopPeriod(periodLowOut)), suiteRigc(), () => {},
+      ));
+      say(
+        'CK1714_HOLD_IDLE_INSIDE_A09_PASSES_AND_PERIOD_PAST_UNDERSHOOT_REFUSES',
+        holdReport.figures.PASS === true && holdFig?.PASS === true && checkBarIs(holdFig, 'loop', 'PASS') && holdFaults.length === 0 &&
+          isDriveRecord(holdSeam) && holdSeam.period === Math.fround(holdLastKey) && nonExactDur - holdSeam.period > 0.009 &&
+          holdPlantedRefusal !== null && holdPlantedRefusal.problems.length === 1 && holdPlantedRefusal.problems[0].code === 'FRAMES_SIDECAR' &&
+          holdPlantedRefusal.problems[0].detail.includes(expectedWindowClause) && !existsSync(join(holdPlantedDir, 'check.json')),
+        `hold lastKey=${holdLastKey} packed period=${String(isDriveRecord(holdSeam) ? holdSeam.period : null)} PASS=${String(holdFig?.PASS)} faults=${holdFaults.length}; ` +
+          `planted period=${periodLowOut} -> ${holdPlantedRefusal?.problems[0]?.code ?? 'PASSED'}`,
+        'issue #1714: a hold idle whose last key sits inside A09 (10 ms before 10/3 s) passes check with its packed float32 period, while a period 1 float32 step past 1/60 undershoot is refused with FRAMES_SIDECAR',
+      );
+
+      const expectedFrameClause = `match expected last frame 40 (41 sampled, duration ${40 * (1 / IDLE_FPS)}s)`;
+      const frameMutations: ReadonlyArray<{ name: string; mutate: (idleDir: string) => void }> = [
+        {
+          name: 'sampled-40',
+          mutate: (idleDir) => {
+            const p = join(idleDir, 'frames.json');
+            const f = JSON.parse(readFileSync(p, 'utf8')) as { sets: Array<Record<string, unknown>> };
+            f.sets[0].sampled = 40;
+            writeFileSync(p, `${JSON.stringify(f, null, 2)}\n`);
+          },
+        },
+        {
+          name: 'last-index-41',
+          mutate: (idleDir) => {
+            fs.renameSync(join(idleDir, 'idle', 'f0040.png'), join(idleDir, 'idle', 'f0041.png'));
+          },
+        },
+        {
+          name: 'truncated-40-frames',
+          mutate: (idleDir) => {
+            rmSync(join(idleDir, 'idle', 'f0040.png'));
+            const p = join(idleDir, 'frames.json');
+            const f = JSON.parse(readFileSync(p, 'utf8')) as { sets: Array<Record<string, unknown>> };
+            f.sets[0].sampled = 40;
+            f.sets[0].written = 40;
+            f.sets[0].duration = 39 * (1 / IDLE_FPS);
+            writeFileSync(p, `${JSON.stringify(f, null, 2)}\n`);
+          },
+        },
+        {
+          name: 'duration-declared-double',
+          mutate: (idleDir) => {
+            const p = join(idleDir, 'frames.json');
+            const f = JSON.parse(readFileSync(p, 'utf8')) as { sets: Array<Record<string, unknown>> };
+            f.sets[0].duration = nonExactDur;
+            writeFileSync(p, `${JSON.stringify(f, null, 2)}\n`);
+          },
+        },
+        {
+          name: 'duration-packed-period',
+          mutate: (idleDir) => {
+            const p = join(idleDir, 'frames.json');
+            const f = JSON.parse(readFileSync(p, 'utf8')) as { sets: Array<Record<string, unknown>> };
+            f.sets[0].duration = Math.fround(nonExactDur);
+            writeFileSync(p, `${JSON.stringify(f, null, 2)}\n`);
+          },
+        },
+      ];
+      const frameRefusals = frameMutations.map(({ name, mutate }) => {
+        const mutOut = join(dir, `loop-seam-10-3-frames-${name}`);
+        const ref = refusals(() => checkStage({ rig: nonExactRig, out: mutOut, noExtremes: true, loopSeam: seamReq1714 }, withMutatedIdleRender(mutate), suiteRigc(), () => {}));
+        const okMut = ref !== null && ref.problems.length === 1 && ref.problems[0].code === 'FRAMES_SIDECAR' &&
+          ref.problems[0].detail.includes(expectedFrameClause) && !existsSync(join(mutOut, 'check.json'));
+        return { name, code: ref?.problems[0]?.code ?? null, ok: okMut };
+      });
+      say(
+        'CK1714_LOOP_SEAM_FRAME_COUNT_OR_LAST_SAMPLE_TIME_DISAGREEMENT_REFUSES',
+        nonExactCli.status === 0 && nonExactFaults.length === 0 && frameRefusals.every(r => r.ok),
+        frameRefusals.map(r => `${r.name}:${r.code ?? 'PASSED'}(ok=${r.ok})`).join(', '),
+        'issue #1714: frames.json links to loop-seam.json through sampled === round(period * 12) + 1, lastIndex === round(period * 12), and exact duration === lastIndex * (1 / 12); mismatches on either count or last sample time refuse with FRAMES_SIDECAR',
+      );
+    }
 
     const zeroPhysCheckBytes = existsSync(join(out, 'check.json')) ? readFileSync(join(out, 'check.json'), 'utf8') : '';
     const pre1590ZeroPhysJson = fig === null ? '' : `${JSON.stringify({
