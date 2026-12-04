@@ -376,6 +376,20 @@ function artPieces(art: ArtMask, a: PosedTriangles, stage: StageBox): ArtPieces 
   return { area, centroid, pieces };
 }
 
+/** The fixed world-space rectangles shared by both tip/root readings. */
+export function tipRootBands(box: { x: number; y: number; w: number; h: number }, stage: StageBox, toward: 'down' | 'up') {
+  const H = stage.height;
+  const bx0 = stage.x + box.x;
+  const bx1 = stage.x + box.x + box.w;
+  const top = stage.y + cropToSpineY(box.y, H);
+  const mid = stage.y + cropToSpineY(box.y + box.h / 2, H);
+  const bottom = stage.y + cropToSpineY(box.y + box.h, H);
+  // Each band is a rectangle of the world, [x0, y0, x1, y1] (y up).
+  const upper = [bx0, mid, bx1, top] as const;
+  const lower = [bx0, bottom, bx1, mid] as const;
+  return toward === 'down' ? { root: upper, tip: lower } : { root: lower, tip: upper };
+}
+
 /**
  * How far the art in each half of a part's box travels over the frames
  * (issue #118): the centroid of the art's AREA inside the half — a fixed
@@ -405,16 +419,7 @@ function artPieces(art: ArtMask, a: PosedTriangles, stage: StageBox): ArtPieces 
  * default — or `up`, the two swapped, for a part the scene declares `rises`.
  */
 export function halfTravels(art: ArtMask, box: { x: number; y: number; w: number; h: number }, stage: StageBox, frames: ReadonlyArray<PosedTriangles | null>, toward: 'down' | 'up' = 'down'): HalfTravels {
-  const H = stage.height;
-  const bx0 = stage.x + box.x;
-  const bx1 = stage.x + box.x + box.w;
-  const top = stage.y + cropToSpineY(box.y, H);
-  const mid = stage.y + cropToSpineY(box.y + box.h / 2, H);
-  const bottom = stage.y + cropToSpineY(box.y + box.h, H);
-  // Each band is a rectangle of the world, [x0, y0, x1, y1] (y up).
-  const upper = [bx0, mid, bx1, top] as const;
-  const lower = [bx0, bottom, bx1, mid] as const;
-  const bands = toward === 'down' ? { root: upper, tip: lower } : { root: lower, tip: upper };
+  const bands = tipRootBands(box, stage, toward);
   const cut = new Map<readonly number[], ArtPieces>();
   const centroidIn = (a: PosedTriangles, x0: number, y0: number, x1: number, y1: number): [number, number] | null => {
     let pc = cut.get(a.rest);

@@ -26,10 +26,11 @@ import { CLOTH_PARTS, CLOTH_RIG, clothRecipe, DRESS, DRESS_RIG, dressHipJoints, 
 import { RIDER_RIG, riderParts, riderRecipe } from '../../fixtures/rider.ts';
 import type { ClothRecipes } from '../../src/cloth.ts';
 import type { ProposeFixturePart } from '../../fixtures/propose.ts';
-import { loadCandidate as loadRootCandidate, throughPoser as throughRootPoser, sampleAnimation as sampleRootAnimation } from '@rig-c/core/render-shared';
+import { loadCandidate as loadRootCandidate, throughPoser as throughRootPoser, sampleAnimation as sampleRootAnimation, projector, renderFrame, type Mesh as SwayMesh } from '@rig-c/core/render-shared';
+import { Plate } from '@rig-c/core/plate';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { ERROR_LIMIT as ASSEMBLE_ERROR_LIMIT } from '../../src/assemble.ts';
-import {
+import { finishVisibleSway, requireVisibleSwayModel, resolveVisibleSwaySubject, visibleSwayCentroidDelta, type ResolvedComposedCharacter,
   ACCEPTABLE_BARS, attachmentPoses, BARS, barsNotMet, BLINK_ANIMATION, checkStatuses, requirementsNotPass,
   type CheckFigures, blackRig, BREATH_ANIMATION, BREATH_TORSO_MEAN_FLOOR, type BreathPair, breathPairProblem,
   breathTracks, BUILD_REPORT_FILE, buildGateLines, causeLines, chainDirection, chainRootsBelowArtClause,
@@ -62,7 +63,7 @@ import {
 import { EnvironmentError, readEnvironmentSchedule } from '@rig-c/core/environment';
 import {
   blinkTracks, breathHeat, heatField, type BoneTrack, type BoneWorld, chainToward, edgeLength,
-  type GeometryPose, halfTravels, type MeshRest, stretchFigures, lagStep, readSine, stillReading,
+  type GeometryPose, halfTravels, tipRootBands, type MeshRest, stretchFigures, lagStep, readSine, stillReading,
   stillTolerance, STILL_ROUNDINGS, ulpOf,
 } from '../../src/instruments.ts';
 import { readRequirements, REQUIREMENT_KINDS, REQUIREMENTS_SPEC, type RequirementLine, type RequirementsSummary, placedArt } from '../../src/requirements.ts';
@@ -3840,6 +3841,84 @@ function runWeightStepChecks991(dir: string, say: ReturnType<typeof counter>['sa
     'issue #991 shows one differing bone per edge in written-share order so uncapped weights cannot multiply every fold detail by the binding count');
 }
 
+function runVisibleSwayCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  const page = new Plate(2, 2);
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) page.set(x, y, [255, 255, 255, 255]);
+  const pages = new Map([['solid', page]]);
+  const viewport = { minX: 0, minY: 0, maxX: 12, maxY: 6, scale: 1, width: 12, height: 6 };
+  const project = projector(viewport);
+  const bands = tipRootBands({ x: 0, y: 0, w: 12, h: 6 }, { x: 0, y: 0, width: 12, height: 6 }, 'down');
+  const sample = (root: number, tip: number) => {
+    const mesh: SwayMesh = {
+      kind: 'mesh', page: 'solid', slot: 'selected', tint: [1, 1, 1, 1],
+      world: [2.2 + root, 4, 4.8 + root, 4, 4.8 + root, 5, 2.2 + root, 5,
+        3.2 + tip, 1, 5.2 + tip, 1, 5.2 + tip, 2, 3.2 + tip, 2],
+      uvs: Array(16).fill(0.5), triangles: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+    };
+    const frame = { index: 0, time: 0, pieces: [mesh] };
+    return renderFrame(frame, pages, viewport, [0, 0, 0, 0]);
+  };
+  const clear = new Plate(12, 6);
+  const deltas = (pairs: readonly (readonly [number, number])[]) => pairs.map(([root, tip]) =>
+    visibleSwayCentroidDelta(sample(root, tip), clear, bands, viewport, project));
+  const driven = deltas([[0, 0], [0, 1], [0, 2]]);
+  const bars = [1, 2, 3].map(px => finishVisibleSway(driven, px, 'no_visible_regions'));
+  say('VS01_VISIBLE_SWAY_INCLUSIVE_THRESHOLD', bars[0].status === 'PASS' && bars[1].status === 'PASS' && bars[2].status === 'FAIL'
+    && bars.every(row => row.status !== 'SKIP' && row.excursion_px === 2),
+    JSON.stringify(bars), 'the tip moves two whole pixels while the root stays put; the measured bar meets equality and fails above it');
+  const rigid = finishVisibleSway(deltas([[0, 0], [1, 1]]), 0, 'no_visible_regions');
+  const subpixel = finishVisibleSway(deltas([[0, 0], [0.5, 0.5], [1, 1]]), 0, 'no_visible_regions');
+  say('VS02_RIGID_INTEGER_ZERO_AND_SUBPIXEL_RESIDUAL', rigid.status === 'PASS' && rigid.excursion_px === 0
+    && subpixel.status === 'PASS' && subpixel.excursion_px === 0.5,
+    JSON.stringify({ rigid, subpixel }), 'every vertex receives one common translation; a fixed raster grid produces a measured half-pixel residual in the subpixel control');
+  const selected = sample(0, 0);
+  const hidden = visibleSwayCentroidDelta(selected, selected, bands, viewport, project);
+  const missing = visibleSwayCentroidDelta(clear, clear, bands, viewport, project);
+  const mixed = finishVisibleSway([hidden, ...deltas([[0, 0]])], 0, 'no_visible_regions');
+  const skip = finishVisibleSway([hidden, missing], 0, 'no_visible_regions');
+  const partial = new Plate(12, 6);
+  partial.set(4, 4, [0, 0, 0, 128]);
+  const weighted = visibleSwayCentroidDelta(selected, partial, bands, viewport, project);
+  say('VS03_VISIBLE_ALPHA_EXCLUDES_EMPTY_HALVES', hidden === null && missing === null && skip.status === 'SKIP'
+    && skip.frames_excluded === 2 && mixed.status === 'PASS' && mixed.frames_excluded === 1
+    && weighted === (3 * 255 + 4 * 127) / (255 + 127) - 3,
+    JSON.stringify({ mixed, skip, weighted }), 'an opaque front erases the target; a half-alpha front weights the two surviving tip columns differently');
+  const request = { part: 'cloth', slot: 'sleeve', attachment: 'cloth', threshold_px: 0 };
+  const stage = { x: 0, y: 0, width: 3000, height: 1400 };
+  const makeChar = (id: string, dx: number): ResolvedComposedCharacter =>
+    ({ id, parts: rigParts(), offset: [dx, 0], scale: 1, partsHome: '', partsPath: '', partsDir: '', source: null });
+  const chars = [makeChar('left', 0), makeChar('right', 400)];
+  const rig = {
+    slots: [{ name: 'left:sleeve' }, { name: 'right:sleeve' }],
+    skins: { default: { 'left:sleeve': { 'left:cloth': { image: 'left.cloth.png' } },
+      'right:sleeve': { 'right:cloth': { image: 'right.cloth.png' } } } },
+  };
+  const inp = { rig, parts: null, stage, composedCharacters: chars };
+  const left = resolveVisibleSwaySubject(inp, { ...request, character: 'left' }, []);
+  const right = resolveVisibleSwaySubject(inp, { ...request, character: 'right' }, ['right:cloth']);
+  const refused = (test: () => unknown, code: string): boolean => {
+    try { test(); return false; }
+    catch (error) { return error instanceof PartsError && error.problems.some(problem => problem.code === code); }
+  };
+  say('VS04_VISIBLE_SWAY_CHARACTER_RESOLUTION', left.slot === 'left:sleeve' && right.slot === 'right:sleeve'
+    && right.attachment === 'right:cloth' && right.bands.root[0] - left.bands.root[0] === 400
+    && right.bands.root[1] < left.bands.root[1]
+    && refused(() => resolveVisibleSwaySubject(inp, request, []), 'CHECK_VISIBLE_SWAY_SUBJECT')
+    && refused(() => resolveVisibleSwaySubject(inp, { ...request, character: 'right', attachment: 'missing' }, []), 'CHECK_VISIBLE_SWAY_SUBJECT'),
+    JSON.stringify({ left, right }), 'two manifests share a local part name; an explicit instance maps it to one posed slot and supports the rises swap');
+  const digest = (take: string) => createHash('sha256').update(take).digest('hex');
+  const original = digest('idle first take');
+  requireVisibleSwayModel(original, original);
+  say('VS05_VISIBLE_SWAY_REFUSES_DIFFERENT_TAKE_HASH', refused(() => requireVisibleSwayModel(original, digest('idle second take')), 'CHECK_VISIBLE_SWAY_TAKE'),
+    'bound digest accepted; other take refused', 'a SHA-256 from another take must not authorize the retained reading');
+  const file = join(dir, 'visible.json');
+  writeFileSync(file, JSON.stringify({ spec: REQUIREMENTS_SPEC, requirements: [], visible_sway: request }));
+  const read = readRequirements(file).visible_sway;
+  writeFileSync(file, JSON.stringify({ spec: REQUIREMENTS_SPEC, requirements: [], visible_sway: { ...request, threshold_px: undefined } }));
+  say('VS06_VISIBLE_SWAY_REQUIRES_EXPLICIT_THRESHOLD', read?.threshold_px === 0 && refused(() => readRequirements(file), 'REQUIREMENTS_FIELD'),
+    'zero retained; omitted threshold refused', 'the declared threshold has no default');
+}
+
 /** Every fixture group runs under runCheckSuite's generated-input guard in its own root. */
 function runCheckFixtureGroup(say: ReturnType<typeof counter>['say'], run: (dir: string, say: ReturnType<typeof counter>['say']) => void): void {
   const dir = temp('check');
@@ -3860,7 +3939,10 @@ function checkCaseGroups(): readonly CheckCaseGroup[] {
     ['seated', (_scope, say) => runCheckFixtureGroup(say, runCheckSeatedCases)],
     ['judgements', (_scope, say) => runCheckFixtureGroup(say, runCheckJudgementCases)],
     ['stretch', (_scope, say) => runCheckFixtureGroup(say, runCheckStretchCases)],
-    ['requirements', (_scope, say) => runCheckFixtureGroup(say, runRequirementCases)],
+    ['requirements', (_scope, say) => runCheckFixtureGroup(say, (dir, report) => {
+      runRequirementCases(dir, report);
+      runVisibleSwayCases(dir, report);
+    })],
     ['gate-chain', (_scope, say) => runCheckGateChainCases(say)],
     [runAnimationFoldCases.name, (_scope, say) => runAnimationFoldCases(say)],
     [runFeetLevelCases.name, (_scope, say) => runFeetLevelCases(say)],

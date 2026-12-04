@@ -9642,6 +9642,45 @@ of them (selftest `CH913` re-reads its build through this bar); `demo`,
 declaration on them would be the SKIP refusal. No example declares it, so none
 of their `expected/` moves.
 
+### Visible idle sway (issue #1695)
+
+Add `visible_sway` to the file passed to `check --requirements` (or to the
+requirements file used by `build` or `compose`):
+
+```json
+{
+  "spec": "spine-parts-requirements/1",
+  "requirements": [],
+  "visible_sway": {
+    "part": "bottomwear",
+    "slot": "bottomwear",
+    "attachment": "bottomwear",
+    "threshold_px": 2
+  }
+}
+```
+
+For composed checks, supply `character` as the exact instance id and keep
+`part`, `slot` and `attachment` local to that instance. The selector is
+resolved against the parts manifest and the default skin. A missing or
+ambiguous identity is refused.
+
+`check.json.visible_sway` (`rig-parts-visible-sway/1`) reports peak-to-peak
+horizontal excursion of the tip centroid relative to the root centroid.
+It uses the fixed part-box halves from `TIP_OVER_ROOT`, including the
+validated `rises` swap, on the packed idle frame grid. The selected
+attachment's alpha is weighted by one minus the alpha of the slots drawn
+in front on each frame. Frames with an empty visible half are excluded and
+counted. A result with no measured frame carries a named SKIP, while a
+measured zero carries a number and an inclusive `>= threshold_px` verdict.
+Set the explicit `threshold_px` with the output grid's sampling resolution
+in mind, since even a rigid subpixel translation can change a pixel centroid.
+
+The reading binds the checked model SHA-256, the subject, the idle frame
+digest, the sampling window, the viewport and output size, and the physics
+mode. It is an independent producer reading. Existing bars retain their
+verdicts, and the block is absent without a request.
+
 ### Boundary colour step (issue #942)
 
 `BOUNDARY_COLOUR_STEP` holds the colour step across every part boundary to the

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Add an opt-in, model-bound reading for the visible idle sway of an explicitly selected attachment in `check.json`. ([#1695](https://github.com/rig-c/parts/issues/1695))
+
 ## 2.76.0 (2026-12-04)
 
 `compose` now writes a machine-readable report when it refuses, `TIP_OVER_ROOT` says why each part went unmeasured, and the check's physics-off loop render is much faster.
