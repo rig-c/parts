@@ -2815,10 +2815,10 @@ interface LeadInSeamReading {
   maxChannelDelta: number;
   differingPixels: number;
   pixelsOver40: number;
-  firstImage: Raster;
+  firstBytes: Uint8Array;
   firstSourceFrame: string;
   firstIndex: number;
-  wrapImage: Raster;
+  wrapBytes: Uint8Array;
   wrapSourceFrame: string;
   wrapIndex: number;
 }
@@ -2826,10 +2826,8 @@ interface LeadInSeamReading {
 function writeLoopSeamReceipt(out: string, seam: LeadInSeamReading): void {
   const seamDir = join(out, 'loop-seam');
   try {
-    const firstBytes = encodePngBytes(seam.firstImage);
-    const wrapBytes = encodePngBytes(seam.wrapImage);
-    const firstSha256 = createHash('sha256').update(firstBytes).digest('hex');
-    const wrapSha256 = createHash('sha256').update(wrapBytes).digest('hex');
+    const firstSha256 = createHash('sha256').update(seam.firstBytes).digest('hex');
+    const wrapSha256 = createHash('sha256').update(seam.wrapBytes).digest('hex');
     const receipt = {
       spec: 'rig-parts-loop-seam/1',
       animation: 'idle',
@@ -2859,8 +2857,8 @@ function writeLoopSeamReceipt(out: string, seam: LeadInSeamReading): void {
       },
     };
     mkdirSync(seamDir, { recursive: true });
-    writeFileSync(join(seamDir, 'first.png'), firstBytes);
-    writeFileSync(join(seamDir, 'wrap.png'), wrapBytes);
+    writeFileSync(join(seamDir, 'first.png'), seam.firstBytes);
+    writeFileSync(join(seamDir, 'wrap.png'), seam.wrapBytes);
     writeFileSync(join(seamDir, 'receipt.json'), rigJsonText(receipt));
   } catch (err) {
     rmSync(seamDir, { recursive: true, force: true });
@@ -2885,6 +2883,9 @@ function runLoopStage(
   let seam: LeadInSeamReading | null = null;
   const lastName = set.frames[set.frames.length - 1]?.name ?? '';
   if (window !== undefined) {
+    if (set.animation !== LEAD_IN_ANIMATION) {
+      throw new PartsError([{ code: 'LOOP_LEAD_IN_IDLE', object: `${set.dir} animation`, detail: `is ${JSON.stringify(set.animation)}; "${LEAD_IN_ANIMATION}" is required` }]);
+    }
     const per = (images.length - 1) / (window.periods + 1);
     if (!Number.isInteger(per) || per < 1) {
       throw new PartsError([{ code: 'LOOP_LEAD_IN_IDLE', object: set.dir, detail: `holds ${images.length} frame(s), which is not ${window.periods + 1} whole period(s) and the end frame; the lead-in keeps the last period` }]);
@@ -2900,17 +2901,17 @@ function runLoopStage(
     log(`  lead-in: ${window.periods} period(s) of the idle played ahead, physics running; ${name(start)}–${name(end - 1)} kept (${per} frame(s), the last period); ${name(end)}, one period after ${name(start)}, differs from it by max |d| ${jump.max}, ${over40} px over 40 — the jump at the wrap`);
     if (captureSeam) {
       seam = {
-        renderAnimation: set.animation ?? LEAD_IN_ANIMATION,
+        renderAnimation: set.animation,
         fps: set.fps,
         periodFrames: per,
         warmupPeriods: window.periods,
         maxChannelDelta: jump.max,
         differingPixels: pixelsOver(firstFrame.image, wrapFrame.image, 0),
         pixelsOver40: over40,
-        firstImage: firstFrame.image,
+        firstBytes: new Uint8Array(readFileSync(join(set.dir, firstFrame.name))),
         firstSourceFrame: firstFrame.name,
         firstIndex: firstFrame.index,
-        wrapImage: wrapFrame.image,
+        wrapBytes: new Uint8Array(readFileSync(join(set.dir, wrapFrame.name))),
         wrapSourceFrame: wrapFrame.name,
         wrapIndex: wrapFrame.index,
       };

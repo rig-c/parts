@@ -1,3 +1,4 @@
+import { pngChunk } from '@rig-c/core/plate';
 import fs, {
   copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
   statSync, symlinkSync, writeFileSync,
@@ -24,8 +25,8 @@ import {
   type RunLayerSpec,
 } from '../../fixtures/assemble_fixture.ts';
 import {
-  artifactPaths, assembleStage, BUILD_OWNS, checkStage, LEAD_IN_ANIMATION, repeatIdle,
-  RIGC_MODEL_DOCUMENT,
+  artifactPaths, assembleStage, build as runBuildInProcess, BUILD_OWNS, checkStage, LEAD_IN_ANIMATION,
+  leadInFrames, loopStage, repeatIdle, RIGC_MODEL_DOCUMENT,
 } from '../../src/build.ts';
 import { ARTIST_PLAN, artistConfig, writeArtistFixture } from '../../fixtures/artist.ts';
 import {
@@ -35,8 +36,8 @@ import {
 } from '../../src/assemble.ts';
 import {
   BUILD_REPORT_FILE, findRigc, FOLD_LINE, frameToRigMap, GEOMETRY_FILE, maxRgbDiff, MOTION_SEAM_LINE,
-  type MotionSeamLine, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, readFrameSet, rigcRunnerAt,
-  SEAM_DIR, SOURCE_LINE, STILL_DIR,
+  type MotionSeamLine, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, readFrameSet, type RigcRunner,
+  rigcRunnerAt, SEAM_DIR, SOURCE_LINE, STILL_DIR,
 } from '../../src/check.ts';
 import { buildHeaderProblem } from '../../tools/atlas_population.ts';
 import { noLeadInBuildSeamFault } from '../../tools/regenerate_examples.ts';
@@ -1436,9 +1437,124 @@ export function runBuildSuite({
       'issue #1699: loop-seam is in BUILD_OWNS, so a subsequent build without --lead-in into the same --out removes stale loop-seam/ files and omits them from build-run.json',
     );
 
-    // 3. Closed lead-in receipt schema, PNG sha256 tamper detection, alpha-dropped RGB metric, and logged-figure equality.
+    // 3. Closed lead-in receipt schema, copied-bytes fidelity against rigc render (with re-encode plant),
+    //    decoded RGBA equality with measured rasters, alpha-dropped RGB metric, render_animation refusal, and logged-figure equality.
     const closedSeamProblems = loopSeamProblems(leadOut, lead.out);
-    const closedReceipt = readJsonFile(join(leadOut, 'loop-seam', 'receipt.json'));
+    const closedReceipt = readJsonFile(join(leadOut, 'loop-seam', 'receipt.json')) as {
+      first?: { source_frame?: string; index?: number; sha256?: string };
+      wrap?: { source_frame?: string; index?: number; sha256?: string };
+      max_channel_delta?: number;
+      differing_pixels?: number;
+      pixels_over?: unknown;
+    } | null;
+    const oracleFramesDir = leadInFrames(join(leadOut, 'rig'), join(dir, 'lead-in-oracle-scratch'), 1, reportRunner, {
+      pageEdges: 'free',
+      packShape: 'polygon',
+    });
+    const oracleSet = readFrameSet(oracleFramesDir);
+    const oracleFirstName = closedReceipt?.first?.source_frame ?? '';
+    const oracleWrapName = closedReceipt?.wrap?.source_frame ?? '';
+    const oracleFirstIdx = closedReceipt?.first?.index ?? -1;
+    const oracleWrapIdx = closedReceipt?.wrap?.index ?? -1;
+    const oracleFirstSha = createHash('sha256').update(readFileSync(join(oracleSet.dir, oracleFirstName))).digest('hex');
+    const oracleWrapSha = createHash('sha256').update(readFileSync(join(oracleSet.dir, oracleWrapName))).digest('hex');
+    const decFirst = readPng(join(leadOut, 'loop-seam', 'first.png'));
+    const decWrap = readPng(join(leadOut, 'loop-seam', 'wrap.png'));
+    const measuredFirst = oracleSet.frames[oracleFirstIdx]?.image;
+    const measuredWrap = oracleSet.frames[oracleWrapIdx]?.image;
+    const sameRasterRgba = (a: Raster, b: Raster): boolean =>
+      a.width === b.width && a.height === b.height && a.data.length === b.data.length && a.data.every((v, i) => v === b.data[i]);
+    const copiedHashesMatchRender =
+      closedReceipt?.first?.sha256 === oracleFirstSha &&
+      closedReceipt?.wrap?.sha256 === oracleWrapSha;
+    const decodedRgbaMatchesMeasured =
+      measuredFirst !== undefined &&
+      measuredWrap !== undefined &&
+      sameRasterRgba(decFirst, measuredFirst) &&
+      sameRasterRgba(decWrap, measuredWrap);
+
+    // Prove bytes are copied without re-encoding: inject an ancillary tEXt chunk into rigc render's lead-in frames.
+    // Re-encoding via encodePngBytes strips tEXt while keeping RGBA identical.
+    const withAncillaryText = (png: Buffer): Buffer => {
+      const iendOffset = png.length - 12;
+      const chunk = pngChunk('tEXt', new Uint8Array(Buffer.from('Comment\0rigc-render-bytes', 'latin1')));
+      return Buffer.concat([png.subarray(0, iendOffset), Buffer.from(chunk), png.subarray(iendOffset)]);
+    };
+    const taggedRenderShas = new Map<string, string>();
+    const taggedCheckRunner: RigcRunner = (args) => {
+      const res = reportRunner(args);
+      const outIdx = args.indexOf('--out');
+      if (res.status === 0 && args[0] === 'render' && args.includes(LEAD_IN_ANIMATION) && outIdx >= 0) {
+        const setDir = join(args[outIdx + 1], LEAD_IN_ANIMATION);
+        if (existsSync(setDir)) {
+          for (const f of readdirSync(setDir).filter((n) => /^f\d+\.png$/.test(n))) {
+            const tagged = withAncillaryText(readFileSync(join(setDir, f)));
+            writeFileSync(join(setDir, f), tagged);
+            taggedRenderShas.set(f, createHash('sha256').update(tagged).digest('hex'));
+          }
+        }
+      }
+      return res;
+    };
+    const taggedOut = join(dir, 'lead-tagged-bytes');
+    const taggedBuild = runBuildInProcess(
+      {
+        config: join(dir, 'config.json'),
+        source: join(dir, 'painting.png'),
+        full: join(dir, 'full'),
+        head: join(dir, 'head'),
+        out: taggedOut,
+        loop: true,
+        leadIn: 1,
+        pageEdges: 'free',
+        noExtremes: true,
+      },
+      { rig: reportRunner, check: taggedCheckRunner, checkBin: suiteRigc(), scratch: join(dir, 'tagged-scratch') },
+      () => {},
+    );
+    const taggedProblems = loopSeamProblems(taggedOut);
+    const taggedReceipt = readJsonFile(join(taggedOut, 'loop-seam', 'receipt.json')) as {
+      first?: { source_frame?: string; sha256?: string };
+      wrap?: { source_frame?: string; sha256?: string };
+    } | null;
+    const taggedDecFirst = readPng(join(taggedOut, 'loop-seam', 'first.png'));
+    const taggedDecWrap = readPng(join(taggedOut, 'loop-seam', 'wrap.png'));
+    const taggedCopiedExact =
+      taggedBuild.stoppedAt === null &&
+      taggedProblems.length === 0 &&
+      taggedReceipt?.first?.sha256 !== undefined &&
+      taggedReceipt.first.sha256 === taggedRenderShas.get(taggedReceipt.first.source_frame ?? '') &&
+      taggedReceipt?.wrap?.sha256 !== undefined &&
+      taggedReceipt.wrap.sha256 === taggedRenderShas.get(taggedReceipt.wrap.source_frame ?? '') &&
+      measuredFirst !== undefined &&
+      measuredWrap !== undefined &&
+      sameRasterRgba(taggedDecFirst, measuredFirst) &&
+      sameRasterRgba(taggedDecWrap, measuredWrap);
+    const reencodedDir = join(dir, 'seam-plant-reencoded');
+    cpSync(taggedOut, reencodedDir, { recursive: true });
+    const reencodedWrapBytes = encodePngBytes(readPng(join(reencodedDir, 'loop-seam', 'wrap.png')));
+    writeFileSync(join(reencodedDir, 'loop-seam', 'wrap.png'), reencodedWrapBytes);
+    const reencodedWrapSha = createHash('sha256').update(reencodedWrapBytes).digest('hex');
+    const reencodedSameRgba =
+      measuredWrap !== undefined && sameRasterRgba(readPng(join(reencodedDir, 'loop-seam', 'wrap.png')), measuredWrap);
+    const reencodedProblems = loopSeamProblems(reencodedDir);
+
+    // Refusal when frames.json omits or changes sets[0].animation (no guessed fallback for render_animation).
+    const mutateSetAnim = (label: string, edit: (s: Record<string, unknown>) => void): PartsError | null => {
+      const copyFrames = join(dir, `lead-anim-${label}`);
+      cpSync(oracleFramesDir, copyFrames, { recursive: true });
+      const fjPath = join(copyFrames, 'frames.json');
+      const fj = JSON.parse(readFileSync(fjPath, 'utf8')) as { sets: Array<Record<string, unknown>> };
+      edit(fj.sets[0]);
+      writeFileSync(fjPath, `${JSON.stringify(fj, null, 2)}\n`);
+      return refusals(() => loopStage(copyFrames, join(dir, `bad-anim-${label}.png`), 'apng', () => {}, { periods: 1 }));
+    };
+    const absentAnimErr = mutateSetAnim('absent', (s) => { delete s.animation; });
+    const wrongAnimErr = mutateSetAnim('wrong', (s) => { s.animation = 'idle'; });
+    const animRefusalsOk =
+      absentAnimErr?.problems.some((p) => p.code === 'LOOP_LEAD_IN_IDLE' && p.detail.includes('is null; "idle_lead_in" is required')) === true &&
+      wrongAnimErr?.problems.some((p) => p.code === 'LOOP_LEAD_IN_IDLE' && p.detail.includes('is "idle"; "idle_lead_in" is required')) === true;
+
     const alphaA = newRaster(2, 2);
     const alphaB = newRaster(2, 2);
     for (let i = 0; i < alphaA.data.length; i += 4) {
@@ -1484,14 +1600,21 @@ export function runBuildSuite({
         closedReceipt?.max_channel_delta === 0 &&
         closedReceipt?.differing_pixels === 0 &&
         JSON.stringify(closedReceipt?.pixels_over) === '{"delta":40,"count":0}' &&
+        copiedHashesMatchRender &&
+        decodedRgbaMatchesMeasured &&
+        taggedCopiedExact &&
+        reencodedSameRgba &&
+        reencodedWrapSha !== taggedReceipt?.wrap?.sha256 &&
+        reencodedProblems.some((p) => p.includes('wrap.sha256')) &&
+        animRefusalsOk &&
         alphaOnlyReadsZero &&
         tamperedPngProblems.some((p) => p.includes('wrap.sha256')) &&
         extraFileProblems.some((p) => p.includes('expected [first.png, receipt.json, wrap.png]')) &&
         keyOrderProblems.some((p) => p.includes('pixels_over keys')) &&
         figureTamperProblems.some((p) => p.includes('max_channel_delta')) &&
         logMismatchProblems.some((p) => p.includes('logged figures mismatch')),
-      `closed lead-in problems=${JSON.stringify(closedSeamProblems)}; alpha-only zero=${alphaOnlyReadsZero}; planted: wrap.png byte flip -> ${JSON.stringify(tamperedPngProblems)}; extra file -> ${JSON.stringify(extraFileProblems)}; pixels_over key swap -> ${JSON.stringify(keyOrderProblems)}; max_channel_delta tamper -> ${JSON.stringify(figureTamperProblems)}; mutated log -> ${JSON.stringify(logMismatchProblems)}`,
-      'issue #1699: receipt.json holds the 14 ordered keys, pixels_over {delta,count}, RGB-only figures matching the [loop] lead-in line, and SHA-256 digests binding first.png and wrap.png',
+      `closed problems=${JSON.stringify(closedSeamProblems)}, copiedMatchRender=${copiedHashesMatchRender}, rgbaMatch=${decodedRgbaMatchesMeasured}, taggedExact=${taggedCopiedExact}, animRefusals=${animRefusalsOk}, alphaZero=${alphaOnlyReadsZero}; planted: re-encoded wrap (sameRGBA=${reencodedSameRgba}) -> ${reencodedProblems[0] ?? 'missed'}; byte flip -> ${tamperedPngProblems[0] ?? 'missed'}; extra -> ${extraFileProblems[0] ?? 'missed'}; key swap -> ${keyOrderProblems[0] ?? 'missed'}; figure -> ${figureTamperProblems[0] ?? 'missed'}; log -> ${logMismatchProblems[0] ?? 'missed'}`,
+      'issue #1699: first.png and wrap.png copy rigc render bytes without re-encoding (matching rendered frame sha256 and decoded RGBA), render_animation refuses missing/mismatched sets, and tampered or re-encoded PNGs fail',
     );
 
     // 4. An open physics-on seam is recorded with exit 0, and a refused lead-in rebuild leaves no loop-seam/.

@@ -5087,8 +5087,9 @@ where it starts — or the build refuses it (`LOOP_LEAD_IN_IDLE`). `check` and i
 read `check/idle_frames/` as before; only the loop files move, and a green
 `build --loop --lead-in <n>` also retains `<out>/loop-seam/{receipt.json,first.png,wrap.png}`
 (`spec` `rig-parts-loop-seam/1`, [Lead-in loop seam receipt](STABILITY.md#lead-in-loop-seam-receipt)):
-the first kept frame and the dropped wrap frame one period later, encoded from the same
-two decoded rasters the `lead-in:` line measured before scratch cleanup, with their
+the first kept frame and the dropped wrap frame one period later, copied byte for byte
+from `rigc render`'s output before scratch cleanup without re-encoding, with the jump
+figures measured on the same two decoded rasters the `lead-in:` line read, alongside their
 `source_frame` names, indices, times, SHA-256 digests, `max_channel_delta`,
 `differing_pixels`, and `pixels_over` (`{ delta: 40, count }`) over RGB with alpha dropped.
 An open seam is recorded with exit `0`, `build-run.json`'s `outputs[]` covers all three

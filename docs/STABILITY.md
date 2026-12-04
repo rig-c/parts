@@ -2137,8 +2137,10 @@ directory and keep their existing output bytes.
 The receipt records the physics-on wrap jump rather than gating it: an unsettled
 seam (`max_channel_delta > 0`) still exits `0` when the build's own bars pass,
 and `check/check.json` keeps its physics-omitted `loop` behaviour unchanged.
-Both PNGs are encoded directly from the same two decoded rasters that the
-`[loop] lead-in:` console line measures before scratch cleanup.
+Both PNGs are `rigc render`'s exact file bytes, copied from the lead-in frame
+set before scratch cleanup without re-encoding, while the pixel-difference
+figures are measured on the same two decoded rasters that the `[loop] lead-in:`
+console line reads.
 
 `receipt.json` is UTF-8 JSON with two-space indentation and a trailing newline,
 holding these 14 top-level keys in exact order:
@@ -2147,7 +2149,7 @@ holding these 14 top-level keys in exact order:
 | --- | --- | --- | --- |
 | 1 | `spec` | `"rig-parts-loop-seam/1"` | schema identifier |
 | 2 | `animation` | `"idle"` | the looping animation encoded into `idle.png`, `idle-indexed.png`, and `idle.gif` |
-| 3 | `render_animation` | string | the rendered lead-in animation name from the frame set (`"idle_lead_in"`) |
+| 3 | `render_animation` | `"idle_lead_in"` | the rendered lead-in animation name read from the frame set; a missing or different name is refused as `LOOP_LEAD_IN_IDLE` |
 | 4 | `fps` | number | positive finite frame rate from the lead-in `frames.json` (`12`) |
 | 5 | `period` | number | one idle period in seconds, `period_frames / fps` |
 | 6 | `period_frames` | integer >= 1 | frame count kept in the encoded last period |
