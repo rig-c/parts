@@ -170,10 +170,10 @@ jobs:
     if: needs.tree-verdict.outputs.reused != 'true' && needs.tree-verdict.outputs.run-expected-files == 'true'
     name: expected files
     runs-on: ubuntu-latest
-    # 20, not 15 (#1642): main's job took 11m45s (46432407490), and the
-    # public depth-record chain adds 82 s. The cancelled #1643 run built the
-    # same examples 15-23 % slower than that main run.
-    timeout-minutes: 20
+    # 45, not 20 (#1700): over 30 executed runs (46782384172..47280733328),
+    # green max was 19m49s (1189s, run 47241731261) and run 47280733328
+    # attempt 1 was cancelled at 20m05s (1205s); 2x 1205s = 40m10s -> 45m.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -291,18 +291,46 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           EXPECTED_FILES_RESULT: ${{ needs.expected-files.result }}
         run: |
-          test "$LOOKUP_RESULT" = success
-          if [ "$REUSED" = true ]; then
-            echo "Reused PR $SOURCE_PR head $SOURCE_HEAD tested $SOURCE_TESTED run $SOURCE_RUN"
-          else
-            test "$SHARD_RESULT" = success
-            test "$TEST_RESULT" = success
-            if [ "$RUN_EXPECTED_FILES" = true ]; then
-              test "$EXPECTED_FILES_RESULT" = success
+          failed=0
+          check_dep() {
+            dep="$1"
+            got="$2"
+            want="$3"
+            verdict="$4"
+            if [ "$got" = "$want" ]; then
+              return 0
+            fi
+            if [ "$got" = cancelled ]; then
+              echo "::error::CI_DEPENDENCY_CANCELLED: dependency $dep ended with result \"cancelled\" (required \"$want\"); $verdict" >&2
             else
-              test "$EXPECTED_FILES_RESULT" = skipped
+              echo "::error::CI_DEPENDENCY_FAILED: dependency $dep ended with result \"${got:-<unset>}\" (required \"$want\")" >&2
+            fi
+            failed=1
+          }
+          check_dep '"tree-verdict"' "${LOOKUP_RESULT:-}" success 'no selftest or comparison verdict was reached'
+          if [ "${LOOKUP_RESULT:-}" = success ] && [ "${REUSED:-}" = true ]; then
+            echo "Reused PR ${SOURCE_PR:-} head ${SOURCE_HEAD:-} tested ${SOURCE_TESTED:-} run ${SOURCE_RUN:-}"
+          elif [ "${LOOKUP_RESULT:-}" = success ]; then
+            check_dep '"selftest shard" (shard)' "${SHARD_RESULT:-}" success 'no selftest shard verdict was reached'
+            check_dep '"selftest merge" (test)' "${TEST_RESULT:-}" success 'no selftest merge verdict was reached'
+            if [ "${RUN_EXPECTED_FILES:-}" = true ]; then
+              expected_want=success
+            else
+              expected_want=skipped
+            fi
+            check_dep '"expected files" (expected-files)' "${EXPECTED_FILES_RESULT:-}" "$expected_want" 'no comparison verdict was reached'
+          else
+            if [ "${SHARD_RESULT:-}" = cancelled ]; then
+              echo '::error::CI_DEPENDENCY_CANCELLED: dependency "selftest shard" (shard) ended with result "cancelled"; no selftest shard verdict was reached' >&2
+            fi
+            if [ "${TEST_RESULT:-}" = cancelled ]; then
+              echo '::error::CI_DEPENDENCY_CANCELLED: dependency "selftest merge" (test) ended with result "cancelled"; no selftest merge verdict was reached' >&2
+            fi
+            if [ "${EXPECTED_FILES_RESULT:-}" = cancelled ]; then
+              echo '::error::CI_DEPENDENCY_CANCELLED: dependency "expected files" (expected-files) ended with result "cancelled"; no comparison verdict was reached' >&2
             fi
           fi
+          exit "$failed"
 
   # Whether the PACKAGE runs, which nothing else here asks. `prepublishOnly`
   # gates the source tree and `release.yml` gates the packaged build through
@@ -335,10 +363,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.tree-verdict.outputs.install-matrix) }}
-    # Recent 40 Windows jobs: 35 green, p95 510s, max 546s (job time).
-    # Run 42282469376, job 128114964904 is that maximum; 15m leaves 354s.
-    # The smoke step alone had p95 482s and max 525s; setup shares this cap.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 10 }}
+    # Over 30 full-tier runs (#1700, 46782384172..47280733328): Windows reached
+    # 12m09s (729s, 81.0% of 15m, run 47236350485 job 144726048080); 2x 729s =
+    # 24m18s -> 25m. Ubuntu (max 6m21s) and macOS (max 5m58s) stay at 10m.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 10 }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -368,10 +396,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         bun: [latest]
-    # Green matrix run 39963251495: maximum Windows native-build job
-    # 120446378030 took 746 seconds (minimum Bun); latest Bun took 474.
-    # 746 * 1.5 = 1119 seconds; round UP to 5-minute units = 20 minutes.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 10 }}
+    # Over 30 full-tier runs (#1700, 46782384172..47280733328): macOS hit its
+    # 10m cap at 10m21s (621s, run 47266478445 job 144818378172; 2x -> 25m) and
+    # Ubuntu reached 8m40s (520s, 86.7% of 10m, run 47245105923; 2x -> 20m).
+    # Windows peaked at 14m02s (842s, 70.2% of 20m, run 47179962588) and keeps 20m.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 20 }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
