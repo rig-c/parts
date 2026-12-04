@@ -9005,8 +9005,10 @@ only if the check's packed build bound to the camera audit before the
 check refused. Otherwise it is absent. `compose-run.json` is absent.
 
 At `stage: "motion-seams"`, `rig/`, `check/`, and `scene.json` retain the
-outputs of the completed check. Each finding's `object` names the requested
-take. `compose-run.json` is absent.
+outputs of the completed check. Each finding's `object` is the console's
+object; for `COMPOSE_MOTION_SEAMS_ANIMATION` and
+`COMPOSE_MOTION_SEAMS_SAMPLE` it is the requested take.
+`compose-run.json` is absent.
 
 Read the end state from disk. A present `compose-run.json` means the run is
 green. A present `compose-refusal.json` means the run was refused and

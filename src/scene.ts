@@ -2855,7 +2855,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewR
       count,
       findings: refusal.problems.map(problem => ({
         code: problem.code,
-        object: stage === 'motion-seams' && input.motionSeams !== undefined ? input.motionSeams.animation : problem.object,
+        object: problem.object,
         detail: problem.detail,
         data: problem.code === 'SCENE_WITH_IDLE_DURATION' && 'data' in problem ? problem.data ?? null : null,
       })),
