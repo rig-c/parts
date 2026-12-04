@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { flatPainting, HEAD_LAYERS, limbConfig, LIMB_FULL, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
 import { syntheticPolicy } from '../../fixtures/automesh.ts';
@@ -49,9 +50,11 @@ function runOnlyMissing679Checks(
   const joints = { neck: [64, 12], r_shoulder: [30, 20], r_elbow: [30, 60], r_wrist: [30, 100], r_hip: [68, 20], r_knee: [68, 60], r_ankle: [68, 100], l_hip: [96, 20], l_knee: [96, 60], l_ankle: [96, 100] };
   const keypoints = join(fixture, 'keypoints.json');
   writeFileSync(keypoints, JSON.stringify({ spec: KEYPOINTS_SPEC, space: KEYPOINTS_SPACE, width: 128, height: 128, source: 'flat-block joint coordinates', people: [{ id: 'a', joints: Object.fromEntries(Object.entries(joints).map(([k, at]) => [k, { state: 'observed', at }])) }] }));
+  const out = join(fixture, 'propose');
+  const receipt = join(out, 'propose-write-config.json');
+  const write = (withKeypoints: boolean) => runCli(['propose', '--parts', parts, '--source', join(fixture, 'painting.png'), '--out', out, '--write-config', config, '--only-missing', ...(withKeypoints ? ['--keypoints', keypoints] : []), '--no-bust', 'historical fixture: no bust landmarks recorded']);
   for (const withKeypoints of [false, true]) {
-    const out = join(fixture, withKeypoints ? 'with-keypoints' : 'without-keypoints');
-    const r = runCli(['propose', '--parts', parts, '--source', join(fixture, 'painting.png'), '--out', out, '--write-config', config, '--only-missing', ...(withKeypoints ? ['--keypoints', keypoints] : []), '--no-bust', 'historical fixture: no bust landmarks recorded']);
+    const r = write(withKeypoints);
     const notes = r.out.split('\n').filter((l) => l.startsWith('note: --only-missing:'));
     const after = rig(withKeypoints ? 'with' : 'without');
     const armNote = notes.filter((n) => n.includes('part "handwear_r"') && n.includes('config.limbs.arm_r'));
@@ -60,6 +63,48 @@ function runOnlyMissing679Checks(
       before === null && after === null && r.status === 0 && original === readFileSync(config, 'utf8') && statSync(config).mtimeMs === mtime && armNote.length === 1 && prop !== null && (withKeypoints ? prop.limbs !== undefined : prop.limbs === undefined) && prop.notes.some((n) => n.includes('--only-missing: skipped part "handwear_r"')),
       `propose exit ${r.status}; bytes unchanged ${original === readFileSync(config, 'utf8')}; mtime unchanged ${statSync(config).mtimeMs === mtime}; baseline rig ${codes(before)}, result rig ${codes(after)}; arm skip notes ${armNote.length}; ${r.status === 0 ? notes.join(' | ') : r.out}`);
   }
+
+  const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const readReceipt = () => existsSync(receipt) ? JSON.parse(readFileSync(receipt, 'utf8')) as unknown : null;
+  const expected = () => ({
+    spec: 'rig-parts-propose-write-config/1', operation: 'propose --write-config',
+    keypoints: { file: 'keypoints.json', sha256: sha(keypoints) }, config: { file: 'config.json', sha256: sha(config) },
+  });
+  const first = readReceipt();
+  const firstExpected = expected();
+  const sameMeaning = JSON.stringify(JSON.parse(readFileSync(keypoints, 'utf8')), null, 2) + '\n';
+  writeFileSync(keypoints, sameMeaning);
+  const reformatted = write(true);
+  const second = readReceipt();
+  const secondExpected = expected();
+  const matches = (actual: unknown, wanted: ReturnType<typeof expected>) => JSON.stringify(actual) === JSON.stringify(wanted);
+  say('MW1693_RECEIPT_BINDS_RAW_KEYPOINTS_AND_CONFIG_BYTES',
+    reformatted.status === 0 && matches(first, firstExpected) && matches(second, secondExpected) &&
+      firstExpected.keypoints.sha256 !== secondExpected.keypoints.sha256 && firstExpected.config.sha256 === secondExpected.config.sha256,
+    `reformatted exit ${reformatted.status}; first receipt matches files ${matches(first, firstExpected)}; second matches files ${matches(second, secondExpected)}; keypoints hash changed ${firstExpected.keypoints.sha256 !== secondExpected.keypoints.sha256}; config hash unchanged ${firstExpected.config.sha256 === secondExpected.config.sha256}`);
+  const unkeyed = write(false);
+  say('MW1693_NO_KEYPOINTS_CLEARS_PREVIOUS_RECEIPT', second !== null && unkeyed.status === 0 && !existsSync(receipt),
+    `prior receipt ${second !== null}; unkeyed write exit ${unkeyed.status}; receipt remains ${existsSync(receipt)}`);
+  const regreen = write(true);
+  const seeded = regreen.status === 0 && matches(readReceipt(), expected());
+  writeFileSync(keypoints, '{');
+  const refused = write(true);
+  const refusedClean = !existsSync(receipt);
+  say('MW1693_REFUSED_WRITE_CLEARS_PREVIOUS_RECEIPT', seeded && refused.status === 1 && refused.out.includes('KEYPOINTS_IS_JSON:') && refusedClean && readFileSync(config, 'utf8') === original,
+    `prior receipt ${seeded}; invalid JSON exit ${refused.status}; named refusal ${refused.out.includes('KEYPOINTS_IS_JSON:')}; receipt remains ${!refusedClean}`);
+  writeFileSync(keypoints, sameMeaning);
+  const seedLate = write(true).status === 0 && matches(readReceipt(), expected());
+  const overlay = join(out, 'render', 'landmarks.png');
+  rmSync(overlay);
+  mkdirSync(overlay);
+  const partial = write(true);
+  say('MW1693_PROPOSAL_ARTIFACT_FAILURE_CLEARS_PREVIOUS_RECEIPT', seedLate && partial.status === 1 && partial.out.includes('CONFIG_WRITE_FAILED:') && !existsSync(receipt) && readFileSync(config, 'utf8') === original,
+    `prior receipt ${seedLate}; overlay path is a directory: exit ${partial.status}; named refusal ${partial.out.includes('CONFIG_WRITE_FAILED:')}; receipt remains ${existsSync(receipt)}`);
+  writeFileSync(receipt, original);
+  const collision = runCli(['propose', '--parts', parts, '--source', join(fixture, 'painting.png'), '--out', out, '--write-config', receipt, '--keypoints', keypoints]);
+  say('MW1693_RECEIPT_PATH_CANNOT_BE_THE_CONFIG_DESTINATION',
+    collision.status === 1 && collision.out.includes('PROPOSE_WRITE_CONFIG_RECEIPT:') && readFileSync(receipt, 'utf8') === original,
+    `config at the reserved receipt path: exit ${collision.status}; named refusal ${collision.out.includes('PROPOSE_WRITE_CONFIG_RECEIPT:')}; config preserved ${readFileSync(receipt, 'utf8') === original}`);
 
   const raw = configWriteFixture();
   const prop = configWriteProposal();
@@ -141,7 +186,7 @@ function runConfigWriteSuite(
       (name, ok, detail) => say(name, ok, detail, 'issue #679: destination attachment coverage, resolvable entries only, and unchanged limb config bytes and rig gate'),
       runCli, refusals, codes, suiteRigc, spawnRigc);
     const guide = readFileSync(join(ROOT, GUIDE_DOC), 'utf8');
-    for (const code of ['CONFIG_WRITE_TARGET', 'CONFIG_WRITE_CHANGED', 'CONFIG_WRITE_FAILED']) {
+    for (const code of ['CONFIG_WRITE_TARGET', 'CONFIG_WRITE_CHANGED', 'CONFIG_WRITE_FAILED', 'PROPOSE_WRITE_CONFIG_RECEIPT']) {
       const answer = runCli(['guide', code]);
       const row = guideRule(guide, code);
       const planted = guideRule(guide.split('\n').filter((l) => !l.includes(`<a id="${code}"></a>`)).join('\n'), code);

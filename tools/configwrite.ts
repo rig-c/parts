@@ -23,7 +23,8 @@ export interface ConfigWriteFiles {
 }
 export interface StagedConfigWrite {
   changes: readonly ConfigWriteChange[];
-  commit(): void;
+  /** Bytes published by this write, or retained by a verified no-op. */
+  commit(): Buffer;
   cancel(): void;
   /** Combine a caller artifact failure with cleanup before its catch prints it. */
   abort(error: unknown): never;
@@ -100,13 +101,15 @@ export function separateConfigWriteTarget(target: Pick<ConfigWriteTarget, 'path'
   }
 }
 
-function unchanged(target: ConfigWriteTarget): void {
-  let same = false;
+function unchanged(target: ConfigWriteTarget): Buffer {
   try {
     const stat = lstatSync(target.path);
-    same = stat.isFile() && (stat.mode & 0o777) === target.mode && readFileSync(target.path, 'utf8') === target.original;
+    if (stat.isFile() && (stat.mode & 0o777) === target.mode) {
+      const bytes = readFileSync(target.path);
+      if (bytes.toString('utf8') === target.original) return bytes;
+    }
   } catch { /* Removal is also a change, never a reason to create a new config. */ }
-  if (!same) refusal('CONFIG_WRITE_CHANGED', target.path, 'changed after it was read; nothing was replaced — rerun against the current config');
+  return refusal('CONFIG_WRITE_CHANGED', target.path, 'changed after it was read; nothing was replaced — rerun against the current config');
 }
 
 function configWriteDoor(patch: ConfigWritePatch, receiptDoor: 'full' | 'assemble'): 'layers' | 'assemble' | 'full' {
@@ -156,11 +159,12 @@ export function stageConfigWrite(target: ConfigWriteTarget | FreshConfigWrite, p
     catch (error) { ioFailure(temp, 'removing the staged config failed; remove this temporary after restoring directory permissions', error); }
   };
   let fd: number | undefined;
+  const bytes = Buffer.from(text);
   try {
     if (fresh) mkdirSync(dirname(path), { recursive: true });
     fd = openSync(temp, 'wx', fresh ? 0o666 : target.mode);
     owned = true;
-    writeFileSync(fd, text);
+    writeFileSync(fd, bytes);
     if (!fresh) fchmodSync(fd, target.mode);
     closeSync(fd);
     fd = undefined;
@@ -183,7 +187,7 @@ export function stageConfigWrite(target: ConfigWriteTarget | FreshConfigWrite, p
     abort(error: unknown): never {
       return failedOperation(path, 'writing proposal artifacts failed', error, cancel);
     },
-    commit(): void {
+    commit(): Buffer {
       try {
         if (fresh) {
           freshAbsent();
@@ -196,12 +200,13 @@ export function stageConfigWrite(target: ConfigWriteTarget | FreshConfigWrite, p
           }
           cancel();
         } else {
-          unchanged(target);
+          const current = unchanged(target);
           if (changes.length > 0) { (files.replace ?? renameSync)(temp, path); owned = false; }
-          else cancel();
+          else { cancel(); return current; }
         }
+        return bytes;
       } catch (error) {
-        failedOperation(path, 'committing the config failed', error, cancel);
+        return failedOperation(path, 'committing the config failed', error, cancel);
       }
     },
   };
