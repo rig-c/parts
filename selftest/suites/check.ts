@@ -280,8 +280,18 @@ function sourceBounds(drawn: Raster, painting: Raster): { upper: number; lower: 
   return { upper, lower, lowerUncovered };
 }
 
+function summaryMatchesBarOutcomes(line: string, fig: Record<string, unknown> | null): boolean {
+  if (!isDriveRecord(fig?.bar_outcomes)) return false;
+  const entries = Object.entries(fig.bar_outcomes);
+  const measured = entries.filter(([, o]) => isDriveRecord(o) && (o.status === 'PASS' || o.status === 'FAIL')).length;
+  const skipped = entries.filter(([, o]) => isDriveRecord(o) && o.status === 'SKIP').map(([id]) => id);
+  const tally = /\b(\d+) of (\d+) bar\(s\) measured, (\d+) skipped(?: \(([^)]+)\))?(?=;|$)/.exec(line);
+  return tally !== null && measured + skipped.length === entries.length && Number(tally[1]) === measured &&
+    Number(tally[2]) === entries.length && Number(tally[3]) === skipped.length && (tally[4] ?? '') === skipped.join(', ');
+}
+
 /** Issue #77: check on a merged rig with no parts.json, with and without an idle, against a painting by --source. */
-function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void, defaultRun: { status: number; out: string }): void {
+function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void, defaultRun: { status: number; out: string }, defaultFig: Record<string, unknown> | null): void {
   const lineOf = (o: string, name: string): string => o.split('\n').find((l) => l.startsWith(`  ${name}: `))?.trim() ?? `no ${name} line`;
   const summaryOf = (o: string): string => o.split('\n').find((l) => l.startsWith('check: '))?.trim() ?? 'no check: line';
   const merged = (label: string, opts: MergedRigOptions, painting: Raster = mergedStack({ plate: opts.plate })) => {
@@ -308,8 +318,6 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
   const skippedIdle = withIdle.fig?.skipped as { loop?: string; seam?: string } | undefined;
   const NO_PARTS_IDLE_BARS = ['FEET_STAY_LEVEL', 'STRESS_OFF_CHAIN', 'LIMB_ONE_BONE', 'SEAM_OVER_RANGE', 'SEAM_OVER_MOTION'] as const;
   const NO_PARTS_NO_IDLE_BARS = ['LIMB_ONE_BONE', 'SEAM_OVER_RANGE', 'SEAM_OVER_MOTION'] as const;
-  // Issue #333 + #1679: the fold bar is written beside gate and loop, and all five additional no-parts bars print and tally as skipped.
-  const wantSummary1 = `check: PASS; 3 of ${BARS.length + 7} bar(s) measured, 13 skipped (seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING, ${NO_PARTS_IDLE_BARS.join(', ')})`;
   say(
     'CK56_A_MERGED_RIG_WITH_NO_PARTS_JSON_GATES_LOOPS_AND_SAYS_SKIP_BY_NAME_FOR_EVERY_LINE_THAT_READS_PARTS',
     withIdle.status === 0 &&
@@ -333,7 +341,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       NO_PARTS_IDLE_BARS.every((n) => lineOf(withIdle.out, n).startsWith(`${n}: SKIP — ${NO_PARTS}`)) &&
       reasonOf(withIdle.fig, 'RECOMPOSITE_HOLES').startsWith(NO_PARTS) &&
       (withIdle.src?.status ?? null) === 'REPORTED' &&
-      summaryOf(withIdle.out) === wantSummary1 &&
+      summaryOf(withIdle.out).startsWith('check: PASS; 3 of ') && summaryMatchesBarOutcomes(summaryOf(withIdle.out), withIdle.fig) &&
       withIdle.unchanged &&
       !existsSync(join(withIdle.root, 'rig', 'parts.json')),
     `exit ${withIdle.status}; keys ${withIdle.fig === null ? 'no check.json' : Object.keys(withIdle.fig).join(',')}; loop ${String(withIdle.fig?.loop_max_diff)}, seam ${String(withIdle.fig?.seam_mean)}; ${PARTS_LINES.map((n) => `${n} ${reasonOf(withIdle.fig, n).slice(0, 16)}…`).join(', ')}; RECOMPOSITE_HOLES ${reasonOf(withIdle.fig, 'RECOMPOSITE_HOLES').slice(0, 16)}…; ${SOURCE_LINE} ${String(withIdle.src?.status ?? 'absent')}; "${summaryOf(withIdle.out)}"; --rig ${withIdle.unchanged ? 'unchanged' : 'CHANGED'}`,
@@ -342,7 +350,6 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
 
   const noIdle = merged('merged-no-idle', { idle: false, plate: true });
   const skippedNo = noIdle.fig?.skipped as { loop?: string; seam?: string } | undefined;
-  const wantSummary0 = `check: PASS; 1 of ${BARS.length + 4} bar(s) measured, 12 skipped (loop, seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING, ${NO_PARTS_NO_IDLE_BARS.join(', ')})`;
   const noIdleFiles = ['idle_frames', 'contact.png', 'motion_heat.png'].filter((f) => existsSync(join(noIdle.root, 'out', f)));
   say(
     'CK57_WITHOUT_AN_IDLE_ONLY_THE_GATE_MEASURES_AND_THE_PASS_LINE_CARRIES_THE_SKIP_COUNT',
@@ -361,7 +368,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       NO_PARTS_NO_IDLE_BARS.every((n) => lineOf(noIdle.out, n).startsWith(`${n}: SKIP — ${NO_PARTS}`)) &&
       ['CHAIN_LAG', 'TEXTURE_STRETCH'].every((n) => reasonOf(noIdle.fig, n).startsWith(NO_IDLE)) &&
       PARTS_LINES.every((n) => reasonOf(noIdle.fig, n).startsWith(NO_PARTS) && reasonOf(noIdle.fig, n).includes(`; ${NO_IDLE}`)) &&
-      summaryOf(noIdle.out) === wantSummary0 &&
+      summaryOf(noIdle.out).startsWith('check: PASS; 1 of ') && summaryMatchesBarOutcomes(summaryOf(noIdle.out), noIdle.fig) &&
       noIdleFiles.length === 0 &&
       JSON.stringify(noIdle.src) === JSON.stringify(withIdle.src),
     `exit ${noIdle.status}; "${summaryOf(noIdle.out)}"; skipped ${JSON.stringify(Object.keys(skippedNo ?? {}))}; CHAIN_LAG ${reasonOf(noIdle.fig, 'CHAIN_LAG').slice(0, 9)}…, TEXTURE_STRETCH ${reasonOf(noIdle.fig, 'TEXTURE_STRETCH').slice(0, 9)}…; idle outputs written: ${noIdleFiles.join(', ') || 'none'}; ${SOURCE_LINE} ${JSON.stringify(noIdle.src) === JSON.stringify(withIdle.src) ? 'identical to the run with an idle' : 'DIFFERENT from the run with an idle'}`,
@@ -628,9 +635,19 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
   const defaultSummary = summaryOf(defaultRun.out);
   say(
     'CK67_THE_DEFAULT_RUN_COUNTS_ITS_BARS_AND_WRITES_NO_KEY_IT_DID_NOT_WRITE_BEFORE',
-    defaultRun.status === 0 && defaultSummary === `check: PASS; 5 of ${BARS.length + 1} bar(s) measured, 5 skipped (${JUDGEMENT_LINES.filter((n) => n !== 'BREATH_VISIBLE').join(', ')})` && !defaultRun.out.includes(`${SOURCE_LINE}:`),
+    defaultRun.status === 0 && defaultSummary.startsWith('check: PASS; 5 of ') &&
+      summaryMatchesBarOutcomes(defaultSummary, defaultFig) && !defaultRun.out.includes(`${SOURCE_LINE}:`),
     `"${defaultSummary}"; ${SOURCE_LINE} printed: ${defaultRun.out.includes(`${SOURCE_LINE}:`)}`,
-    'The default console summary keeps its existing count. The gate, loop, seam, torso breath and idle folds measure on this two-part fixture. CK01 checks the report keys and the closed outcome map.',
+    'The gate, loop, seam, torso breath and idle folds measure on this two-part fixture. CK01 checks the report keys and the closed outcome map.',
+  );
+  const droppedSkip = defaultSummary.replace(', SEAM_OVER_RANGE', '');
+  say(
+    'CK1687_RIG_SUMMARY_MATCHES_WRITTEN_BAR_OUTCOMES',
+    defaultRun.status === 0 && checkBarIs(defaultFig, 'SEAM_OVER_RANGE', 'no-joint-range') &&
+      summaryMatchesBarOutcomes(defaultSummary, defaultFig) && droppedSkip !== defaultSummary &&
+      !summaryMatchesBarOutcomes(droppedSkip, defaultFig),
+    `"${defaultSummary}"; deleting SEAM_OVER_RANGE with the same totals rejected: ${!summaryMatchesBarOutcomes(droppedSkip, defaultFig)}`,
+    'The rig check names every skipped bar in the written report, including the absent joint range. Deleting that name while keeping the counts fails the comparison.',
   );
 }
 
@@ -3403,7 +3420,9 @@ function runLimbCheckCases(say: (name: string, ok: boolean, detail: string, why:
         onlyFailedCheckBar(pinned.fig, LIMB_LINE) &&
         rows(pinned.fig) === `FAIL ${all.replace('forearm_r:PASS', 'forearm_r:FAIL+hip')}` &&
         failed.trim() === wantFail &&
-        summary(pinned.out) === 'check: FAIL — 1 bar(s) not met; 9 of 13 bar(s) measured, 4 skipped (BLINK_NO_HOLE, TIP_OVER_ROOT, FEET_STAY_LEVEL, STRESS_OFF_CHAIN); 0 warning(s) (SEAM_OVER_MOTION, not a bar)' &&
+        summary(pinned.out).startsWith('check: FAIL — 1 bar(s) not met; 9 of ') &&
+        summaryMatchesBarOutcomes(summary(pinned.out), pinned.fig) &&
+        summary(pinned.out).endsWith('; 0 warning(s) (SEAM_OVER_MOTION, not a bar)') &&
         alone.status === 0 &&
         rows(alone.fig) === `PASS ${all}` &&
         barsNotMet(pinned.fig ?? {}).join(',') === LIMB_LINE &&
@@ -8422,7 +8441,7 @@ function runCheckFixtureCases(inputScope: CheckReadScope): number {
       'issue #1273: 0, -1, 1.5, "abc" and "" are each refused by name under PACK_PAGE_SIZE with the value found and the value required before any stage runs or writes',
     );
 
-    runSourceCases(dir, say, ok);
+    runSourceCases(dir, say, ok, fig);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -9592,7 +9611,8 @@ function runFeetLevelCases(say: (name: string, ok: boolean, detail: string, why:
         near(worstOf(level.fig).degrees, 0) &&
         JSON.stringify(withoutCheckRows(worstOf(level.fig).through)) === '[{"bone":"foot","inherit":"noRotationOrReflection"}]' &&
         keys.indexOf(LEVEL_LINE) === keys.indexOf(FOLD_LINE) + 1 &&
-        summary(level.out).startsWith('check: PASS; 7 of 11 bar(s) measured'),
+        summary(level.out).startsWith('check: PASS; 7 of ') &&
+        summaryMatchesBarOutcomes(summary(level.out), level.fig),
       `tilted: ${show(tilted)}; ${tiltFail?.trim().slice(0, 400) ?? 'no FAIL line'}… | level: ${show(level)}; key after ${keys[keys.indexOf(LEVEL_LINE) - 1] ?? 'nothing'}`,
       "issue #348: a foot bone inheriting its shin's rotation tilts the shoe exactly as far as the shin turns (#347's measurement), which no bar saw; read off rig-c's posed geometry, the planted 30-degree kick fails naming the part, the foot bone, the shin and the inherit the turn came through, and the same kick with the foot declared noRotationOrReflection holds the shoe at its setup angle. The bar is HQ's ±10 degrees and is printed as HQ's",
     );
@@ -9627,7 +9647,8 @@ function runFeetLevelCases(say: (name: string, ok: boolean, detail: string, why:
     const beside = rooted.out.split('\n').find((l) => l.includes('beside the idle:')) ?? '';
     say(
       'CK408_A_SHOE_ON_ROOT_HANGS_FROM_NOTHING_SO_NO_LINE_IS_WRITTEN_AND_NOTHING_ELSE_MOVES',
-      rooted.status === 0 && rooted.fig !== null && !(LEVEL_LINE in rooted.fig) && !rooted.out.includes(`${LEVEL_LINE}:`) && beside.endsWith(`${FOLD_LINE} reads each for folds, every other bar here reads the idle`) && summary(rooted.out).startsWith('check: PASS; 6 of 10 bar(s) measured'),
+      rooted.status === 0 && rooted.fig !== null && !(LEVEL_LINE in rooted.fig) && !rooted.out.includes(`${LEVEL_LINE}:`) && beside.endsWith(`${FOLD_LINE} reads each for folds, every other bar here reads the idle`) && summary(rooted.out).startsWith('check: PASS; 6 of ') &&
+        summaryMatchesBarOutcomes(summary(rooted.out), rooted.fig),
       `shoe on root: ${show(rooted)}; ${beside.trim()}`,
       'every public example carries its shoes on root; a rig with no foot under another bone writes the check.json keys and the lines it wrote before (the chain suite holds the examples\' check.json)',
     );
@@ -9723,7 +9744,7 @@ function runAnimationFoldCases(say: (name: string, ok: boolean, detail: string, 
         foldOf(ok.fig)?.fps === 12 &&
         okKeys.indexOf(FOLD_LINE) === okKeys.indexOf('TEXTURE_STRETCH') + 1 &&
         summary(ok.out).startsWith('check: PASS; ') &&
-        summary(ok.out).includes(' of 10 bar(s) measured') &&
+        summaryMatchesBarOutcomes(summary(ok.out), ok.fig) &&
         !existsSync(join(ok.outDir, '_folds')) &&
         red.status === 1 &&
         red.fig?.PASS === false &&
@@ -10156,7 +10177,7 @@ function runAnimationFoldCases(say: (name: string, ok: boolean, detail: string, 
         rows(idleCalm.fig).length === 0 &&
         calmKeys.indexOf(FOLD_LINE) === calmKeys.indexOf('TEXTURE_STRETCH') + 1 &&
         foldPrinted(idleCalm.out).some((l) => l.startsWith(`  ${FOLD_LINE}: PASS — 1 animation(s) read by rigc render --folds at 12 fps (idle): 0 folding mesh(es)`)) &&
-        summary(idleCalm.out).includes(' of 10 bar(s) measured') &&
+        summaryMatchesBarOutcomes(summary(idleCalm.out), idleCalm.fig) &&
         !idleCalm.out.includes('beside the idle: ') &&
         idleRed.status === 1 &&
         foldOf(idleRed.fig)?.status === 'FAIL' &&
@@ -10318,7 +10339,8 @@ function runStressCases(say: (name: string, ok: boolean, detail: string, why: st
         regLine?.status === 'SKIP' &&
         String(regLine?.reason) === '"cloth": it is not a weighted mesh, so it rides one bone whole and cannot stretch' &&
         fails(reg.out).length === 0 &&
-        summary(reg.out).includes(`, ${STRESS_LINE})`) &&
+        checkBarIs(reg.fig, STRESS_LINE, 'no-readable-binding') &&
+        summaryMatchesBarOutcomes(summary(reg.out), reg.fig) &&
         plainRig.status === 0 &&
         pl.fig !== null &&
         !(STRESS_LINE in pl.fig) &&

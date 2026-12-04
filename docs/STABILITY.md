@@ -1585,9 +1585,14 @@ by its object key, the unique authored requirement name, and carries its
 verdict in the entry's `status` field. Input, execution and publication
 refusals can exit without a completed report.
 
-Reports keep their existing statuses and have no bar-map entries. A WARN
-is never a bar outcome, so a consumer that refuses on FAIL does not
-refuse on a WARN, matching the exit code. The outer `SEAM_OVER_MOTION.status`
+The `check` summary and the successful `compose` summary count the
+top-level `bar_outcomes` below. PASS and FAIL count as measured, and SKIP
+entries are named in report order. Every entry in the map belongs to the
+count, including bars skipped because their declaration is absent.
+Separate readings such as `JOINT_CONTACT`, `SOURCE_EXPOSURE`,
+`CLOTH_SETTLES`, `PHYSICS_CONTRIBUTES`, `figure_openings`,
+`SETUP_SEAM_TRANSMISSION`, and `slider_stretch` have no bar-map entry.
+The outer `SEAM_OVER_MOTION.status`
 remains a diagnostic and the bar uses the precedence below. The outer
 precedence (issue #1592) is body-root `FAIL`, full `SKIP` (no reading or an
 explicit skip reason), `WARN`, partial `SKIP`, then `CLEAR`. Partial `SKIP`
