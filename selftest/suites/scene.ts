@@ -5403,6 +5403,10 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           motion_seams: [{ part: 'limbhero:upper', neighbour: 'limbhero:lower' }],
           seam_over_motion: { required: true },
         }));
+        const d3Breath = {
+          bone: 'limbhero:arm0', property: 'translatey',
+          keys: [{ t: 0, v: [0] }, { t: 0.25, v: [2] }, { t: 0.5, v: [0] }, { t: 0.75, v: [-2] }, { t: 1, v: [0] }],
+        };
         const d3ClosedScene = join(dir1679, 'd3-closed.json');
         writeFileSync(d3ClosedScene, sceneText({
           canvas: { width: 48, height: 48 },
@@ -5412,7 +5416,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             idle: {
               duration: 1,
               loop: true,
-              tracks: [{ bone: 'limbhero:arm0', property: 'translatey', keys: [{ t: 0, v: [0] }, { t: 0.25, v: [2] }, { t: 0.5, v: [0] }, { t: 0.75, v: [-2] }, { t: 1, v: [0] }] }],
+              tracks: [d3Breath],
             },
           },
         }));
@@ -5430,7 +5434,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             idle: {
               duration: 1,
               loop: true,
-              tracks: [{ bone: 'limbhero:arm0', property: 'translatey', keys: [{ t: 0, v: [0] }, { t: 0.25, v: [2] }, { t: 0.5, v: [0] }, { t: 0.75, v: [-2] }, { t: 1, v: [0] }] }],
+              tracks: [d3Breath],
             },
           },
         }));
@@ -5446,7 +5450,24 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const d3Cells = existsSync(d3CellsPath) ? readJsonFile(d3CellsPath) : null;
         const d3FirstFrame = Array.isArray(d3Cells?.frames) ? (d3Cells.frames[0] as Record<string, unknown> | undefined) : undefined;
 
-        say(
+        type SeamDiagnostic = { label: string; run: ReturnType<typeof runCli>; check?: ReturnType<typeof readJsonFile> };
+        const saySeamCase = (name: string, ok: boolean, detail: string, why: string, ...diagnostics: SeamDiagnostic[]): void => {
+          const failures = ok ? [] : diagnostics.map(({ label, run, check }) => {
+            const lines = run.out.split('\n').map(line => line.trim()).filter(Boolean);
+            const pertinent = [...new Set([...lines.filter(line => /\bFAIL\b/.test(line)), ...lines.slice(-4)])];
+            const legacy = check === undefined ? '' : check === null ? '; legacy check.json absent'
+              : `; legacy PASS=${String(check.PASS)}, failing bars=[${barsNotMet(check).join(', ')}]`;
+            return `${label} exit=${run.status}${legacy}; CLI: ${pertinent.join(' | ') || '<no output>'}`;
+          });
+          say(name, ok, [detail, ...failures].join('; '), why);
+        };
+        const legacySeamGreen = (check: ReturnType<typeof readJsonFile>): boolean => {
+          if (check?.PASS !== true || !checkBarIs(check, 'BREATH_VISIBLE', 'PASS') || !checkBarIs(check, MOTION_SEAM_LINE, 'PASS')) return false;
+          const seam = check[MOTION_SEAM_LINE] as { required?: { status?: string } } | undefined;
+          return seam?.required?.status === 'PASS';
+        };
+
+        saySeamCase(
           'SC1679H_COMPOSED_SEAM_OVER_MOTION_REQUIRED_PASSES_CLOSED_AND_FAILS_OPEN',
           d3ClosedRun.status === 0 &&
             d3ClosedFig?.PASS === true &&
@@ -5458,6 +5479,8 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             d3FirstFrame?.pair === 'limbhero:upper|limbhero:lower',
           `closed exit=${d3ClosedRun.status}, required=${String(d3ClosedReq?.status)}; open exit=${d3OpenRun.status}, cellsWritten=${existsSync(d3CellsPath)}, firstPair=${String(d3FirstFrame?.pair)}`,
           'issue #1679: composed check evaluates seam_over_motion.required on per-character seam renders rather than failing on the stock no-parts placeholder, and writes prefixed seam-cells.json evidence when a seam opens to background',
+          { label: 'closed compose', run: d3ClosedRun, check: d3ClosedFig },
+          { label: 'open compose', run: d3OpenRun, check: d3OpenFig },
         );
 
         type BoundReport = {
@@ -5474,20 +5497,33 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const openBound = boundReport(d3OpenOut);
         const background = openBound?.pairs[0]?.frames.find(row => row.finding === 'REQUIRED_BACKGROUND');
         const provedFail = verifyBound(d3OpenOut, request24);
-        say('SC1682A_BOUND_RENDER_REPORTS_REQUIRED_BACKGROUND_WITH_FRAME_AND_CELLS',
+        saySeamCase('SC1682A_BOUND_RENDER_REPORTS_REQUIRED_BACKGROUND_WITH_FRAME_AND_CELLS',
           openBound?.verdict.status === 'FAIL' && openBound.frame_count === 25 && (background?.gap_open?.px ?? 0) > 0 &&
             provedFail.status === 1 && provedFail.out.includes('bound motion seams: FAIL — OPENING'),
           `verified exit=${provedFail.status}; first background=${JSON.stringify(background ?? null)}; failing pair/frames=${openBound?.verdict.failing_frames}`,
-          'The bound verdict reads Core gapOpen on the full scene and retains the failed frame, cell count, world cell size and box.');
+          'The bound verdict reads Core gapOpen on the full scene and retains the failed frame, cell count, world cell size and box.',
+          { label: 'open compose', run: d3OpenRun, check: d3OpenFig }, { label: 'open verifier', run: provedFail });
 
-        writeMotionSeamPairBuild(join(dir1679, 'bound-closed'), false, 4);
+        const boundDuration = 4;
+        writeMotionSeamPairBuild(join(dir1679, 'bound-closed'), false, boundDuration);
         const boundScene = join(dir1679, 'bound-scene.json');
+        // Repeat the closed D3 torso translation on its original one-second grid.
+        // Both drawings descend from arm0, so this is common motion to the pair.
+        const boundBreath = {
+          ...d3Breath,
+          keys: [
+            ...Array.from({ length: boundDuration }, (_, second) =>
+              d3Breath.keys.slice(0, -1).map(key => ({ ...key, t: second + key.t }))).flat(),
+            { t: boundDuration, v: [0] },
+          ],
+        };
+        const boundIdle = { duration: boundDuration, loop: true, tracks: [boundBreath] };
         const boundSceneBody = {
           canvas: { width: 48, height: 48 },
           characters: [{ id: 'limbhero', build: 'bound-closed', offset: [4, 4] }],
           order: ['limbhero'],
         };
-        writeFileSync(boundScene, sceneText(boundSceneBody));
+        writeFileSync(boundScene, sceneText({ ...boundSceneBody, animations: { idle: boundIdle } }));
         const boundOut = join(dir1679, 'bound-out');
         const boundDir = join(boundOut, COMPOSE_SEAMS_DIR);
         const boundArgs = ['compose', '--scene', boundScene, '--out', boundOut, '--requirements', seamReqPath, '--no-extremes'];
@@ -5496,9 +5532,11 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const unbound = runCli(boundArgs);
         const staleCleared = !existsSync(boundDir);
         const checkPath = join(boundOut, 'check', 'check.json');
+        const unboundCheck = readJsonFile(checkPath);
         const legacyPaths = [checkPath, join(boundOut, 'scene.json'), join(boundOut, COMPOSE_RUN_FILE)];
         const before = legacyPaths.map(path => existsSync(path) ? readFileSync(path) : null);
         const bound24 = runCli([...boundArgs, '--motion-seams', request24]);
+        const bound24Check = readJsonFile(checkPath);
         const read24 = boundReport(boundOut);
         const ok24 = verifyBound(boundOut, request24);
         const inventoryPath = join(boundDir, 'inventory.json');
@@ -5507,22 +5545,24 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           frames: Array<{ path: string; sha256: string }>;
         }).frames;
         const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-        say('SC1682B_FOUR_SECONDS_AT_24_FPS_MEASURES_ALL_97_PNG_FRAMES',
-          bound24.status === 0 && ok24.status === 0 && read24?.fps === 24 && read24.frame_count === 97 &&
+        saySeamCase('SC1682B_FOUR_SECONDS_AT_24_FPS_MEASURES_ALL_97_PNG_FRAMES',
+          bound24.status === 0 && legacySeamGreen(bound24Check) && ok24.status === 0 && read24?.fps === 24 && read24.frame_count === 97 &&
             read24.verdict.status === 'PASS' && read24.verdict.measured === 97 && read24.verdict.skipped === 0 &&
             read24.pairs.length === 1 && read24.pairs[0].a === 'limbhero:upper' && read24.pairs[0].b === 'limbhero:lower' &&
             read24.pairs[0].frames.every((row, index) => row.status === 'MEASURED' && row.index === index && row.time === index * (1 / 24)) &&
             read24.inventory_sha256 === sha(inventory24) && inventoryRows.length === 97 &&
             inventoryRows.every(row => existsSync(join(boundDir, row.path)) && sha(readFileSync(join(boundDir, row.path))) === row.sha256),
           `compose exit=${bound24.status}; verify exit=${ok24.status}; frame count=${read24?.frame_count}; verdict=${JSON.stringify(read24?.verdict)}; inventory_sha256=${read24?.inventory_sha256}`,
-          'Literal prefixed slot names resolve on the actual gated compose build; every endpoint-inclusive sample supplies both geometry and the published PNG.');
-        say('SC1682C_FLAG_OFF_NAMES_UNJUDGED_FRAMES_AND_LEGACY_OUTPUTS_MATCH',
-          unbound.status === 0 && staleCleared &&
+          'Literal prefixed slot names resolve on the actual gated compose build; every endpoint-inclusive sample supplies both geometry and the published PNG.',
+          { label: '24 fps compose', run: bound24, check: bound24Check }, { label: '24 fps verifier', run: ok24 });
+        saySeamCase('SC1682C_FLAG_OFF_NAMES_UNJUDGED_FRAMES_AND_LEGACY_OUTPUTS_MATCH',
+          unbound.status === 0 && legacySeamGreen(unboundCheck) && bound24.status === 0 && legacySeamGreen(bound24Check) && staleCleared &&
             unbound.out.includes('COMPOSE_MOTION_SEAMS_NOT_JUDGED — bound render frames were not judged') &&
             !bound24.out.includes('COMPOSE_MOTION_SEAMS_NOT_JUDGED') &&
             before.every((bytes, i) => bytes !== null && existsSync(legacyPaths[i]) && bytes.equals(readFileSync(legacyPaths[i]))),
           `flag off exit=${unbound.status}; flag on exit=${bound24.status}; stale bundle cleared=${staleCleared}`,
-          'Only the compose console carries the flag-off reason. The composed check report, scene report and compose receipt are byte identical.');
+          'Only the compose console carries the flag-off reason. The composed check report, scene report and compose receipt are byte identical.',
+          { label: 'flag-off compose', run: unbound, check: unboundCheck }, { label: 'flag-on compose', run: bound24, check: bound24Check });
 
         const firstPng = join(boundDir, 'frames', 'f0000.png');
         let changedPng = { status: -1, out: '' };
@@ -5539,16 +5579,20 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         }
         const okRestored = verifyBound(boundOut, request24);
         const bound12 = runCli([...boundArgs, '--motion-seams', request12]);
+        const bound12Check = readJsonFile(checkPath);
         const read12 = boundReport(boundOut);
         const ok12 = verifyBound(boundOut, request12);
         const wrongFps = verifyBound(boundOut, request24);
-        say('SC1682D_CONSUMER_REFUSES_12_FOR_24_AND_CHANGED_PNG_WITH_SAME_FPS',
+        saySeamCase('SC1682D_CONSUMER_REFUSES_12_FOR_24_AND_CHANGED_PNG_WITH_SAME_FPS',
           changedPng.status === 1 && changedPng.out.includes('COMPOSE_MOTION_SEAMS_INVENTORY') && changedPng.out.includes('f0000.png') &&
-            okRestored.status === 0 && bound12.status === 0 && ok12.status === 0 && read12?.frame_count === 49 &&
+            okRestored.status === 0 && bound12.status === 0 && legacySeamGreen(bound12Check) && ok12.status === 0 && read12?.frame_count === 49 &&
             wrongFps.status === 1 && wrongFps.out.includes('COMPOSE_MOTION_SEAMS_FPS') && wrongFps.out.includes('12 fps; consumer requires 24 fps'),
           `changed PNG exit=${changedPng.status}; restored exit=${okRestored.status}; 12 fps compose exit=${bound12.status}, count=${read12?.frame_count}; 12-for-24 exit=${wrongFps.status}` +
             `; 12 fps verdict=${JSON.stringify(read12?.verdict)}; inventory_sha256=${read12?.inventory_sha256}; binding_sha256=${read12?.binding_sha256}`,
-          'The same-fps byte plant holds its report and inventory fixed, while the fps plant substitutes a real, individually verifiable 49-frame bundle.');
+          'The same-fps byte plant holds its report and inventory fixed, while the fps plant substitutes a real, individually verifiable 49-frame bundle.',
+          { label: '12 fps compose', run: bound12, check: bound12Check }, { label: '12 fps verifier', run: ok12 },
+          { label: 'changed PNG verifier', run: changedPng }, { label: 'restored PNG verifier', run: okRestored },
+          { label: '12-for-24 verifier', run: wrongFps });
 
         const reportPath = join(boundDir, 'report.json');
         const semanticPlants: Array<readonly [string, (report: Omit<BoundReport, 'binding_sha256'>) => void]> = [
@@ -5562,6 +5606,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           }],
         ];
         const semanticRefusals: boolean[] = [];
+        const semanticDiagnostics: SeamDiagnostic[] = [];
         if (read12 !== null && read12.pairs[0]?.frames[0] !== undefined) {
           const original = readFileSync(reportPath);
           try {
@@ -5571,6 +5616,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
               plant(body);
               writeFileSync(reportPath, rigJsonText({ ...body, binding_sha256: sha(Buffer.from(rigJsonText(body))) }));
               const result = verifyBound(boundOut, request12);
+              semanticDiagnostics.push({ label: reason, run: result });
               semanticRefusals.push(result.status === 1 && result.out.includes('COMPOSE_MOTION_SEAMS_BINDING') && result.out.includes(reason));
             }
           } finally {
@@ -5578,36 +5624,41 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           }
         }
         const semanticsRestored = verifyBound(boundOut, request12);
-        say('SC1682H_CONSUMER_REJECTS_SELF_DIGESTED_SEMANTIC_MISMATCHES',
+        saySeamCase('SC1682H_CONSUMER_REJECTS_SELF_DIGESTED_SEMANTIC_MISMATCHES',
           ok12.status === 0 && semanticRefusals.length === semanticPlants.length && semanticRefusals.every(Boolean) && semanticsRestored.status === 0,
           `before exit=${ok12.status}; rejected=${semanticRefusals.join(', ')}; restored exit=${semanticsRestored.status}`,
-          'Each plant recomputes the binding digest while leaving the packed build and frame bytes fixed.');
+          'Each plant recomputes the binding digest while leaving the packed build and frame bytes fixed.',
+          { label: '12 fps compose', run: bound12, check: bound12Check }, { label: 'before verifier', run: ok12 },
+          ...semanticDiagnostics, { label: 'restored verifier', run: semanticsRestored });
 
         writeFileSync(boundScene, sceneText({
           ...boundSceneBody,
-          animations: { idle: { duration: 4, loop: true, tracks: [{
+          animations: { idle: { ...boundIdle, tracks: [boundBreath, {
             bone: 'limbhero:arm1', property: 'translatey',
-            keys: [{ t: 0, v: [0] }, { t: 1 / 24, v: [-14] }, { t: 1 / 12, v: [0] }, { t: 4, v: [0] }],
+            keys: [{ t: 0, v: [0] }, { t: 1 / 24, v: [-14] }, { t: 1 / 12, v: [0] }, { t: boundDuration, v: [0] }],
           }] } },
         }));
         const betweenSamples = runCli([...boundArgs, '--motion-seams', request24]);
+        const betweenSamplesCheck = readJsonFile(checkPath);
         const spike = boundReport(boundOut);
         const failedRows = spike?.pairs[0]?.frames.filter(row => row.finding === 'REQUIRED_BACKGROUND');
-        say('SC1682E_ONLY_THE_CONSUMER_GRID_SEES_A_BETWEEN_SAMPLE_OPENING',
-          betweenSamples.status === 0 && readJsonFile(checkPath)?.PASS === true && spike?.verdict.status === 'FAIL' &&
+        saySeamCase('SC1682E_ONLY_THE_CONSUMER_GRID_SEES_A_BETWEEN_SAMPLE_OPENING',
+          betweenSamples.status === 0 && legacySeamGreen(betweenSamplesCheck) && spike?.verdict.status === 'FAIL' &&
             failedRows?.length === 1 && failedRows[0].index === 1 && failedRows[0].time === 1 / 24 && (failedRows[0].gap_open?.px ?? 0) > 0,
           `compose exit=${betweenSamples.status}; bound verdict=${spike?.verdict.status}; failures=${JSON.stringify(failedRows ?? [])}`,
-          'A scene-authored downstroke at frame 1 of 24 fps is between the existing 12 fps samples. Its bound verdict has its own failure while compose check stays green.');
+          'A scene-authored downstroke at frame 1 of 24 fps is between the existing 12 fps samples. Its bound verdict has its own failure while compose check stays green.',
+          { label: 'between-sample compose', run: betweenSamples, check: betweenSamplesCheck });
 
         writeFileSync(boundScene, sceneText({
           ...boundSceneBody,
-          animations: { idle: { duration: 4, loop: true, tracks: [{ bone: 'limbhero:arm0', property: 'translatey', keys: [{ t: 0, v: [0] }, { t: 4, v: [4] }] }] } },
+          animations: { idle: { ...boundIdle, tracks: [{ ...d3Breath, keys: [{ t: 0, v: [0] }, { t: boundDuration, v: [4] }] }] } },
         }));
         const openLoop = runCli([...boundArgs, '--motion-seams', request24]);
-        say('SC1682F_BOUND_RENDER_PRESERVES_COMPOSE_LOOP_CLOSURE',
+        saySeamCase('SC1682F_BOUND_RENDER_PRESERVES_COMPOSE_LOOP_CLOSURE',
           openLoop.status === 1 && openLoop.out.includes('SCENE_ANIMATION_LOOP_CLOSES') && !existsSync(boundDir) && !existsSync(checkPath),
           `open loop exit=${openLoop.status}; bundle present=${existsSync(boundDir)}; check present=${existsSync(checkPath)}`,
-          'An authored open endpoint fails the compose loop gate before a bound render can be published.');
+          'An authored open endpoint fails the compose loop gate before a bound render can be published.',
+          { label: 'open-loop compose', run: openLoop, check: readJsonFile(checkPath) });
 
         writeMotionSeamPairBuild(join(dir1679, 'bound-no-band'), false, 1, true);
         writeFileSync(boundScene, sceneText({
@@ -5617,12 +5668,13 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const noBand = runCli([...boundArgs, '--motion-seams', request12]);
         const skipped = boundReport(boundOut);
         const skipVerified = verifyBound(boundOut, request12);
-        say('SC1682G_DRAWN_WITHOUT_A_SETUP_BAND_IS_NAMED_AND_CANNOT_PASS_REQUIRED',
+        saySeamCase('SC1682G_DRAWN_WITHOUT_A_SETUP_BAND_IS_NAMED_AND_CANNOT_PASS_REQUIRED',
           noBand.status === 1 && skipped?.verdict.status === 'FAIL' && skipped.verdict.skipped === 13 && skipped.verdict.measured === 0 &&
             skipped.pairs.length === 1 && skipped.pairs[0].frames.every(row => row.status === 'SKIP' && row.reason === 'NO_SETUP_BAND') &&
             skipVerified.status === 1 && skipVerified.out.includes('bound motion seams: FAIL — INCOMPLETE'),
           `compose exit=${noBand.status}; verified exit=${skipVerified.status}; verdict=${JSON.stringify(skipped?.verdict)}; first row=${JSON.stringify(skipped?.pairs[0]?.frames[0])}`,
-          'Both slots draw through the take and Core returns zero banded samples. Every frame is a named skip and required coverage fails.');
+          'Both slots draw through the take and Core returns zero banded samples. Every frame is a named skip and required coverage fails.',
+          { label: 'no-band compose', run: noBand, check: readJsonFile(checkPath) }, { label: 'no-band verifier', run: skipVerified });
 
         // (I) Fix D4 control: PHYSICS_CONTRIBUTES residuals at scale !== 1 normalize to the character's source rig units.
         const physCharDir = writeManifestBuild(join(dir1679, 'phys-char'));
