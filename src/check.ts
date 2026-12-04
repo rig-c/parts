@@ -12034,23 +12034,24 @@ function measureOneComposedCharacter(
 
   try {
     const images = typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : inp.rig.images;
-    let charBuildDir = ctx.buildDir;
-    let charIdle = ctx.idle;
-    if (!onlyCharacterInRig) {
-      charBuildDir = join(scratchDir, 'build');
+    // The composed idle already supplies the named bones, slots and frame
+    // indices. A scoped build is only needed for another raster or animation
+    // set. Keep its atlas packing because the raster checks measure pixels.
+    const charIdle = ctx.idle;
+    let scopedBuild: string | null = null;
+    const ensureScopedBuild = (): string => {
+      if (onlyCharacterInRig) return ctx.buildDir;
+      if (scopedBuild !== null) return scopedBuild;
+      const dir = join(scratchDir, 'build');
       const rigFile = join(scratchDir, 'rig.json');
       const motionFile = join(scratchDir, 'motion.json');
       writeFileSync(rigFile, JSON.stringify({ ...charRig, images }));
       writeFileSync(motionFile, JSON.stringify(charMotion));
-      const b = rigc(['build', '--rig', rigFile, '--motion', motionFile, '--out', charBuildDir, ...packedBuildArgs(mode)]);
+      const b = rigc(['build', '--rig', rigFile, '--motion', motionFile, '--out', dir, ...packedBuildArgs(mode)]);
       if (b.status !== 0) refuseIfAny(rigcFailed(`${packedBuildLabel(mode)} (character "${c.id}")`, b, buildGateLines(b.out)));
-      if (inp.idleDuration !== null) {
-        const charIdleDir = join(scratchDir, 'idle');
-        const ir = measured(['render', '--candidate', charBuildDir, '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--geometry', '--out', charIdleDir]);
-        if (ir.status !== 0) refuseIfAny(rigcFailed(`render --animation idle --geometry (character "${c.id}")`, ir, ir.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
-        charIdle = readFrameSet(charIdleDir);
-      }
-    }
+      scopedBuild = dir;
+      return dir;
+    };
 
     const scaledParts: PartsFile = s === 1
       ? prefParts
@@ -12093,9 +12094,10 @@ function measureOneComposedCharacter(
     const levelProblems: Problem[] = [];
     if (feet.length > 0 && charAnimNames.length > 0) {
       const levelScratch = join(scratchDir, 'level');
-      mkdirSync(levelScratch, { recursive: true });
-      if (charStripped === null) {
-        const fr = measured(['render', '--candidate', charBuildDir, '--folds', '--geometry', '--fps', String(IDLE_FPS), '--max', String(FOLD_RENDER_MAX), '--out', levelScratch]);
+      if (charStripped === null && charIdle !== null && charAnimNames.length === 1 && charAnimNames[0] === 'idle') {
+        level = levelLine(feet, charRig, [{ animation: 'idle', set: charIdle, geometryPath: join(charIdle.dir, GEOMETRY_FILE) }], IDLE_FPS, 0, levelProblems);
+      } else if (charStripped === null) {
+        const fr = measured(['render', '--candidate', ensureScopedBuild(), '--folds', '--geometry', '--fps', String(IDLE_FPS), '--max', String(FOLD_RENDER_MAX), '--out', levelScratch]);
         if (fr.status !== 0) refuseIfAny(rigcFailed(`render --folds --geometry --fps ${IDLE_FPS} (character "${c.id}")`, fr, fr.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
         const sets = readJson(join(levelScratch, 'frames.json'), []);
         const listed = sets !== null && Array.isArray(sets.sets) ? sets.sets.filter(isRecord) : [];
@@ -12112,8 +12114,8 @@ function measureOneComposedCharacter(
           mkdirSync(keyedDir, { recursive: true });
           writeFileSync(join(keyedDir, 'rig.json'), JSON.stringify({ ...charStripped.rig, images }));
           writeFileSync(join(keyedDir, 'motion.json'), JSON.stringify(charStripped.motion));
-          const kb = rigc(['build', '--rig', join(keyedDir, 'rig.json'), '--motion', join(keyedDir, 'motion.json'), '--out', join(keyedDir, 'build'), ...packedBuildArgs(mode)]);
-          if (kb.status !== 0) refuseIfAny(rigcFailed(`${packedBuildLabel(mode)} (character "${c.id}" level physics-off)`, kb, buildGateLines(kb.out)));
+          const kb = rigc(['build', '--rig', join(keyedDir, 'rig.json'), '--motion', join(keyedDir, 'motion.json'), '--out', join(keyedDir, 'build'), '--profile', 'spine']);
+          if (kb.status !== 0) refuseIfAny(rigcFailed(`build (character "${c.id}" level physics-off)`, kb, buildGateLines(kb.out)));
           const frOff = rigc(['render', '--candidate', join(keyedDir, 'build'), '--folds', '--geometry', '--fps', String(IDLE_FPS), '--max', String(FOLD_RENDER_MAX), '--out', join(keyedDir, 'render')]);
           if (frOff.status !== 0) refuseIfAny(rigcFailed(`render --folds --geometry (character "${c.id}" level physics-off)`, frOff, frOff.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
           const sets = readJson(join(keyedDir, 'render', 'frames.json'), []);
@@ -12145,7 +12147,7 @@ function measureOneComposedCharacter(
       const isoDir = join(scratchDir, 'isolated');
       const isolated = (label: string, ps: readonly PartRecord[]): FrameSet => {
         const dir = join(isoDir, label);
-        const r = measured(['render', '--candidate', charBuildDir, '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--slot', ps.map(p => p.name).join(','), '--out', dir]);
+        const r = measured(['render', '--candidate', ensureScopedBuild(), '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--slot', ps.map(p => p.name).join(','), '--out', dir]);
         if (r.status !== 0) refuseIfAny(rigcFailed(`render --animation idle --slot ${ps.map(p => p.name).join(',')}`, r, r.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
         return readFrameSet(dir);
       };
@@ -12225,7 +12227,7 @@ function measureOneComposedCharacter(
                       })),
                     }),
           };
-      physics = measurePhysicsContribution(charPhysicsRenderer, charBuildDir, charRig, charMotion, prefParts.parts.map(p => ({
+      physics = measurePhysicsContribution(charPhysicsRenderer, ctx.buildDir, charRig, charMotion, prefParts.parts.map(p => ({
         name: p.name,
         w: p.w,
         h: p.h,

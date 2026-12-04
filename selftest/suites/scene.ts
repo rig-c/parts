@@ -4882,7 +4882,21 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           order: ['alpha', 'beta'],
         }));
         const twoOut = join(dir1679, 'two-out');
-        const twoRun = runCli(['compose', '--scene', twoScene, '--out', twoOut, '--no-extremes']);
+        const twoBin = suiteRigc();
+        const twoRunner = rigcRunnerAt(twoBin, spawnRigc);
+        const twoCheckCalls: string[][] = [];
+        const twoResult = composeStage(
+          { scene: twoScene, out: twoOut, outputProfile: 'no-extremes' },
+          {
+            rig: twoRunner, checkBin: twoBin, scratch: join(dir1679, 'two-gate'),
+            check: args => {
+              twoCheckCalls.push([...args]);
+              return twoRunner(args);
+            },
+          },
+          () => {},
+        );
+        const twoExit = twoResult.stoppedAt === null && twoResult.check?.figures.PASS === true ? 0 : 1;
         const twoFig = readJsonFile(join(twoOut, 'check', 'check.json'));
         const twoChars = (twoFig?.characters ?? null) as Record<string, Record<string, unknown>> | null;
         const alphaOutcomes = (twoChars?.alpha?.bar_outcomes ?? null) as Record<string, { status?: string; reason?: string }> | null;
@@ -4908,7 +4922,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
 
         say(
           'SC1679A_TWO_CHARACTER_COMPOSED_CHECK_MEASURES_PER_CHARACTER_AND_ISOLATES_PLANTED_DEFECT',
-          twoRun.status === 0 &&
+          twoExit === 0 &&
             twoFig?.PASS === true &&
             twoChars !== null &&
             Object.keys(twoChars).join(',') === 'alpha,beta' &&
@@ -4926,8 +4940,22 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
             corruptBetaSeam === 'FAIL' &&
             twoCorruptRun.out.includes('CHECK_SEAM_WITHIN_BAR') &&
             twoCorruptRun.out.includes('character "beta"'),
-          `green exit ${twoRun.status}, characters=${twoChars === null ? 'none' : Object.keys(twoChars).join(',')}, alpha blink=${alphaOutcomes?.BLINK_NO_HOLE?.reason}; planted beta defect -> exit ${twoCorruptRun.status}, alpha seam=${String(corruptAlphaSeam)}, beta seam=${String(corruptBetaSeam)}`,
+          `green exit ${twoExit}, characters=${twoChars === null ? 'none' : Object.keys(twoChars).join(',')}, alpha blink=${alphaOutcomes?.BLINK_NO_HOLE?.reason}; planted beta defect -> exit ${twoCorruptRun.status}, alpha seam=${String(corruptAlphaSeam)}, beta seam=${String(corruptBetaSeam)}`,
           'issue #1679: compose measures parts-backed bars per character in declaration order with no no-parts skips, keeps character-specific skip reasons, and a defect planted in one character fails only that character',
+        );
+        const idleGeometryCalls = twoCheckCalls.filter(args => args[0] === 'render' && args.includes('--geometry') &&
+          args[args.indexOf('--animation') + 1] === 'idle');
+        const scopedBuildCalls = twoCheckCalls.filter(args => {
+          const out = args[args.indexOf('--out') + 1];
+          return args[0] === 'build' && out !== undefined && basename(out) === 'build' &&
+            ['_char_alpha', '_char_beta'].includes(basename(dirname(out)));
+        });
+        say(
+          'SC1684_COMPOSE_REUSES_IDLE_GEOMETRY_WITHOUT_CHARACTER_BUILDS',
+          twoExit === 0 && idleGeometryCalls.length === 1 && scopedBuildCalls.length === 0 &&
+            alphaOutcomes?.STILL_REGIONS_DARK?.status === 'PASS' && betaOutcomes?.STILL_REGIONS_DARK?.status === 'PASS',
+          `compose exit ${twoExit}; idle geometry renders=${idleGeometryCalls.length}; scoped builds=${scopedBuildCalls.length}`,
+          'issue #1684: both characters read their still regions from the one composed idle geometry export',
         );
 
         // (B) Scene with offset + scale: seam reads mapped boxes, standalone check --parts binds, planted defect fails seam.
