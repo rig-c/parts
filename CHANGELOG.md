@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.76.0 (2026-12-04)
+
+`compose` now writes a machine-readable report when it refuses, `TIP_OVER_ROOT` says why each part went unmeasured, and the check's physics-off loop render is much faster.
+
+**Read before upgrading:**
+
+* **`compose` writes `compose-refusal.json` when it refuses.** The report (`rig-compose-refusal/1`) holds `spec`, `parts_version`, `scene {path, sha256}`, `stage` (`compose`, `check` or `motion-seams`), `count` and `findings[] {code, object, detail, data}`, in console order. `detail` is the console sentence and must not be parsed. `data` is null except on `SCENE_WITH_IDLE_DURATION`, which carries the idle and clip periods and the search result. Every run clears the file first, and it and `compose-run.json` are never both present. Console output and the green path's `compose-run.json` bytes are unchanged. ([#1690](https://github.com/rig-c/parts/issues/1690))
+* **Every unmeasured `TIP_OVER_ROOT.parts` row carries `unmeasured_reason`.** The values are `declared_not_swinging`, `limb_segment`, `hybrid_band`, `no_attachment`, `empty_half` and `below_travel_floor`. `bar_outcomes.TIP_OVER_ROOT.reason` is `below-travel-floor` when the line SKIPs and every unmeasured row is below the travel floor; a mix keeps `no-reading`. A SKIP with swinging parts now always writes `instrument`, `parts` and `ratio_floor`. The field is additive: tracked `check.json` files gain only the `"unmeasured_reason"` line, and console output is unchanged. ([#1696](https://github.com/rig-c/parts/issues/1696))
+* **`check` and `compose`'s output check render only frames 0 and N of the physics-off loop build.** The keyed loop judge reads only those two frames, so the render now passes Core's `--frames-at`. `check.json`, console output and exit status are byte-identical on the seven cases measured, and the render dropped from 12.8 s to 0.27 s on a 12 s take and from 3.9 s to 0.46 s on the demo example (Apple M4, median of 3). This needs `@rig-c/core` 3.13.0, which this release depends on. ([#1704](https://github.com/rig-c/parts/issues/1704))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.76.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.75.0 (2026-12-04)
 
 `compose` can now judge motion seams on the consumer's own rendered frames, its composed check rebuilds less, and `layers --export` records which input it read.
