@@ -2179,6 +2179,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         `planted atlas texels ${packedDefects}; stage ${packed.stoppedAt}; ${packedFailure ?? lastLines(packedLogs.join('\n'), 3).join(' | ')}`,
         `${why}: only the atlas bytes returned from the green gate have lowered alpha`);
 
+      const cameraSource = scene(withCamera({ rest: stationary }));
       const cameraReports = [false, true].map(damageBinding => {
         const label = damageBinding ? 'binding-fail' : 'check-build-fail';
         const target = join(dir, label);
@@ -2192,7 +2193,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           }
           return result;
         };
-        const result = composeStage({ scene: source, out: target },
+        const result = composeStage({ scene: cameraSource, out: target },
           { rig: runner, check, checkBin: bin, scratch: join(dir, `gate-${label}`) }, () => {});
         return { target, result, refusal: readComposeRefusal(target) };
       });
