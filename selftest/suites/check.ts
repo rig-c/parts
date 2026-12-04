@@ -1188,7 +1188,7 @@ function runSweepCheckCases(report: FixtureCaseReporter): void {
       plain.status === 0 &&
         plain.fig !== null &&
         !(SWEEP_LINE in plain.fig) &&
-        !plain.out.includes(SWEEP_LINE) &&
+        !plain.out.split('\n').some(l => l.replace(/^\[check\] /, '').startsWith(`  ${SWEEP_LINE}:`)) &&
         !plainParts.includes('"range"') &&
         coveredParts.split('\n').filter((l) => l.includes('"range"')).length === 1 &&
         coveredParts.replace(/,\n\s*"range": \[\n?\s*0,\n?\s*120\n?\s*\]/, '') === plainParts &&
@@ -1198,7 +1198,7 @@ function runSweepCheckCases(report: FixtureCaseReporter): void {
         plainConfigNamed &&
         !existsSync(join(dir, 'covered', 'check', '_sweep')),
       `without a range: exit ${plain.status}, keys ${keys(plain.fig)}; range outcome: ${JSON.stringify(checkBarOutcomes(plain.fig)[SWEEP_LINE])} -> ${JSON.stringify(checkBarOutcomes(covered.fig)[SWEEP_LINE])}; other check bytes: ${sameOtherBytes ? 'the same bytes' : 'DIFFERENT'}; parts.json with the range less it: ${coveredParts.replace(/,\n\s*"range": \[\n?\s*0,\n?\s*120\n?\s*\]/, '') === plainParts ? 'the same bytes' : 'DIFFERENT'}`,
-      'opt-in by construction: a limb with no declared range is not posed, so its check renders, prints and writes exactly what it did; the planted negative is the covered build, which differs from this one by the range in parts.json, the sweep block and its outcome in check.json, and each build\'s own config and assembly config records (issues #607 and #1385)',
+      'opt-in by construction: a limb with no declared range is not posed, so it writes no sweep block and prints no sweep diagnostic; its SKIP still belongs in the bar summary; the planted negative is the covered build, which differs from this one by the range in parts.json, the sweep block and its outcome in check.json, and each build\'s own config and assembly config records (issues #607 and #1385)',
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -2019,7 +2019,7 @@ function runMotionRootTurnCases(home: string, configPath: string, full: string, 
 }
 
 /** Stock assemble/rig/render/check and both real CLI consumers; no substituted renderer or gate. */
-function runMotionRootRendererCases(home: string, legacyOutput: string, report: FixtureCaseReporter): void {
+function runMotionRootRendererCases(home: string, legacy: { out: string; fig: Record<string, unknown> | null }, report: FixtureCaseReporter): void {
   const { say, runCli } = fixtureChildDiagnostics(report);
   const dir = join(home, 'shoulder-root');
   mkdirSync(dir, { recursive: true });
@@ -2137,12 +2137,9 @@ function runMotionRootRendererCases(home: string, legacyOutput: string, report: 
     orderRender.status === 0 && poserName === 'core' && geometryEqualsPoser && actualOrders.join(',') === 'a,b,a',
     soRootDiagnostic({ renderExit: orderRender.status, poserName, geometryEqualsPoser, actualOrders }),
     'the normal gated public fixture has a draw-order offset key moving coat from before to after upperarm_r at0.5s, then restoring at1s. Stock geometry equals actual core-poser attachments on every frame; samples0/0.75/1s give reader owners a,b,a, contradicting a static slot roster. The middle sample is inside the keyed span, not on the accumulated1/12s boundary.');
-  const totalBars = (out: string): number | null => {
-    const match = out.match(/check: [^\n]*; (\d+) of (\d+) bar\(s\) measured/);
-    return match === null ? null : Number(match[2]);
-  };
-  const legacyBars = totalBars(legacyOutput);
-  const normalBars = totalBars(normal.out);
+  const summary = (out: string): string =>
+    out.split('\n').map(l => l.replace(/^\[check\] /, '')).find(l => l.startsWith('check: ')) ?? '';
+  const reports = [legacy, normal, torn, { out: direct.out, fig: directFig }];
   const namedPlant = printedFailLine({ code: 'CHECK_SEAM_OVER_MOTION', object: 'body-root seam "coat|upperarm_r" in "shoulder"', detail: 'planted formatter witness' });
   const matcherControls = soRootFailureLine(namedPlant) && soRootFailureLine('[check] ' + namedPlant) &&
     !soRootFailureLine(namedPlant.replace('CHECK_SEAM_OVER_MOTION', 'CHECK_OTHER')) &&
@@ -2154,11 +2151,12 @@ function runMotionRootRendererCases(home: string, legacyOutput: string, report: 
     onlyFailedCheckBar(torn.fig, MOTION_SEAM_LINE) && onlyFailedCheckBar(directFig, MOTION_SEAM_LINE) &&
     JSON.stringify(barsNotMet(torn.fig ?? {})) === JSON.stringify([MOTION_SEAM_LINE]) &&
     JSON.stringify(barsNotMet(directFig ?? {})) === JSON.stringify([MOTION_SEAM_LINE]) &&
-    legacyBars !== null && normalBars === legacyBars + 1 && totalBars(torn.out) === normalBars && totalBars(direct.out) === normalBars &&
+    checkBarIs(legacy.fig, MOTION_SEAM_LINE, 'no-root-gate') && checkBarIs(normal.fig, MOTION_SEAM_LINE, 'PASS') &&
+    reports.every(r => summaryMatchesBarOutcomes(summary(r.out), r.fig)) &&
     [torn.out, direct.out].every(out => soRootFailureLine(out) && out.includes('check: FAIL — ') && out.includes(MOTION_SEAM_LINE + ': FAIL'));
   say('SO19_ROOT_FAILURE_REACHES_REAL_CHECK_AND_BUILD_PASS_TALLY_AND_EXIT', forwarded,
     soRootDiagnostic({ buildExit: torn.status, checkExit: direct.status, buildBars: barsNotMet(torn.fig ?? {}), checkBars: barsNotMet(directFig ?? {}),
-      totalBars: [legacyBars, normalBars, totalBars(torn.out), totalBars(direct.out)], matcherControls, escapedControls,
+      summaries: reports.map(r => summary(r.out)), matcherControls, escapedControls,
       children: forwarded ? undefined : { build: torn.out, check: direct.out } }),
     'real build and check both write PASS=false, retain only the new failed root bar, print its named failure and counted failed summary, and return1; escaped diagnostics cannot inject child FAIL lines into the tally.');
   runMotionRootTurnCases(normal.home, join(dir, 'normal.json'), join(dir, 'full'), join(dir, 'head'), say);
@@ -2799,7 +2797,7 @@ function runMotionSeamCases(report: FixtureCaseReporter): void {
       "issue #493 bar 2, the planted negatives of SO01: a line that prints its head and no WARN is what a dropped warning looks like, and SO01's predicate finds no WARN in it; with the floor removed every frame rigc names open is reported, which is what the floor exists to keep from the one-cell cracks — so the floor is seen to move something",
     );
 
-    const wl = lines(whole.out).filter((l) => l.includes(MOTION_SEAM_LINE));
+    const wl = lines(whole.out).filter((l) => l.startsWith(`  ${MOTION_SEAM_LINE}:`));
     say(
       'SO03_WITH_NO_NEIGHBOUR_PAIR_DECLARED_THE_LINE_IS_A_SKIP_NAMING_WHY_AND_CHECK_JSON_HAS_NO_KEY',
       whole.status === 0 &&
@@ -2835,7 +2833,7 @@ function runMotionSeamCases(report: FixtureCaseReporter): void {
       `pairs ${JSON.stringify(both.map((p) => `${p.pair} <- ${p.declared.join(' + ')}`))}; floor: 1 in 1 ${openingOverFloor({ px: 1, cell: 1, box: box(1, 1) })}, 5 in a line of 5 ${openingOverFloor({ px: 5, cell: 1, box: box(5, 1) })}, a 2x2 block ${openingOverFloor({ px: 4, cell: 1, box: box(2, 2) })}; runs ${frameRuns([0, 1, 2, 4, 6, 7])}`,
       "a pair is a limb's two segments at a joint, or a seam requirement's two parts, and one pair however many declare it, in either order; the floor counts in rig-c's cells — a line one cell deep holds at most as many cells as its box is long, a 2x2 hole already more — so it reads the same at any cell size",
     );
-    runMotionRootRendererCases(dir, cut.out, say);
+    runMotionRootRendererCases(dir, cut, say);
     runMotionSeamWorldIntegration(dir, say, ln);
     runSeamRequiredCases(dir, built, say, runCli);
     runMotionSeamCoverageCases(dir, say, runCli);
