@@ -154,7 +154,42 @@ export interface SceneTarget {
   points: TargetPoint[];
 }
 
+export interface VisibleSwayRequest {
+  character?: string;
+  part: string;
+  slot: string;
+  attachment: string;
+  threshold_px: number;
+}
+
+function visibleSwayRequest(raw: unknown, object: string, problems: Problem[]): VisibleSwayRequest | undefined {
+  if (!isRecord(raw)) {
+    problems.push({ code: 'REQUIREMENTS_FIELD', object, detail: 'requires an object with part, slot, attachment, threshold_px and optional character' });
+    return;
+  }
+  const fields = ['part', 'slot', 'attachment', 'character', 'threshold_px'];
+  const start = problems.length;
+  for (const key of Object.keys(raw)) {
+    if (!fields.includes(key)) problems.push({ code: 'REQUIREMENTS_FIELD', object: `${object}.${key}`, detail: 'is not a visible_sway field' });
+  }
+  for (const key of ['part', 'slot', 'attachment', ...(raw.character === undefined ? [] : ['character'])]) {
+    const value = raw[key];
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      problems.push({ code: 'REQUIREMENTS_FIELD', object: `${object}.${key}`, detail: 'requires an explicit non-blank name' });
+    }
+  }
+  if (!finite(raw.threshold_px) || raw.threshold_px < 0) {
+    problems.push({ code: 'REQUIREMENTS_FIELD', object: `${object}.threshold_px`, detail: 'requires an explicit finite nonnegative number of output pixels' });
+  }
+  if (problems.length !== start) return;
+  return {
+    ...(typeof raw.character === 'string' ? { character: raw.character } : {}),
+    part: raw.part as string, slot: raw.slot as string, attachment: raw.attachment as string, threshold_px: raw.threshold_px as number,
+  };
+}
+
 export interface RequirementsFile {
+  visible_sway?: VisibleSwayRequest;
   path: string;
   fps?: number;
   targets: SceneTarget[];
@@ -362,7 +397,7 @@ export function readRequirements(path: string): RequirementsFile {
     problems.push({ code: 'REQUIREMENTS_SELF_TARGET', object: `${label} field "target"`, detail });
   };
   if (raw.spec !== REQUIREMENTS_SPEC) field(`${at} field "spec"`, `is ${JSON.stringify(raw.spec)}; ${JSON.stringify(REQUIREMENTS_SPEC)} is required`);
-  for (const k of Object.keys(raw)) if (!['spec', 'fps', 'targets', 'requirements', ...EXCEPTION_LISTS, 'may_fold', 'fixed_skeleton', 'cut_material', 'setup_painting', 'pinholes', 'seam_over_motion', 'motion_seams', 'boundary_colour', 'behind_seams', 'source_exposure'].includes(k) && !freeKey(k, raw[k])) field(`${at} field "${k}"`, 'is not a field this format reads (spec, fps, targets, requirements, source_exposure, not_planted, not_swinging, rises, rests, may_fold, fixed_skeleton, cut_material, setup_painting, pinholes, seam_over_motion, motion_seams, boundary_colour, behind_seams; note or *_note as a string; x-<name> as a record)');
+  for (const k of Object.keys(raw)) if (!['spec', 'fps', 'targets', 'requirements', ...EXCEPTION_LISTS, 'may_fold', 'fixed_skeleton', 'cut_material', 'setup_painting', 'pinholes', 'seam_over_motion', 'motion_seams', 'boundary_colour', 'behind_seams', 'source_exposure', 'visible_sway'].includes(k) && !freeKey(k, raw[k])) field(`${at} field "${k}"`, 'is not a field this format reads (spec, fps, targets, requirements, source_exposure, not_planted, not_swinging, rises, rests, may_fold, fixed_skeleton, cut_material, setup_painting, pinholes, seam_over_motion, motion_seams, boundary_colour, behind_seams; note or *_note as a string; x-<name> as a record)');
   if ('motion_seams' in raw) {
     // Shape uses the shared reader; actual names resolve against the rig and parts below.
     const names = new Set<string>();
@@ -380,6 +415,7 @@ export function readRequirements(path: string): RequirementsFile {
   if ('cut_material' in raw) problems.push(...jointMaterialProblems(raw.cut_material, `${at} cut_material`));
   if ('fixed_skeleton' in raw) problems.push(...fixedSkeletonProblems(raw.fixed_skeleton, `${at} fixed_skeleton`));
 
+  const visibleSway = raw.visible_sway === undefined ? undefined : visibleSwayRequest(raw.visible_sway, `${at} visible_sway`, problems);
   const requirements: Requirement[] = [];
   if (!Array.isArray(raw.requirements)) field(`${at} field "requirements"`, `is ${JSON.stringify(raw.requirements)}; an array of requirements is required (an empty one declares none)`);
   else {
@@ -564,7 +600,7 @@ export function readRequirements(path: string): RequirementsFile {
   }
   const fps = finite(raw.fps) ? raw.fps : undefined;
   refuseIfAny(problems);
-  return { path: at, fps, targets, requirements, not_planted: lists.not_planted, not_swinging: lists.not_swinging, rises: lists.rises, rests: lists.rests, may_fold: mayFold, ...(raw.motion_seams === undefined ? {} : { motion_seams: raw.motion_seams as MotionSeamDeclaration[] }), ...(raw.fixed_skeleton === undefined ? {} : { fixed_skeleton: raw.fixed_skeleton as FixedSkeleton }), ...(raw.cut_material === undefined ? {} : { cut_material: raw.cut_material as JointMaterial[] }), ...(raw.setup_painting === undefined ? {} : { setup_painting: raw.setup_painting as SetupPainting }), ...(raw.pinholes === undefined ? {} : { pinholes: { required: (raw.pinholes as PinholesDeclaration).required } }), ...(raw.seam_over_motion === undefined ? {} : { seam_over_motion: { required: (raw.seam_over_motion as SeamOverMotionDeclaration).required } }), ...(raw.boundary_colour === undefined ? {} : { boundary_colour: { max_step_excess: (raw.boundary_colour as BoundaryColour).max_step_excess } }), ...(raw.behind_seams === undefined ? {} : { behind_seams: raw.behind_seams as BehindSeams }), ...(raw.source_exposure === undefined ? {} : { source_exposure: { max_px: (raw.source_exposure as SourceExposure).max_px } }) };
+  return { path: at, fps, targets, requirements, ...(visibleSway === undefined ? {} : { visible_sway: visibleSway }), not_planted: lists.not_planted, not_swinging: lists.not_swinging, rises: lists.rises, rests: lists.rests, may_fold: mayFold, ...(raw.motion_seams === undefined ? {} : { motion_seams: raw.motion_seams as MotionSeamDeclaration[] }), ...(raw.fixed_skeleton === undefined ? {} : { fixed_skeleton: raw.fixed_skeleton as FixedSkeleton }), ...(raw.cut_material === undefined ? {} : { cut_material: raw.cut_material as JointMaterial[] }), ...(raw.setup_painting === undefined ? {} : { setup_painting: raw.setup_painting as SetupPainting }), ...(raw.pinholes === undefined ? {} : { pinholes: { required: (raw.pinholes as PinholesDeclaration).required } }), ...(raw.seam_over_motion === undefined ? {} : { seam_over_motion: { required: (raw.seam_over_motion as SeamOverMotionDeclaration).required } }), ...(raw.boundary_colour === undefined ? {} : { boundary_colour: { max_step_excess: (raw.boundary_colour as BoundaryColour).max_step_excess } }), ...(raw.behind_seams === undefined ? {} : { behind_seams: raw.behind_seams as BehindSeams }), ...(raw.source_exposure === undefined ? {} : { source_exposure: { max_px: (raw.source_exposure as SourceExposure).max_px } }) };
 }
 
 // ---------------------------------------------------------------------------

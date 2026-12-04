@@ -98,7 +98,7 @@ import { jointContactReading, type JointContactReading } from './jointcontact.ts
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { poseSlider, readModel, underNoSkin } from '@rig-c/core/core';
-import type { AttachmentPose, AttachmentRest, Candidate, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
+import type { AttachmentPose, AttachmentRest, Candidate, EnvironmentStep, Piece, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
 import { fillHoles } from './raster/morph.ts';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { argvPathFromOut, diagnosticSegment, diagnosticSiblings, unsafeSegmentReason } from './outputpaths.ts';
@@ -147,6 +147,7 @@ import {
   topmostIndex,
   TORSO_TAGS,
   halfTravels,
+  tipRootBands,
   chainToward,
   type Toward,
   type ChainEdge,
@@ -175,6 +176,7 @@ import {
   type RequirementLine,
   type MayFold,
   type RequirementsFile,
+  type VisibleSwayRequest,
   requirementProblem,
   type RequirementsSummary,
   requirementsSummary,
@@ -3151,6 +3153,7 @@ export interface CheckFigures {
   loop_physics?: LoopPhysics[];
   /** Core's met RGBA wrap-seam report for the shipped idle when a loop seam bar was declared (issue #1590). */
   loop_seam?: LoopSeamReport;
+  visible_sway?: VisibleSwayReading;
   /** The seam figures: null when there is no parts.json (issue #77); `skipped.seam` then says why. The two counts are frame pixels. */
   seam_mean: number | null;
   seam_px_over_40: number | null;
@@ -7389,6 +7392,13 @@ export function runCheck(
     if (wb !== null) take(() => resolveWindBand(wb, ready));
     refuseIfAny(refused);
   }
+  const visibleSwayRequest = reqFile?.visible_sway;
+  if (visibleSwayRequest !== undefined) {
+    rmSync(join(out, 'check.json'), { force: true });
+    requireVisibleSwayThreshold(visibleSwayRequest.threshold_px);
+  }
+  const visibleSwayTarget = visibleSwayRequest === undefined ? undefined
+    : resolveVisibleSwaySubject(inp, visibleSwayRequest, reqFile?.rises ?? []);
   // Issue #1473: every source-state map is verified before anything is built; a rig without one reads nothing here.
   if (hasSourceStateMaps(inp.parts)) readSourceStateMaps(inp.parts as PartsFile, inp.partsDir);
   // Issue #538: a motion with no animation gives check no render a schedule could pose — every frame it reads would be
@@ -8325,6 +8335,8 @@ export function runCheck(
   }
   if (inp.noParts !== null) skipped.seam = inp.noParts;
   const recordedEnv: CheckEnvironment | null = env === null ? null : { ...env, path: argvPathFromOut(env.path, outDir, process.cwd()) };
+  const visibleSway = visibleSwayRequest === undefined || visibleSwayTarget === undefined ? undefined
+    : measureVisibleSway(inp, buildDir, modelSha256, idleDir, idle, visibleSwayRequest, visibleSwayTarget);
   const readings: Omit<CheckFigures, 'spec' | 'bar_outcomes' | 'build' | 'PASS'> = {
     gate_spine_html_green: htmlGreen,
     rigc_entry: rigcEntry,
@@ -8333,6 +8345,7 @@ export function runCheck(
     loop_max_diff: loop === null ? null : loop.max,
     ...(loopPhysics === null ? {} : { loop_physics: loopPhysics.map(row => ({ ...row, ...checkRow('loop_physics', 'rig', false, []) })) }),
     ...(loopSeamEvidence === null ? {} : { loop_seam: loopSeamEvidence }),
+    ...(visibleSway === undefined ? {} : { visible_sway: visibleSway }),
     seam_mean: seam === null ? null : round3(seam.mean),
     seam_px_over_40: seam === null ? null : seam.over40,
     seam_px_over_80: seam === null ? null : seam.over80,
@@ -9173,7 +9186,7 @@ export function hangBone(rig: Record<string, unknown>, motion: Record<string, un
 }
 
 /** The same walk also identifies a link below the carrier for the art-grid policy. */
-function tipHang(rig: Record<string, unknown>, motion: Record<string, unknown>, part: string): { bone: string | null; onLink: boolean } {
+function tipHang(rig: Record<string, unknown>, motion: Record<string, unknown>, part: string, attachmentKey?: string): { bone: string | null; onLink: boolean } {
   const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord).filter((b) => typeof b.name === 'string');
   const parent = new Map(bones.map((b) => [String(b.name), typeof b.parent === 'string' ? b.parent : null]));
   const upFrom = (b: string): string[] => {
@@ -9181,7 +9194,7 @@ function tipHang(rig: Record<string, unknown>, motion: Record<string, unknown>, 
     for (let x: string | null = b; x !== null && !path.includes(x); x = parent.get(x) ?? null) path.push(x);
     return path;
   };
-  const bound = [...boundBones(rig, part)];
+  const bound = [...boundBones(rig, part, attachmentKey)];
   if (bound.length === 0) return { bone: null, onLink: false };
   const paths = bound.map(upFrom);
   const common = paths[0].find((b) => paths.every((p) => p.includes(b)));
@@ -9315,6 +9328,177 @@ export function carrierExcitation(rig: Record<string, unknown>, geo: IdleGeometr
     if ([edgeLength(span('worldX'), span('worldY')), edgeLength(span('a'), span('c')), edgeLength(span('b'), span('d'))].some(travel => round3(travel) !== 0)) driver = name;
   }
   return { chain, driver };
+}
+
+type VisibleSwaySubject = Pick<VisibleSwayRequest, 'character' | 'part' | 'slot' | 'attachment'>;
+type SwayBands = ReturnType<typeof tipRootBands>;
+type SwayAlpha = { data: ArrayLike<number> };
+type SwaySkip = 'missing_idle' | 'missing_link' | 'attachment_not_drawn' | 'no_visible_regions';
+export type VisibleSwayReading = {
+  spec: 'rig-parts-visible-sway/1';
+  metric: 'peak_to_peak_tip_minus_root_x';
+  unit: 'output_px';
+  comparator: 'gte';
+  subject: VisibleSwaySubject;
+  model_sha256: string;
+  clip: 'idle';
+  threshold_px: number;
+  sampling: {
+    start_s: number; end_s: number; fps: number; viewport: Viewport;
+    physics: 'on' | 'off'; preroll: number; frames_sha256: string;
+  } | null;
+  frames_measured: number;
+  frames_excluded: number;
+} & ({ status: 'PASS' | 'FAIL'; excursion_px: number } | { status: 'SKIP'; reason: SwaySkip });
+
+/** Read source-over visible alpha on Core's fixed output grid. The rigid two-band
+ * control moves one opaque mesh by 0, 0.5 and 1 output px. Its relative centroid
+ * reads 0.5, 1 and 0.5 px respectively (Core 3.13.0, VS02): sampling alone can
+ * move the last reading at subpixel offsets. The integer control is exactly 0.
+ */
+export function visibleSwayCentroidDelta(alone: SwayAlpha, front: SwayAlpha, bands: SwayBands, viewport: RootCoverageViewport, project: (x: number, y: number) => [number, number]): number | null {
+  const centroid = ([left, bottom, right, top]: SwayBands['root']): number | null => {
+    const [x0, y0] = project(left, top);
+    const [x1, y1] = project(right, bottom);
+    let mass = 0, moment = 0;
+    // Pixel centres in half-open projected bands. The shared row at the midpoint
+    // can vote only once. The +0.5 in each centroid cancels in their difference.
+    for (let y = Math.max(0, Math.ceil(y0 - 0.5)); y < Math.min(viewport.height, Math.ceil(y1 - 0.5)); y++) {
+      for (let x = Math.max(0, Math.ceil(x0 - 0.5)); x < Math.min(viewport.width, Math.ceil(x1 - 0.5)); x++) {
+        const i = 4 * (y * viewport.width + x) + 3;
+        const alpha = alone.data[i] * (255 - front.data[i]);
+        mass += alpha;
+        moment += x * alpha;
+      }
+    }
+    return mass === 0 ? null : moment / mass;
+  };
+  const tip = centroid(bands.tip);
+  const root = centroid(bands.root);
+  return tip === null || root === null ? null : tip - root;
+}
+
+export function finishVisibleSway(values: readonly (number | null)[], threshold: number, reason: SwaySkip): Pick<VisibleSwayReading, 'frames_measured' | 'frames_excluded'>
+  & ({ status: 'PASS' | 'FAIL'; excursion_px: number } | { status: 'SKIP'; reason: SwaySkip }) {
+  const samples = values.filter((x): x is number => x !== null);
+  const counts = { frames_measured: samples.length, frames_excluded: values.length - samples.length };
+  if (samples.length === 0) return { ...counts, status: 'SKIP', reason };
+  let min = samples[0], max = min;
+  for (const value of samples) {
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  const excursion_px = max - min;
+  return { ...counts, status: excursion_px >= threshold ? 'PASS' : 'FAIL', excursion_px };
+}
+
+function swayRefusal(code: string, object: string, detail: string): never {
+  throw new PartsError([{ code, object, detail }]);
+}
+
+/** VS02 measured this rigid subpixel excursion on Core 3.13.0, in output pixels. */
+const VISIBLE_SWAY_RASTER_RESIDUAL_PX = 0.5;
+
+export function requireVisibleSwayThreshold(threshold: number): void {
+  if (threshold <= VISIBLE_SWAY_RASTER_RESIDUAL_PX) {
+    swayRefusal('CHECK_VISIBLE_SWAY_THRESHOLD', 'requirements.visible_sway.threshold_px',
+      `found ${threshold} output px; required > ${VISIBLE_SWAY_RASTER_RESIDUAL_PX} output px (VS02 rigid raster control)`);
+  }
+}
+
+export function resolveVisibleSwaySubject(inp: Pick<CheckInputs, 'rig' | 'parts' | 'stage' | 'composedCharacters'>, request: VisibleSwayRequest, rises: readonly string[]) {
+  const object = 'requirements.visible_sway ' + JSON.stringify(request);
+  const fail = (detail: string): never => swayRefusal('CHECK_VISIBLE_SWAY_SUBJECT', object, detail);
+  const chars = inp.composedCharacters ?? [];
+  const owners = chars.filter(c => c.id === request.character);
+  if (chars.length > 0 && owners.length !== 1) fail('requires exactly one composed character by its explicit instance id');
+  if (chars.length === 0 && request.character !== undefined) fail('the build has no matching composed character instance');
+  const owner = owners[0];
+  const parts = owner?.parts ?? inp.parts;
+  if (parts === null) return fail('requires a parts manifest for the selected build');
+  const matches = parts.parts.filter(p => p.name === request.part);
+  if (matches.length !== 1) fail('the selected part is missing or ambiguous in its manifest');
+  const [part] = matches;
+  const qualified = (name: string): string => owner === undefined ? name : `${owner.id}:${name}`;
+  const slot = qualified(request.slot), attachment = qualified(request.attachment), partName = qualified(request.part);
+  const slots = Array.isArray(inp.rig.slots) ? inp.rig.slots.filter(isRecord).filter(x => x.name === slot) : [];
+  const skins = isRecord(inp.rig.skins) && isRecord(inp.rig.skins.default) ? inp.rig.skins.default : {};
+  const drawings = skins[slot];
+  if (slots.length !== 1 || !isRecord(drawings)) return fail('the selected slot is missing or ambiguous in the default skin');
+  const images = Object.entries(drawings).filter(([key, value]) => isRecord(value) && (value.name ?? key) === attachment);
+  if (images.length !== 1) return fail('the selected attachment is missing or ambiguous in the selected slot');
+  const [[key, image]] = images;
+  const chosen = { skins: { default: { [slot]: { [key]: image } } } };
+  const mapped = checkSlotParts(chosen, parts.parts.map(p => qualified(p.name)), parts.alternates?.map(a => a.name));
+  if (mapped.get(slot) !== partName) return fail('the selected default-skin attachment does not uniquely draw the selected manifest part');
+  const scale = owner?.scale ?? 1;
+  const stage = owner === undefined ? inp.stage : {
+    x: inp.stage.x + owner.offset[0],
+    y: inp.stage.y + cropToSpineY(owner.offset[1] + scale * owner.parts.rig_size[1], inp.stage.height),
+    width: scale * owner.parts.rig_size[0],
+    height: scale * owner.parts.rig_size[1],
+  };
+  const box = { x: part.x * scale, y: part.y * scale, w: part.w * scale, h: part.h * scale };
+  const toward = rises.includes(partName) || owner?.forwardedExceptions?.rises.includes(partName) ? 'up' : 'down';
+  return { slot, attachment, attachmentKey: key, bands: tipRootBands(box, stage, toward) };
+}
+
+export function requireVisibleSwayModel(expected: string, actual: string): void {
+  if (expected !== actual) swayRefusal('CHECK_VISIBLE_SWAY_TAKE', 'packed idle', `model SHA-256 is ${actual}; expected ${expected} from the exact check build`);
+}
+
+function measureVisibleSway(inp: CheckInputs, buildDir: string, modelSha256: string, idleDir: string, idle: FrameSet | null,
+  request: VisibleSwayRequest, target: ReturnType<typeof resolveVisibleSwaySubject>): VisibleSwayReading {
+  const { threshold_px, ...subject } = request;
+  const common = { spec: 'rig-parts-visible-sway/1', clip: 'idle', metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px',
+    comparator: 'gte', subject, threshold_px, model_sha256: modelSha256 } as const;
+  if (idle === null) return { ...common, sampling: null, ...finishVisibleSway([], threshold_px, 'missing_idle') };
+
+  const model = readFileSync(join(buildDir, 'skeleton.model.json'));
+  requireVisibleSwayModel(modelSha256, createHash('sha256').update(model).digest('hex'));
+  const sidecar = readFileSync(join(idleDir, 'frames.json'));
+  const meta = JSON.parse(sidecar.toString('utf8')) as { spec: string; physicsMode?: 'off'; skin?: string; environment?: EnvironmentStep[];
+      preroll?: number; sets: { animation: string; preroll?: number }[]; slots?: string[]; hidden?: string[] };
+  if (meta.spec !== 'rigc-frames/1' || meta.sets.length !== 1 || meta.sets[0].animation !== common.clip || meta.slots || meta.hidden) {
+    return swayRefusal('CHECK_VISIBLE_SWAY_TAKE', 'idle_frames/frames.json', 'requires the whole packed idle frame set');
+  }
+  const preroll = meta.sets[0].preroll ?? meta.preroll ?? 0;
+  const vp = idle.viewport;
+  const viewport = { minX: vp.x, minY: vp.y, maxX: vp.x + vp.width, maxY: vp.y + vp.height, scale: vp.scale, width: vp.pixelWidth, height: vp.pixelHeight };
+  const stamp = createHash('sha256').update(sidecar);
+  for (const frame of idle.frames) stamp.update(readFileSync(join(idle.dir, frame.name)));
+  const sampling = { start_s: 0, end_s: idle.duration, fps: idle.fps, viewport: vp,
+    physics: meta.physicsMode ?? 'on', preroll, frames_sha256: stamp.digest('hex') } as const;
+  if (!tipHang(inp.rig, inp.motion, target.slot, target.attachmentKey).onLink) {
+    return { ...common, sampling, ...finishVisibleSway(idle.frames.map(() => null), threshold_px, 'missing_link') };
+  }
+  const api = officialRenderer();
+  const skeleton = join(buildDir, 'skeleton.json'), atlas = join(buildDir, 'skeleton.atlas');
+  const candidate = api.loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: readFileSync(atlas, 'utf8'),
+    atlasDir: buildDir, label: 'packed visible sway' }, { skeleton, atlas }, undefined);
+  const { value: frames } = api.throughPoser(candidate.choice, poser => api.sampleAnimation(poser, common.clip, idle.fps,
+    { geometry: true, preroll: preroll || undefined, physicsMode: meta.physicsMode, skin: meta.skin, environment: meta.environment }));
+  if (frames.length !== idle.frames.length || idle.stride !== 1) {
+    return swayRefusal('CHECK_VISIBLE_SWAY_TAKE', 'packed idle', `sampled ${frames.length} frames; expected the retained ${idle.frames.length} frames at stride 1`);
+  }
+  const project = api.projector(viewport);
+  let drawn = false;
+  const values = frames.map((frame, index) => {
+    const retained = idle.frames[index];
+    const full = api.renderFrame(frame, candidate.pages, viewport, idle.background);
+    if (frame.index !== retained.index || full.width !== retained.image.width || full.height !== retained.image.height
+      || !Buffer.from(full.data).equals(Buffer.from(retained.image.data))) {
+      return swayRefusal('CHECK_VISIBLE_SWAY_TAKE', retained.name, 'Core render does not match the retained packed idle sample and grid');
+    }
+    const shown = frame.attachments?.find(x => x.slot === target.slot);
+    const ix = frame.pieces.findIndex(p => p.slot === target.slot);
+    if (ix < 0 || shown?.attachment !== target.attachment) return null;
+    drawn = true;
+    const selected = api.renderFrame({ ...frame, pieces: frame.pieces.filter(p => p.slot === target.slot) }, candidate.pages, viewport, [0, 0, 0, 0]);
+    const front = api.renderFrame({ ...frame, pieces: frame.pieces.slice(ix + 1).filter(p => p.slot !== target.slot) }, candidate.pages, viewport, [0, 0, 0, 0]);
+    return visibleSwayCentroidDelta(selected, front, target.bands, viewport, project);
+  });
+  return { ...common, sampling, ...finishVisibleSway(values, threshold_px, drawn ? 'no_visible_regions' : 'attachment_not_drawn') };
 }
 
 /**
@@ -9598,12 +9782,13 @@ export function chainRootsBelowArtClause(
  * The bones a part's attachments are bound to in the default skin (issue #231): a mesh's weights, or its slot's
  * bone for an attachment that carries no weights.
  */
-function boundBones(rig: Record<string, unknown>, part: string): Set<string> {
+function boundBones(rig: Record<string, unknown>, part: string, attachmentKey?: string): Set<string> {
   const slot = (Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).find((sl) => sl.name === part);
   const skins = isRecord(rig.skins) ? rig.skins : {};
   const skin = isRecord(skins.default) ? skins.default : {};
   const onSlot = skin[part];
-  const atts = isRecord(onSlot) ? (isRecord(onSlot[part]) ? [onSlot[part]] : Object.values(onSlot)) : [];
+  const atts = !isRecord(onSlot) ? [] : attachmentKey !== undefined ? [onSlot[attachmentKey]]
+    : isRecord(onSlot[part]) ? [onSlot[part]] : Object.values(onSlot);
   const bound = new Set<string>();
   for (const a of atts) {
     if (isRecord(a) && Array.isArray(a.weights)) for (const v of a.weights) for (const w of Array.isArray(v) ? v : []) if (isRecord(w) && typeof w.bone === 'string') bound.add(w.bone);

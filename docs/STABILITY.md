@@ -1665,6 +1665,65 @@ Compose reads `bar_outcomes` on a report that declares this spec (issue
 readers, the historical interpretation is kept, including for reports
 written before this version.
 
+#### Visible idle sway (`visible_sway`, issue #1695)
+
+`check.json.visible_sway` is an opt-in producer reading with its own spec.
+The key is absent when `requirements.visible_sway` is omitted. When present,
+it follows `loop_seam` if that key is present and immediately precedes
+`seam_mean`. It leaves `bar_outcomes`, `TIP_OVER_ROOT` and the enclosing
+`PASS` verdict unchanged.
+
+The block writes these fields in order. The nested rows list their keys in
+serialized order as well.
+
+| Field | JSON type and meaning |
+| --- | --- |
+| `spec` | String literal `rig-parts-visible-sway/1`. |
+| `clip` | String literal `idle`. |
+| `metric` | String literal `peak_to_peak_tip_minus_root_x`. |
+| `unit` | String literal `output_px`. |
+| `comparator` | String literal `gte`. |
+| `subject` | Object containing `character` (string, composed instance id, omitted on a standalone rig), then `part`, `slot`, `attachment` (strings local to the selected instance or standalone rig). |
+| `threshold_px` | Finite nonnegative number supplied by the author, in output pixels. The request requires a threshold. |
+| `model_sha256` | Lowercase 64-digit hexadecimal string, the SHA-256 of the packed `skeleton.model.json`. Matches `check.json.build.model_sha256`. |
+| `sampling` | Object with the fields listed below, or `null` for `missing_idle`. |
+| `frames_measured` | Nonnegative integer counting samples with visible alpha in both halves. |
+| `frames_excluded` | Nonnegative integer counting retained samples that did not produce a value. |
+| `status` | String literal `PASS`, `FAIL` or `SKIP`. |
+| `excursion_px` or `reason` | `PASS` and `FAIL` end with `excursion_px`, a finite nonnegative number. `SKIP` ends with `reason`, one of the string literals listed below. |
+
+| `sampling` field | JSON type and meaning |
+| --- | --- |
+| `start_s` | Number `0`, the first sample in seconds. |
+| `end_s` | Number giving the last retained sample time in seconds. |
+| `fps` | Positive number giving the packed idle sampling rate. |
+| `viewport` | Object with `x`, `y`, `width`, `height`, `scale`, `pixelWidth`, `pixelHeight`, in that order. The first four are numbers for the fixed world-space viewport (bottom-left origin, y up). `scale` is a positive number in output pixels per world unit. `pixelWidth` and `pixelHeight` are the positive integer output dimensions. |
+| `physics` | String literal `on` or `off`, the physics mode of the retained set. |
+| `preroll` | Nonnegative integer counting warm-up loops. |
+| `frames_sha256` | Lowercase 64-digit hexadecimal string. SHA-256 over the raw `idle_frames/frames.json` bytes followed by the raw retained frame PNG bytes in increasing frame index order. |
+
+For each sample, the meter weights the selected attachment's root and tip
+centroids by visible alpha using source-over composition. It uses the fixed
+part-box midpoint bands shared with `TIP_OVER_ROOT` and swaps them for a
+validated `rises` declaration. The excursion is the maximum minus minimum
+of `tip centroid x − root centroid x` across measured samples. An excursion
+greater than or equal to `threshold_px` is `PASS`. A smaller excursion is
+`FAIL`. A measured zero keeps `excursion_px: 0` and a verdict.
+
+| `SKIP` reason | Meaning |
+| --- | --- |
+| `missing_idle` | No packed idle frame set is available. Both counts are zero. |
+| `missing_link` | The selected attachment has no carrying link resolvable by the `TIP_OVER_ROOT` link rules. All retained samples are excluded. |
+| `attachment_not_drawn` | No sampled frame draws the selected attachment in its selected slot. |
+| `no_visible_regions` | The attachment is drawn in at least one sample, and every sample has zero visible alpha in at least one required half or lacks the selected attachment. |
+
+The fixed raster grid can produce a nonzero reading for a rigid subpixel
+translation. In the Core 3.13.0 `VS02` control, translations of 0 and 1 output
+pixel produce an excursion of 0 px. Including a sample at 0.5 output pixel
+produces a 0.5 px excursion from raster sampling. The verdict uses the measured
+excursion directly. A reading at or below the residual cannot establish sway,
+so a request whose threshold is at or below the residual is refused.
+
 #### Composed character manifest block (`characters.<id>`, issue #1679)
 
 When `check` runs against a composed rig with bound character manifests (every
