@@ -1557,7 +1557,7 @@ export function runBuildSuite({
       'BU1699D_OPEN_PHYSICS_SEAM_RECORDS_WITH_EXIT_ZERO_AND_REFUSED_REBUILD_LEAVES_NONE',
       openRun.status === 0 &&
         openCheck?.PASS === true &&
-        openCheck?.skipped?.loop === 'physics-omitted' &&
+        openCheck?.skipped?.loop === 'physics-on idle frames not measured; 1 physics constraint(s) omitted' &&
         openProblems.length === 0 &&
         typeof openReceipt?.max_channel_delta === 'number' &&
         openReceipt.max_channel_delta > 0 &&
@@ -1570,7 +1570,7 @@ export function runBuildSuite({
         refusedLead.out.includes('LOOP_LEAD_IN_IDLE') &&
         !existsSync(join(refusedLeadOut, 'loop-seam')) &&
         noLeadInBuildSeamFault('refusedLead', refusedLeadOut) === null,
-      `open physics exit ${openRun.status}, check PASS=${String(openCheck?.PASS)} (skipped.loop=${String(openCheck?.skipped?.loop)}), max_channel_delta=${String(openReceipt?.max_channel_delta)}, differing_pixels=${String(openReceipt?.differing_pixels)}, over40=${String(openReceipt?.pixels_over?.count)}, problems=${JSON.stringify(openProblems)}; planted wrap overwrite -> ${JSON.stringify(openOverwriteProblems)}; refused loop rebuild exit ${refusedLead.status}, loop-seam exists=${existsSync(join(refusedLeadOut, 'loop-seam'))}`,
+      `open physics exit ${openRun.status}, check PASS=${String(openCheck?.PASS)} (skipped.loop=${String(openCheck?.skipped?.loop)}), max_channel_delta=${String(openReceipt?.max_channel_delta)}, differing_pixels=${String(openReceipt?.differing_pixels)}, over40=${String(openReceipt?.pixels_over?.count)}, problems=${JSON.stringify(openProblems)}; planted wrap overwrite -> ${openOverwriteProblems[0] ?? 'missed'}; refused loop rebuild exit ${refusedLead.status}, loop-seam exists=${existsSync(join(refusedLeadOut, 'loop-seam'))}`,
       'issue #1699: an unsettled physics-on seam is recorded with exit 0 so downstream callers can judge settling from receipt.json + PNGs, while a refused loop stage leaves no loop-seam/ directory',
     );
 
