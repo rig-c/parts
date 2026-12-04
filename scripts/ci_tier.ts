@@ -311,7 +311,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },
   { pattern: 'src/physics-clips.ts', suites: ['scene', 'requirements', 'config', 'chain', 'tree'], why: 'retained clip classification used by compose and its synthetic and sample controls' },
-  { pattern: 'src/sceneclips.ts', suites: ['scene', 'tree'], why: 'named scene animation clips owned by scene' },
+  { pattern: 'src/sceneclips.ts', suites: ['scene', 'check', 'tree'], why: 'named scene animation clips and track property helpers shared by scene and check' },
   { pattern: 'src/scenerepeat.ts', suites: ['scene', 'tree'], why: 'scene character idle repeat compiler owned by scene' },
 
   // Phase B addition: src/check.ts also selects `chain` (catches #1317 and #938)

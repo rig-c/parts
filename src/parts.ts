@@ -818,7 +818,9 @@ export interface PartsFileReference {
 
 /** Shared with the PNG readers, including their alternate attachment names. */
 export function partImageReference(part: PartRecord, set?: string): PartsFileReference {
-  return { path: `parts/${set === undefined ? part.name : `${set}_${part.name}`}.png`, role: set === undefined ? 'part' : 'alternate' };
+  const colon = part.name.indexOf(':');
+  const stem = colon < 0 ? part.name : part.name.slice(colon + 1);
+  return { path: `parts/${set === undefined ? stem : `${set}_${stem}`}.png`, role: set === undefined ? 'part' : 'alternate' };
 }
 
 export function depthImageReference(depth: PartDepthReference): PartsFileReference {

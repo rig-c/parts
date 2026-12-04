@@ -305,8 +305,10 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
   // The card's shape: two prefixed copies under one root, a plate region at slot 0, no parts.json, an idle.
   const withIdle = merged('merged-idle', { idle: true, plate: true });
   const skippedIdle = withIdle.fig?.skipped as { loop?: string; seam?: string } | undefined;
-  // Issue #333: the idle is read for folds, so the fold bar is written and measured beside the gate and the loop.
-  const wantSummary1 = `check: PASS; 3 of ${BARS.length + 2} bar(s) measured, 8 skipped (seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING)`;
+  const NO_PARTS_IDLE_BARS = ['FEET_STAY_LEVEL', 'STRESS_OFF_CHAIN', 'LIMB_ONE_BONE', 'SEAM_OVER_RANGE', 'SEAM_OVER_MOTION'] as const;
+  const NO_PARTS_NO_IDLE_BARS = ['LIMB_ONE_BONE', 'SEAM_OVER_RANGE', 'SEAM_OVER_MOTION'] as const;
+  // Issue #333 + #1679: the fold bar is written beside gate and loop, and all five additional no-parts bars print and tally as skipped.
+  const wantSummary1 = `check: PASS; 3 of ${BARS.length + 7} bar(s) measured, 13 skipped (seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING, ${NO_PARTS_IDLE_BARS.join(', ')})`;
   say(
     'CK56_A_MERGED_RIG_WITH_NO_PARTS_JSON_GATES_LOOPS_AND_SAYS_SKIP_BY_NAME_FOR_EVERY_LINE_THAT_READS_PARTS',
     withIdle.status === 0 &&
@@ -315,8 +317,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       checkBarIs(withIdle.fig, 'gate', 'PASS') && checkBarIs(withIdle.fig, 'loop', 'PASS') &&
       checkBarIs(withIdle.fig, 'seam', 'no-parts') &&
       PARTS_LINES.every(id => checkBarIs(withIdle.fig, id, 'no-parts')) &&
-      checkBarIs(withIdle.fig, 'LIMB_ONE_BONE', 'no-parts') &&
-      checkBarIs(withIdle.fig, 'SEAM_OVER_RANGE', 'no-parts') &&
+      NO_PARTS_IDLE_BARS.every(id => checkBarIs(withIdle.fig, id, 'no-parts')) &&
       withIdle.fig.PASS === true &&
       withIdle.fig.gate_spine_html_green === true &&
       withIdle.fig.loop_max_diff === 0 &&
@@ -328,6 +329,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       (skippedIdle?.seam ?? '').startsWith(NO_PARTS) &&
       withIdle.out.includes(`  seam: SKIP — ${NO_PARTS}`) &&
       PARTS_LINES.every((n) => reasonOf(withIdle.fig, n).startsWith(NO_PARTS) && lineOf(withIdle.out, n).startsWith(`${n}: SKIP — ${NO_PARTS}`)) &&
+      NO_PARTS_IDLE_BARS.every((n) => lineOf(withIdle.out, n).startsWith(`${n}: SKIP — ${NO_PARTS}`)) &&
       reasonOf(withIdle.fig, 'RECOMPOSITE_HOLES').startsWith(NO_PARTS) &&
       (withIdle.src?.status ?? null) === 'REPORTED' &&
       summaryOf(withIdle.out) === wantSummary1 &&
@@ -339,7 +341,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
 
   const noIdle = merged('merged-no-idle', { idle: false, plate: true });
   const skippedNo = noIdle.fig?.skipped as { loop?: string; seam?: string } | undefined;
-  const wantSummary0 = `check: PASS; 1 of ${BARS.length + 1} bar(s) measured, 9 skipped (loop, seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING)`;
+  const wantSummary0 = `check: PASS; 1 of ${BARS.length + 4} bar(s) measured, 12 skipped (loop, seam, ${JUDGEMENT_LINES.join(', ')}, SETUP_MATCHES_PAINTING, ${NO_PARTS_NO_IDLE_BARS.join(', ')})`;
   const noIdleFiles = ['idle_frames', 'contact.png', 'motion_heat.png'].filter((f) => existsSync(join(noIdle.root, 'out', f)));
   say(
     'CK57_WITHOUT_AN_IDLE_ONLY_THE_GATE_MEASURES_AND_THE_PASS_LINE_CARRIES_THE_SKIP_COUNT',
@@ -347,6 +349,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       noIdle.fig?.PASS === true &&
       checkBarIs(noIdle.fig, 'loop', 'no-idle') && checkBarIs(noIdle.fig, 'seam', 'no-parts') &&
       PARTS_LINES.every(id => checkBarIs(noIdle.fig, id, 'no-idle')) &&
+      NO_PARTS_NO_IDLE_BARS.every(id => checkBarIs(noIdle.fig, id, 'no-parts')) &&
       checkBarIs(noIdle.fig, 'CHAIN_LAG', 'no-idle') && checkBarIs(noIdle.fig, 'TEXTURE_STRETCH', 'no-idle') &&
       checkBarIs(noIdle.fig, 'ANIMATIONS_DO_NOT_FOLD', 'no-animation') &&
       checkBarIs(noIdle.fig, 'FEET_STAY_LEVEL', 'no-animation') &&
@@ -354,6 +357,7 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       (skippedNo?.loop ?? '').startsWith(NO_IDLE) &&
       (skippedNo?.seam ?? '').startsWith(NO_PARTS) &&
       noIdle.out.includes(`  loop: SKIP — ${NO_IDLE}`) &&
+      NO_PARTS_NO_IDLE_BARS.every((n) => lineOf(noIdle.out, n).startsWith(`${n}: SKIP — ${NO_PARTS}`)) &&
       ['CHAIN_LAG', 'TEXTURE_STRETCH'].every((n) => reasonOf(noIdle.fig, n).startsWith(NO_IDLE)) &&
       PARTS_LINES.every((n) => reasonOf(noIdle.fig, n).startsWith(NO_PARTS) && reasonOf(noIdle.fig, n).includes(`; ${NO_IDLE}`)) &&
       summaryOf(noIdle.out) === wantSummary0 &&
@@ -361,6 +365,82 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
       JSON.stringify(noIdle.src) === JSON.stringify(withIdle.src),
     `exit ${noIdle.status}; "${summaryOf(noIdle.out)}"; skipped ${JSON.stringify(Object.keys(skippedNo ?? {}))}; CHAIN_LAG ${reasonOf(noIdle.fig, 'CHAIN_LAG').slice(0, 9)}…, TEXTURE_STRETCH ${reasonOf(noIdle.fig, 'TEXTURE_STRETCH').slice(0, 9)}…; idle outputs written: ${noIdleFiles.join(', ') || 'none'}; ${SOURCE_LINE} ${JSON.stringify(noIdle.src) === JSON.stringify(withIdle.src) ? 'identical to the run with an idle' : 'DIFFERENT from the run with an idle'}`,
     "rigc builds a motion spec with no animations green, so the gate needs no idle; a run where only the gate measured is a PASS that says on the same line how much it did not look at — and the setup pose does not depend on the idle, so the source line must not move with it",
+  );
+
+  // Issue #1679 Bar 3: mechanical console-to-bar_outcomes agreement check with planted mismatches.
+  const consoleBarAgreementFaults = (consoleOut: string, fig: Record<string, unknown> | null): string[] => {
+    if (fig === null || !isDriveRecord(fig.bar_outcomes)) return ['missing bar_outcomes'];
+    const outcomes = fig.bar_outcomes;
+    if ('JOINT_CONTACT' in outcomes) return ['JOINT_CONTACT must remain report-only outside bar_outcomes'];
+    const errs: string[] = [];
+    const topLines = consoleOut.split('\n').filter(l => l.startsWith('  ') && !l.startsWith('    ')).map(l => l.slice(2));
+    for (const [id, entry] of Object.entries(outcomes)) {
+      if (!isDriveRecord(entry)) { errs.push(`${id}: non-object outcome`); continue; }
+      if (entry.status === 'SKIP' && entry.reason === 'no-parts') {
+        const line = topLines.find(l => l.startsWith(`${id}: `));
+        if (line === undefined || !line.startsWith(`${id}: SKIP — no parts.json`)) errs.push(`${id}: bar_outcomes no-parts not printed on console`);
+      }
+      const line = topLines.find(l => l.startsWith(`${id}: `));
+      if (line === undefined) continue;
+      if (id === 'SEAM_OVER_MOTION') {
+        const consoleNoParts = line.startsWith('SEAM_OVER_MOTION: SKIP — no parts.json');
+        if (entry.status === 'SKIP' && entry.reason === 'no-parts' && !consoleNoParts) {
+          errs.push(`SEAM_OVER_MOTION: console "${line}" disagrees with SKIP (no-parts)`);
+        } else if (consoleNoParts && !(entry.status === 'SKIP' && entry.reason === 'no-parts')) {
+          errs.push(`SEAM_OVER_MOTION: console "${line}" says no-parts while bar_outcomes has ${JSON.stringify(entry)}`);
+        } else if (entry.status === 'SKIP' && entry.reason === 'no-root-gate' && !line.startsWith('SEAM_OVER_MOTION: SKIP — ') && !line.includes('bar SKIP (no-root-gate)')) {
+          errs.push(`SEAM_OVER_MOTION: console "${line}" lacks bar SKIP (no-root-gate)`);
+        }
+        continue;
+      }
+      if (id === 'seam') {
+        const consoleSkip = line.startsWith('seam: SKIP — ');
+        if ((entry.status === 'SKIP') !== consoleSkip) errs.push(`seam: console skip=${consoleSkip} vs outcome ${String(entry.status)}`);
+        continue;
+      }
+      if (id === 'loop') {
+        const consoleSkip = line.startsWith('loop: SKIP — ');
+        if ((entry.status === 'SKIP') !== consoleSkip) errs.push(`loop: console skip=${consoleSkip} vs outcome ${String(entry.status)}`);
+        continue;
+      }
+      if (id === 'gate') continue;
+      const m = new RegExp(`^${id}: (PASS|FAIL|SKIP)\\b`).exec(line);
+      if (m !== null && m[1] !== entry.status) errs.push(`${id}: console ${m[1]} vs outcome ${String(entry.status)}`);
+    }
+    return errs;
+  };
+  const nonRootWarnSample = motionSeamLines(motionSeamLine(
+    [{ pair: 'upper|lower', a: 'upper', b: 'lower', declared: ['joint'] }],
+    ['idle'],
+    12,
+    [{ pair: 'upper|lower', animation: 'idle', status: 'read', drawn: 5, banded: 5, opens: [2], px: [12], max_px: 12, under_floor: [] }],
+  )).map(l => `  ${l}`).join('\n');
+  const nonRootSampleFig: Record<string, unknown> = {
+    bar_outcomes: { SEAM_OVER_MOTION: { status: 'SKIP', reason: 'no-root-gate' } },
+  };
+  const agreeIdle = consoleBarAgreementFaults(withIdle.out, withIdle.fig);
+  const agreeNoIdle = consoleBarAgreementFaults(noIdle.out, noIdle.fig);
+  const agreeNonRoot = consoleBarAgreementFaults(nonRootWarnSample, nonRootSampleFig);
+  const plantDroppedNoParts = consoleBarAgreementFaults(
+    withIdle.out.split('\n').filter(l => !l.startsWith('  LIMB_ONE_BONE: SKIP —')).join('\n'),
+    withIdle.fig,
+  );
+  const plantWrongSeamMotionReason = withIdle.fig === null ? [] : consoleBarAgreementFaults(
+    withIdle.out,
+    { ...withIdle.fig, bar_outcomes: { ...(withIdle.fig.bar_outcomes as Record<string, unknown>), SEAM_OVER_MOTION: { status: 'SKIP', reason: 'no-root-gate' } } },
+  );
+  const plantMissingNoRootClause = consoleBarAgreementFaults(
+    nonRootWarnSample.replace(', bar SKIP (no-root-gate)', ''),
+    nonRootSampleFig,
+  );
+  say(
+    'CK1679_CONSOLE_BARS_AND_BAR_OUTCOMES_AGREE_WITH_NO_PARTS_DENOMINATOR',
+    agreeIdle.length === 0 && agreeNoIdle.length === 0 && agreeNonRoot.length === 0 &&
+      plantDroppedNoParts.some(e => e.includes('LIMB_ONE_BONE: bar_outcomes no-parts not printed on console')) &&
+      plantWrongSeamMotionReason.some(e => e.includes('SEAM_OVER_MOTION')) &&
+      plantMissingNoRootClause.some(e => e.includes('lacks bar SKIP (no-root-gate)')),
+    `idle faults ${agreeIdle.length}, no-idle faults ${agreeNoIdle.length}, non-root WARN faults ${agreeNonRoot.length}; plants caught: dropped LIMB_ONE_BONE=${plantDroppedNoParts.length > 0}, wrong SEAM_OVER_MOTION reason=${plantWrongSeamMotionReason.length > 0}, missing no-root-gate clause=${plantMissingNoRootClause.length > 0}`,
+    'issue #1679 Bar 3: every no-parts SKIP in bar_outcomes prints on the console and counts in the summary denominator, JOINT_CONTACT stays report-only outside bar_outcomes, and non-root SEAM_OVER_MOTION diagnostics state bar SKIP (no-root-gate)',
   );
 
   const declaredNoIdleOut = join(noIdle.root, 'declared-loop-seam');
