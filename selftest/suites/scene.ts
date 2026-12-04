@@ -3607,9 +3607,12 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
     const aFig = readJsonFile(join(acceptOut, 'check', 'check.json'));
     const aRep = readJsonFile(join(acceptOut, SCENE_REPORT_FILE));
     const sFig = readJsonFile(join(seamOut, 'check', 'check.json'));
+    const sRep = readJsonFile(join(seamOut, SCENE_REPORT_FILE));
     const plainLine = accepted.out.split('\n').find((l) => l.startsWith('[compose]   plain: ')) ?? '';
     const loopFail = accepted.out.split('\n').find((l) => l.startsWith('[check]   FAIL  CHECK_LOOP_CLOSES'));
     const aRow = (aRep?.characters as Array<Record<string, unknown>> | undefined)?.find((c) => c.id === 'plain');
+    const sRow = (sRep?.characters as Array<Record<string, unknown>> | undefined)?.find((c) => c.id === 'plain');
+    const noComposeReceipt = (out: string) => [REFUSAL_FILE, COMPOSE_RUN_FILE].every(file => !existsSync(join(out, file)));
     say(
       'SC41_THE_COMPOSED_CHECK_STAYS_RED_ON_THE_ACCEPTED_BAR_AND_AN_ACCEPTED_RUN_NEVER_EXITS_0',
       accepted.status === 1 && plainLine.includes('FAILED loop, accepted') && JSON.stringify(aRow?.accepted) === '["loop"]' &&
@@ -3619,6 +3622,43 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       `--accept loop on the build whose loop is open -> exit ${accepted.status}; "${plainLine.slice(plainLine.indexOf('; its own check'))}"; scene.json accepted ${JSON.stringify(aRow?.accepted)}; the composed check: loop max |d| ${String(aFig?.loop_max_diff)}, PASS ${String(aFig?.PASS)}, ${(loopFail ?? 'no CHECK_LOOP_CLOSES line').slice(0, 120)}; without --accept -> exit ${refusedLoop.status}, ${composeFail(refusedLoop.out, 'SCENE_BUILD_GREEN') === null ? 'no SCENE_BUILD_GREEN line' : 'SCENE_BUILD_GREEN'}, rig/ written ${existsSync(join(refusedLoopOut, 'rig'))}; --accept seam on a build red on the seam, which the composed rig (no parts.json) cannot measure -> composed check PASS ${String(sFig?.PASS)}, exit ${seamTaken.status}: ${lastLines(seamTaken.out, 1).join('').slice(0, 160)}`,
       'issue #203: nothing is hidden — the composed rig is measured again and reports the bar as it finds it, and a scene taken with a failing bar is a picture to look at, never a green, even where the composed check cannot see the bar',
     );
+    say('SC1690_FAILED_CHECK_KEEPS_ITS_VERDICT_WITHOUT_A_COMPOSE_RECEIPT',
+      accepted.status === 1 && aFig?.PASS === false && noComposeReceipt(acceptOut),
+      `exit ${accepted.status}; check PASS ${aFig?.PASS}; compose receipts absent ${noComposeReceipt(acceptOut)}`,
+      'issue #1690: a completed failing check has its own on-disk verdict');
+    say('SC1690_ACCEPTED_CHARACTER_KEEPS_ITS_RECORD_WITHOUT_A_COMPOSE_RECEIPT',
+      seamTaken.status === 1 && sFig?.PASS === true && isDeepStrictEqual(sRow?.accepted, ['seam']) && noComposeReceipt(seamOut),
+      `exit ${seamTaken.status}; check PASS ${sFig?.PASS}; accepted ${JSON.stringify(sRow?.accepted)}; compose receipts absent ${noComposeReceipt(seamOut)}`,
+      'issue #203: an accepted failing bar prevents a green receipt even if the composed check passes');
+
+    const seamSource = scene(two());
+    const missingTake = 'never-authored';
+    const missingTakeRequest = join(dir, 'missing-take-request.json');
+    writeFileSync(missingTakeRequest, rigJsonText({ spec: COMPOSE_SEAMS_REQUEST, animation: missingTake, fps: 12 }));
+    const missingTakeOut = join(dir, 'missing-take-out');
+    const missingTakeRun = runCli(['compose', '--scene', seamSource, '--out', missingTakeOut, '--motion-seams', missingTakeRequest]);
+    const missingTakeReport = readComposeRefusal(missingTakeOut);
+    const missingTakeCheck = readJsonFile(join(missingTakeOut, 'check', 'check.json'));
+    const missingTakeFinding = missingTakeReport?.findings[0];
+    say('SC1690_MOTION_SEAMS_REFUSAL_KEEPS_COMPLETED_CHECK_WITHOUT_GREEN_RECEIPT',
+      missingTakeRun.status === 1 && missingTakeReport?.stage === 'motion-seams' && missingTakeReport.count === 1 &&
+        missingTakeFinding?.code === 'COMPOSE_MOTION_SEAMS_ANIMATION' && missingTakeFinding.object === missingTake &&
+        missingTakeFinding.data === null && missingTakeCheck?.PASS === true &&
+        existsSync(join(missingTakeOut, 'rig', 'rig.json')) && existsSync(join(missingTakeOut, SCENE_REPORT_FILE)) &&
+        !existsSync(join(missingTakeOut, COMPOSE_RUN_FILE)) &&
+        missingTakeRun.out.includes(`[compose] ${printedFailLine(missingTakeFinding)}\n`) &&
+        missingTakeRun.out.includes('compose: stopped at motion-seams; the composed rig and its check were written'),
+      `exit ${missingTakeRun.status}; stage ${missingTakeReport?.stage}; finding ${missingTakeFinding?.code}; take ${missingTakeFinding?.object}; check PASS ${missingTakeCheck?.PASS}`,
+      'issue #1690: a missing requested take refuses after check and records a distinct stage');
+
+    const malformedRequest = join(dir, 'malformed-motion-seams-request.json');
+    writeFileSync(malformedRequest, rigJsonText({ spec: COMPOSE_SEAMS_REQUEST, animation: 'idle', fps: 0 }));
+    const malformedOut = join(dir, 'malformed-motion-seams-out');
+    const malformedRun = runCli(['compose', '--scene', seamSource, '--out', malformedOut, '--motion-seams', malformedRequest]);
+    say('SC1690_MALFORMED_MOTION_SEAMS_REQUEST_LEAVES_NO_OUTPUT_DIRECTORY',
+      malformedRun.status === 1 && malformedRun.out.includes('FAIL  COMPOSE_MOTION_SEAMS_FPS:') && !existsSync(malformedOut),
+      `exit ${malformedRun.status}; output directory exists ${existsSync(malformedOut)}`,
+      'issue #1690: request validation precedes composition and receipt creation');
 
     const openPreview = runCli(['compose', '--scene', openLoopScene, '--out', acceptOut, '--accept', 'loop', '--output-profile', 'preview']);
     const previewLoopReport = readJsonFile(join(acceptOut, 'check', 'check.json'));

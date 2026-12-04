@@ -2796,10 +2796,10 @@ export interface ComposeRunners {
   scratch: string;
 }
 
-export type ComposeStage = 'compose' | 'check';
+export type ComposeStage = 'compose' | 'check' | 'motion-seams';
 
 export interface ComposeResult {
-  stoppedAt: ComposeStage | 'motion-seams' | null;
+  stoppedAt: ComposeStage | null;
   composed: ComposedScene | null;
   check: CheckReport | null;
 }
@@ -2854,11 +2854,16 @@ export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewR
       stage,
       count,
       findings: refusal.problems.map(problem => ({
-        code: problem.code, object: problem.object, detail: problem.detail,
+        code: problem.code,
+        object: stage === 'motion-seams' && input.motionSeams !== undefined ? input.motionSeams.animation : problem.object,
+        detail: problem.detail,
         data: problem.code === 'SCENE_WITH_IDLE_DURATION' && 'data' in problem ? problem.data ?? null : null,
       })),
     }));
-    if (print !== undefined) print(refusal);
+    if (stage === 'motion-seams') {
+      for (const problem of refusal.problems) say(failLine(problem));
+      log('compose: stopped at motion-seams; the composed rig and its check were written');
+    } else if (print !== undefined) print(refusal);
     else {
       const p = prefix(stage);
       for (const x of refusal.problems) {
@@ -3080,10 +3085,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewR
       const { animation, fps, frame_count, verdict } = writeComposeSeams(input.out, request, report, frameView);
       say(`  bound motion seams: ${verdict.status} — ${show(animation)} at ${fps} fps, ${frame_count} frame(s), ${verdict.measured} measured, ${verdict.skipped} skipped, ${verdict.failing_frames} failing pair/frame(s); wrote ${join(input.out, COMPOSE_SEAMS_DIR, 'report.json')}`);
     } catch (err) {
-      if (!(err instanceof PartsError)) throw err;
-      for (const problem of err.problems) say(failLine(problem));
-      log('compose: stopped at motion-seams; the composed rig and its check were written');
-      return { stoppedAt: 'motion-seams', composed, check: report };
+      return { ...refused('motion-seams', err, composed), check: report };
     }
   }
   // Issue #203: a character taken with an accepted failing bar never makes the scene green, even when the composed
