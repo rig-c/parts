@@ -8980,6 +8980,63 @@ byte changes its input entry's hash. If multiple entries reference one physical 
 each reference changes. Missing scene, build and plate files retain their named
 `SCENE_FILE`, `SCENE_BUILD_PRESENT` and `SCENE_PLATE_PRESENT` refusals.
 
+#### Compose refusal report (issue #1690)
+
+`compose` writes `<out>/compose-refusal.json` with spec
+`rig-compose-refusal/1` when a scene or its inputs cause a compose, check, or
+motion-seams stage refusal. The report covers refusals about the scene and its inputs,
+not about the invocation or the environment.
+
+The fixed top-level key order is `spec`, `parts_version`, `scene`, `stage`,
+`count`, and `findings`. The contract is `spec`, `stage`, `count`, `scene`,
+and each finding's `code`, `object` and `data`. `detail` is the console
+sentence for a reader. It may be reworded in any release, and a consumer
+must not parse it.
+
+The `scene` entry is `{path, sha256}`. It records the path as supplied and the
+SHA-256 of the scene file's bytes. An unreadable scene file is reported as a
+finding and has a null hash. The closed set of `stage` values for
+`rig-compose-refusal/1` is `"compose"`, `"check"`, and `"motion-seams"`.
+Adding a stage after 2.76.0 is a breaking change. A consumer treats an
+unknown stage as an unknown refusal. `count` counts the findings in emission
+order, each with keys `code`, `object`, `detail`, and `data`.
+
+| Code | `data` |
+| --- | --- |
+| `SCENE_WITH_IDLE_DURATION` | `{idle_period, clip_period, search: {limit, result}}`. Periods are in seconds. The limit is 10000 copies of each period. The result is `{found: {idle_repeats, with_idle}}`, `{none: "limit"}`, or `{none: "non_finite"}`. |
+
+`data` is null for every code not in the table. Adding a `data` shape for
+another code later is additive. Changing a listed shape is breaking. A
+consumer treats an unknown code as an unknown refusal, not as an error in
+the report.
+
+At `stage: "check"`, the composed `rig/` is present. `scene.json` is present
+for a scene without a camera. For a camera scene, `scene.json` is present
+only if the check's packed build bound to the camera audit before the
+check refused. Otherwise it is absent. `compose-run.json` is absent.
+
+At `stage: "motion-seams"`, `rig/`, `check/`, and `scene.json` retain the
+outputs of the completed check. Each finding's `object` is the console's
+object; for `COMPOSE_MOTION_SEAMS_ANIMATION` and
+`COMPOSE_MOTION_SEAMS_SAMPLE` it is the requested take.
+`compose-run.json` is absent.
+
+Read the end state from disk. A present `compose-run.json` means the run is
+green. A present `compose-refusal.json` means the run was refused and
+`stage` tells where. For an invocation that reaches compose and stops
+normally without either report, `check/check.json` says `PASS: false` or
+`scene.json` names a character with an `accepted` bar. Accepting a failing
+character exits 1 and leaves no green `compose-run.json`, because an
+accepted failing bar never makes the scene green (issue #203). When neither
+report nor `check/check.json` is present, possible causes include CLI usage
+refusals, Core discovery refusal, a malformed motion-seams request refused
+before an output directory is created, and a crash that is not a refusal.
+Consumers must never infer a failed check from receipt absence alone.
+
+The two report files are mutually exclusive. A refusal following a green
+run in the same output directory leaves only `compose-refusal.json` of the
+pair. A subsequent green run leaves only `compose-run.json` of the pair.
+
 
 ### Declared requirements (`--requirements`)
 

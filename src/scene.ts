@@ -111,6 +111,7 @@ import { dirname, join, resolve } from 'node:path';
 import { documentPageLookup, readModel, type ModelPageRegion } from '@rig-c/core/core';
 import { CandidateAtlasError, CandidatePairError, CoreInputError, loadCandidate, PoserChoiceError, projector, renderFrame, SpineRuntimeError, throughPoser, type Piece, type Quad, type Viewport } from '@rig-c/core/render-shared';
 import { deformSliderCombinationProblem, type RigStop } from '@rig-c/core/rig';
+import partsPackage from '../package.json' with { type: 'json' };
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
 import { ACCEPTABLE_BARS, barsNotMet, CHECK_SPEC, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, requirementsNotPass, type RigcRunner } from './check.ts';
 import { COMPOSE_SEAMS_CORE, COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_OFF, type ComposeSeamRequest, writeComposeSeams } from './compose-seams.ts';
@@ -147,6 +148,9 @@ export const SCENE_CAMERA_REPORT_SPEC = 'spine-parts-scene-report/2';
 /** The file `compose` writes beside `rig/` and `check/`. */
 export const SCENE_REPORT_FILE = 'scene.json';
 
+export const COMPOSE_REFUSAL_SPEC = 'rig-compose-refusal/1';
+export const COMPOSE_REFUSAL_FILE = 'compose-refusal.json';
+
 /** Between a character's id and a name it owns. */
 export const PREFIX_SEP = ':';
 
@@ -164,7 +168,7 @@ export const PROVENANCES = ['observed', 'generated', 'unknown'] as const;
 export type Provenance = (typeof PROVENANCES)[number];
 
 /** Every path `compose` writes under `--out`, relative — and so every path it clears first. */
-export const COMPOSE_OWNS: readonly string[] = ['rig', 'check', SCENE_REPORT_FILE, COMPOSE_RUN_FILE, COMPOSE_SEAMS_DIR];
+export const COMPOSE_OWNS: readonly string[] = ['rig', 'check', SCENE_REPORT_FILE, COMPOSE_RUN_FILE, COMPOSE_REFUSAL_FILE, COMPOSE_SEAMS_DIR];
 
 /** `<id>:<name>`. */
 export function prefixed(id: string, name: string): string {
@@ -290,14 +294,31 @@ export function acceptProblems(names: readonly string[], where: string): Problem
  * names is {@link composeScene}'s, which has the builds.
  */
 export function loadScene(path: string): SceneFile {
+  return parseScene(readSceneSource(path));
+}
+
+type SceneSource = { at: string; bytes: Buffer; sha256: string } | { problem: Problem };
+
+function readSceneSource(path: string): SceneSource {
   const at = resolve(path);
-  if (!existsSync(at) || !statSync(at).isFile()) refuseIfAny([{ code: 'SCENE_FILE', object: at, detail: `no such file; a ${SCENE_SPEC} file is required` }]);
-  let raw: unknown;
-  let sha256 = '';
+  if (!existsSync(at) || !statSync(at).isFile()) {
+    return { problem: { code: 'SCENE_FILE', object: at, detail: `no such file; a ${SCENE_SPEC} file is required` } };
+  }
+  let bytes: Buffer;
   try {
-    const bytes = readFileSync(at);
+    bytes = readFileSync(at);
+  } catch (err) {
+    return { problem: { code: 'SCENE_FILE', object: at, detail: `${(err as Error).message}; a JSON object is required` } };
+  }
+  return { at, bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+function parseScene(source: SceneSource): SceneFile {
+  if ('problem' in source) throw new PartsError([source.problem]);
+  const { at, bytes, sha256 } = source;
+  let raw: unknown;
+  try {
     raw = JSON.parse(bytes.toString('utf8'));
-    sha256 = createHash('sha256').update(bytes).digest('hex');
   } catch (err) {
     refuseIfAny([{ code: 'SCENE_FILE', object: at, detail: `${(err as Error).message}; a JSON object is required` }]);
   }
@@ -615,40 +636,55 @@ function animationsOf(motion: MotionSpec): Record<string, SceneAnimation> {
 /** Maximum copies of each source searched for a diagnostic hint. Acceptance compares the declared counts directly. */
 const WITH_IDLE_DIAGNOSTIC_COPY_LIMIT = 10_000;
 
+type IdleRepeatSearchResult = { found: { idle_repeats: number; with_idle: number } } | { none: 'limit' | 'non_finite' };
+
+interface WithIdleDurationData {
+  idle_period: number;
+  clip_period: number;
+  search: { limit: typeof WITH_IDLE_DIAGNOSTIC_COPY_LIMIT; result: IdleRepeatSearchResult };
+}
+
 function compareRepeatDurations(left: number, right: number): -1 | 0 | 1 {
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
-function idleRepeatAdvice(name: string, idlePeriod: number, clipPeriod: number, scenePeriodMatchesIdle: boolean): string {
-  if (Number.isFinite(idlePeriod) && idlePeriod > 0 && Number.isFinite(clipPeriod) && clipPeriod > 0) {
-    let idleCount = 1;
-    let clipCount = 1;
-    while (idleCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT && clipCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT) {
-      const idleDuration = idleCount * idlePeriod;
-      const clipDuration = clipCount * clipPeriod;
-      if (!Number.isFinite(idleDuration) || !Number.isFinite(clipDuration)) break;
-      // Only the smaller product can catch the other, so the first match has the least idle count and then clip count.
-      const order = compareRepeatDurations(idleDuration, clipDuration);
-      if (order === 0) {
-        const clipField = `with_idle.${name}: ${clipCount}`;
-        const unknownScenePeriod = "Cannot name a scene.repeats count because the scene's own period is not declared.";
-        if (idleCount === 1) {
-          const sceneAdvice = scenePeriodMatchesIdle
-            ? `Omit scene.repeats.idle and keep scene.animations.idle.duration: ${idleDuration} (camera terminal key ${idleDuration} s).`
-            : unknownScenePeriod;
-          return `Omit idle_repeats and write ${clipField} (${idleDuration} s). ${sceneAdvice}`;
-        }
-        if (scenePeriodMatchesIdle) {
-          return `Write idle_repeats: ${idleCount}, ${clipField}, scene.repeats.idle: ${idleCount}, and scene.animations.idle.duration: ${idleDuration} ` +
-            `(composed camera terminal key ${idleDuration} s, authored terminal key stays at ${idlePeriod} s).`;
-        }
-        return `Write idle_repeats: ${idleCount} and ${clipField} (${idleDuration} s). ${unknownScenePeriod}`;
-      }
-      if (order < 0) idleCount++;
-      else clipCount++;
-    }
+function searchIdleRepeats(idlePeriod: number, clipPeriod: number): IdleRepeatSearchResult {
+  if (!(Number.isFinite(idlePeriod) && idlePeriod > 0 && Number.isFinite(clipPeriod) && clipPeriod > 0)) return { none: 'non_finite' };
+  let idleCount = 1;
+  let clipCount = 1;
+  while (idleCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT && clipCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT) {
+    const idleDuration = idleCount * idlePeriod;
+    const clipDuration = clipCount * clipPeriod;
+    if (!Number.isFinite(idleDuration) || !Number.isFinite(clipDuration)) return { none: 'non_finite' };
+    // Only the smaller product can catch the other, so the first match has the least idle count and then clip count.
+    const order = compareRepeatDurations(idleDuration, clipDuration);
+    if (order === 0) return { found: { idle_repeats: idleCount, with_idle: clipCount } };
+    if (order < 0) idleCount++;
+    else clipCount++;
   }
-  const limit = String(WITH_IDLE_DIAGNOSTIC_COPY_LIMIT).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return { none: 'limit' };
+}
+
+function idleRepeatAdvice(name: string, data: WithIdleDurationData, scenePeriodMatchesIdle: boolean): string {
+  const { idle_period: idlePeriod, clip_period: clipPeriod, search } = data;
+  if ('found' in search.result) {
+    const { idle_repeats: idleCount, with_idle: clipCount } = search.result.found;
+    const idleDuration = idleCount * idlePeriod;
+    const clipField = `with_idle.${name}: ${clipCount}`;
+    const unknownScenePeriod = "Cannot name a scene.repeats count because the scene's own period is not declared.";
+    if (idleCount === 1) {
+      const sceneAdvice = scenePeriodMatchesIdle
+        ? `Omit scene.repeats.idle and keep scene.animations.idle.duration: ${idleDuration} (camera terminal key ${idleDuration} s).`
+        : unknownScenePeriod;
+      return `Omit idle_repeats and write ${clipField} (${idleDuration} s). ${sceneAdvice}`;
+    }
+    if (scenePeriodMatchesIdle) {
+      return `Write idle_repeats: ${idleCount}, ${clipField}, scene.repeats.idle: ${idleCount}, and scene.animations.idle.duration: ${idleDuration} ` +
+        `(composed camera terminal key ${idleDuration} s, authored terminal key stays at ${idlePeriod} s).`;
+    }
+    return `Write idle_repeats: ${idleCount} and ${clipField} (${idleDuration} s). ${unknownScenePeriod}`;
+  }
+  const limit = String(search.limit).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `No pair within ${limit} copies of each for source idle ${idlePeriod} s and source clip ${clipPeriod} s. ` +
     'Retime the clip at its source in motion.animations_from, change the source idle\'s motion.duration, or declare false.';
 }
@@ -1845,8 +1881,18 @@ export function composeScene(
       if (!Number.isFinite(foldedDuration) || foldedDuration <= 0 || compareRepeatDurations(idleDuration, foldedDuration) !== 0) {
         const idleField = c.idle_repeats === undefined ? `character ${show(c.id)}'s source idle` : `${character}.idle_repeats: ${c.idle_repeats} (implies ${c.idle_repeats * sourceIdle} s)`;
         const sceneField = clip === undefined ? '' : ` ${sceneIdleClock} declares ${clip.duration} s.`;
-        const advice = idleRepeatAdvice(name, sourceIdle, period, sceneIdleRepeat === undefined && clip?.duration === sourceIdle);
-        fail('SCENE_WITH_IDLE_DURATION', object, `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${advice}`);
+        const data: WithIdleDurationData = {
+          idle_period: sourceIdle,
+          clip_period: period,
+          search: { limit: WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, result: searchIdleRepeats(sourceIdle, period) },
+        };
+        const advice = idleRepeatAdvice(name, data, sceneIdleRepeat === undefined && clip?.duration === sourceIdle);
+        const problem: Problem & { data: WithIdleDurationData } = {
+          code: 'SCENE_WITH_IDLE_DURATION', object,
+          detail: `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${advice}`,
+          data,
+        };
+        problems.push(problem);
         continue;
       }
       clips.set(name, source);
@@ -2634,8 +2680,7 @@ export function unprefixedNames(rig: RigSpec, motion: MotionSpec, ids: readonly 
 // the stage
 // ---------------------------------------------------------------------------
 
-function readSceneComposition(scenePath: string, mode: PackMode, accept: readonly string[], checkBuilds: boolean, requirementsPath?: string, verifyRepeatSource?: (build: CharacterBuild, object: string) => void) {
-  const scene = loadScene(scenePath);
+function readSceneComposition(scene: SceneFile, mode: PackMode, accept: readonly string[], checkBuilds: boolean, requirementsPath?: string, verifyRepeatSource?: (build: CharacterBuild, object: string) => void) {
   const problems: Problem[] = acceptProblems(accept, '--accept');
   const builds = scene.characters.map((c) => readCharacterBuild(c, problems, accept, checkBuilds));
   let plate: PlateImage | null = null;
@@ -2684,13 +2729,14 @@ function readSceneComposition(scenePath: string, mode: PackMode, accept: readonl
     }
   }
   const composed = composeScene(scene, builds, plate, problems, mode, req, plateLayers, verifyRepeatSource);
-  return { scene, builds, plate, plateLayers, composed };
+  return { builds, plate, plateLayers, composed };
 }
 
 /** Read the declared composition before character checks. The diagnostic gates its own scratch candidate. */
 export function readSceneForClipStretch(scenePath: string, mode: PackMode):
   Pick<ComposedScene, 'rig' | 'motion' | 'images'> & { explicitlyPlayed: ReadonlySet<string> } {
-  const { scene, composed: { rig, motion, images } } = readSceneComposition(scenePath, mode, [], false);
+  const scene = loadScene(scenePath);
+  const { composed: { rig, motion, images } } = readSceneComposition(scene, mode, [], false);
   const explicitlyPlayed = new Set([...Object.keys(scene.animations ?? {}), ...Object.keys(scene.camera?.tracks ?? {})]);
   for (const character of scene.characters) {
     for (const clip of Object.keys(character.with_idle ?? {})) explicitlyPlayed.add(prefixed(character.id, clip));
@@ -2704,7 +2750,11 @@ export function readSceneForClipStretch(scenePath: string, mode: PackMode):
  * then compose the scene and bind the inputs in the run record.
  */
 export function composeFromFiles(scenePath: string, requirementsPath?: string, mode: PackMode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE }, accept: readonly string[] = [], verifyRepeatSource?: (build: CharacterBuild, object: string) => void): ComposedScene & { runRecord: ComposeRun } {
-  const { scene, builds, plate, plateLayers, composed } = readSceneComposition(scenePath, mode, accept, true, requirementsPath, verifyRepeatSource);
+  return composeLoadedScene(loadScene(scenePath), scenePath, mode, accept, requirementsPath, verifyRepeatSource);
+}
+
+function composeLoadedScene(scene: SceneFile, scenePath: string, mode: PackMode, accept: readonly string[], requirementsPath?: string, verifyRepeatSource?: (build: CharacterBuild, object: string) => void): ComposedScene & { runRecord: ComposeRun } {
+  const { builds, plate, plateLayers, composed } = readSceneComposition(scene, mode, accept, true, requirementsPath, verifyRepeatSource);
   const runRecord: ComposeRun = {
     spec: COMPOSE_RUN_SPEC,
     scene: { path: scenePath, sha256: scene.sha256 },
@@ -2746,23 +2796,25 @@ export interface ComposeRunners {
   scratch: string;
 }
 
-export type ComposeStage = 'compose' | 'check';
+export type ComposeStage = 'compose' | 'check' | 'motion-seams';
 
 export interface ComposeResult {
-  stoppedAt: ComposeStage | 'motion-seams' | null;
+  stoppedAt: ComposeStage | null;
   composed: ComposedScene | null;
   check: CheckReport | null;
 }
 
-/** Refuse before resolving rigc in the CLI, and before the gate for direct stage callers. */
-export function refusePreviewLoopSeam(input: ComposeInput): void {
-  if (input.outputProfile !== 'preview' || input.loopSeam === undefined) return;
-  for (const p of COMPOSE_OWNS) rmSync(join(input.out, p), { recursive: true, force: true });
-  throw new PartsError([{
-    code: 'COMPOSE_PREVIEW_REQUIRED_CHECK',
-    object: '--loop-seam-bar',
-    detail: COMPOSE_PREVIEW_LOOP_SEAM_DETAIL,
-  }]);
+type ComposePreviewWithLoopSeam = ComposeInput & { outputProfile: 'preview'; loopSeam: LoopSeamRequest };
+type PreviewRefusalPrinter = (err: PartsError) => void;
+
+/** This combination refuses before the CLI needs to resolve rigc. */
+export function isComposePreviewWithLoopSeam(input: ComposeInput): input is ComposePreviewWithLoopSeam {
+  return input.outputProfile === 'preview' && input.loopSeam !== undefined;
+}
+
+/** Clear prior refusal evidence before prevalidation or a new stage run. */
+export function clearComposeRefusal(out: string): void {
+  rmSync(join(out, COMPOSE_REFUSAL_FILE), { force: true });
 }
 
 /**
@@ -2775,30 +2827,62 @@ export function refusePreviewLoopSeam(input: ComposeInput): void {
  * `build` prints its stages. The paths {@link COMPOSE_OWNS} names are cleared
  * first. A crash that is not a refusal is rethrown.
  */
-export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log): ComposeResult {
+export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log): ComposeResult;
+/** CLI preview preflight uses its own refusal printer and needs no rigc runners. */
+export function composeStage(input: ComposePreviewWithLoopSeam, run: PreviewRefusalPrinter, log: Log): ComposeResult;
+export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewRefusalPrinter, log: Log): ComposeResult {
   // Clear before even option validation: a refused rerun cannot retain an earlier receipt.
   clearComposeRun(input.out);
+  clearComposeRefusal(input.out);
   const prefix = (stage: ComposeStage): Log => (line) => log(`[${stage}] ${line}`);
   const say = prefix('compose');
-  const refused = (stage: ComposeStage, err: unknown, composed: ComposedScene | null = null): ComposeResult => {
+  // Keep the bytes read for parsing, including when parsing or a later gate refuses.
+  let source: SceneSource | undefined;
+  const readSource = (): SceneSource => source ??= readSceneSource(input.scene);
+  const refused = (stage: ComposeStage, err: unknown, composed: ComposedScene | null = null, print?: PreviewRefusalPrinter): ComposeResult => {
     if (!(err instanceof PartsError)) throw err;
-    const p = prefix(stage);
-    for (const x of err.problems) {
-      if (x.code === LOOP_SEAM_BAR_UNMET) log(x.detail);
-      else p(failLine(x));
+    const read = readSource();
+    // A preflight refusal can precede the read. Keep it first and explain a missing digest in the same finding stream.
+    const refusal = 'problem' in read && !err.problems.includes(read.problem)
+      ? new PartsError([...err.problems, read.problem])
+      : err;
+    const count = refusal.problems.length;
+    writeFileSync(join(input.out, COMPOSE_REFUSAL_FILE), rigJsonText({
+      spec: COMPOSE_REFUSAL_SPEC,
+      parts_version: partsPackage.version,
+      scene: { path: input.scene, sha256: 'problem' in read ? null : read.sha256 },
+      stage,
+      count,
+      findings: refusal.problems.map(problem => ({
+        code: problem.code,
+        object: problem.object,
+        detail: problem.detail,
+        data: problem.code === 'SCENE_WITH_IDLE_DURATION' && 'data' in problem ? problem.data ?? null : null,
+      })),
+    }));
+    if (stage === 'motion-seams') {
+      for (const problem of refusal.problems) say(failLine(problem));
+      log('compose: stopped at motion-seams; the composed rig and its check were written');
+    } else if (print !== undefined) print(refusal);
+    else {
+      const p = prefix(stage);
+      for (const x of refusal.problems) {
+        if (x.code === LOOP_SEAM_BAR_UNMET) log(x.detail);
+        else p(failLine(x));
+      }
+      p(`refused: ${count} problem(s)`);
+      log(`compose: stopped at ${stage}; nothing ${stage === 'compose' ? 'was written' : 'after the check was written'}`);
     }
-    p(`refused: ${err.problems.length} problem(s)`);
-    log(`compose: stopped at ${stage}; nothing ${stage === 'compose' ? 'was written' : 'after the check was written'}`);
     return { stoppedAt: stage, composed, check: null };
   };
   const pageSize = parsePageSize(input.pageSize);
-  try {
-    refusePreviewLoopSeam(input);
-  } catch (err) {
-    return refused('compose', err);
-  }
   mkdirSync(input.out, { recursive: true });
   for (const p of COMPOSE_OWNS) rmSync(join(input.out, p), { recursive: true, force: true });
+  if (isComposePreviewWithLoopSeam(input)) {
+    const err = new PartsError([{ code: 'COMPOSE_PREVIEW_REQUIRED_CHECK', object: '--loop-seam-bar', detail: COMPOSE_PREVIEW_LOOP_SEAM_DETAIL }]);
+    return refused('compose', err, null, typeof run === 'function' ? run : undefined);
+  }
+  if (typeof run === 'function') throw new Error('composeStage requires rigc runners for this input');
   if (input.motionSeams !== undefined) {
     const version = run.rig(['--version']);
     const found = version.out.trim().split('\n')[0];
@@ -2813,7 +2897,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
   log(`rig-parts compose: ${input.scene} -> ${input.out}, page edges ${mode.pageEdges}, pack shape ${mode.packShape}`);
   let composed: ReturnType<typeof composeFromFiles>;
   try {
-    composed = composeFromFiles(input.scene, input.requirements, mode, input.accept ?? [], (b, object) => {
+    composed = composeLoadedScene(parseScene(readSource()), input.scene, mode, input.accept ?? [], input.requirements, (b, object) => {
       if (b.repeatSource === undefined) throw new Error(`${object}: missing source gate inputs`);
       const [source] = gateThroughRigc(b.images, b.repeatSource, run.rig, run.scratch, null, build => {
         refuseIfAny(sceneRepeatSourceLoopProblems(readFileSync(join(build, 'skeleton.model.json'), 'utf8'), object));
@@ -3001,10 +3085,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners, log: Log)
       const { animation, fps, frame_count, verdict } = writeComposeSeams(input.out, request, report, frameView);
       say(`  bound motion seams: ${verdict.status} — ${show(animation)} at ${fps} fps, ${frame_count} frame(s), ${verdict.measured} measured, ${verdict.skipped} skipped, ${verdict.failing_frames} failing pair/frame(s); wrote ${join(input.out, COMPOSE_SEAMS_DIR, 'report.json')}`);
     } catch (err) {
-      if (!(err instanceof PartsError)) throw err;
-      for (const problem of err.problems) say(failLine(problem));
-      log('compose: stopped at motion-seams; the composed rig and its check were written');
-      return { stoppedAt: 'motion-seams', composed, check: report };
+      return { ...refused('motion-seams', err, composed), check: report };
     }
   }
   // Issue #203: a character taken with an accepted failing bar never makes the scene green, even when the composed
