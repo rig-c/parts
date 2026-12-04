@@ -39,6 +39,7 @@ interface FrameInventory {
   animation: string;
   fps: number;
   duration: number;
+  declared_duration: number;
   frame_count: number;
   frames: FrameRow[];
 }
@@ -148,10 +149,43 @@ function openBuild(out: string) {
   const checkPath = join(out, 'check', 'check.json');
   const checkBytes = bytesAt(checkPath, 'COMPOSE_MOTION_SEAMS_BUILD');
   const check = jsonOf(checkBytes, checkPath, 'COMPOSE_MOTION_SEAMS_BUILD');
-  const model_sha256 = hash(bytesAt(model, 'COMPOSE_MOTION_SEAMS_BUILD'));
+  const modelBytes = bytesAt(model, 'COMPOSE_MOTION_SEAMS_BUILD');
+  const model_sha256 = hash(modelBytes);
   if (check.gate_spine_html_green !== true || objectOf(check.build).model_sha256 !== model_sha256) {
     refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `SHA-256 ${model_sha256} must match the model bound to a green gate in ${checkPath}`);
   }
+  const modelJson = jsonOf(modelBytes, model, 'COMPOSE_MOTION_SEAMS_BUILD');
+  const modelAnimations = Array.isArray(modelJson.animations) ? modelJson.animations : null;
+  if (modelAnimations === null) {
+    refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animations is ${JSON.stringify(modelJson.animations)}; an animations array is required`);
+  }
+  const declaredDurations = new Map<string, number>();
+  for (let i = 0; i < modelAnimations.length; i++) {
+    const item = modelAnimations[i];
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animations[${i}] is ${JSON.stringify(item)}; an animation object is required`);
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.name !== 'string' || entry.name.trim() === '') {
+      refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animations[${i}].name is ${JSON.stringify(entry.name)}; a non-empty animation name is required`);
+    }
+    if (declaredDurations.has(entry.name)) {
+      refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animations holds duplicate "${entry.name}" entries; one is required`);
+    }
+    const raw = Object.hasOwn(entry, 'duration') ? entry.duration : undefined;
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+      const found = !Object.hasOwn(entry, 'duration') ? 'missing' : typeof raw === 'number' ? String(raw) : JSON.stringify(raw);
+      refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animation "${entry.name}" duration is ${found}; a finite nonnegative number is required`);
+    }
+    declaredDurations.set(entry.name, raw);
+  }
+  const declaredDurationOf = (animation: string): number => {
+    const found = declaredDurations.get(animation);
+    if (found === undefined) {
+      return refusal('COMPOSE_MOTION_SEAMS_BUILD', model, `animations must hold one "${animation}" entry; found 0`);
+    }
+    return found;
+  };
   const skeletonBytes = bytesAt(skeleton, 'COMPOSE_MOTION_SEAMS_BUILD');
   const atlasBytes = bytesAt(atlas, 'COMPOSE_MOTION_SEAMS_BUILD');
   const { choice, pageNames } = (() => {
@@ -176,7 +210,7 @@ function openBuild(out: string) {
     check_sha256: hash(checkBytes),
     scene_sha256: hash(bytesAt(join(out, 'scene.json'), 'COMPOSE_MOTION_SEAMS_BUILD')),
   };
-  return { choice, pageFiles, sources, declaration: objectOf(check[MOTION_SEAM_LINE]) };
+  return { choice, pageFiles, sources, declaration: objectOf(check[MOTION_SEAM_LINE]), declaredDurationOf };
 }
 
 function sampleCount(duration: number, request: ComposeSeamRequest): number {
@@ -194,13 +228,21 @@ function framePath(index: number): string {
   return `frames/f${String(index).padStart(4, '0')}.png`;
 }
 
-function validateInventory(dir: string, inventory: Record<string, unknown>, request: ComposeSeamRequest, duration: number): void {
+function validateInventory(
+  dir: string, inventory: Record<string, unknown>, request: ComposeSeamRequest, duration: number,
+  declaredDuration: number, requireDeclared = false,
+): void {
   if (inventory.fps !== request.fps) refusal('COMPOSE_MOTION_SEAMS_FPS', 'inventory.json', `has ${String(inventory.fps)} fps; consumer requires ${request.fps} fps`);
   const count = sampleCount(duration, request);
   const frames: unknown[] = Array.isArray(inventory.frames) ? inventory.frames : [];
   if (inventory.spec !== INVENTORY_SPEC || inventory.animation !== request.animation || inventory.duration !== duration ||
     inventory.frame_count !== count || frames.length !== count) {
     refusal('COMPOSE_MOTION_SEAMS_INVENTORY', 'inventory.json', `requires "${request.animation}" with ${count} frames at ${request.fps} fps (packed duration ${duration}s); found ${frames.length} rows`);
+  }
+  const hasDeclared = Object.hasOwn(inventory, 'declared_duration');
+  if ((requireDeclared && !hasDeclared) || (hasDeclared && inventory.declared_duration !== declaredDuration)) {
+    const found = hasDeclared ? JSON.stringify(inventory.declared_duration) : 'missing';
+    refusal('COMPOSE_MOTION_SEAMS_INVENTORY', 'inventory.json', `declared_duration is ${found}; model "${request.animation}" declares ${declaredDuration}s`);
   }
   let files: string[];
   try {
@@ -357,12 +399,16 @@ function readBoundFrame(value: unknown, index: number, fps: number, kind: Motion
 }
 
 export function writeComposeSeams(
-  out: string, request: ComposeSeamRequest, report: CheckReport,
+  out: string, request: ComposeSeamRequest,
+  report: {
+    motionSeam: Pick<CheckReport['motionSeam'], 'pairs' | 'roots' | 'required'>;
+    figures: { build: { model_sha256: string } };
+  },
   viewOf: (time: number, duration: number) => Viewport,
 ) {
   const dir = join(out, COMPOSE_SEAMS_DIR);
   try {
-    const { choice, pageFiles, sources } = openBuild(out);
+    const { choice, pageFiles, sources, declaredDurationOf } = openBuild(out);
     if (sources.model_sha256 !== report.figures.build.model_sha256) {
       refusal('COMPOSE_MOTION_SEAMS_BUILD', 'check/build', 'the published packed model must match this compose invocation');
     }
@@ -381,6 +427,7 @@ export function writeComposeSeams(
     const { value } = throughPoser(choice, poser => {
       const take = poser.animations.find(take => take.name === request.animation);
       if (take === undefined) refusal('COMPOSE_MOTION_SEAMS_ANIMATION', request.animation, `the composed build holds [${poser.animations.map(a => a.name).join(', ')}]`);
+      const declaredDuration = declaredDurationOf(request.animation);
       const duration = take.duration;
       const count = sampleCount(duration, request);
       const frames = sampleAnimation(poser, request.animation, request.fps, { geometry: true, preroll: request.preroll });
@@ -397,7 +444,7 @@ export function writeComposeSeams(
         return { index: frame.index, time: frame.time, viewport, path, sha256: hash(data) };
       });
       const inventory: FrameInventory = { spec: INVENTORY_SPEC, animation: request.animation, fps: request.fps,
-        duration, frame_count: frames.length, frames: rows };
+        duration, declared_duration: declaredDuration, frame_count: frames.length, frames: rows };
       const pairs = readPairs(frames, declared, required, poser, pages);
       return { inventory, pairs };
     });
@@ -406,7 +453,7 @@ export function writeComposeSeams(
     writeFileSync(join(dir, 'inventory.json'), inventoryText);
     const inventoryFile = join(dir, 'inventory.json');
     const inventoryBytes = bytesAt(inventoryFile, 'COMPOSE_MOTION_SEAMS_INVENTORY');
-    validateInventory(dir, jsonOf(inventoryBytes, inventoryFile, 'COMPOSE_MOTION_SEAMS_INVENTORY'), request, inventory.duration);
+    validateInventory(dir, jsonOf(inventoryBytes, inventoryFile, 'COMPOSE_MOTION_SEAMS_INVENTORY'), request, inventory.duration, inventory.declared_duration, true);
     const body = {
       spec: COMPOSE_SEAMS_REPORT, core: COMPOSE_SEAMS_CORE, animation: request.animation, fps: request.fps,
       frame_count: inventory.frame_count, request_sha256: jsonDigest(request), sources, inventory_sha256: hash(inventoryBytes),
@@ -438,11 +485,12 @@ export function verifyComposeSeams(out: string, request: ComposeSeamRequest) {
   if (body.inventory_sha256 !== hash(inventoryBytes) || body.frame_count !== inventory.frame_count) {
     refusal('COMPOSE_MOTION_SEAMS_INVENTORY', file, `inventory bytes and frame count must match ${path}`);
   }
-  const { choice, sources, declaration } = openBuild(out);
+  const { choice, sources, declaration, declaredDurationOf } = openBuild(out);
   if (jsonDigest(body.sources) !== jsonDigest(sources)) refusal('COMPOSE_MOTION_SEAMS_BUILD', path, 'the packed build, scene and check bytes must match the report');
   const { value: duration } = throughPoser(choice, poser => poser.animations.find(take => take.name === request.animation)?.duration);
   if (duration === undefined) refusal('COMPOSE_MOTION_SEAMS_ANIMATION', request.animation, 'the packed build must hold the bound take');
-  validateInventory(dir, inventory, request, duration);
+  const declaredDuration = declaredDurationOf(request.animation);
+  validateInventory(dir, inventory, request, duration, declaredDuration);
   const pairs: unknown[] = Array.isArray(body.pairs) ? body.pairs : [];
   const declared: unknown[] = Array.isArray(declaration.pairs) ? declaration.pairs : [];
   const required = declaration.required !== undefined;
