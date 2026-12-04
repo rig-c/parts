@@ -58,6 +58,7 @@ import { checkPainting, DEFAULT_PAINTING_FORM, isPaintingForm, PAINTING_FORMS, p
 import { decodePngBytes, readPng, writePng } from './src/raster/png.ts';
 import { REQUIREMENTS_SENTENCE } from './src/requirements.ts';
 import { replacementTreeDigest } from './src/replacementrecord.ts';
+import { clearComposeSeams, readComposeSeamRequest, verifyComposeSeams } from './src/compose-seams.ts';
 import { type ComposeInput, composeStage, IMAGE_SEP, PLATE, PROVENANCES, refusePreviewLoopSeam, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, SCENE_REPORT_SPEC, SCENE_SPEC } from './src/scene.ts';
 import { buildSheet, defaultCaption, type Tile, tilesFrom } from './src/sheet.ts';
 import { loadComparison, requiredProblems, structureLines } from './src/structure.ts';
@@ -1062,7 +1063,11 @@ usage:
 
   rig-parts compose --scene <scene.json> --out <dir> [--requirements <file.json>] [--accept <bar>[,<bar>...]] [--page-size <px>]
                     [--loop-seam-bar <channel-delta,pixels> --loop-seam-cap <loops>]
-                    [--output-profile preview] [--no-extremes]
+                    [--output-profile preview] [--no-extremes] [--motion-seams <request.json>]
+  rig-parts compose --verify-motion-seams <compose-out> --motion-seams <request.json>
+      --motion-seams publishes a bound render and its own seam verdict in
+      motion-seams/. The verification mode re-reads the build and PNG bytes
+      and exits 0 for a verified PASS, or 1 for FAIL, SKIP or a mismatch.
       The loop seam flags measure the composed idle in check/, as for check.
       --no-extremes omits the extra extremes renders. --output-profile preview
       also omits published idle_frames/, contact.png and motion_heat.png, and
@@ -1329,7 +1334,7 @@ const TAKES = {
   'comfy plate': { valued: ['--mode', '--painting', '--mask-from', '--occluder', '--out', '--graph', '--model', '--checkpoint-sha256', '--seed', '--grow', '--steps', '--cfg', '--prompt', '--negative', '--host', '--wait', '--timeout', '--poll'], switches: ['--holes', '--help'] },
   inputs: { valued: ['--source', '--config', '--out'], switches: ['--help'] },
   build: { valued: ['--config', '--source', '--full', '--head', '--out', '--seam', '--project', '--page-edges', '--pack-shape', '--page-size', '--requirements', '--idle-keys', '--lead-in', '--alt', '--set', '--environment', '--wind-band'], switches: ['--loop', '--seam-pairs', '--keep-stills', '--all-sets', '--no-extremes', '--help'] },
-  compose: { valued: ['--scene', '--out', '--requirements', '--accept', '--page-size', '--loop-seam-bar', '--loop-seam-cap', '--output-profile'], switches: ['--no-extremes', '--help'] },
+  compose: { valued: ['--scene', '--out', '--requirements', '--accept', '--page-size', '--loop-seam-bar', '--loop-seam-cap', '--output-profile', '--motion-seams', '--verify-motion-seams'], switches: ['--no-extremes', '--help'] },
   'mesh-draft': { valued: ['--config', '--parts', '--out', '--requirements', '--idle-keys', '--page-edges', '--pack-shape', '--page-size'], switches: ['--more-triangles', '--help'] },
   'mesh-stats': { valued: ['--config', '--parts'], switches: ['--help'] },
   remesh: { valued: ['--rig', '--config', '--parts', '--part', '--mesh', '--delta', '--out', '--requirements', '--idle-keys', '--page-edges', '--pack-shape', '--page-size', '--input-check'], switches: ['--record-input-check', '--help'] },
@@ -2715,8 +2720,21 @@ function cmdBuild(args: string[]): number {
 
 function cmdCompose(args: string[]): number {
   const on = new Set<string>();
-  const f = flags(args, 'compose', ['--scene', '--out'], on);
+  const f = flags(args, 'compose', [], on);
   if (typeof f === 'string') return usage(f);
+  const seamRequest = f.get('--motion-seams');
+  const verifySeams = f.get('--verify-motion-seams');
+  if (verifySeams !== undefined) {
+    if (seamRequest === undefined || f.size !== 2 || on.size > 0) return usage('--verify-motion-seams takes only --motion-seams <request.json>');
+    try {
+      const verdict = verifyComposeSeams(verifySeams, readComposeSeamRequest(seamRequest));
+      console.log(`bound motion seams: ${verdict.status} — ${verdict.reason}, ${verdict.frameCount} verified frame(s); binding SHA-256 ${verdict.bindingSha256}`);
+      return verdict.status === 'PASS' ? EXIT_OK : EXIT_REFUSED;
+    } catch (err) {
+      return printRefusal(err);
+    }
+  }
+  for (const required of ['--scene', '--out']) if (!f.has(required)) return usage(`compose needs ${required} <value>`);
   const profile = f.get('--output-profile');
   if (profile !== undefined && profile !== 'preview') return usage(`--output-profile ${JSON.stringify(profile)}; preview is required when this flag is given`);
   const outputProfile = profile ?? (on.has('--no-extremes') ? 'no-extremes' : undefined);
@@ -2724,15 +2742,18 @@ function cmdCompose(args: string[]): number {
   if (typeof loopSeam === 'string') return usage(loopSeam);
   const out = f.get('--out') as string;
   clearComposeRun(out);
+  clearComposeSeams(out);
   let input: ComposeInput;
   try {
     const size = parsePageSize(f.get('--page-size'));
     const req = f.get('--requirements');
     const accept = f.get('--accept');
+    const motionSeams = seamRequest === undefined ? undefined : readComposeSeamRequest(seamRequest);
     input = {
       scene: f.get('--scene') as string, out, ...(size === undefined ? {} : { pageSize: size }),
       ...(req === undefined ? {} : { requirements: req }), ...(accept === undefined ? {} : { accept: accept.split(',') }),
       ...(loopSeam === undefined ? {} : { loopSeam }),
+      ...(motionSeams === undefined ? {} : { motionSeams }),
       ...(outputProfile === undefined ? {} : { outputProfile }),
     };
     refusePreviewLoopSeam(input);

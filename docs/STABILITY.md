@@ -686,7 +686,7 @@ and do not certify visibility. See the
 | `check` | `--rig`, `--out`; optional `--parts`, `--source`, `--page-edges`, `--pack-shape`, `--page-size`, `--requirements`, `--seam-pairs`, `--keep-stills`, `--no-extremes` (issue #829), `--set` or `--all-sets` (issue #454), `--environment` (issue #538, additive), `--wind-band` (issue #590, additive), paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--json` (issue #904), `--help` (`-h`). Standalone `--clip-stretch` takes one scene path and prints only text (issue #1623). |
 | `loop` | `--frames`, `--out`; optional `--palette`, `--help` (`-h`) |
 | `build` | `--config`, `--source`, `--full`, `--out`; optional `--head` (as for `assemble`), `--seam`, `--project`, `--page-edges`, `--pack-shape`, `--page-size`, `--loop`, `--lead-in`, `--requirements`, `--idle-keys`, `--seam-pairs`, `--keep-stills`, `--no-extremes` (issue #829), `--alt` (as for `assemble`, issue #454), `--set` or `--all-sets` (as for `check`, issue #454), `--environment` (as for `check`, issue #538, additive), `--wind-band` (as for `check`, issue #590, additive), `--help` (`-h`) |
-| `compose` | `--scene`, `--out`; optional `--requirements`, `--accept`, `--page-size`, paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--output-profile` (`preview`) and `--no-extremes` (issue #1610), `--help` (`-h`) |
+| `compose` | `--scene`, `--out`; optional `--requirements`, `--accept`, `--page-size`, paired `--loop-seam-bar` and `--loop-seam-cap` (issue #1590), `--output-profile` (`preview`) and `--no-extremes` (issue #1610), `--motion-seams` (issue #1682), `--help` (`-h`). Verification takes `--verify-motion-seams` and `--motion-seams` only. |
 | `mesh-draft` | `--config`, `--parts`, `--out`; optional `--requirements`, `--idle-keys` (ctl, direct), `--page-edges` (pot, free), `--pack-shape` (rect, polygon), `--page-size`, `--more-triangles`, `--help` (`-h`) |
 | `mesh-stats` | `--config`, `--parts`; optional `--help` (`-h`) (issue #566, additive: prints, writes nothing) |
 | `remesh` | `--rig`, `--config`, `--parts`, `--part`, `--out`, and one of `--mesh` or `--delta` (issue #526); optional `--requirements`, `--idle-keys` (ctl, direct), `--page-edges` (pot, free), `--pack-shape` (rect, polygon), `--page-size`, `--record-input-check` and `--input-check` (issue #617, additive: without them nothing `remesh` prints or writes changes), `--help` (`-h`) |
@@ -1283,6 +1283,7 @@ execution in historical evidence is inferred from a current export.
 | compose output profiles | `compose` | Issue #1610 adds `--no-extremes` to omit only the extremes diagnostic renders, and `--output-profile preview` to also omit `check/idle_frames/`, `check/contact.png` and `check/motion_heat.png`. Preview takes precedence when both flags are given. Preview uses the stock idle render and existing readers. Before preview success, Parts removes the idle render directory, including Core's temporary contact sheet, skips copying the sheet to the check root, and skips generating heat. Each omission has a diagnostic `SKIP` line naming its selected flag. The gate, camera binding and check requirements still apply. Success prints `compose: PREVIEW — checks met; …` or `compose: NO EXTREMES — checks met; …`, respectively, and writes `output_profile` as `"preview"` or `"no-extremes"`. Default compose retains the complete diagnostics and the `compose: PASS — …` line. `COMPOSE_PREVIEW_REQUIRED_CHECK` refuses a valid loop seam pair in preview with `found=preview, required=default or no-extremes`, because the `loop_seam` record in `check.json` binds the paths and hashes of first and wrap PNGs that must remain under `check/idle_frames/`. Compose clears its owned outputs before this refusal. See [Compose output profiles](AUTHORING.md#compose-output-profiles-issue-1610). |
 | the scene report | `compose` | spec `spine-parts-scene-report/1`; the plate block carries `sha256` of the plate PNG's bytes after `size` (issue #1183, additive under *What "stable" means here*: a new report key in a minor version, so the spec stays `/1`); `pack_mode` records `page_size` only when `--page-size <px>` is given (issue #1352, additive; without `--page-size`, rigc's default 2048 px page and padding 2 on each side bound any plate or region side to at most 2044 px before `CE_ATLAS_REGION_EXCEEDS_PAGE`). `scene.json` writes [`scene_driven`](#scene-driven-timeline-addresses) immediately after `idle_duration`, then `camera` when present, then the optional `repeats` map in declared order as the final top-level key. |
 | `scene_driven` | `compose` | Per-take view flag and scene-authored timeline addresses in `scene.json`. See [Scene-driven timeline addresses](#scene-driven-timeline-addresses). |
+| `motion-seams/` | `compose` | Opt-in frame PNGs, inventory and independent seam verdict. See [Bound composed motion seams](#bound-composed-motion-seams). |
 | `SCENE_CHANNEL_SHARED` | `compose` | Refuses shared bone-axis writes and character constraints that write scene-keyed bones. See [Scene-driven timeline addresses](#scene-driven-timeline-addresses). |
 | keyed scene camera | `compose` | optional `camera` in `spine-parts-scene/1` (issue #1596). A camera scene writes `spine-parts-scene-report/2` at the existing `scene.json` path with its keyed camera, sampled coverage and framing verdict, and packed model SHA-256. Scenes without a camera write report /1. Both report specs include `scene_driven` on new writes. The camera path uses Core animation easing and the posed backdrop at each sampled frame. Rig, motion and stock check outputs retain their existing semantics. The compose input receipt stays `rig-compose-run/1`. See [Keyed scene camera](AUTHORING.md#keyed-scene-camera-issue-1596) |
 | physics clips and scene repeats | `compose` | Issue #1615 adds `characters[].with_idle` and top-level `repeats` to `spine-parts-scene/1`. Each physics-only side clip requires literal `false` at any character scale or a safe integer count of at least 1 at scale 1. Numeric declarations fold whole periods into `idle` with exact duration equality. Both values retain `<id>:<clip>` subject to the character's scale checks, and the character report row echoes `with_idle` when declared. A scene repeat count is a safe integer of at least 2 on an authored take. Its duration remains the whole take length. Its tracks, deforms and camera keys use the exact duration divided by the count as their period. Repeated camera keys are expanded in report /2, with coverage on the full take clock and per-frame figure measurements. See [Physics clips and scene repeats](AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) |
@@ -1396,6 +1397,68 @@ Files authors write for this package, each with a spec id the reader holds:
 `spine-parts-bonemap/1` (`compare --map`), `rig-parts-wind-band/1` (`check --wind-band`, `build --wind-band`, issue #590, additive); and one another tool writes, read as that tool defines it: rig-c/review's `rig-review-mesh-edit/1` (`remesh --delta`). The spec ids of files that existed before the rename keep the package's former
 name on purpose: they name a file format, not the tool, and a file written before
 the rename still reads. They do not change at 1.0.
+
+### Bound composed motion seams
+
+`compose --motion-seams <request.json>` (issue #1682) takes
+`rig-parts-motion-seams-request/1` with `spec`, a literal composed
+`animation` name and a finite `fps` at least 1. Optional `preroll` is a
+positive whole loop count, and optional `viewport` is
+`[x, y, width, height]` in world units at scale 1 with whole pixel
+dimensions. An explicit viewport takes precedence over the camera.
+
+The producer requires the gate version to match the installed
+`@rig-c/core` package version. It uses that package's Core poser on
+`check/build/` and samples the requested take once with geometry. The
+same Core frames supply the PNGs and the seam measurements. Both
+operations use atlas pages decoded from the exact bytes hashed in `sources`.
+Compose owns and clears `<out>/motion-seams/` on reruns. The bundle contains
+these files after a completed reading, including a read with a FAIL verdict.
+
+| File | Contract |
+| --- | --- |
+| `frames/f0000.png`, … | Transparent RGBA PNGs in sample order, with no stride. The endpoint-inclusive count is `round(compiled duration × fps) + 1`. |
+| `inventory.json` | `rig-parts-motion-seams-frames/1` with `animation`, `fps`, compiled `duration`, `frame_count` and ordered `frames`. Each row has `index`, Core `time` in seconds, `viewport`, relative `path` and SHA-256 of the PNG bytes. |
+| `report.json` | `rig-parts-motion-seams/1` with `core`, `animation`, `fps`, `frame_count`, `request_sha256`, `sources`, `inventory_sha256`, `required`, `unmeasured_roots`, `pairs`, `verdict` and `binding_sha256`. |
+
+`sources` binds the raw packed model, skeleton, atlas, named page PNGs,
+scene report and check report by SHA-256. `inventory_sha256` is the hash of
+the exact inventory JSON bytes. `request_sha256` hashes the parsed request
+with keys in the order `spec`, `animation`, `fps`, `preroll`, `viewport`
+(optional keys omitted). `binding_sha256` hashes the report object with
+that field omitted and all other keys in file order. The request and
+report hashes use UTF-8 JSON with one-space indentation and a final LF.
+
+Each pair carries literal slot names `a` and `b`, its `class`, its
+`declared` origins from compose check, and one row per inventoried frame.
+A `MEASURED` row carries the Core `gap`, `ghost`, `gap_open` and
+`gap_covered` hits. Each hit is `{px, cell, box}` in Core's grid, or
+`null` for zero cells. A `SKIP` row carries a reason from
+`SLOT_MISSING`, `SLOT_NOT_DRAWN`, `NO_SETUP_BAND` or `CORE_SEAM_UNREADABLE`.
+The measurement uses Core's raw seam band. Contact connectivity has its
+own semantics.
+
+The existing one-cell floor governs warning openings and body-root
+failures. A body-root row uses the count of visible gaps plus lower-slot
+ghost cells, with the contributing raw boxes. A required seam fails on
+any background gap cell, independent of the warning floor.
+`verdict` counts measured, skipped, warning and failing pair-frames.
+A failing frame takes precedence. Incomplete coverage or zero declared
+pairs yields `SKIP`, or `FAIL` when `required` is true. A `PASS`
+requires full coverage and preserves explicit and internal-joint warnings.
+
+`compose --verify-motion-seams <out> --motion-seams <request.json>`
+requires the recorded Core version and recomputes the binding from the
+consumer request, inventory and build. It checks frame identities and
+hashes the exact PNG roster. It checks pair classes and unmeasured roots
+against compose check, validates each frame's finding or skip reason, and
+recomputes the aggregate verdict. It prints the bound verdict and digest
+and exits 0 for a verified PASS. A verified FAIL
+or SKIP exits 1. FPS, bytes and binding mismatches also exit 1 with
+`COMPOSE_MOTION_SEAMS_FPS`, `COMPOSE_MOTION_SEAMS_INVENTORY`,
+`COMPOSE_MOTION_SEAMS_BUILD` or `COMPOSE_MOTION_SEAMS_BINDING`.
+Consume the inventoried frames from that same output. Compose's check,
+loop-closure evidence, and acceptance status remain separate.
 
 ### Scene-driven timeline addresses
 
