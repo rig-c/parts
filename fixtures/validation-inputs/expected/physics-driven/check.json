@@ -596,7 +596,8 @@
           "forearm_r"
         ],
         "part": "forearm_r",
-        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r1\": it turns at its joint and does not hang, so it is not held to the bar"
+        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r1\": it turns at its joint and does not hang, so it is not held to the bar",
+        "unmeasured_reason": "limb_segment"
       },
       {
         "row_scope": "part",
@@ -605,7 +606,8 @@
           "upperarm_r"
         ],
         "part": "upperarm_r",
-        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r0\": it turns at its joint and does not hang, so it is not held to the bar"
+        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r0\": it turns at its joint and does not hang, so it is not held to the bar",
+        "unmeasured_reason": "limb_segment"
       },
       {
         "row_scope": "part",

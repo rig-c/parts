@@ -3529,7 +3529,7 @@ export type CheckBarId = ReturnType<typeof checkBarIds>[number];
 export interface CheckBarSkipReasons {
   BREATH_VISIBLE?: 'no-eligible-region' | 'no-reading';
   BLINK_NO_HOLE?: 'no-eye-parts' | 'no-blink-track' | 'no-reading';
-  TIP_OVER_ROOT?: 'no-swing-parts' | 'no-reading';
+  TIP_OVER_ROOT?: 'no-swing-parts' | 'below-travel-floor' | 'no-reading';
   STILL_REGIONS_DARK?: 'no-eligible-region' | 'no-reading';
   TEXTURE_STRETCH?: 'no-reading' | 'no-meshes' | 'no-visible-meshes';
 }
@@ -9122,6 +9122,15 @@ function torsoProblem(ps: readonly PartRecord[], tr: Exclude<TorsoBreath, { skip
   };
 }
 
+/** Typed per-row reason recorded alongside `unmeasured` in `TIP_OVER_ROOT.parts[]` (issue #1696). */
+export type TipUnmeasuredReason =
+  | 'declared_not_swinging'
+  | 'limb_segment'
+  | 'hybrid_band'
+  | 'no_attachment'
+  | 'empty_half'
+  | 'below_travel_floor';
+
 /** The scene file's exceptions to `TIP_OVER_ROOT` (issues #231, #245), and the file they were read from, which a refusal names. */
 export interface TipExceptions {
   path: string;
@@ -9374,11 +9383,11 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
   }
   const rows: Array<Record<string, unknown>> = [];
   let measured = 0;
-  let belowGrid = 0;
   let failed = false;
   for (const p of swing) {
     if (excepted.not_swinging.includes(p.name)) {
       const fromBuild = excepted.forwardedFrom?.not_swinging?.[p.name];
+      const unmeasuredReason: TipUnmeasuredReason = 'declared_not_swinging';
       rows.push({
         ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]),
         part: p.name,
@@ -9386,12 +9395,14 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
         unmeasured: fromBuild !== undefined
           ? `declared not swinging by build "${fromBuild}" check/check.json (not_swinging), so it is not held to the bar`
           : "declared not swinging by the scene file's not_swinging, so it is not held to the bar",
+        unmeasured_reason: unmeasuredReason,
       });
       continue;
     }
     // Issue #349: a limb segment is rigid on its one bone and turns at its joint; it does not hang, so no tip trails a root.
     if (p.limb !== undefined) {
-      rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, unmeasured: p.limb.band !== undefined ? `a hybrid joint band (config.limbs.${p.limb.name}): it bends between adjacent carriers, does not hang, and is not held to the tip-over-root bar` : `a limb segment (config.limbs.${p.limb.name}), rigid on its one bone "${p.limb.bone}": it turns at its joint and does not hang, so it is not held to the bar` });
+      const unmeasuredReason: TipUnmeasuredReason = p.limb.band !== undefined ? 'hybrid_band' : 'limb_segment';
+      rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, unmeasured: p.limb.band !== undefined ? `a hybrid joint band (config.limbs.${p.limb.name}): it bends between adjacent carriers, does not hang, and is not held to the tip-over-root bar` : `a limb segment (config.limbs.${p.limb.name}), rigid on its one bone "${p.limb.bone}": it turns at its joint and does not hang, so it is not held to the bar`, unmeasured_reason: unmeasuredReason });
       continue;
     }
     const rises = excepted.rises.includes(p.name);
@@ -9417,7 +9428,8 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
     };
     if (w.root === null || w.tip === null || c.root === null || c.tip === null) {
       const half = w.root === null || c.root === null ? rootHalf : tipHalf;
-      rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, ...said, unmeasured: shown[0] === null ? 'its slot shows no attachment on idle frame 0' : `on idle frame 0 the ${half} half of its box holds no art its attachment draws` });
+      const unmeasuredReason: TipUnmeasuredReason = shown[0] === null ? 'no_attachment' : 'empty_half';
+      rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, ...said, unmeasured: shown[0] === null ? 'its slot shows no attachment on idle frame 0' : `on idle frame 0 the ${half} half of its box holds no art its attachment draws`, unmeasured_reason: unmeasuredReason });
       continue;
     }
     // Issue #987: a half that does not move against its carrier, read at the line's precision, is 0 and not the
@@ -9431,11 +9443,12 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
     rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', !ok && !(!rigid && hanging.onLink && Math.max(c.root, c.tip) < TIP_TRAVEL_FLOOR), [p.name]), part: p.name, ...said, hang_from: hang, root_rig_px: round3(t.root), tip_rig_px: round3(t.tip), ratio, world_root_rig_px: round3(w.root), world_tip_rig_px: round3(w.tip), world_ratio: worldRatio });
     // Structural 0 / 0 stays a failure before the link-only magnitude policy (issue #994).
     if (!rigid && hanging.onLink && Math.max(c.root, c.tip) < TIP_TRAVEL_FLOOR) {
-      belowGrid++;
       const excitation = carrierExcitation(inp.rig, idleGeo, hangFound);
+      const unmeasuredReason: TipUnmeasuredReason = 'below_travel_floor';
       rows[rows.length - 1] = { ...rows[rows.length - 1], travel_floor_rig_px: TIP_TRAVEL_FLOOR,
         measured_driver: excitation === null ? 'unavailable' : excitation.driver ?? 'none',
-        unmeasured: "below half a rig pixel: the motion does not show on the art's own grid" };
+        unmeasured: "below half a rig pixel: the motion does not show on the art's own grid",
+        unmeasured_reason: unmeasuredReason };
       continue;
     }
     measured++;
@@ -9508,8 +9521,9 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
       const travel = r.travel_floor_rig_px === undefined ? '' : `; root ${String(r.root_rig_px)} rig px, tip ${String(r.tip_rig_px)} rig px, floor ${String(r.travel_floor_rig_px)} rig px; measured driver ${String(r.measured_driver)}`;
       return `${String(r.part)}: ${String(r.unmeasured)}${travel}`;
     });
-    return { ...skipped(`none of ${quoteParts(swing)} could be measured: ${reasons.join('; ')}`, 'no-reading'),
-      ...(belowGrid === 0 ? { ...declared, ...forwardedBlock } : figures) };
+    const skipCode = rows.length > 0 && rows.every((r) => r.unmeasured_reason === 'below_travel_floor') ? 'below-travel-floor' : 'no-reading';
+    return { ...skipped(`none of ${quoteParts(swing)} could be measured: ${reasons.join('; ')}`, skipCode),
+      ...figures };
   }
   return { status: failed ? 'FAIL' : 'PASS', ...figures };
 }
@@ -12714,7 +12728,13 @@ const SILENT_SKIP_REASONS = new Set<CheckBarSkipReason>([
 function aggregateCharacterBarOutcome(outcomes: readonly CheckBarOutcome[]): CheckBarOutcome {
   if (outcomes.some(o => o.status === 'FAIL')) return { status: 'FAIL' };
   if (outcomes.some(o => o.status === 'PASS')) return { status: 'PASS' };
-  const loud = outcomes.find((o): o is Extract<CheckBarOutcome, { status: 'SKIP' }> => o.status === 'SKIP' && !SILENT_SKIP_REASONS.has(o.reason));
+  const skips = outcomes.filter((o): o is Extract<CheckBarOutcome, { status: 'SKIP' }> => o.status === 'SKIP');
+  if (skips.some(o => o.reason === 'no-reading') && skips.some(o => o.reason === 'below-travel-floor')) {
+    return { status: 'SKIP', reason: 'no-reading' };
+  }
+  const reading = skips.find(o => o.reason === 'below-travel-floor' || o.reason === 'no-reading');
+  if (reading !== undefined) return reading;
+  const loud = skips.find(o => !SILENT_SKIP_REASONS.has(o.reason));
   if (loud !== undefined) return loud;
   return outcomes[0];
 }
