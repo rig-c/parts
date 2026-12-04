@@ -49,6 +49,7 @@ import { setFocusProblems } from './setfocus.ts';
  * | `rig/` (`rig.json`, `motion.json`, `mesh_report.json`, `images/`) | rig |
  * | `check/` (`build/` with the packed atlas, both gate files, `idle_frames/`, `contact.png`, `motion_heat.png`, `check.json`) | check |
  * | `idle.png` (lossless APNG), `idle-indexed.png` (indexed APNG), `idle.gif` | loop, with `--loop`, from `check/idle_frames/` |
+ * | `loop-seam/receipt.json`, `loop-seam/first.png`, `loop-seam/wrap.png` | loop, with `--loop --lead-in` — the hash-bound physics-on wrap reading (`rig-parts-loop-seam/1`) |
  *
  * The artifact is `check/build/skeleton.json`, `.atlas` and the packed page
  * (issue #2): the last lines of a green build are the pack line and those
@@ -2806,30 +2807,115 @@ export function loopJumpLine(lastName: string, max: number, over40: number, phys
   return `${jump}: the rig holds ${physics} physics constraint(s), and rigc's render starts every one at rest at frame 0, so the idle does not end where it starts — \`check\`'s \`loop:\` line read its ends with them left out; ${remedy}`;
 }
 
-/**
- * Encode a rigc frame set as a looping APNG, indexed APNG or GIF and write it.
- * An encoder refusal is a PartsError coded `LOOP_ENCODE`, so it prints like
- * every other. `physics` is how many physics constraints the frames' rig holds,
- * when the caller knows it ({@link loopJumpLine}).
- */
-export function loopStage(frames: string, out: string, format: LoopFormat, log: Log, window?: LoopWindow, physics?: number): LoopResult {
+interface LeadInSeamReading {
+  renderAnimation: string;
+  fps: number;
+  periodFrames: number;
+  warmupPeriods: number;
+  maxChannelDelta: number;
+  differingPixels: number;
+  pixelsOver40: number;
+  firstBytes: Uint8Array;
+  firstSourceFrame: string;
+  firstIndex: number;
+  wrapBytes: Uint8Array;
+  wrapSourceFrame: string;
+  wrapIndex: number;
+}
+
+function writeLoopSeamReceipt(out: string, seam: LeadInSeamReading): void {
+  const seamDir = join(out, 'loop-seam');
+  try {
+    const firstSha256 = createHash('sha256').update(seam.firstBytes).digest('hex');
+    const wrapSha256 = createHash('sha256').update(seam.wrapBytes).digest('hex');
+    const receipt = {
+      spec: 'rig-parts-loop-seam/1',
+      animation: 'idle',
+      render_animation: seam.renderAnimation,
+      fps: seam.fps,
+      period: seam.periodFrames / seam.fps,
+      period_frames: seam.periodFrames,
+      warmup_periods: seam.warmupPeriods,
+      metric: 'max_rgb_channel_delta',
+      unit: 'uint8_channel',
+      max_channel_delta: seam.maxChannelDelta,
+      differing_pixels: seam.differingPixels,
+      pixels_over: { delta: 40, count: seam.pixelsOver40 },
+      first: {
+        path: 'first.png',
+        source_frame: seam.firstSourceFrame,
+        index: seam.firstIndex,
+        time: seam.firstIndex / seam.fps,
+        sha256: firstSha256,
+      },
+      wrap: {
+        path: 'wrap.png',
+        source_frame: seam.wrapSourceFrame,
+        index: seam.wrapIndex,
+        time: seam.wrapIndex / seam.fps,
+        sha256: wrapSha256,
+      },
+    };
+    mkdirSync(seamDir, { recursive: true });
+    writeFileSync(join(seamDir, 'first.png'), seam.firstBytes);
+    writeFileSync(join(seamDir, 'wrap.png'), seam.wrapBytes);
+    writeFileSync(join(seamDir, 'receipt.json'), rigJsonText(receipt));
+  } catch (err) {
+    rmSync(seamDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+function runLoopStage(
+  frames: string,
+  out: string,
+  format: LoopFormat,
+  log: Log,
+  window?: LoopWindow,
+  physics?: number,
+  captureSeam = false,
+): { result: LoopResult; seam: LeadInSeamReading | null } {
   const set = readFrameSet(frames);
   const images = set.frames.map((fr) => fr.image);
   log(`rig-parts loop: ${set.dir} -> ${out}`);
   log(`  ${images.length} frame(s) ${images[0]?.width ?? 0}x${images[0]?.height ?? 0} at ${set.fps} fps (from frames.json), animation ${set.animation ?? '(none)'}`);
   let used = images;
+  let seam: LeadInSeamReading | null = null;
   const lastName = set.frames[set.frames.length - 1]?.name ?? '';
   if (window !== undefined) {
+    if (set.animation !== LEAD_IN_ANIMATION) {
+      throw new PartsError([{ code: 'LOOP_LEAD_IN_IDLE', object: `${set.dir} animation`, detail: `is ${JSON.stringify(set.animation)}; "${LEAD_IN_ANIMATION}" is required` }]);
+    }
     const per = (images.length - 1) / (window.periods + 1);
     if (!Number.isInteger(per) || per < 1) {
       throw new PartsError([{ code: 'LOOP_LEAD_IN_IDLE', object: set.dir, detail: `holds ${images.length} frame(s), which is not ${window.periods + 1} whole period(s) and the end frame; the lead-in keeps the last period` }]);
     }
     const start = window.periods * per;
     const end = start + per;
-    const jump = maxRgbDiff(images[start], images[end]);
+    const firstFrame = set.frames[start];
+    const wrapFrame = set.frames[end];
+    const jump = maxRgbDiff(firstFrame.image, wrapFrame.image);
+    const over40 = pixelsOver(firstFrame.image, wrapFrame.image, 40);
     used = images.slice(start, end);
     const name = (i: number): string => set.frames[i].name.replace('.png', '');
-    log(`  lead-in: ${window.periods} period(s) of the idle played ahead, physics running; ${name(start)}–${name(end - 1)} kept (${per} frame(s), the last period); ${name(end)}, one period after ${name(start)}, differs from it by max |d| ${jump.max}, ${pixelsOver(images[start], images[end], 40)} px over 40 — the jump at the wrap`);
+    log(`  lead-in: ${window.periods} period(s) of the idle played ahead, physics running; ${name(start)}–${name(end - 1)} kept (${per} frame(s), the last period); ${name(end)}, one period after ${name(start)}, differs from it by max |d| ${jump.max}, ${over40} px over 40 — the jump at the wrap`);
+    if (captureSeam) {
+      seam = {
+        renderAnimation: set.animation,
+        fps: set.fps,
+        periodFrames: per,
+        warmupPeriods: window.periods,
+        maxChannelDelta: jump.max,
+        differingPixels: pixelsOver(firstFrame.image, wrapFrame.image, 0),
+        pixelsOver40: over40,
+        firstBytes: new Uint8Array(readFileSync(join(set.dir, firstFrame.name))),
+        firstSourceFrame: firstFrame.name,
+        firstIndex: firstFrame.index,
+        wrapBytes: new Uint8Array(readFileSync(join(set.dir, wrapFrame.name))),
+        wrapSourceFrame: wrapFrame.name,
+        wrapIndex: wrapFrame.index,
+      };
+    }
   } else if (images.length > 1 && sameRgba(images[0].data, images[images.length - 1].data)) {
     used = images.slice(0, -1);
     log(`  ${lastName} equals f0000.png byte for byte, so it is dropped: the loop wraps onto frame 0, and showing it twice would hold that pose for two ticks`);
@@ -2845,7 +2931,7 @@ export function loopStage(frames: string, out: string, format: LoopFormat, log: 
       writeFileSync(out, bytes);
       log(`  APNG: ${stats.frames} frame(s) after merging identical neighbours, ${stats.overFrames} of ${Math.max(0, stats.frames - 1)} later frame(s) blended OVER with unchanged pixels cleared, lossless`);
       log(`  wrote ${out}: ${stats.bytes} bytes`);
-      return { bytes: stats.bytes, error: null };
+      return { result: { bytes: stats.bytes, error: null }, seam };
     }
     if (format === 'indexed') {
       const { bytes, stats } = encodeIndexedApng(anim, set.fps);
@@ -2855,18 +2941,28 @@ export function loopStage(frames: string, out: string, format: LoopFormat, log: 
       );
       log(`  ${errorText(stats.all)}`);
       log(`  wrote ${out}: ${stats.bytes} bytes`);
-      return { bytes: stats.bytes, error: stats.all };
+      return { result: { bytes: stats.bytes, error: stats.all }, seam };
     }
     const { bytes, stats } = encodeGif(anim, set.fps);
     writeFileSync(out, bytes);
     log(`  GIF: ${stats.frames} frame(s) after merging, ${stats.colours} palette colour(s) cut from ${stats.distinct} distinct, no dithering`);
     log(`  palette error (per channel, of 255): frame 0 max ${stats.frame0.max}, mean ${stats.frame0.mean.toFixed(3)}; all frames max ${stats.all.max}, mean ${stats.all.mean.toFixed(3)}`);
     log(`  wrote ${out}: ${stats.bytes} bytes`);
-    return { bytes: stats.bytes, error: stats.all };
+    return { result: { bytes: stats.bytes, error: stats.all }, seam };
   } catch (err) {
     if (err instanceof EncodeError) throw new PartsError([{ code: 'LOOP_ENCODE', object: out, detail: err.message }]);
     throw err;
   }
+}
+
+/**
+ * Encode a rigc frame set as a looping APNG, indexed APNG or GIF and write it.
+ * An encoder refusal is a PartsError coded `LOOP_ENCODE`, so it prints like
+ * every other. `physics` is how many physics constraints the frames' rig holds,
+ * when the caller knows it ({@link loopJumpLine}).
+ */
+export function loopStage(frames: string, out: string, format: LoopFormat, log: Log, window?: LoopWindow, physics?: number): LoopResult {
+  return runLoopStage(frames, out, format, log, window, physics).result;
 }
 
 /** A palette error as the loop lines print it: R, G, B per channel over every frame, and alpha. */
@@ -3053,7 +3149,7 @@ export interface BuildRunners {
 /** The `rig-run/3` record `build` writes beside its outputs after the check report (issues #1541, #1556). */
 export const BUILD_RUN_FILE = 'build-run.json';
 /** Every path `build` writes under `--out`, relative — and so every path it clears first. */
-export const BUILD_OWNS: readonly string[] = ['parts', 'parts.json', SOURCE_COVER_FILE, PAINTING_IN_RIG_FILE, 'recomposite_rig.png', ERROR_MAP_FILE, 'rig', 'check', 'idle.gif', 'idle.png', 'idle-indexed.png', BUILD_RUN_FILE];
+export const BUILD_OWNS: readonly string[] = ['parts', 'parts.json', SOURCE_COVER_FILE, PAINTING_IN_RIG_FILE, 'recomposite_rig.png', ERROR_MAP_FILE, 'rig', 'check', 'idle.gif', 'idle.png', 'idle-indexed.png', 'loop-seam', BUILD_RUN_FILE];
 /** The single files a build may also write at the top of its `--out`, cleared with {@link BUILD_OWNS}. */
 export const BUILD_OWNS_FILES: readonly string[] = [CUT_MATERIAL_SOURCES, EDGE_RESIDUAL_FILE, SUPPORT_DOMAINS_FILE, FIGURE_MASK_FILE];
 
@@ -3194,6 +3290,7 @@ export function build(input: BuildInput, run: BuildRunners, log: Log): BuildResu
     return { stoppedAt: 'check', check: report, artifact: [] };
   }
 
+  let leadInSeam: LeadInSeamReading | null = null;
   if (input.loop) {
     try {
       const say = prefixed('loop');
@@ -3201,7 +3298,9 @@ export function build(input: BuildInput, run: BuildRunners, log: Log): BuildResu
       if (window !== undefined) rmSync(run.scratch, { recursive: true, force: true });
       const frames = window === undefined ? join(out, 'check', 'idle_frames') : leadInFrames(join(out, 'rig'), run.scratch, window.periods, run.check, { pageEdges: input.pageEdges, packShape: input.packShape ?? DEFAULT_PACK_SHAPE, ...(pageSize === undefined ? {} : { pageSize }) });
       const physics = report.figures.loop_physics?.length ?? 0;
-      const lossless = loopStage(frames, join(out, 'idle.png'), 'apng', say, window, physics);
+      const losslessRun = runLoopStage(frames, join(out, 'idle.png'), 'apng', say, window, physics, window !== undefined);
+      const lossless = losslessRun.result;
+      leadInSeam = losslessRun.seam;
       const indexed = loopStage(frames, join(out, 'idle-indexed.png'), 'indexed', say, window, physics);
       const gif = loopStage(frames, join(out, 'idle.gif'), 'gif', say, window, physics);
       if (window !== undefined) rmSync(run.scratch, { recursive: true, force: true });
@@ -3218,6 +3317,7 @@ export function build(input: BuildInput, run: BuildRunners, log: Log): BuildResu
   } catch (err) {
     return refused('artifact', err, report);
   }
+  if (leadInSeam !== null) writeLoopSeamReceipt(out, leadInSeam);
   log(`build: PASS — the packed atlas is the artifact; parts/ and rig/ are the intermediates it was made from`);
   for (const l of packLines(report)) log(`  ${l}`);
   for (const a of artifact) log(`  ${a}`);
