@@ -1195,6 +1195,19 @@ export async function runCiTierChecks(quiet = false): Promise<void> {
   assert.equal(turnOnly.tier, 'light');
   assert.ok(turnOnly.suites.includes('build'), 'src/turnfield.ts alone must select build');
 
+  // Verify src/sceneclips.ts (imported by src/check.ts and src/scene.ts, issue #1679) selects scene, check, and tree,
+  // and a planted omission of 'check' is caught.
+  const sceneClipsOnly = planCiTier({
+    eventName: 'pull_request',
+    prTitle: 'fix(sceneclips): adjust track property list',
+    changedFiles: ['src/sceneclips.ts'],
+  });
+  const sceneClipsSuitesOk = (suites: readonly string[]): boolean =>
+    suites.includes('scene') && suites.includes('check') && suites.includes('tree');
+  assert.equal(sceneClipsOnly.tier, 'light');
+  assert.ok(sceneClipsSuitesOk(sceneClipsOnly.suites), 'src/sceneclips.ts alone must select scene, check, and tree');
+  assert.equal(sceneClipsSuitesOk(sceneClipsOnly.suites.filter(s => s !== 'check')), false, 'planted omission of check from src/sceneclips.ts suites must fail');
+
   // Bar 3b: Planted change to an unmapped path runs everything; change to ci.yml or the map selects full tier; selftest.ts hunk resolution works.
   log('=== Bar 3: Planted unmapped path, ci.yml/map changes, and selftest.ts diff hunks ===');
   const unmappedPlan = planCiTier({

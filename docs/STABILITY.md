@@ -1604,7 +1604,19 @@ fixed order:
 Top-level `bar_outcomes` aggregates character outcomes across all bound
 characters (`FAIL` if any character fails, else `PASS` if any character passes,
 else `SKIP` preferring an active reading skip reason over an inapplicable one).
-Single-character non-composed builds omit `characters`.
+When `compose` binds a character build's `check/check.json` by hash, any
+`declared_not_swinging`, `declared_rises`, `declared_rests`, and
+`declared_not_planted` entries recorded there are forwarded under `<id>:`,
+unioned with any scene `--requirements` file, and attributed in
+`forwarded_from_build` on the bar's console line and in `check.json` (naming the
+character's `build`); if forwarding leaves no measurable swinging part,
+`TIP_OVER_ROOT` is `SKIP` (`no-reading`), never `PASS`. On `STILL_REGIONS_DARK`,
+slots driven by a slider whose input bone channel the idle keys away from rest
+(including `face`-tagged slots) are added to `driven_slots` and listed under
+`face.slider_driven_slots` (`slot -> [dial, ...]`); if every still slot of a
+character is excluded across `face` and `feet`, `STILL_REGIONS_DARK` is `SKIP`
+(`no-eligible-region`), never `PASS`. Single-character non-composed builds omit
+`characters`.
 
 #### Slider stretch diagnostic (issue #1627)
 

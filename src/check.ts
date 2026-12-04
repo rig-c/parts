@@ -661,6 +661,15 @@ export interface SourceInput {
   painting: Raster;
 }
 
+/** Prefixed part exceptions forwarded from one character build's hash-bound `check/check.json` (issue #1679). */
+export interface ComposedCharacterForwardedExceptions {
+  build: string;
+  not_swinging: string[];
+  rises: string[];
+  rests: string[];
+  not_planted: string[];
+}
+
 /** One character's manifest bound to a composed rig for `check`. */
 export interface ComposedCharacterInput {
   id: string;
@@ -668,6 +677,7 @@ export interface ComposedCharacterInput {
   offset: [number, number];
   scale: number;
   source?: string;
+  forwardedExceptions?: ComposedCharacterForwardedExceptions;
 }
 
 export interface ResolvedComposedCharacter {
@@ -679,6 +689,7 @@ export interface ResolvedComposedCharacter {
   offset: [number, number];
   scale: number;
   source: SourceInput | null;
+  forwardedExceptions?: ComposedCharacterForwardedExceptions;
 }
 
 export interface CheckInputs {
@@ -1010,7 +1021,17 @@ export function readCheckInputs(
       }
       const charOrigStage: StageBox = { x: -cParts.rig_size[0] / 2, y: 0, width: cParts.rig_size[0], height: cParts.rig_size[1] };
       const cSource = readSourceFor(c.source, charOrigStage, cParts.scale_rig_per_source);
-      composedCharacters.push({ id: c.id, partsHome: cHome, partsPath: cPartsPath, partsDir: cPartsDir, parts: cParts, offset: [c.offset[0], c.offset[1]], scale: c.scale, source: cSource });
+      composedCharacters.push({
+        id: c.id,
+        partsHome: cHome,
+        partsPath: cPartsPath,
+        partsDir: cPartsDir,
+        parts: cParts,
+        offset: [c.offset[0], c.offset[1]],
+        scale: c.scale,
+        source: cSource,
+        ...(c.forwardedExceptions === undefined ? {} : { forwardedExceptions: c.forwardedExceptions }),
+      });
     }
   } else if (standaloneComposed !== null && parts !== null) {
     const charOrigStage: StageBox = { x: -parts.rig_size[0] / 2, y: 0, width: parts.rig_size[0], height: parts.rig_size[1] };
@@ -3080,7 +3101,7 @@ export function sourceLine(fig: RecompositeFigures, painting: Raster, stage: Sta
 // ---------------------------------------------------------------------------
 
 /** One judgement line (issue #11): its status, the figures it measured, and the bars it held them to — or why it measured nothing. */
-export type JudgementLine = { status: 'PASS' | 'FAIL'; [figure: string]: unknown } | { status: 'SKIP'; reason: string };
+export type JudgementLine = { status: 'PASS' | 'FAIL'; [figure: string]: unknown } | { status: 'SKIP'; reason: string; [figure: string]: unknown };
 
 /** The judgement lines, in the order check.json and the console carry them. */
 export const JUDGEMENT_LINES = ['BREATH_VISIBLE', 'BLINK_NO_HOLE', 'CHAIN_LAG', 'TIP_OVER_ROOT', 'STILL_REGIONS_DARK', 'TEXTURE_STRETCH'] as const;
@@ -3272,6 +3293,7 @@ export interface ComposedCharacterReport {
   figures: ComposedCharacterCheckFigures;
   seamViewport: Viewport | null;
   motionSeam: MotionSeamLine;
+  backgroundRows: MotionBackgroundRow[];
   physics: PhysicsContributionLine;
   sweepSteps: Map<string, { left: number; right: number }>;
 }
@@ -7929,7 +7951,9 @@ export function runCheck(
       }
     }
   }
-  if (seamRequired && reqFile !== null) motionSeam.required = motionSeamRequired(motionSeam, backgroundRows, reqFile.path, motionRootProblems, motionCellEvidence);
+  if (seamRequired && reqFile !== null && (inp.composedCharacters?.length ?? 0) === 0) {
+    motionSeam.required = motionSeamRequired(motionSeam, backgroundRows, reqFile.path, motionRootProblems, motionCellEvidence);
+  }
   const declaredPairKeys = new Set(motionSeam.pairs.map((p) => [p.a, p.b].sort().join('|')));
   let figureOpenings: FigureOpeningReading =
     inp.parts === null
@@ -8246,6 +8270,7 @@ export function runCheck(
   const composedList = inp.composedCharacters ?? [];
   let characterReports: ComposedCharacterReport[] | undefined;
   let charactersMap: Record<string, ComposedCharacterCheckFigures> | undefined;
+  let composedSeamFrameScale: number | null = null;
   const composedProblems: Problem[] = [];
   if (composedList.length > 0) {
     const composedRes = runComposedCharacters({
@@ -8262,6 +8287,8 @@ export function runCheck(
       reqFile,
       seams,
       seamPairsAsked,
+      seamRequired,
+      motionCellEvidence,
       keepStills,
     });
     characterReports = composedRes.reports;
@@ -8269,6 +8296,7 @@ export function runCheck(
     composedProblems.push(...composedRes.problems);
     seam = composedRes.seam;
     seamViewport = composedRes.seamViewport;
+    composedSeamFrameScale = composedRes.seamFrameScale;
     seamScope = composedRes.seamScope;
     seamPairs = composedRes.seamPairs;
     breath = composedRes.breath;
@@ -8306,7 +8334,7 @@ export function runCheck(
     seam_mean: seam === null ? null : round3(seam.mean),
     seam_px_over_40: seam === null ? null : seam.over40,
     seam_px_over_80: seam === null ? null : seam.over80,
-    seam_frame_scale: seam === null || seamViewport === null ? null : (composedList.length > 0 ? (characterReports![0]?.figures.seam_frame_scale ?? round6(seamViewport.scale)) : round6(seamViewport.scale)),
+    seam_frame_scale: seam === null || seamViewport === null ? null : (composedList.length > 0 ? (composedSeamFrameScale ?? round6(seamViewport.scale)) : round6(seamViewport.scale)),
     ...(seamScope === undefined ? {} : { seam_scope: seamScope }),
     ...(seam === null || seam.border === null ? {} : { seam_border: { frame_px_left_out: seam.border.framePx, px_over_40_left_out: seam.border.over40 } }),
     ...(seamPairs === null ? {} : { seam_pairs: seamPairs }),
@@ -8804,8 +8832,25 @@ function plantedFeet(parts: PartsFile, notPlanted: readonly string[]): { all: Pa
 }
 
 /** The sentence a feet half carries when every footwear part is declared not planted (issue #231). */
-function noneHeldText(declared: readonly string[]): string {
-  return `every ${tagWords(FEET_TAGS)} part (${declared.map((n) => `"${n}"`).join(', ')}) is declared not planted by the scene file's not_planted, so there are no feet to hold still`;
+function noneHeldText(declared: readonly string[], forwardedFrom?: Readonly<Record<string, string>>): string {
+  const hasForwarded = declared.some((n) => forwardedFrom?.[n] !== undefined);
+  if (!hasForwarded) {
+    return `every ${tagWords(FEET_TAGS)} part (${declared.map((n) => `"${n}"`).join(', ')}) is declared not planted by the scene file's not_planted, so there are no feet to hold still`;
+  }
+  const listed = declared.map((n) => {
+    const srcBuild = forwardedFrom?.[n];
+    return srcBuild !== undefined
+      ? `"${n}" (forwarded from build "${srcBuild}" check/check.json)`
+      : `"${n}" (scene requirements)`;
+  });
+  return `every ${tagWords(FEET_TAGS)} part (${listed.join(', ')}) is declared not planted, so there are no feet to hold still`;
+}
+
+function breathForwardedBlock(declared: readonly string[], forwardedNotPlanted?: Readonly<Record<string, string>>): Record<string, unknown> {
+  const entries = declared
+    .filter((n) => forwardedNotPlanted?.[n] !== undefined)
+    .map((n) => [n, forwardedNotPlanted![n]] as const);
+  return entries.length === 0 ? {} : { forwarded_from_build: { not_planted: Object.fromEntries(entries) } };
 }
 
 /**
@@ -8831,15 +8876,33 @@ function noneHeldText(declared: readonly string[]): string {
  * or a physics response to the world inside the torso's box passed the bar
  * for a torso that did not breathe.
  */
-function breathLine(inp: FullInputs, isolated: Isolate, pair: BreathPairRender, problems: Problem[], notPlanted: readonly string[], skipped: ReadingSkip<'BREATH_VISIBLE'>): JudgementLine {
+function breathLine(
+  inp: FullInputs,
+  isolated: Isolate,
+  pair: BreathPairRender,
+  problems: Problem[],
+  notPlanted: readonly string[],
+  skipped: ReadingSkip<'BREATH_VISIBLE'>,
+  forwardedNotPlanted?: Readonly<Record<string, string>>,
+): JudgementLine {
   const torso = partsTagged(inp.parts, TORSO_TAGS);
   const { all: allFeet, held: feet, declared } = plantedFeet(inp.parts, notPlanted);
+  const fwdBlock = breathForwardedBlock(declared, forwardedNotPlanted);
   const noTorso = `no part comes from a See-through ${tagWords(TORSO_TAGS)} layer, so there is no torso to see breathe`;
   const noFeet = `no part comes from a See-through ${tagWords(FEET_TAGS)} layer, so there are no feet to hold still`;
   // Issue #323: a figure without one of the two halves still has the other read; with neither, the SKIP it always was.
-  if (torso.length === 0 && feet.length === 0) return skipped(`${noTorso}${declared.length === 0 ? '' : `; ${declared.map((n) => `"${n}"`).join(', ')} declared not planted`}`, 'no-eligible-region');
-  if (torso.length === 0) return oneHalf(inp, isolated, pair, problems, 'feet', feet, noTorso, declared, skipped);
-  if (allFeet.length === 0) return oneHalf(inp, isolated, pair, problems, 'torso', torso, noFeet, [], skipped);
+  if (torso.length === 0 && feet.length === 0) {
+    const declaredWords = declared.map((n) => {
+      const srcBuild = forwardedNotPlanted?.[n];
+      return srcBuild !== undefined ? `"${n}" (forwarded from build "${srcBuild}" check/check.json)` : `"${n}"`;
+    });
+    const got = skipped(`${noTorso}${declaredWords.length === 0 ? '' : `; ${declaredWords.join(', ')} declared not planted`}`, 'no-eligible-region');
+    return Object.keys(fwdBlock).length === 0
+      ? got
+      : { ...got, ...(declared.length === 0 ? {} : { declared_not_planted: declared }), ...fwdBlock };
+  }
+  if (torso.length === 0) return oneHalf(inp, isolated, pair, problems, 'feet', feet, noTorso, declared, skipped, forwardedNotPlanted);
+  if (allFeet.length === 0) return oneHalf(inp, isolated, pair, problems, 'torso', torso, noFeet, [], skipped, forwardedNotPlanted);
   const H = inp.parts.rig_size[1];
   const tr = torsoBreath(inp, torso, pair);
   const fs = feet.length === 0 ? null : isolated('feet', feet);
@@ -8859,6 +8922,7 @@ function breathLine(inp: FullInputs, isolated: Isolate, pair: BreathPairRender, 
   return {
     status: ok ? 'PASS' : 'FAIL',
     ...(declared.length === 0 ? {} : { declared_not_planted: declared }),
+    ...fwdBlock,
     torso_parts: torso.map((p) => p.name),
     torso_heat_mean: mean,
     torso_floor: BREATH_TORSO_MEAN_FLOOR,
@@ -8876,8 +8940,20 @@ function breathLine(inp: FullInputs, isolated: Isolate, pair: BreathPairRender, 
  * `halves_measured`, says `1 of 2` — after `declared_not_planted` when the scene
  * file declares some of the feet read (issue #231), which stays the first.
  */
-function oneHalf(inp: FullInputs, isolated: Isolate, pair: BreathPairRender, problems: Problem[], half: 'torso' | 'feet', ps: readonly PartRecord[], reason: string, declared: readonly string[], skipped: ReadingSkip<'BREATH_VISIBLE'>): JudgementLine {
+function oneHalf(
+  inp: FullInputs,
+  isolated: Isolate,
+  pair: BreathPairRender,
+  problems: Problem[],
+  half: 'torso' | 'feet',
+  ps: readonly PartRecord[],
+  reason: string,
+  declared: readonly string[],
+  skipped: ReadingSkip<'BREATH_VISIBLE'>,
+  forwardedNotPlanted?: Readonly<Record<string, string>>,
+): JudgementLine {
   const H = inp.parts.rig_size[1];
+  const fwdBlock = breathForwardedBlock(declared, forwardedNotPlanted);
   if (half === 'torso') {
     // Issue #411: the torso half is the breath alone.
     const tr = torsoBreath(inp, ps, pair);
@@ -8911,6 +8987,7 @@ function oneHalf(inp: FullInputs, isolated: Isolate, pair: BreathPairRender, pro
   return {
     status: ok ? 'PASS' : 'FAIL',
     ...(declared.length === 0 ? {} : { declared_not_planted: [...declared] }),
+    ...fwdBlock,
     halves_measured: '1 of 2',
     torso_status: 'SKIP',
     torso_reason: reason,
@@ -9051,6 +9128,11 @@ export interface TipExceptions {
   not_swinging: readonly string[];
   rises: readonly string[];
   rests: readonly string[];
+  forwardedFrom?: {
+    not_swinging?: Readonly<Record<string, string>>;
+    rises?: Readonly<Record<string, string>>;
+    rests?: Readonly<Record<string, string>>;
+  };
 }
 
 const NO_TIP_EXCEPTIONS: TipExceptions = { path: '', not_swinging: [], rises: [], rests: [] };
@@ -9281,9 +9363,10 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
         risesRead.set(name, dir.chains.join('; '));
         return;
       }
+      const risesBuild = excepted.forwardedFrom?.rises?.[name];
       refused.push({
         code: 'REQUIREMENTS_TIP_EXCEPTION',
-        object: `${excepted.path} field "rises"[${i}]`,
+        object: risesBuild !== undefined ? `build "${risesBuild}" check/check.json field "declared_rises"` : `${excepted.path} field "rises"[${i}]`,
         detail: `names part "${name}", whose tip is not up: ${'none' in dir ? dir.none : `its chain runs ${dir.toward} — ${dir.chains.join('; ')}`}; a part declared rises must be carried by a chain whose last link runs up at the setup pose — from its origin along its length, or, a last link with no length, from the link before's origin to its own`,
       });
     });
@@ -9295,7 +9378,15 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
   let failed = false;
   for (const p of swing) {
     if (excepted.not_swinging.includes(p.name)) {
-      rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, unmeasured: "declared not swinging by the scene file's not_swinging, so it is not held to the bar" });
+      const fromBuild = excepted.forwardedFrom?.not_swinging?.[p.name];
+      rows.push({
+        ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]),
+        part: p.name,
+        ...(fromBuild === undefined ? {} : { forwarded_from_build: fromBuild }),
+        unmeasured: fromBuild !== undefined
+          ? `declared not swinging by build "${fromBuild}" check/check.json (not_swinging), so it is not held to the bar`
+          : "declared not swinging by the scene file's not_swinging, so it is not held to the bar",
+      });
       continue;
     }
     // Issue #349: a limb segment is rigid on its one bone and turns at its joint; it does not hang, so no tip trails a root.
@@ -9318,7 +9409,12 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
     const held = shown.map((f, i) => (f === null ? null : { rest: f.rest, triangles: f.triangles, posed: toCarrier(i, f.posed) }));
     const c = hang === null ? w : halfTravels(art, p, inp.stage, held, rises ? 'up' : 'down');
     // A part not declared writes the row it wrote before issue #231; a declared one says which half is its tip's.
-    const said = { ...(rests ? { declared: 'rests' } : {}), ...(rises ? { tip_half: tipHalf, tip_read: risesRead.get(p.name) as string } : {}) };
+    const rowForwardedFrom = (rises ? excepted.forwardedFrom?.rises?.[p.name] : undefined) ?? (rests ? excepted.forwardedFrom?.rests?.[p.name] : undefined);
+    const said = {
+      ...(rests ? { declared: 'rests' } : {}),
+      ...(rises ? { tip_half: tipHalf, tip_read: risesRead.get(p.name) as string } : {}),
+      ...(rowForwardedFrom === undefined ? {} : { forwarded_from_build: rowForwardedFrom }),
+    };
     if (w.root === null || w.tip === null || c.root === null || c.tip === null) {
       const half = w.root === null || c.root === null ? rootHalf : tipHalf;
       rows.push({ ...checkRow('TIP_OVER_ROOT.parts', 'part', false, [p.name]), part: p.name, ...said, unmeasured: shown[0] === null ? 'its slot shows no attachment on idle frame 0' : `on idle frame 0 the ${half} half of its box holds no art its attachment draws` });
@@ -9396,7 +9492,16 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
     ...(excepted.rises.length === 0 ? {} : { declared_rises: swing.filter((p) => excepted.rises.includes(p.name)).map((p) => p.name) }),
     ...(excepted.rests.length === 0 ? {} : { declared_rests: swing.filter((p) => excepted.rests.includes(p.name)).map((p) => p.name) }),
   };
-  const figures = { ...declared, instrument: TIP_INSTRUMENT, parts: rows, ratio_floor: TIP_RATIO_FLOOR,
+  const fwdNotSwinging = Object.fromEntries(swing.filter((p) => excepted.forwardedFrom?.not_swinging?.[p.name] !== undefined).map((p) => [p.name, excepted.forwardedFrom!.not_swinging![p.name]]));
+  const fwdRises = Object.fromEntries(swing.filter((p) => excepted.forwardedFrom?.rises?.[p.name] !== undefined).map((p) => [p.name, excepted.forwardedFrom!.rises![p.name]]));
+  const fwdRests = Object.fromEntries(swing.filter((p) => excepted.forwardedFrom?.rests?.[p.name] !== undefined).map((p) => [p.name, excepted.forwardedFrom!.rests![p.name]]));
+  const forwardedMap = {
+    ...(Object.keys(fwdNotSwinging).length === 0 ? {} : { not_swinging: fwdNotSwinging }),
+    ...(Object.keys(fwdRises).length === 0 ? {} : { rises: fwdRises }),
+    ...(Object.keys(fwdRests).length === 0 ? {} : { rests: fwdRests }),
+  };
+  const forwardedBlock = Object.keys(forwardedMap).length === 0 ? {} : { forwarded_from_build: forwardedMap };
+  const figures = { ...declared, ...forwardedBlock, instrument: TIP_INSTRUMENT, parts: rows, ratio_floor: TIP_RATIO_FLOOR,
     ...(excepted.rests.length === 0 ? {} : { rest_ratio_ceiling: TIP_REST_RATIO_CEILING }) };
   if (measured === 0) {
     const reasons = rows.map((r) => {
@@ -9404,7 +9509,7 @@ function tipLine(inp: FullInputs, geometryPath: string, frames: number, problems
       return `${String(r.part)}: ${String(r.unmeasured)}${travel}`;
     });
     return { ...skipped(`none of ${quoteParts(swing)} could be measured: ${reasons.join('; ')}`, 'no-reading'),
-      ...(belowGrid === 0 ? {} : figures) };
+      ...(belowGrid === 0 ? { ...declared, ...forwardedBlock } : figures) };
   }
   return { status: failed ? 'FAIL' : 'PASS', ...figures };
 }
@@ -9802,14 +9907,121 @@ function sig4(x: number): number {
  */
 function idleDrivenSlots(motion: Record<string, unknown>): Set<string> {
   const anims = isRecord(motion.animations) ? motion.animations : {};
+  const groups = isRecord(motion.groups) ? motion.groups : {};
   const idle = isRecord(anims.idle) ? anims.idle : {};
   const named = new Set<string>();
   for (const key of ['deform', 'sequence', 'tracks']) {
     const list = idle[key];
     if (!Array.isArray(list)) continue;
-    for (const t of list) if (isRecord(t) && typeof t.slot === 'string') named.add(t.slot);
+    for (const t of list) {
+      if (!isRecord(t)) continue;
+      if (typeof t.slot === 'string') named.add(t.slot);
+      else if (key === 'tracks' && typeof t.group === 'string' && typeof t.property === 'string' &&
+               !isSceneBoneProperty(t.property) && !UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(t.property) &&
+               !FORCE_PHYSICS_TRACK_PROPERTIES.includes(t.property) && Array.isArray(groups[t.group])) {
+        for (const m of groups[t.group] as unknown[]) if (typeof m === 'string') named.add(m);
+      }
+    }
   }
   return named;
+}
+
+function sliderChannelsForProperty(prop: string): ReadonlyArray<{ prop: string; idx: number; rest: number }> {
+  switch (prop) {
+    case 'rotate': return [{ prop: 'rotate', idx: 0, rest: 0 }];
+    case 'x': return [{ prop: 'translatex', idx: 0, rest: 0 }, { prop: 'translate', idx: 0, rest: 0 }];
+    case 'y': return [{ prop: 'translatey', idx: 0, rest: 0 }, { prop: 'translate', idx: 1, rest: 0 }];
+    case 'scaleX':
+    case 'scalex': return [{ prop: 'scalex', idx: 0, rest: 1 }, { prop: 'scale', idx: 0, rest: 1 }];
+    case 'scaleY':
+    case 'scaley': return [{ prop: 'scaley', idx: 0, rest: 1 }, { prop: 'scale', idx: 1, rest: 1 }];
+    case 'shearX':
+    case 'shearx': return [{ prop: 'shearx', idx: 0, rest: 0 }, { prop: 'shear', idx: 0, rest: 0 }];
+    case 'shearY':
+    case 'sheary': return [{ prop: 'sheary', idx: 0, rest: 0 }, { prop: 'shear', idx: 1, rest: 0 }];
+    default: return [];
+  }
+}
+
+function animKeysBoneChannelAwayFromRest(
+  anim: Record<string, unknown>,
+  groups: Record<string, unknown>,
+  bone: string,
+  sliderProp: string,
+): boolean {
+  const channels = sliderChannelsForProperty(sliderProp);
+  if (channels.length === 0 || !Array.isArray(anim.tracks)) return false;
+  for (const rawTrack of anim.tracks) {
+    if (!isRecord(rawTrack) || typeof rawTrack.property !== 'string' || !Array.isArray(rawTrack.keys)) continue;
+    const direct = rawTrack.bone === bone;
+    const viaGroup = !direct && typeof rawTrack.group === 'string' && Array.isArray(groups[rawTrack.group]) &&
+      (groups[rawTrack.group] as unknown[]).includes(bone);
+    if (!direct && !viaGroup) continue;
+    for (const ch of channels) {
+      if (rawTrack.property !== ch.prop) continue;
+      for (const k of rawTrack.keys) {
+        if (!isRecord(k)) continue;
+        if (direct) {
+          if (Array.isArray(k.v) && typeof k.v[ch.idx] === 'number' && k.v[ch.idx] !== ch.rest) return true;
+          if (typeof k.v === 'number' && ch.idx === 0 && k.v !== ch.rest) return true;
+          if (isRecord(k.derive) && typeof k.derive.degrees === 'number' && k.derive.degrees !== 0) return true;
+        } else {
+          if (Array.isArray(k.v) && typeof k.v[ch.idx] === 'number' && k.v[ch.idx] !== ch.rest) return true;
+          if (isRecord(k.v)) {
+            const mv = k.v[bone];
+            if (Array.isArray(mv) && typeof mv[ch.idx] === 'number' && mv[ch.idx] !== ch.rest) return true;
+            if (typeof mv === 'number' && ch.idx === 0 && mv !== ch.rest) return true;
+          }
+          if (isRecord(k.derive) && typeof k.derive.degrees === 'number' && k.derive.degrees !== 0) {
+            if (typeof k.derive.depth === 'number' || (isRecord(k.derive.depth) && typeof k.derive.depth[bone] === 'number')) return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Slots driven on the idle through a slider constraint whose input bone channel
+ * the idle keys away from rest (issue #1679), mapped to the dial bone(s) that drive each.
+ */
+function idleSliderDrivenSlots(rig: Record<string, unknown>, motion: Record<string, unknown>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const anims = isRecord(motion.animations) ? motion.animations : {};
+  const groups = isRecord(motion.groups) ? motion.groups : {};
+  const idle = isRecord(anims.idle) ? anims.idle : null;
+  if (idle === null) return out;
+  const sliders = (Array.isArray(rig.constraints) ? rig.constraints : []).filter(isRecord).filter(
+    (c) => c.type === 'slider' && typeof c.bone === 'string' && typeof c.animation === 'string' && c.mix !== 0 && c.scale !== 0,
+  );
+  for (const c of sliders) {
+    const dialBone = c.bone as string;
+    const animName = c.animation as string;
+    const sliderProp = typeof c.property === 'string' ? c.property : 'rotate';
+    if (!animKeysBoneChannelAwayFromRest(idle, groups, dialBone, sliderProp)) continue;
+    const target = isRecord(anims[animName]) ? anims[animName] : null;
+    if (target === null) continue;
+    const addSlot = (slot: string): void => {
+      const list = out.get(slot);
+      if (list === undefined) out.set(slot, [dialBone]);
+      else if (!list.includes(dialBone)) list.push(dialBone);
+    };
+    for (const key of ['deform', 'sequence', 'tracks'] as const) {
+      const list = target[key];
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (!isRecord(entry)) continue;
+        if (typeof entry.slot === 'string') addSlot(entry.slot);
+        else if (key === 'tracks' && typeof entry.group === 'string' && typeof entry.property === 'string' &&
+                 !isSceneBoneProperty(entry.property) && !UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(entry.property) &&
+                 !FORCE_PHYSICS_TRACK_PROPERTIES.includes(entry.property) && Array.isArray(groups[entry.group])) {
+          for (const m of groups[entry.group] as unknown[]) if (typeof m === 'string') addSlot(m);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -9865,7 +10077,16 @@ interface StillHalf {
  * features go; `footwear` on top) is reported per slot, `crossing`, with no
  * bar ({@link crossingOf}). No render grid enters either half.
  */
-export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | null, geometryPath: string, problems: Problem[], notPlanted: readonly string[] = [], skipped: ReadingSkip<'STILL_REGIONS_DARK'> = skip): JudgementLine {
+export function stillLine(
+  inp: FullInputs,
+  idle: FrameSet,
+  geo: IdleGeometry | null,
+  geometryPath: string,
+  problems: Problem[],
+  notPlanted: readonly string[] = [],
+  skipped: ReadingSkip<'STILL_REGIONS_DARK'> = skip,
+  forwardedNotPlanted?: Readonly<Record<string, string>>,
+): JudgementLine {
   const slotParts = checkSlotParts(inp.rig, inp.parts.parts.map(p => p.name), inp.parts.alternates?.map(set => set.name) ?? []);
   const face = partsTagged(inp.parts, FACE_TAGS);
   const { all: allFeet, held: feet, declared } = plantedFeet(inp.parts, notPlanted);
@@ -9954,16 +10175,21 @@ export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | n
   };
   const firstOf = (names: readonly string[]): number => Math.min(...names.map((n) => slots.findIndex((sl) => sl.name === n)).filter((i) => i >= 0));
 
-  const faceHalf = (): Record<string, unknown> | string => {
-    if (face.length === 0) return `no part comes from a See-through ${tagWords(FACE_TAGS)} layer`;
+  type FaceHalfResult =
+    | { kind: 'measured'; block: Record<string, unknown> }
+    | { kind: 'all-driven'; reason: string; block: Record<string, unknown> }
+    | { kind: 'unmeasured'; reason: string };
+
+  const faceHalf = (): FaceHalfResult => {
+    if (face.length === 0) return { kind: 'unmeasured', reason: `no part comes from a See-through ${tagWords(FACE_TAGS)} layer` };
     const head = headBoneOf(inp);
-    if (!('bone' in head)) return `no head bone to measure it in: ${head.none}`;
+    if (!('bone' in head)) return { kind: 'unmeasured', reason: `no head bone to measure it in: ${head.none}` };
     const track = boneTrackOf(geo, geometryPath, idle, head.bone);
-    if (typeof track === 'string') return track;
+    if (typeof track === 'string') return { kind: 'unmeasured', reason: track };
     const maps: FrameMap[] = [];
     for (const f of track.frames) {
       const m = setupToFrame(track.setup, f);
-      if (m === null) return `the head bone "${head.bone}" has a singular setup transform, so there is no head frame to carry the face into`;
+      if (m === null) return { kind: 'unmeasured', reason: `the head bone "${head.bone}" has a singular setup transform, so there is no head frame to carry the face into` };
       maps.push(m);
     }
     const entries = [track.setup, ...track.frames];
@@ -9974,9 +10200,9 @@ export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | n
     const swept: WorldBox[] = [];
     for (const p of features) {
       const ft = boneTrackOf(geo, geometryPath, idle, slotBone.get(p.name) ?? '');
-      if (typeof ft === 'string') return `no track for feature "${p.name}"'s bone: ${ft}`;
+      if (typeof ft === 'string') return { kind: 'unmeasured', reason: `no track for feature "${p.name}"'s bone: ${ft}` };
       const sb = sweptBox(partWorldBox(p, H, inp.stage), ft, track);
-      if (sb === null) return `feature "${p.name}"'s bone or the head bone "${head.bone}" has a singular transform on a frame, so where the feature goes in the head's frame is not known`;
+      if (sb === null) return { kind: 'unmeasured', reason: `feature "${p.name}"'s bone or the head bone "${head.bone}" has a singular transform on a frame, so where the feature goes in the head's frame is not known` };
       swept.push(sb);
     }
     const faceNames = face.map((p) => p.name);
@@ -9991,15 +10217,41 @@ export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | n
         return false;
       });
     };
-    const drivenNames = idleDrivenSlots(inp.motion);
-    const driven: string[] = [];
-    const still = [...faceNames];
+    const directDriven = idleDrivenSlots(inp.motion);
+    const sliderDriven = idleSliderDrivenSlots(inp.rig, inp.motion);
+    const candidates = [...faceNames];
     for (const sl of slots.slice(first + 1)) {
-      if (still.includes(sl.name) || !record.has(sl.name) || !ridesOnly(inp.rig, sl.name, sl.bone, head.bone) || !overFace(sl.name)) continue;
-      if (drivenNames.has(sl.name)) driven.push(sl.name);
-      else still.push(sl.name);
+      if (candidates.includes(sl.name) || !record.has(sl.name) || !ridesOnly(inp.rig, sl.name, sl.bone, head.bone) || !overFace(sl.name)) continue;
+      candidates.push(sl.name);
     }
+    const driven: string[] = [];
+    const still: string[] = [];
+    const sliderDrivenRecord: Record<string, string[]> = {};
+    for (const name of candidates) {
+      const dials = sliderDriven.get(name);
+      if (directDriven.has(name) || dials !== undefined) {
+        driven.push(name);
+        if (dials !== undefined) sliderDrivenRecord[name] = dials;
+      } else {
+        still.push(name);
+      }
+    }
+    const sliderBlock = Object.keys(sliderDrivenRecord).length === 0 ? {} : { slider_driven_slots: sliderDrivenRecord };
     const h = half(still, first, maps, entryMax, coordFloor, regionOf(new Set(face.map((p) => index.get(p.name) as number)), swept));
+    if (still.length === 0) {
+      const drivenDesc = driven.map((slot) => {
+        const dials = sliderDrivenRecord[slot];
+        return dials !== undefined
+          ? `"${slot}" (slider dial ${dials.map((d) => `"${d}"`).join(', ')})`
+          : `"${slot}" (idle slot track)`;
+      }).join(', ');
+      const reason = `every face still-set slot is driven on the idle: ${drivenDesc}`;
+      return {
+        kind: 'all-driven',
+        reason,
+        block: { parts: faceNames, head_bone: head.bone, unmeasured: reason, driven_slots: driven, ...sliderBlock, crossing: h.figures.crossing },
+      };
+    }
     for (const o of h.over) {
       problems.push({
         code: 'CHECK_STILL_REGIONS_DARK',
@@ -10007,12 +10259,12 @@ export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | n
         detail: `its art moves ${sig4(o.max)} rig px relative to that bone at idle frame ${o.frame} (RMS over the still set ${sig4(h.rms)}); at most ${sig4(h.tolerance)} rig px is required — the arithmetic's own rounding, so nothing may move — a mesh over the face weighted to a bone the head does not carry, or the face mesh deformed by another bone`,
       });
     }
-    return { parts: faceNames, head_bone: head.bone, ...h.figures, driven_slots: driven };
+    return { kind: 'measured', block: { parts: faceNames, head_bone: head.bone, ...h.figures, driven_slots: driven, ...sliderBlock } };
   };
 
   const feetHalf = (): Record<string, unknown> | string => {
     if (allFeet.length === 0) return `no part comes from a See-through ${tagWords(FEET_TAGS)} layer`;
-    if (feet.length === 0) return noneHeldText(declared);
+    if (feet.length === 0) return noneHeldText(declared, forwardedNotPlanted);
     const names = feet.map((p) => p.name);
     const h = half(names, firstOf(names), poses.map(() => null), 1, 0, regionOf(new Set(feet.map((p) => index.get(p.name) as number)), []));
     for (const o of h.over) {
@@ -10027,11 +10279,29 @@ export function stillLine(inp: FullInputs, idle: FrameSet, geo: IdleGeometry | n
 
   const f = faceHalf();
   const t = feetHalf();
-  if (typeof f === 'string' && typeof t === 'string') return skipped(`face: ${f}; feet: ${t}`, eligible ? 'no-reading' : 'no-eligible-region');
-  const failed = problems.some((q) => q.code === 'CHECK_STILL_REGIONS_DARK');
+  const fwdFeetEntries = declared
+    .filter((n) => forwardedNotPlanted?.[n] !== undefined)
+    .map((n) => [n, forwardedNotPlanted![n]] as const);
+  const fwdFeetBlock = fwdFeetEntries.length === 0 ? {} : { forwarded_from_build: { not_planted: Object.fromEntries(fwdFeetEntries) } };
   // Issue #231: a declaration is the feet half's first figure, measured or not.
-  const said = declared.length === 0 ? {} : { declared_not_planted: declared };
-  return { status: failed ? 'FAIL' : 'PASS', face: typeof f === 'string' ? { unmeasured: f } : f, feet: typeof t === 'string' ? { ...said, unmeasured: t } : { ...said, ...t } };
+  const said = declared.length === 0 ? {} : { declared_not_planted: declared, ...fwdFeetBlock };
+  if (f.kind === 'unmeasured' && typeof t === 'string') {
+    const got = skipped(`face: ${f.reason}; feet: ${t}`, eligible ? 'no-reading' : 'no-eligible-region');
+    return Object.keys(fwdFeetBlock).length === 0 ? got : { ...got, feet: { ...said, unmeasured: t } };
+  }
+  if (f.kind === 'all-driven' && typeof t === 'string') {
+    return {
+      ...skipped(`face: ${f.reason}; feet: ${t}`, 'no-eligible-region'),
+      face: f.block,
+      feet: { ...said, unmeasured: t },
+    };
+  }
+  const failed = problems.some((q) => q.code === 'CHECK_STILL_REGIONS_DARK');
+  return {
+    status: failed ? 'FAIL' : 'PASS',
+    face: f.kind === 'unmeasured' ? { unmeasured: f.reason } : f.block,
+    feet: typeof t === 'string' ? { ...said, unmeasured: t } : { ...said, ...t },
+  };
 }
 
 function fmt3(x: number): string {
@@ -11527,14 +11797,8 @@ function scopeCharacterRig(
     ...motion,
     animations: scopedAnims,
   };
-  if (rawGroups !== undefined) {
-    if (Object.keys(scopedGroups).length > 0) scopedMotion.groups = scopedGroups;
-    else delete scopedMotion.groups;
-  }
-  if (easings !== undefined) {
-    if (Object.keys(easings).length > 0) scopedMotion.easings = easings;
-    else delete scopedMotion.easings;
-  }
+  if (rawGroups !== undefined) scopedMotion.groups = scopedGroups;
+  if (easings !== undefined) scopedMotion.easings = easings;
   return { rig: scopedRig, motion: scopedMotion, onlyCharacterInRig: false };
 }
 
@@ -11730,12 +11994,13 @@ function measureOneComposedCharacter(
     reqFile: RequirementsFile | null;
     seams: Map<string, SeamPair[]> | null;
     seamPairsAsked: boolean;
+    seamRequired: boolean;
     keepStills: boolean;
     meshReport: unknown;
     multiCharacter: boolean;
   },
 ): { report: ComposedCharacterReport; problems: Problem[] } {
-  const { inp, out, mode, rigc, measured, env, reqFile, seams, seamPairsAsked, keepStills, meshReport, multiCharacter } = ctx;
+  const { inp, out, mode, rigc, measured, env, reqFile, seams, seamPairsAsked, seamRequired, keepStills, meshReport, multiCharacter } = ctx;
   const prefParts = prefixCharacterParts(c.parts, c.id, inp.rig);
   const [charW, charH] = prefParts.rig_size;
   const s = c.scale;
@@ -11863,7 +12128,12 @@ function measureOneComposedCharacter(
     }
 
     // 3. BREATH_VISIBLE, TIP_OVER_ROOT, STILL_REGIONS_DARK, PHYSICS_CONTRIBUTES
-    const notPlanted = reqFile === null ? [] : reqFile.not_planted.filter(n => n.startsWith(`${c.id}:`));
+    const fwd = c.forwardedExceptions;
+    const sceneNotPlanted = reqFile === null ? [] : reqFile.not_planted.filter(n => n.startsWith(`${c.id}:`));
+    const notPlanted = [...new Set([...(fwd?.not_planted ?? []), ...sceneNotPlanted])];
+    const forwardedNotPlanted = fwd === undefined || fwd.not_planted.length === 0
+      ? undefined
+      : Object.fromEntries(fwd.not_planted.map(n => [n, fwd.build]));
     let breath: JudgementLine = skip(lacking);
     let tip: JudgementLine = skip(lacking);
     let still: JudgementLine = skip(lacking);
@@ -11904,7 +12174,7 @@ function measureOneComposedCharacter(
         return { with: render('idle', 'with'), without: render(name, 'without'), tracks: tracks.map(t => `${t.bone} ${t.property}`) };
       };
 
-      breath = breathLine(charInputsScaled, isolated, breathPair, problems, notPlanted, readingSkip('BREATH_VISIBLE'));
+      breath = breathLine(charInputsScaled, isolated, breathPair, problems, notPlanted, readingSkip('BREATH_VISIBLE'), forwardedNotPlanted);
 
       const rawGeoPath = join(charIdle.dir, GEOMETRY_FILE);
       let geoPath = rawGeoPath;
@@ -11912,18 +12182,50 @@ function measureOneComposedCharacter(
         geoPath = join(scratchDir, 'unplaced_geometry.json');
         unplaceGeometryFile(rawGeoPath, geoPath, shiftX, shiftY, s);
       }
-      const tipEx = reqFile === null ? NO_TIP_EXCEPTIONS : {
-        path: reqFile.path,
-        not_swinging: reqFile.not_swinging.filter(n => n.startsWith(prefix)),
-        rises: reqFile.rises.filter(n => n.startsWith(prefix)),
-        rests: reqFile.rests.filter(n => n.startsWith(prefix)),
-      };
+      const sceneNotSwinging = reqFile === null ? [] : reqFile.not_swinging.filter(n => n.startsWith(prefix));
+      const sceneRises = reqFile === null ? [] : reqFile.rises.filter(n => n.startsWith(prefix));
+      const sceneRests = reqFile === null ? [] : reqFile.rests.filter(n => n.startsWith(prefix));
+      const mergedNotSwinging = [...new Set([...(fwd?.not_swinging ?? []), ...sceneNotSwinging])];
+      const mergedRises = [...new Set([...(fwd?.rises ?? []), ...sceneRises])];
+      const mergedRests = [...new Set([...(fwd?.rests ?? []), ...sceneRests])];
+      const tipEx: TipExceptions = mergedNotSwinging.length === 0 && mergedRises.length === 0 && mergedRests.length === 0
+        ? NO_TIP_EXCEPTIONS
+        : {
+            path: reqFile?.path ?? `${fwd?.build ?? ''}/check/check.json`,
+            not_swinging: mergedNotSwinging,
+            rises: mergedRises,
+            rests: mergedRests,
+            ...(fwd === undefined ? {} : {
+              forwardedFrom: {
+                ...(fwd.not_swinging.length === 0 ? {} : { not_swinging: Object.fromEntries(fwd.not_swinging.map(n => [n, fwd.build])) }),
+                ...(fwd.rises.length === 0 ? {} : { rises: Object.fromEntries(fwd.rises.map(n => [n, fwd.build])) }),
+                ...(fwd.rests.length === 0 ? {} : { rests: Object.fromEntries(fwd.rests.map(n => [n, fwd.build])) }),
+              },
+            }),
+          };
       tip = tipLine(charInputsOrig, geoPath, charIdle.written, problems, tipEx, readingSkip('TIP_OVER_ROOT'));
       const unplacedGeo = readGeometry(geoPath, charIdle.written);
-      still = stillLine(charInputsOrig, charIdle, unplacedGeo, geoPath, problems, notPlanted, readingSkip('STILL_REGIONS_DARK'));
+      still = stillLine(charInputsOrig, charIdle, unplacedGeo, geoPath, problems, notPlanted, readingSkip('STILL_REGIONS_DARK'), forwardedNotPlanted);
 
       const rest = attachmentPoses(geoPath, charIdle.written)[0] ?? new Map<string, PosedAttachment>();
-      physics = measurePhysicsContribution(officialRenderer(), charBuildDir, charRig, charMotion, prefParts.parts.map(p => ({
+      const baseRenderer = officialRenderer();
+      const charPhysicsRenderer: typeof baseRenderer = s === 1 && shiftX === 0 && shiftY === 0
+        ? baseRenderer
+        : {
+            ...baseRenderer,
+            sampleAnimation: (poser, animation, sampleFps, opts) =>
+              baseRenderer.sampleAnimation(poser, animation, sampleFps, opts).map(frame =>
+                frame.attachments === undefined
+                  ? frame
+                  : {
+                      ...frame,
+                      attachments: frame.attachments.map(att => ({
+                        ...att,
+                        vertices: att.vertices.map((v, idx) => ((idx % 2 === 0 ? v - shiftX : v - shiftY) / s)),
+                      })),
+                    }),
+          };
+      physics = measurePhysicsContribution(charPhysicsRenderer, charBuildDir, charRig, charMotion, prefParts.parts.map(p => ({
         name: p.name,
         w: p.w,
         h: p.h,
@@ -12024,6 +12326,7 @@ function measureOneComposedCharacter(
 
     // 6. SEAM_OVER_MOTION
     let motionSeam: MotionSeamLine;
+    let backgroundRows: MotionBackgroundRow[] = [];
     const motionRootProblems: Problem[] = [];
     {
       const fps = IDLE_FPS;
@@ -12123,12 +12426,39 @@ function measureOneComposedCharacter(
         const rawRead = rawPairs.filter(p => p.unread === undefined);
         const list = rawRead.map(p => `${p.a}:${p.b}`).join(',');
         const hasRoots = rawRead.some(p => p.root !== undefined);
-        const r = measured(['render', '--candidate', base.dir, '--seam', list, '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--geometry', '--out', activeDest]);
+        const r = measured(['render', '--candidate', base.dir, '--seam', list, ...(seamRequired ? ['--seam-cells'] : []), '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--geometry', '--out', activeDest]);
         if (r.status !== 0) refuseIfAny(rigcFailed(`render --seam ${list} --fps ${fps} (character "${c.id}")`, r, r.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
         const activeWorldRows: MotionSeamWorldRow[] = [];
         const rawRows = readMotionSeams(activeDest, charAnimNames, fps, rawRead, {}, charStripped !== null && env === null ? activeWorldRows : undefined, hasRoots ? motionRootDrawOrderReader(activeDest) : undefined);
         enrichMotionSeamPoses(activeDest, uncolon.rig, prefParts, rawPairs, rawRows);
         const rawToPref = new Map(rawPairs.map((rp, idx) => [rp.pair, pairs[idx]]));
+        if (seamRequired) {
+          const uncolonSlotParts = checkSlotParts(uncolon.rig, c.parts.parts.map(p => p.name), c.parts.alternates?.map(set => set.name) ?? []);
+          const prefSlotParts = checkSlotParts(charRig, prefParts.parts.map(p => p.name), prefParts.alternates?.map(set => set.name) ?? []);
+          const rawBgRows = readMotionSeamBackground(activeDest, charAnimNames, fps, rawRead, uncolonSlotParts);
+          backgroundRows = rawBgRows.map(row => {
+            const prefPair = rawToPref.get(row.pair);
+            return {
+              ...row,
+              pair: prefPair?.pair ?? row.pair,
+              hits: row.hits.map(hit => hit.cells === undefined ? hit : {
+                ...hit,
+                cells: hit.cells.map(cell => {
+                  const setupTop = cell.setupTop === null ? null : `${prefix}${cell.setupTop}`;
+                  const setupUnder = cell.setupUnder === null ? null : `${prefix}${cell.setupUnder}`;
+                  return {
+                    ...checkSlotRow('seam_cells.frames[].cells', false, setupTop ?? '', prefSlotParts),
+                    x: cell.x,
+                    y: cell.y,
+                    setupTop,
+                    setupUnder,
+                    class: setupTop === null ? 'background' : prefSlotParts.has(setupTop) ? 'figure' : 'other',
+                  };
+                }),
+              }),
+            };
+          });
+        }
         const mappedRows = rawRows.map(row => {
           const prefPair = rawToPref.get(row.pair);
           if (prefPair === undefined) return row;
@@ -12358,6 +12688,7 @@ function measureOneComposedCharacter(
         figures: charFigures,
         seamViewport: canonicalSet.viewport,
         motionSeam,
+        backgroundRows,
         physics,
         sweepSteps,
       },
@@ -12391,7 +12722,99 @@ function mergeComposedBarOutcomes(base: CheckBarOutcomes, reports: readonly Comp
   for (const id of COMPOSED_CHARACTER_BAR_IDS) {
     out[id] = aggregateCharacterBarOutcome(reports.map(r => r.figures.bar_outcomes[id]));
   }
+  if (base[MOTION_SEAM_LINE].status === 'FAIL') out[MOTION_SEAM_LINE] = { status: 'FAIL' };
   return out;
+}
+
+function mergeMultiCharacterJudgementDeclarations(
+  id: 'BREATH_VISIBLE' | 'TIP_OVER_ROOT' | 'STILL_REGIONS_DARK',
+  chosen: JudgementLine,
+  reports: readonly ComposedCharacterReport[],
+): JudgementLine {
+  if (reports.length <= 1) return chosen;
+  const stringArr = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  const strMap = (v: unknown): Record<string, string> => isRecord(v)
+    ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'))
+    : {};
+  const strArrMap = (v: unknown): Record<string, string[]> => isRecord(v)
+    ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string[]] => Array.isArray(e[1]) && e[1].every(x => typeof x === 'string')))
+    : {};
+  if (id === 'TIP_OVER_ROOT') {
+    const notSwinging = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_not_swinging)))];
+    const rises = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_rises)))];
+    const rests = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_rests)))];
+    const fwdNs: Record<string, string> = {};
+    const fwdRi: Record<string, string> = {};
+    const fwdRe: Record<string, string> = {};
+    for (const r of reports) {
+      const f = isRecord(r.figures.TIP_OVER_ROOT.forwarded_from_build) ? r.figures.TIP_OVER_ROOT.forwarded_from_build : {};
+      Object.assign(fwdNs, strMap(f.not_swinging));
+      Object.assign(fwdRi, strMap(f.rises));
+      Object.assign(fwdRe, strMap(f.rests));
+    }
+    const fwdMap = {
+      ...(Object.keys(fwdNs).length === 0 ? {} : { not_swinging: fwdNs }),
+      ...(Object.keys(fwdRi).length === 0 ? {} : { rises: fwdRi }),
+      ...(Object.keys(fwdRe).length === 0 ? {} : { rests: fwdRe }),
+    };
+    if (notSwinging.length === 0 && rises.length === 0 && rests.length === 0 && Object.keys(fwdMap).length === 0) return chosen;
+    const { status: _s, reason: _r, declared_not_swinging: _a, declared_rises: _b, declared_rests: _c, forwarded_from_build: _d, ...rest } = chosen;
+    const extra = {
+      ...(notSwinging.length === 0 ? {} : { declared_not_swinging: notSwinging }),
+      ...(rises.length === 0 ? {} : { declared_rises: rises }),
+      ...(rests.length === 0 ? {} : { declared_rests: rests }),
+      ...(Object.keys(fwdMap).length === 0 ? {} : { forwarded_from_build: fwdMap }),
+      ...rest,
+    };
+    return chosen.status === 'SKIP' ? { status: 'SKIP', reason: chosen.reason, ...extra } : { status: chosen.status, ...extra };
+  }
+  if (id === 'BREATH_VISIBLE') {
+    const notPlanted = [...new Set(reports.flatMap(r => stringArr(r.figures.BREATH_VISIBLE.declared_not_planted)))];
+    const fwdNp: Record<string, string> = {};
+    for (const r of reports) {
+      const f = isRecord(r.figures.BREATH_VISIBLE.forwarded_from_build) ? r.figures.BREATH_VISIBLE.forwarded_from_build : {};
+      Object.assign(fwdNp, strMap(f.not_planted));
+    }
+    if (notPlanted.length === 0 && Object.keys(fwdNp).length === 0) return chosen;
+    const { status: _s, reason: _r, declared_not_planted: _a, forwarded_from_build: _b, ...rest } = chosen;
+    const extra = {
+      ...(notPlanted.length === 0 ? {} : { declared_not_planted: notPlanted }),
+      ...(Object.keys(fwdNp).length === 0 ? {} : { forwarded_from_build: { not_planted: fwdNp } }),
+      ...rest,
+    };
+    return chosen.status === 'SKIP' ? { status: 'SKIP', reason: chosen.reason, ...extra } : { status: chosen.status, ...extra };
+  }
+  const allSliderDriven: Record<string, string[]> = {};
+  const allNotPlanted: string[] = [];
+  const allFwdNp: Record<string, string> = {};
+  for (const r of reports) {
+    const st = r.figures.STILL_REGIONS_DARK;
+    if (isRecord(st.face)) Object.assign(allSliderDriven, strArrMap(st.face.slider_driven_slots));
+    if (isRecord(st.feet)) {
+      for (const n of stringArr(st.feet.declared_not_planted)) if (!allNotPlanted.includes(n)) allNotPlanted.push(n);
+      const ff = isRecord(st.feet.forwarded_from_build) ? st.feet.forwarded_from_build : {};
+      Object.assign(allFwdNp, strMap(ff.not_planted));
+    }
+  }
+  if (Object.keys(allSliderDriven).length === 0 && allNotPlanted.length === 0 && Object.keys(allFwdNp).length === 0) return chosen;
+  const nextFace = isRecord(chosen.face) && Object.keys(allSliderDriven).length > 0
+    ? { ...chosen.face, slider_driven_slots: allSliderDriven }
+    : chosen.face;
+  const nextFeet = isRecord(chosen.feet) && (allNotPlanted.length > 0 || Object.keys(allFwdNp).length > 0)
+    ? (() => {
+        const { declared_not_planted: _a, forwarded_from_build: _b, ...fRest } = chosen.feet;
+        return {
+          ...(allNotPlanted.length === 0 ? {} : { declared_not_planted: allNotPlanted }),
+          ...(Object.keys(allFwdNp).length === 0 ? {} : { forwarded_from_build: { not_planted: allFwdNp } }),
+          ...fRest,
+        };
+      })()
+    : chosen.feet;
+  return {
+    ...chosen,
+    ...(nextFace === undefined ? {} : { face: nextFace }),
+    ...(nextFeet === undefined ? {} : { feet: nextFeet }),
+  };
 }
 
 function runComposedCharacters(ctx: {
@@ -12408,6 +12831,8 @@ function runComposedCharacters(ctx: {
   reqFile: RequirementsFile | null;
   seams: Map<string, SeamPair[]> | null;
   seamPairsAsked: boolean;
+  seamRequired: boolean;
+  motionCellEvidence: MotionCellSidecar;
   keepStills: boolean;
 }): {
   reports: ComposedCharacterReport[];
@@ -12415,6 +12840,7 @@ function runComposedCharacters(ctx: {
   problems: Problem[];
   seam: SeamFigures | null;
   seamViewport: Viewport | null;
+  seamFrameScale: number | null;
   seamScope: SeamScope | undefined;
   seamPairs: SeamPairRow[] | null;
   breath: JudgementLine;
@@ -12471,10 +12897,10 @@ function runComposedCharacters(ctx: {
   };
 
   const skipReasons: CheckBarSkipReasons = {};
-  const breath = pickJudgement('BREATH_VISIBLE', skipReasons);
+  const breath = mergeMultiCharacterJudgementDeclarations('BREATH_VISIBLE', pickJudgement('BREATH_VISIBLE', skipReasons), reports);
   const blink = pickJudgement('BLINK_NO_HOLE', skipReasons);
-  const tip = pickJudgement('TIP_OVER_ROOT', skipReasons);
-  const still = pickJudgement('STILL_REGIONS_DARK', skipReasons);
+  const tip = mergeMultiCharacterJudgementDeclarations('TIP_OVER_ROOT', pickJudgement('TIP_OVER_ROOT', skipReasons), reports);
+  const still = mergeMultiCharacterJudgementDeclarations('STILL_REGIONS_DARK', pickJudgement('STILL_REGIONS_DARK', skipReasons), reports);
 
   // Seam representative (worst failing character if any failed, else worst rig-px error).
   const worstSeamReport = [...reports].sort((a, b) => {
@@ -12496,6 +12922,7 @@ function runComposedCharacters(ctx: {
     map: { sx: 1, sy: 1, tx: 0, ty: 0 },
   };
   const seamViewport = worstSeamReport.seamViewport;
+  const seamFrameScale = worstSeamReport.figures.seam_frame_scale;
   const seamScope = !multiCharacter ? worstSeamReport.figures.seam_scope : undefined;
   const allSeamPairs = reports.flatMap(r => r.figures.seam_pairs ?? []);
   const seamPairs = allSeamPairs.length > 0 ? allSeamPairs : null;
@@ -12583,6 +13010,40 @@ function runComposedCharacters(ctx: {
       }
     }
   }
+  if (ctx.seamRequired && ctx.reqFile !== null) {
+    const allBgRows = reports.flatMap(r => r.backgroundRows);
+    const reqBlock = motionSeamRequired(
+      reports.length === 1 ? { ...motionSeam } : motionSeam,
+      allBgRows,
+      ctx.reqFile.path,
+      problems,
+      ctx.motionCellEvidence,
+    );
+    motionSeam = { ...motionSeam, required: reqBlock };
+    for (const r of reports) {
+      const prefix = `${r.id}:`;
+      const charReqPairs = reqBlock.pairs.filter(p => p.pair.startsWith(prefix));
+      if (charReqPairs.length === 0 && reports.length > 1) continue;
+      const charFailed = charReqPairs.reduce((n, p) => n + (p.background_frames > 0 ? 1 : 0), 0) +
+        r.motionSeam.pairs.filter(p => p.unread !== undefined).length +
+        (reports.length === 1 && reqBlock.pairs.length === 0 ? reqBlock.failed : 0);
+      const charReq: MotionSeamRequired = reports.length === 1
+        ? reqBlock
+        : {
+            status: charFailed === 0 ? 'PASS' : 'FAIL',
+            mode: 'gap-open',
+            bar_px: 0,
+            pairs: charReqPairs,
+            failed: charFailed,
+            ...(charReqPairs.some(p => (p.open_frames?.length ?? 0) > 0) && reqBlock.cells !== undefined ? { cells: reqBlock.cells } : {}),
+          };
+      r.motionSeam = { ...r.motionSeam, required: charReq };
+      r.figures[MOTION_SEAM_LINE] = r.motionSeam;
+      r.figures.bar_outcomes[MOTION_SEAM_LINE] = {
+        status: r.motionSeam.roots?.status === 'FAIL' || charReq.status === 'FAIL' ? 'FAIL' : 'PASS',
+      };
+    }
+  }
 
   // PHYSICS_CONTRIBUTES
   const activePhysics = reports.map(r => r.physics).filter(p => p.status !== 'SKIP');
@@ -12606,6 +13067,7 @@ function runComposedCharacters(ctx: {
     problems,
     seam,
     seamViewport,
+    seamFrameScale,
     seamScope,
     seamPairs,
     breath,

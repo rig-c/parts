@@ -550,6 +550,15 @@ export function loadScene(path: string): SceneFile {
 // a character's build
 // ---------------------------------------------------------------------------
 
+/** Declared part exceptions read from one character build's hash-bound `check/check.json` (issue #1679). */
+export interface ForwardedCharacterExceptions {
+  build: string;
+  not_swinging: string[];
+  rises: string[];
+  rests: string[];
+  not_planted: string[];
+}
+
 /** What `compose` reads from one character's `build --out`. */
 export interface CharacterBuild {
   id: string;
@@ -568,6 +577,8 @@ export interface CharacterBuild {
   repeatSource?: Array<[string, string]>;
   /** `rig/mesh_report.json` when the build holds one, so `compose` forwards contour `region_bones` to `LIMB_ONE_BONE`. */
   meshReport?: Array<Record<string, unknown>>;
+  /** Prefixed part exceptions forwarded from the build's hash-bound `check/check.json` when present. */
+  forwardedExceptions?: ForwardedCharacterExceptions;
   /** Whether `<build>/parts/` is present alongside `parts.json` so composed `check` can measure the manifest. */
   hasPartsDir: boolean;
   /** The bars its own check failed that were accepted (issue #203), in check's order; empty for a green build. */
@@ -713,8 +724,27 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
   const check = checkBuild ? json('check/check.json', "the build's own check; a build that ran its check writes it") : undefined;
   const joined = new Set([...accept, ...c.accept]);
   let accepted: string[] = [];
+  let forwardedExceptions: ForwardedCharacterExceptions | undefined;
   if (check !== undefined) {
     const ck = isRecord(check) ? check : {};
+    const stringList = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+    const tipObj = isRecord(ck.TIP_OVER_ROOT) ? ck.TIP_OVER_ROOT : {};
+    const breathObj = isRecord(ck.BREATH_VISIBLE) ? ck.BREATH_VISIBLE : {};
+    const stillObj = isRecord(ck.STILL_REGIONS_DARK) ? ck.STILL_REGIONS_DARK : {};
+    const stillFeetObj = isRecord(stillObj.feet) ? stillObj.feet : {};
+    const notSwinging = stringList(tipObj.declared_not_swinging).map(n => prefixed(c.id, n));
+    const rises = stringList(tipObj.declared_rises).map(n => prefixed(c.id, n));
+    const rests = stringList(tipObj.declared_rests).map(n => prefixed(c.id, n));
+    const notPlanted = [...new Set([...stringList(breathObj.declared_not_planted), ...stringList(stillFeetObj.declared_not_planted)])].map(n => prefixed(c.id, n));
+    if (notSwinging.length > 0 || rises.length > 0 || rests.length > 0 || notPlanted.length > 0) {
+      forwardedExceptions = {
+        build: c.build,
+        not_swinging: notSwinging,
+        rises,
+        rests,
+        not_planted: notPlanted,
+      };
+    }
     if ((ck.PASS !== true || ck.gate_spine_html_green !== true) && joined.size > 0) {
       const failed = checkBarsFailed(ck);
       const reqs = requirementsNotPass(ck);
@@ -785,6 +815,24 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
       const xs = list.map((q) => Number(q.x));
       const ys = list.map((q) => Number(q.y));
       artBox = [Math.min(...xs), Math.min(...ys), Math.max(...list.map((q) => Number(q.x) + Number(q.w))), Math.max(...list.map((q) => Number(q.y) + Number(q.h)))];
+      if (check !== undefined && isRecord(check) && isRecord(check.TIP_OVER_ROOT) &&
+          check.TIP_OVER_ROOT.status === 'SKIP' && check.TIP_OVER_ROOT.declared_not_swinging === undefined &&
+          typeof check.TIP_OVER_ROOT.reason === 'string') {
+        const tipSkipReason = check.TIP_OVER_ROOT.reason;
+        const legacyNotSwinging = list
+          .map((q) => (typeof q.name === 'string' ? q.name : ''))
+          .filter((name) => name !== '' && tipSkipReason.includes(`${name}: declared not swinging by `))
+          .map((name) => prefixed(c.id, name));
+        if (legacyNotSwinging.length > 0) {
+          forwardedExceptions = {
+            build: c.build,
+            not_swinging: legacyNotSwinging,
+            rises: forwardedExceptions?.rises ?? [],
+            rests: forwardedExceptions?.rests ?? [],
+            not_planted: forwardedExceptions?.not_planted ?? [],
+          };
+        }
+      }
     }
   }
   const images: Array<[string, Uint8Array]> = [];
@@ -973,6 +1021,7 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
   return {
     id: c.id, dir, rig: rigRaw as RigSpec, motion: motionRaw as MotionSpec, rigSize, rigScale, artBox, images, files, hasPartsDir, accepted,
     ...(meshReport === undefined ? {} : { meshReport }),
+    ...(forwardedExceptions === undefined ? {} : { forwardedExceptions }),
     ...(repeating ? { repeatSource } : {}),
   };
 }
@@ -1445,7 +1494,7 @@ export interface ComposedScene {
   /** Prefixed `<out>/rig/mesh_report.json` rows when any character build carries `rig/mesh_report.json`. */
   meshReport?: Array<Record<string, unknown>>;
   /** Bound character manifests with `<build>/parts/` present for composed `check`. */
-  characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number }>;
+  characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number; forwardedExceptions?: ForwardedCharacterExceptions }>;
 }
 
 /** The plate image's bytes and size, read by the caller. */
@@ -2142,7 +2191,7 @@ export function composeScene(
   const combinations: NonNullable<NonNullable<RigSpec['invariants']>['deformSliderCombinations']> = [];
   const meshReports: Array<Record<string, unknown>> = [];
   let anyMeshReport = false;
-  const characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number }> = [];
+  const characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number; forwardedExceptions?: ForwardedCharacterExceptions }> = [];
   scene.characters.forEach((c) => {
     const b = byId.get(c.id) as CharacterBuild;
     const id = c.id;
@@ -2151,7 +2200,13 @@ export function composeScene(
     const pivot = pivots.get(id);
     const rootBinding = pivot?.rootBinding ?? ROOT_BONE;
     const mapBone = (bone: string): string => bone === ROOT_BONE ? rootBinding : P(id, bone);
-    if (b.hasPartsDir) characterManifests.push({ id, partsHome: b.dir, offset: [c.offset[0], c.offset[1]], scale: s });
+    if (b.hasPartsDir) characterManifests.push({
+      id,
+      partsHome: b.dir,
+      offset: [c.offset[0], c.offset[1]],
+      scale: s,
+      ...(b.forwardedExceptions === undefined ? {} : { forwardedExceptions: b.forwardedExceptions }),
+    });
     if (b.meshReport !== undefined) {
       anyMeshReport = true;
       for (const row of b.meshReport) {
