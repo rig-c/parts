@@ -3478,7 +3478,7 @@ export const LEVEL_BAR_SOURCE = "HQ's line (rig-c/parts#347 ruling 4), not a fig
  */
 export const STRESS_LINE = 'STRESS_OFF_CHAIN';
 
-/** The bars `PASS` reads, in the order the summary counts them: the gate, the reference's two, then the judgement lines. */
+/** The base bars: the gate, the reference's two, then the judgement lines. */
 export const BARS = ['gate', 'loop', 'seam', ...JUDGEMENT_LINES] as const;
 
 /**
@@ -3718,15 +3718,13 @@ export interface CheckReport {
 }
 
 /**
- * How many of the bars measured and how many said SKIP, by name — the
- * summary's second half (issue #77): `PASS` reads only the bars that measured,
- * so a run that measured one bar says so on the line that says PASS. The
- * count is every bar `check` tallied: the {@link BARS}, and
- * {@link FOLD_LINE} where it is written (issue #320).
+ * The console tally of the same outcomes written to check.json. PASS and
+ * FAIL count as measured, and each SKIP is named in report order.
  */
-export function barsSummary(r: Pick<CheckReport, 'bars'>): string {
-  const { measured, skipped } = r.bars;
-  return `${measured.length} of ${measured.length + skipped.length} bar(s) measured, ${skipped.length} skipped${skipped.length === 0 ? '' : ` (${skipped.map((s) => s.bar).join(', ')})`}`;
+export function barsSummary(outcomes: CheckBarOutcomes): string {
+  const entries = Object.entries(outcomes);
+  const skipped = entries.filter(([, outcome]) => outcome.status === 'SKIP').map(([id]) => id);
+  return `${entries.length - skipped.length} of ${entries.length} bar(s) measured, ${skipped.length} skipped${skipped.length === 0 ? '' : ` (${skipped.join(', ')})`}`;
 }
 
 /** The summary's warning clause: each warning line that read something, named, with the warnings they printed together, and `PHYSICS_CONTRIBUTES` (issue #1320) and `SETUP_PAINTING_MOSTLY_UNCOVERED` only when they printed one (issue #1421); empty when none read. */
@@ -3750,10 +3748,10 @@ export function warningsClause(r: Pick<CheckReport, 'motionSeam' | 'cloth' | 'fi
  * ({@link CheckReport} in, no clock, no path), so a consumer matching the carried line against a `check` run's stdout
  * compares the same composer's output twice.
  */
-export function checkSummaryLine(r: Pick<CheckReport, 'figures' | 'problems' | 'requirements' | 'bars' | 'motionSeam' | 'cloth'>): string {
+export function checkSummaryLine(r: Pick<CheckReport, 'figures' | 'problems' | 'requirements' | 'motionSeam' | 'cloth'>): string {
   const reqNotPass = r.requirements === null ? 0 : r.requirements.summary.declared - r.requirements.summary.pass;
   const notMet = r.requirements === null ? `${r.problems.length} bar(s) not met` : `${r.problems.length - reqNotPass} bar(s) not met, ${reqNotPass} declared requirement(s) not PASS`;
-  return `${r.figures.PASS ? 'check: PASS' : `check: FAIL — ${notMet}`}; ${barsSummary(r)}${warningsClause(r)}`;
+  return `${r.figures.PASS ? 'check: PASS' : `check: FAIL — ${notMet}`}; ${barsSummary(r.figures.bar_outcomes)}${warningsClause(r)}`;
 }
 
 /** A block's status as {@link checkStatuses} reads it off `check.json`. */

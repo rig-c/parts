@@ -5112,6 +5112,26 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         const scaledOut = join(dir1679, 'scaled-out');
         const scaledRun = runCli(['compose', '--scene', scaledScene, '--out', scaledOut, '--no-extremes']);
         const scaledFig = readJsonFile(join(scaledOut, 'check', 'check.json'));
+        const outcomes = scaledFig?.bar_outcomes as Record<string, { status: string }> | undefined;
+        const barIds = Object.keys(outcomes ?? {});
+        const skippedIds = barIds.filter(id => outcomes?.[id].status === 'SKIP');
+        const measuredBars = barIds.filter(id => ['PASS', 'FAIL'].includes(outcomes?.[id].status ?? '')).length;
+        const composeSummary = scaledRun.out.split('\n').find(line => line.startsWith('compose: NO EXTREMES — checks met;')) ?? '';
+        const summaryMatches = (line: string): boolean => {
+          const tally = /; (\d+) of (\d+) bar\(s\) measured, (\d+) skipped \(([^)]+)\);/.exec(line);
+          return tally !== null &&
+            Number(tally[1]) === measuredBars && Number(tally[2]) === barIds.length &&
+            Number(tally[3]) === skippedIds.length && tally[4] === skippedIds.join(', ');
+        };
+        const wrongCount = composeSummary.replace(`, ${skippedIds.length} skipped`, `, ${skippedIds.length - 1} skipped`);
+        say(
+          'SC1687_COMPOSE_SUMMARY_MATCHES_WRITTEN_BAR_OUTCOMES',
+          scaledRun.status === 0 && skippedIds.includes('SEAM_OVER_RANGE') &&
+            measuredBars + skippedIds.length === barIds.length && summaryMatches(composeSummary) &&
+            wrongCount !== composeSummary && !summaryMatches(wrongCount),
+          `${measuredBars} measured, ${skippedIds.length} skipped in check.json; "${composeSummary}"; off-by-one skip count rejected: ${!summaryMatches(wrongCount)}`,
+          'The composed-check summary uses the top-level composed outcomes. Lowering its skip count while keeping the names fails the comparison.',
+        );
         const heroFig = (scaledFig?.characters as Record<string, Record<string, unknown>> | undefined)?.hero;
         const standaloneScaledOut = join(dir1679, 'scaled-standalone-check');
         const standaloneScaledRun = runCli(['check', '--rig', join(scaledOut, 'rig'), '--parts', alphaBuild, '--out', standaloneScaledOut, '--no-extremes']);

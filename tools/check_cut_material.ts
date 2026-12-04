@@ -210,7 +210,11 @@ export function runCutMaterialChecks(dir:string,say:(name:string,pass:boolean,de
     say('JC21_CHECK_REQUIREMENTS_EMITS_NAMED_BARE_FAILURE',!checked.figures.PASS&&checked.problems.some(p=>p.code==='CHECK_CUT_JOINT_MATERIAL')&&lines.some(l=>l.includes('CHECK_CUT_JOINT_MATERIAL')&&l.includes('material found 0')),lines.filter(l=>l.includes('CUT_JOINT_MATERIAL')).join(' | '));
     const undeclaredLines:string[]=[];
     const unchecked=checkStage({rig,parts:actual.out,out:join(dir,'undeclared-check'),noExtremes:true},rigc,'fixture rigc',l=>undeclaredLines.push(l));
-    say('JC52_UNDECLARED_CHECK_STDOUT_AND_JSON_REMAIN_UNEXTENDED',unchecked.figures.CUT_JOINT_MATERIAL===undefined&&!undeclaredLines.some(l=>l.includes('CUT_JOINT_MATERIAL')),'existing source sidecar does not opt check into a declaration; no printed or counted material bar');
+    const undeclaredSummary = undeclaredLines.find(l => l.startsWith('check: ')) ?? '';
+    const undeclaredSkips = /\b\d+ skipped \(([^)]+)\)(?:;|$)/.exec(undeclaredSummary)?.[1].split(', ');
+    const materialSkipped = unchecked.figures.bar_outcomes.CUT_JOINT_MATERIAL.status === 'SKIP'
+      && undeclaredSkips?.includes('CUT_JOINT_MATERIAL') === true;
+    say('JC52_UNDECLARED_CHECK_STDOUT_AND_JSON_REMAIN_UNEXTENDED',unchecked.figures.CUT_JOINT_MATERIAL===undefined&&!undeclaredLines.some(l=>l.startsWith('  CUT_JOINT_MATERIAL:'))&&materialSkipped,`an existing source sidecar alone adds no material diagnostic or legacy report block; summary names SKIP: ${materialSkipped}`);
 
     // The material check reads the original cut evidence before rendering.
     // Use the same drawings without an idle to isolate it from TIP_OVER_ROOT.
