@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.77.0 (2026-12-05)
+
+`check` can measure the visible idle sway of one selected attachment, `propose --write-config` binds its inputs and output in a receipt, and the console summaries count the same bar outcomes `check.json` writes.
+
+**Read before upgrading:**
+
+* **`check.json` can carry a `visible_sway` reading.** It is opt-in through `requirements.visible_sway` in the file passed to `check --requirements`, which names `character`, `part`, `slot`, `attachment` and `threshold_px`. There is no default threshold. The block (`rig-parts-visible-sway/1`) holds the peak-to-peak tip-minus-root excursion in output pixels, weighted by the attachment's visible alpha over the packed `idle_frames` schedule. It binds `model_sha256` and `sampling.frames_sha256`, and reports a SKIP with one of four named reasons. A selector that does not resolve to exactly one drawing is refused with `CHECK_VISIBLE_SWAY_SUBJECT`. A `threshold_px` at or below 0.5 output px, the measured raster residual, is refused with `CHECK_VISIBLE_SWAY_THRESHOLD`. When the requirement is omitted, `check.json` bytes are unchanged. The field-by-field contract is in STABILITY. ([#1695](https://github.com/rig-c/parts/issues/1695))
+* **`propose --keypoints … --write-config …` writes `propose-write-config.json`.** The receipt (`rig-parts-propose-write-config/1`) holds `operation`, `keypoints {file, sha256}` and `config {file, sha256}`, hashing the exact keypoint bytes read and config bytes written. It is written only after a successful run. A refused or partial run leaves none, and a run that names a config destination clears any earlier receipt first. Naming the receipt path as an input or as the config destination is refused with `PROPOSE_WRITE_CONFIG_RECEIPT`. `config`, `proposal.json` and `basis.json` keep their bytes. ([#1693](https://github.com/rig-c/parts/issues/1693))
+* **The `check` and `compose` console summaries count `check.json`'s `bar_outcomes`.** PASS and FAIL count as measured, and every SKIP is counted and named in report order. The previous count left out skipped map entries such as `SEAM_OVER_RANGE`, and included `SOURCE_EXPOSURE`, which has no `bar_outcomes` entry. A summary line such as `5 of 10, 5 skipped` can therefore read `5 of 20, 15 skipped`. No bar, threshold, verdict, schema or tracked expected file changes; only the summary line does. ([#1687](https://github.com/rig-c/parts/issues/1687))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.77.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.76.0 (2026-12-04)
 
 `compose` now writes a machine-readable report when it refuses, `TIP_OVER_ROOT` says why each part went unmeasured, and the check's physics-off loop render is much faster.
