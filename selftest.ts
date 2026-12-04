@@ -1283,7 +1283,7 @@ const CHECK_SKIP_REASONS = {
   BREATH_VISIBLE: ['no-idle', 'no-parts', 'no-eligible-region', 'no-reading'],
   BLINK_NO_HOLE: ['no-idle', 'no-parts', 'no-eye-parts', 'no-blink-track', 'no-reading'],
   CHAIN_LAG: ['no-idle', 'no-comparable-tracks'],
-  TIP_OVER_ROOT: ['no-idle', 'no-parts', 'no-swing-parts', 'no-reading'],
+  TIP_OVER_ROOT: ['no-idle', 'no-parts', 'no-swing-parts', 'below-travel-floor', 'no-reading'],
   STILL_REGIONS_DARK: ['no-idle', 'no-parts', 'no-eligible-region', 'no-reading'],
   TEXTURE_STRETCH: ['no-idle', 'no-reading', 'no-meshes', 'no-visible-meshes'],
   ANIMATIONS_DO_NOT_FOLD: ['no-animation'],

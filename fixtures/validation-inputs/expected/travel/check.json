@@ -604,7 +604,8 @@
           "forearm_r"
         ],
         "part": "forearm_r",
-        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r1\": it turns at its joint and does not hang, so it is not held to the bar"
+        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r1\": it turns at its joint and does not hang, so it is not held to the bar",
+        "unmeasured_reason": "limb_segment"
       },
       {
         "row_scope": "part",
@@ -613,7 +614,8 @@
           "upperarm_r"
         ],
         "part": "upperarm_r",
-        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r0\": it turns at its joint and does not hang, so it is not held to the bar"
+        "unmeasured": "a limb segment (config.limbs.arm_r), rigid on its one bone \"arm_r0\": it turns at its joint and does not hang, so it is not held to the bar",
+        "unmeasured_reason": "limb_segment"
       },
       {
         "row_scope": "part",
@@ -631,7 +633,8 @@
         "world_ratio": 0.507,
         "travel_floor_rig_px": 0.5,
         "measured_driver": "none",
-        "unmeasured": "below half a rig pixel: the motion does not show on the art's own grid"
+        "unmeasured": "below half a rig pixel: the motion does not show on the art's own grid",
+        "unmeasured_reason": "below_travel_floor"
       },
       {
         "row_scope": "part",

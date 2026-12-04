@@ -1607,7 +1607,7 @@ pairs and the unmeasured render rows. [Motion seam coverage](AUTHORING.md#motion
 | `BREATH_VISIBLE` | Idle breath signal on eligible torso or planted-foot regions | `no-idle`, `no-parts`, `no-eligible-region`, `no-reading` (eligible region outside frame) |
 | `BLINK_NO_HOLE` | Closed-eye coverage vs open eye and idle | `no-idle`, `no-parts`, `no-eye-parts`, `no-blink-track`, `no-reading` (incompatible grids or eye outside frame) |
 | `CHAIN_LAG` | Phase lag for comparable idle parent and child rotation tracks | `no-idle`, `no-comparable-tracks` |
-| `TIP_OVER_ROOT` | Hem or sleeve tip excursion relative to root | `no-idle`, `no-parts`, `no-swing-parts`, `no-reading` (all eligible parts unread) |
+| `TIP_OVER_ROOT` | Hem or sleeve tip excursion relative to root | `no-idle`, `no-parts`, `no-swing-parts`, `below-travel-floor` (all eligible parts unmeasured and every row is `below_travel_floor`), `no-reading` (all eligible parts unmeasured, any other reason or mix) |
 | `STILL_REGIONS_DARK` | Face and planted foot movement in idle | `no-idle`, `no-parts`, `no-eligible-region`, `no-reading` (missing geometry or neither region readable) |
 | `TEXTURE_STRETCH` | Idle change to skinned triangle edges, including rejected zero-length rest edges even when no stretch ratio is available | `no-idle`, `no-reading` (missing geometry), `no-meshes`, `no-visible-meshes` |
 | `ANIMATIONS_DO_NOT_FOLD` | Undeclared folds across authored animations and unmatched fold exceptions | `no-animation` |
@@ -1630,6 +1630,28 @@ pairs and the unmeasured render rows. [Motion seam coverage](AUTHORING.md#motion
 | No parts manifest read | SKIP with `no-parts` |
 | No required block, root SKIP | SKIP with `no-animation` or `no-complete-root-reading` |
 | Neither root nor required gate present | SKIP with `no-root-gate` |
+
+Every `TIP_OVER_ROOT.parts[]` row that carries `unmeasured` (including under
+`characters.<id>.TIP_OVER_ROOT.parts[]`) also carries `unmeasured_reason`
+(issue #1696), naming the exact `tipLine` branch that left the part unmeasured:
+
+| `unmeasured_reason` | Meaning |
+| --- | --- |
+| `declared_not_swinging` | Declared in the scene requirements file's `not_swinging` or forwarded from a character build's `check/check.json` (`declared_not_swinging`). |
+| `limb_segment` | A rigid `config.limbs` segment part (`limb` without `limb.band`). |
+| `hybrid_band` | A `config.limbs` hybrid joint band (`limb.band` present). |
+| `no_attachment` | The part's slot shows no attachment on idle frame 0. |
+| `empty_half` | The slot shows an attachment on idle frame 0, and the root or tip half of the part's box holds no art drawn by that attachment. |
+| `below_travel_floor` | A non-rigid link part whose `max(root, tip)` carrier-frame travel is below `travel_floor_rig_px` (`0.5` rig px). |
+
+When `TIP_OVER_ROOT` measures no part (`status: "SKIP"`) on a rig with at least
+one swinging part, the block retains `parts` alongside `reason` so every
+unmeasured row's `unmeasured_reason` is readable without parsing prose;
+`bar_outcomes.TIP_OVER_ROOT` records `SKIP` with `reason: "below-travel-floor"`
+when every unmeasured row is `below_travel_floor`, and keeps `no-reading` on any
+other unmeasured reason or mix. A `below_travel_floor` row with a named
+`measured_driver` (a bone name, not `"none"` or `"unavailable"`) means planned
+motion that does not show on the art's grid.
 
 Version-aware consumers read the declared outcomes on the known spec.
 Compose reads `bar_outcomes` on a report that declares this spec (issue
