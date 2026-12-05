@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.78.0 (2026-12-05)
+
+`build --loop --lead-in` keeps a hash-bound receipt of the physics-on loop seam, the motion-seams inventory records the declared take duration beside the packed one, and `check` no longer refuses valid loop-seam sidecars for idles whose duration is not float32-exact.
+
+**Read before upgrading:**
+
+* **`build --loop --lead-in` writes `<out>/loop-seam/`.** It holds `receipt.json` (`rig-parts-loop-seam/1`) and the two frames Core compared, `first.png` and `wrap.png`, copied byte for byte from Core's render. The receipt names the animation, the rendered animation, `fps`, `period`, `period_frames`, `warmup_periods`, the metric (`max_rgb_channel_delta` in `uint8_channel`), `max_channel_delta`, `differing_pixels`, `pixels_over {delta: 40, count}`, and for each frame its `path`, `source_frame`, `index`, `time` and `sha256`. A lead-in animation other than `idle_lead_in` is refused with `LOOP_LEAD_IN_IDLE`. ([#1699](https://github.com/rig-c/parts/issues/1699))
+* **`motion-seams/inventory.json` gains `declared_duration` after `duration`.** It is the declared duration of the take, read from the hash-bound `skeleton.model.json`. `duration` stays Core's packed float32 last-key time, which can sit up to 1/60 s before the declared end, so the two can differ. A model animation with a missing, null, non-finite or negative duration is refused with `COMPOSE_MOTION_SEAMS_BUILD`. `--verify-motion-seams` refuses a `declared_duration` that disagrees with the model and accepts an inventory without the key. The spec stays `rig-parts-motion-seams-frames/1`. ([#1713](https://github.com/rig-c/parts/issues/1713))
+* **`check` and `compose` accept `--loop-seam-bar` / `--loop-seam-cap` on idles whose duration is not float32-exact or that hold inside Core's A09 window.** The sidecar's `period` is now checked against Core's A09 window (up to 1/60 s under, one float32 step over the declared duration), and `frames.json` is checked by frame count (`round(period × 12) + 1` samples, last sample at `lastIndex × (1 / 12)` s) instead of a 1e-9 s slack on both. A 10/3 s idle was refused with `FRAMES_SIDECAR` before. ([#1714](https://github.com/rig-c/parts/issues/1714))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.78.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.77.0 (2026-12-05)
 
 `check` can measure the visible idle sway of one selected attachment, `propose --write-config` binds its inputs and output in a receipt, and the console summaries count the same bar outcomes `check.json` writes.
