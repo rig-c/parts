@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.79.0 (2026-12-05)
+
+A consumer needs `@rig-c/create` 3.1.0 or newer to read this release's run records, `parts-check.json` and `compose-run.json`; `@rig-c/create` 3.0.0 refuses all three. Producers now declare which input route a parts set came from, so `check-parts` can list the four plate checks as not applicable on an artist's own layered file, and `compose-run.json` names the Parts version that composed it.
+
+**Read before upgrading:**
+
+* **`assemble` and `build` declare the input route.** `run.json` (`rig-run/1`) and `build-run.json` (`rig-run/3`) gain an optional `route` right after `command`. It is `layered-file` only on the single-run path (one PSD, or a validated immediate PSD export, with no `--head`). It is `see-through` only on a two-run input with a See-through visibility record or a numeric-depth wrapper. Any other input omits the key. `@rig-c/create` 3.1.0 is the minimum reader; 3.0.0 refuses a record that carries the key (`RUN_RECORD_MALFORMED`). ([#1688](https://github.com/rig-c/parts/issues/1688))
+* **`check-parts` writes `rig-parts-parts-check/2`.** The report adds `route {value, source}` and `not_applicable`. On a `layered-file` route, `not_applicable` holds `PARTS_PLATE_GHOST`, `PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR` and `PARTS_PLATE_STEPS`, which then leave `holes`. On `see-through` and `unknown`, the rows are exactly as in v1. The route is read only from a run record under `--parts`. A parts set from an older release, a `replace-parts` set (which, as before, copies no producer record) and the `<out>/rig` directory of a standalone `assemble` all read `unknown`. A `run.json` or `build-run.json` under `--parts` that is invalid JSON, not an object, or holds a malformed route is refused with `PARTS_ROUTE_DECLARED`; before, `check-parts` only hashed that file. `@rig-c/create` 3.1.0 is the minimum reader; 3.0.0 refuses a `/2` report (`PARTS_CHECK_INVALID`). ([#1688](https://github.com/rig-c/parts/issues/1688))
+* **`compose-run.json` records `parts_version`.** `compose` writes `"parts_version": "<package version>"` right after `"spec": "rig-compose-run/1"`, and the spec is unchanged. `@rig-c/create` 3.1.0 reads it and records the Parts version in `current.direction.built_with`; 3.0.0 refuses the extra key (`DIRECTION_COMPOSE_RUN`). A `compose-run.json` without the field is still accepted. ([#1705](https://github.com/rig-c/parts/issues/1705))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.79.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.78.0 (2026-12-05)
 
 `build --loop --lead-in` keeps a hash-bound receipt of the physics-on loop seam, the motion-seams inventory records the declared take duration beside the packed one, and `check` no longer refuses valid loop-seam sidecars for idles whose duration is not float32-exact.
