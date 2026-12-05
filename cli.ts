@@ -63,7 +63,7 @@ import { clearComposeSeams, readComposeSeamRequest, verifyComposeSeams } from '.
 import { clearComposeRefusal, type ComposeInput, composeStage, IMAGE_SEP, isComposePreviewWithLoopSeam, PLATE, PROVENANCES, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, SCENE_REPORT_SPEC, SCENE_SPEC } from './src/scene.ts';
 import { buildSheet, defaultCaption, type Tile, tilesFrom } from './src/sheet.ts';
 import { loadComparison, requiredProblems, structureLines } from './src/structure.ts';
-import { type ArgvTable, assembleOutputFiles, bindAssembleWrapperInputs, buildAllocationOutputFiles, BUILD_RUN_FILE, type BuildWrapperRole, CHECK_RUN_FILE, clearComposeRun, clearRunRecord, clearRunStamp, readPackageIdentity, realWhereItExists, recordArgv, rigOutputFiles, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStampFileEntry, type RunStampInputEntry, writeRunRecord, writeRunStamp } from './src/runstamp.ts';
+import { type ArgvTable, assembleOutputFiles, bindAssembleWrapperInputs, buildAllocationOutputFiles, BUILD_RUN_FILE, type BuildWrapperRole, CHECK_RUN_FILE, clearComposeRun, clearRunRecord, clearRunStamp, type PartsRoute, readPackageIdentity, realWhereItExists, recordArgv, rigOutputFiles, RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStampFileEntry, type RunStampInputEntry, writeRunRecord, writeRunStamp } from './src/runstamp.ts';
 import { authorLayerLine } from './src/tags.ts';
 
 const EXIT_OK = 0;
@@ -650,7 +650,8 @@ usage:
   rig-parts check-parts --parts <dir> --out <dir> [--json]
       Read assemble outputs, bind their bytes and write parts-check.json.
       --out is disjoint from --parts. No rig or renderer is required.
-      Exit 0 records input integrity; all six unmeasured quality classes print HOLE.
+      Exit 0 records input integrity. The four plate classes are not applicable
+      when a bound run record declares layered-file; otherwise they remain HOLEs.
       --json prints the completed report only, with the recorded exit code.
 
   rig-parts check --rig <dir> --out <dir> [--parts <dir>] [--source <painting.png>] [--no-extremes]
@@ -2415,14 +2416,18 @@ function cmdAssemble(args: string[]): number {
     const pkg = readPackageIdentity(join(import.meta.dir, 'package.json'));
     const startedAt = fixedClock ?? new Date().toISOString();
     let wrapperInputs: ReturnType<typeof bindAssembleWrapperInputs>;
+    let route: PartsRoute | undefined;
     const result = assembleStage(
       { source, full, head, config, ...(flags.has('--requirements') ? { requirements: flags.get('--requirements') as string } : {}), ...(seam === undefined ? {} : { seam: seam as SeamRule }), ...(project === undefined ? {} : { project: project as ProjectRule }), ...(alts.length === 0 ? {} : { alts }) },
       { partsJson: join(out, 'rig', 'parts.json'), partsDir: join(out, 'rig', 'parts'), recomposite: join(out, 'render', 'recomposite_rig.png'), errorMap: join(out, 'render', ERROR_MAP_FILE) },
       console.log,
-      (readings) => { wrapperInputs = bindAssembleWrapperInputs(readings); },
+      (readings) => {
+        wrapperInputs = bindAssembleWrapperInputs(readings);
+        route = readings.route;
+      },
     );
     const finishedAt = fixedClock ?? new Date().toISOString();
-    writeRunStamp({ pkg, command: 'assemble', startedAt, finishedAt, outDir: out, configPath: config, inputs: { cwd: process.cwd(), source, full, head }, wrapperInputs, outputPaths: assembleOutputFiles(out, result) });
+    writeRunStamp({ pkg, command: 'assemble', route, startedAt, finishedAt, outDir: out, configPath: config, inputs: { cwd: process.cwd(), source, full, head }, wrapperInputs, outputPaths: assembleOutputFiles(out, result) });
     return EXIT_OK;
   } catch (err) {
     if (staged !== null) {
@@ -2743,12 +2748,14 @@ function cmdBuild(args: string[]): number {
   const scratch = mkdtempSync(join(tmpdir(), 'rig-parts-build-'));
   try {
     let wrapperPngs: RunStampInputEntry<BuildWrapperRole>[] | undefined;
+    let route: PartsRoute | undefined;
     const r = build(
       { config, source, full, head, out, ...(seam === undefined ? {} : { seam: seam as SeamRule }), ...(project === undefined ? {} : { project: project as ProjectRule }), loop, pageEdges: edges, packShape: shape, ...(size === undefined ? {} : { pageSize: size }), ...(requirements === undefined ? {} : { requirements }), idleKeys: keys, ...(leadText === undefined ? {} : { leadIn: Number(leadText) }), seamPairs: on.has('--seam-pairs'), keepStills: on.has('--keep-stills'), noExtremes: on.has('--no-extremes'), ...(alts.length === 0 ? {} : { alts }), ...(flags.has('--set') ? { set: flags.get('--set') as string } : {}), allSets: on.has('--all-sets'), ...(environment === undefined ? {} : { environment }), ...(windBand === undefined ? {} : { windBand }) },
       { rig: rigcRunner(bin), check: rigcRunner(bin), checkBin: bin, scratch: join(scratch, 'rig-gate'), stages: {
         assemble: (input, outputs) => {
           const reading = runBuildProcess({ stage: 'assemble', bin, input, outputs }, join(scratch, 'workers'));
           wrapperPngs = reading?.wrapperPngs;
+          route = reading?.route;
           return reading;
         },
         rig: (input, _rigc, gateScratch) => runBuildProcess({ stage: 'rig', bin, input, scratch: gateScratch }, join(scratch, 'workers')),
@@ -2759,7 +2766,7 @@ function cmdBuild(args: string[]): number {
     // Issue #1541: written whenever this build's check completed its report, green or not.
     if (r.check !== null) {
       const cwd = process.cwd();
-      writeRunRecord({ pkg, command: 'build', startedAt, finishedAt: fixedClock ?? new Date().toISOString(), outDir: out, configPath: config,
+      writeRunRecord({ pkg, command: 'build', route, startedAt, finishedAt: fixedClock ?? new Date().toISOString(), outDir: out, configPath: config,
         inputs: { cwd, source, full, head, requirements, environment, windBand, alts },
         ...(wrapperPngs === undefined ? {} : { wrapperPngs }),
         outputs: [...BUILD_OWNS, ...BUILD_OWNS_FILES, ...buildAllocationOutputFiles(out)], argv: recordArgv('build', args, BUILD_ARGV, out, cwd) });

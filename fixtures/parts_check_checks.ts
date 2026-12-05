@@ -84,6 +84,83 @@ export function runPartsCheckChecks(parent: string, say: Say): void {
     JSON.stringify(before) === JSON.stringify(other.report?.inputs.filter(row => row.status === 'read').map(row => [row.path, hash(join(positive, 'input', row.path))])) &&
     again.text === normalBytes.toString(), `repeat/different parents identical ${deterministic}; inputs ${JSON.stringify(before)}`);
 
+  const plateCodes = ['PARTS_PLATE_GHOST', 'PARTS_PLATE_STRUCTURE', 'PARTS_PLATE_SMEAR', 'PARTS_PLATE_STEPS'];
+  const isPlate = ({ code }: { code: string }) => plateCodes.includes(code);
+  const stamp = (dir: string, name: 'build-run.json' | 'run.json', route?: unknown): void => {
+    const header = name === 'build-run.json' ? { spec: 'rig-run/3', command: 'build' } : { spec: 'rig-run/1', command: 'assemble' };
+    writeFileSync(join(dir, name), JSON.stringify({ ...header, route }));
+  };
+  const layeredDir = fresh();
+  stamp(join(layeredDir, 'input'), 'build-run.json', 'layered-file');
+  stamp(join(layeredDir, 'input'), 'run.json', 'see-through');
+  const layered = run(layeredDir);
+  const layeredHuman = run(layeredDir, 'human', []);
+  const layeredReport = layered.report;
+  const noPlate = 'the layered-file route has no model-inpainted plate';
+  say('PCK1688_LAYERED_FILE_PLATE_NOT_APPLICABLE', layered.exit === 0 && layeredReport?.spec === 'rig-parts-parts-check/2' &&
+    Object.keys(layeredReport).join(',') === 'spec,stage,inputs,parts,route,refusals,reported,holes,not_applicable,exit_code' &&
+    JSON.stringify(layeredReport.route) === '{"value":"layered-file","source":"build-run.json"}' &&
+    layeredReport.inputs.some(row => row.path === 'build-run.json' && row.status === 'read' && row.sha256 === hash(join(layeredDir, 'input/build-run.json'))) &&
+    JSON.stringify(layeredReport.not_applicable) === JSON.stringify(plateCodes.map(code => ({
+      code, object: 'parts', reason: noPlate, line: `${code}: NOT_APPLICABLE — ${noPlate}`,
+    }))) && layeredReport.holes.length === (green.report?.holes.length ?? 0) - 4 &&
+    JSON.stringify(layeredReport.holes) === JSON.stringify(green.report?.holes.filter(row => !isPlate(row))) &&
+    layeredHuman.exit === 0 && layeredReport.not_applicable.every(row => layeredHuman.text.includes(row.line)) &&
+    !plateCodes.some(code => layeredHuman.text.includes(`${code}: HOLE`)),
+    JSON.stringify({ route: layeredReport?.route, holes: layeredReport?.holes.length, notApplicable: layeredReport?.not_applicable }));
+
+  const seeDir = fresh();
+  stamp(join(seeDir, 'input'), 'build-run.json');
+  stamp(join(seeDir, 'input'), 'run.json', 'see-through');
+  const see = run(seeDir);
+  say('PCK1688_SEE_THROUGH_PLATE_HOLES', see.exit === 0 &&
+    JSON.stringify(see.report?.route) === '{"value":"see-through","source":"run.json"}' &&
+    see.report?.inputs.some(row => row.path === 'run.json' && row.status === 'read' && row.sha256 === hash(join(seeDir, 'input/run.json'))) === true &&
+    see.report.not_applicable.length === 0 && JSON.stringify(see.report.holes) === JSON.stringify(green.report?.holes) &&
+    JSON.stringify(see.report.holes.filter(isPlate).map(row => row.code)) === JSON.stringify(plateCodes),
+    JSON.stringify({ route: see.report?.route, holes: see.report?.holes.map(row => row.code) }));
+
+  const legacyDir = fresh();
+  const legacyRoot = join(legacyDir, 'input');
+  stamp(legacyRoot, 'run.json');
+  stamp(legacyDir, 'run.json', 'layered-file');
+  mkdirSync(join(legacyRoot, 'nested'));
+  stamp(join(legacyRoot, 'nested'), 'build-run.json', 'layered-file');
+  const legacy = run(legacyDir);
+  say('PCK1688_LEGACY_AND_UNSTAMPED_ROUTE_UNKNOWN', [green, legacy].every(({ exit, report }) =>
+    exit === 0 && JSON.stringify(report?.route) === '{"value":"unknown","source":null}' && report?.refusals.length === 0 &&
+    report.not_applicable.length === 0 && JSON.stringify(report.holes) === JSON.stringify(see.report?.holes)),
+    JSON.stringify({ unstamped: green.report?.route, legacy: legacy.report?.route, holes: legacy.report?.holes.length }));
+
+  for (const { name, value } of [{ name: 'WRONG_TYPE', value: null }, { name: 'UNKNOWN_VALUE', value: 'unknown' }]) {
+    const dir = fresh();
+    stamp(join(dir, 'input'), 'run.json', value);
+    const malformed = run(dir);
+    const refusal = malformed.report?.refusals[0];
+    say(`PCK1688_ROUTE_${name}`, malformed.exit === 1 && malformed.report?.exit_code === 1 &&
+      JSON.stringify(malformed.report.route) === '{"value":"unknown","source":null}' && malformed.report.not_applicable.length === 0 &&
+      JSON.stringify(malformed.report.holes) === JSON.stringify(green.report?.holes) &&
+      malformed.report.refusals.length === 1 && refusal?.code === 'PARTS_ROUTE_DECLARED' && refusal.object === 'run.json.route' &&
+      refusal.found === value && JSON.stringify(refusal.required) === '["see-through","layered-file"]' &&
+      refusal.detail === `route is ${JSON.stringify(value)}; expected "see-through" or "layered-file"`,
+      JSON.stringify(refusal));
+  }
+  writeFileSync(join(layeredDir, 'input/run.json'), '{');
+  const badSecond = run(layeredDir, 'malformed-second');
+  say('PCK1688_MALFORMED_JSON_WITH_VALID_BUILD_STAMP', badSecond.exit === 1 &&
+    JSON.stringify(badSecond.report?.route) === JSON.stringify(layeredReport?.route) &&
+    badSecond.report?.refusals.length === 1 && badSecond.report.refusals[0].code === 'PARTS_ROUTE_DECLARED' &&
+    badSecond.report.refusals[0].object === 'run.json.route' && badSecond.report.refusals[0].found === 'invalid JSON',
+    JSON.stringify(badSecond.report?.refusals));
+  writeFileSync(join(seeDir, 'input/run.json'), '{"spec":"rig-run/1","command":"rig","route":"layered-file"}');
+  const rigStamp = run(seeDir, 'wrong-command');
+  say('PCK1688_ROUTE_ON_WRONG_COMMAND', rigStamp.exit === 1 &&
+    JSON.stringify(rigStamp.report?.route) === '{"value":"unknown","source":null}' &&
+    rigStamp.report?.refusals.length === 1 && rigStamp.report.refusals[0].code === 'PARTS_ROUTE_DECLARED' &&
+    rigStamp.report.refusals[0].object === 'run.json.route' &&
+    JSON.stringify(rigStamp.report.refusals[0].required) === '{"spec":"rig-run/1","command":"assemble"}',
+    JSON.stringify(rigStamp.report?.refusals));
+
   for (const [file, code] of [['source_cover.json', 'PARTS_SOURCE_COVER'], ['painting_allocation.json', 'PARTS_PAINTING_ALLOCATION']]) {
     const dir = fresh(); rmSync(join(dir, 'input', file)); const result = run(dir);
     say(`PCK1161_ABSENT_${code}`, result.exit === 0 && result.report?.holes.some(row => row.code === code) === true &&
@@ -169,6 +246,25 @@ export function runPartsCheckChecks(parent: string, say: Say): void {
   const fixedEqual = readFileSync(join(fixedA, PARTS_CHECK_FILE)).equals(readFileSync(join(fixedB, PARTS_CHECK_FILE)));
   say('PCK1161_DETERMINISM_MUTANT_RED_THEN_GREEN', !mutantEqual && fixedEqual && hash(sourcePath, 'md5') === originalMd5,
     `mutant equal ${mutantEqual}, restored equal ${fixedEqual}; source md5 before ${originalMd5} after ${hash(sourcePath, 'md5')}; mutant reports ${hash(join(redA, PARTS_CHECK_FILE), 'md5')} ${hash(join(redB, PARTS_CHECK_FILE), 'md5')}; restored reports ${hash(join(fixedA, PARTS_CHECK_FILE), 'md5')} ${hash(join(fixedB, PARTS_CHECK_FILE), 'md5')}`);
+  const routeLine = '  const { route, problems: routeProblems } = readPartsRoute(path => routeStamps.get(path));';
+  const swappedStamp = implementation(parent, 'swapped-route-stamp', text => {
+    if (!text.includes(routeLine)) throw new Error('route snapshot mutation point is missing');
+    return text.replace(routeLine, [
+      '  const routePath = join(home, "build-run.json");',
+      '  const initialStamp = readFileSync(routePath, "utf8");',
+      '  writeFileSync(routePath, initialStamp.replace("layered-file", "see-through"));',
+      routeLine,
+      '  writeFileSync(routePath, initialStamp);',
+    ].join('\n'));
+  });
+  const swapDir = fresh();
+  const swapRoot = join(swapDir, 'input');
+  stamp(swapRoot, 'build-run.json', 'layered-file');
+  const swapped = swappedStamp(swapRoot, join(swapDir, 'out'), () => {});
+  say('PCK1688_ROUTE_FROM_HASHED_SNAPSHOT', swapped.exit_code === 0 &&
+    JSON.stringify(swapped.route) === '{"value":"layered-file","source":"build-run.json"}' &&
+    swapped.inputs.some(row => row.path === 'build-run.json' && row.sha256 === hash(join(swapRoot, 'build-run.json'))),
+    JSON.stringify({ route: swapped.route, input: swapped.inputs.find(row => row.path === 'build-run.json') }));
   implementation(parent, 'changed-input-mutant', text => text.replace(
     '  if (JSON.stringify(before) !== JSON.stringify(inventory(false))) {',
     '  writeFileSync(join(home, "parts.json"), readFileSync(join(home, "parts.json"), "utf8") + " ");\n  if (JSON.stringify(before) !== JSON.stringify(inventory(false))) {'));

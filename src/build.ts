@@ -149,6 +149,15 @@ export interface AssembleWrapperReadings {
   full: WrapperReadings;
   head: WrapperReadings;
   alts?: Array<{ full: WrapperReadings; head: WrapperReadings }>;
+  route?: import('./runstamp.ts').PartsRoute;
+}
+
+/** Use the stage's actual inputs. Single-run wrappers without a PSD export declaration remain ambiguous. */
+function measuredPartsRoute(runs: ReturnType<typeof readRuns>, full?: WrapperReadings): AssembleWrapperReadings['route'] {
+  if (runs.single) return runs.full.form === 'psd' || full?.exportedFromPsd === true ? 'layered-file' : undefined;
+  const numericWrapper = (set: LayerSet): boolean =>
+    set.form === 'wrapper' && set.layers.some(layer => layer.depth !== null);
+  if (runs.visibility !== undefined || numericWrapper(runs.full) || numericWrapper(runs.head)) return 'see-through';
 }
 
 /**
@@ -588,6 +597,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
         ...(cliAlts.length === 0 ? {} : { alts: cliAlts.map(() => ({ full: { pngs: [] }, head: { pngs: [] } })) }),
       };
   const read = readRuns(input.full, input.head, true, wrapperReadings);
+  if (wrapperReadings !== undefined) wrapperReadings.route = measuredPartsRoute(read, wrapperReadings.full);
   // Issue #946: every declared receipt is held to its file, and under `required` every edited image needs one, before anything is assembled.
   const receipts = readEditorReceipts(cfg.assemble.editor_receipts, input.config);
   const editedParts = readEditedParts(cfg.assemble.edited_parts, input.config, cfg.assemble.plan ?? []);
@@ -783,8 +793,14 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       const invalidFocus = setFocusProblems(alt.focus, `${alt.at}.focus`, [altSrc.width, altSrc.height]);
       if (invalidFocus.length > 0) { altProblems.push(...invalidFocus); continue; }
     }
-    const altWrapperReadings = alt.cliIndex === undefined ? undefined : wrapperReadings?.alts?.[alt.cliIndex];
+    const altWrapperReadings = alt.cliIndex === undefined
+      ? (wrapperReadings?.route === undefined ? undefined : { full: { pngs: [] }, head: { pngs: [] } })
+      : wrapperReadings?.alts?.[alt.cliIndex];
     const altRuns = readRuns(alt.full, alt.head ?? null, true, altWrapperReadings);
+    // A single route must describe the whole set before it can exclude any plate rows.
+    if (wrapperReadings?.route !== undefined && measuredPartsRoute(altRuns, altWrapperReadings?.full) !== wrapperReadings.route) {
+      delete wrapperReadings.route;
+    }
     altProblems.push(...missingReceipts(receipts, [...editedRunImages(altRuns, `alternate set "${alt.name}" `), ...editedConfigImages(input.config, alt.cuts ?? [], undefined, `${alt.at}.cuts`)]));
     const hidesSet = new Set(alt.hides ?? []);
     const declaredSlots = alt.parts !== undefined ? alt.parts.filter((p) => !hidesSet.has(p)) : baseSlots.filter((p) => !hidesSet.has(p));

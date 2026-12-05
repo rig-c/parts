@@ -1,11 +1,12 @@
 /** Issue #1635: recorded-set replacement through the CLI and its downstream readers. */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { REPLACEMENT_RECORD_SPEC, readReplacementRecord, replacementTreeDigest } from '@rig-c/parts/replace-parts';
 import { rigConfig } from '../fixtures/rig.ts';
 import { PartsError } from '../src/errors.ts';
 import { readParts, writeParts, type PartRecord, type PartsFile } from '../src/parts.ts';
+import type { PartsCheckReport } from '../src/partscheck.ts';
 import { encodePngBytes, readPng } from '../src/raster/png.ts';
 import { newRaster, type Raster } from '../src/raster/types.ts';
 import { editedPartPngBytes } from './check_edited_parts.ts';
@@ -226,6 +227,27 @@ export function runReplacePartsChecks(home: string, run: RunCli, say: Say): void
     existsSync(result) && existsSync(pinned) && same(inventory(result), inventory(pinned)),
   `without digest exit ${unpinned.status}: ${cliLine(unpinned)} | matching digest exit ${matching.status}: ${cliLine(matching)}`);
   plantedRefusals(home, source, sourceSha, good, run, say);
+  const routedSource = join(home, 'routed-source'), routedResult = join(home, 'routed-result');
+  const buildStamp = 'build-run.json';
+  cpSync(source, routedSource, { recursive: true });
+  save(join(routedSource, buildStamp), { spec: 'rig-run/3', command: 'build', route: 'layered-file' });
+  const routedRun = replace(run, routedSource, edits, routedResult);
+  const checkRoute = (parts: string, name: string): PartsCheckReport | undefined => {
+    const checked = run(['check-parts', '--parts', parts, '--out', join(home, name), '--json']);
+    return checked.status === 0 ? JSON.parse(checked.out) as PartsCheckReport : undefined;
+  };
+  const routed = routedRun.status === 0 ? checkRoute(routedResult, 'routed-report') : undefined;
+  const unrouted = unpinned.status === 0 ? checkRoute(result, 'unrouted-report') : undefined;
+  const declaringHash = fileHash(routedSource, buildStamp);
+  const routedManifest = routedRun.status === 0 ? readParts(join(routedResult, manifest)) : undefined;
+  const routedRecord = routedManifest?.replacement_record === undefined ? undefined :
+    readReplacementRecord(readFileSync(join(routedResult, routedManifest.replacement_record)));
+  say('REPLACEMENT_CARRIES_BOUND_ROUTE_FROM_SOURCE_SET',
+    routed?.route.value === 'layered-file' && routed.route.source === buildStamp &&
+    routed.inputs.some(input => input.path === buildStamp && input.sha256 === declaringHash) &&
+    routedRecord?.copied.includes(buildStamp) === true &&
+    unrouted?.route.value === 'unknown' && unrouted.route.source === null && !existsSync(join(result, buildStamp)),
+    `stamped source exit ${routedRun.status} route ${JSON.stringify(routed?.route)}; unstamped source exit ${unpinned.status} route ${JSON.stringify(unrouted?.route)}`);
   say('SOURCE_SET_IS_UNCHANGED', same(inventory(source), sourceRows), `${sourceRows.length} original path and byte-hash rows`);
   if (unpinned.status !== 0 || !existsSync(join(result, manifest))) return;
 

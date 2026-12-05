@@ -10,7 +10,7 @@ import { decodeEditedPart, editedPartReceiptProblem, editedPixelChanged, editedP
 import { foldName, PartsError, refuseIfAny, type Problem } from './errors.ts';
 import { CORE_ALPHA, OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { declaredPartsFiles, depthImageReference, partImageReference, readParts, sourceStateMapReference, VISIBILITY_KEYS, type PartRecord, type PartsFile } from './parts.ts';
-import { checkPartsStage } from './partscheck.ts';
+import { checkPartsStage, readPartsRoute } from './partscheck.ts';
 import { partsSha256, readRegularFile, withinPartsPath, type PartsInventoryRow } from './partsfiles.ts';
 import { receiptObject } from './receiptproducer.ts';
 import { captureReplacementTree, digestReplacementInventory, readBoundReplacementFile, readReplacementRecord, replacementRecordPath,
@@ -504,6 +504,10 @@ export function replaceParts(input: { parts: string; sourceSha256?: string; edit
   writes.set('parts.json', Buffer.from(JSON.stringify(result, null, 2) + '\n'));
 
   const keep = outputPlan(file, result, inventory, writes, previous);
+  const { route, problems: routeProblems } = readPartsRoute(path =>
+    inventory.has(path) ? readBoundReplacementFile(source, inventory, path) : undefined);
+  refuseIfAny(routeProblems.map(({ code, object, detail }) => ({ code, object, detail })));
+  if (route.source !== null) keep.add(route.source);
   const material = inventory.has(CUT_MATERIAL_SOURCES) ? readMaterialSources(source, file) : null;
   // Copy policy is closed. In particular derived config, old reports and
   // diagnostic images never occupy live reader names in the output.

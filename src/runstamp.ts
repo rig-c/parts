@@ -26,6 +26,7 @@ export const RUN_STAMP_INPUT_ROLES = ['source', 'full', 'head'] as const;
 
 export type RunStampCommand = 'rig' | 'assemble';
 export type RunStampInputRole = (typeof RUN_STAMP_INPUT_ROLES)[number];
+export type PartsRoute = 'see-through' | 'layered-file';
 
 export interface RunStampPackage {
   name: string;
@@ -81,6 +82,7 @@ export interface RunStamp {
   spec: typeof RUN_STAMP_SPEC;
   package: RunStampPackage;
   command: RunStampCommand;
+  route?: PartsRoute;
   started_at: string;
   finished_at: string;
   config: RunStampFileEntry;
@@ -93,6 +95,7 @@ export interface RunStamp {
 export interface RunStampInput {
   pkg: RunStampPackage;
   command: RunStampCommand;
+  route?: PartsRoute;
   startedAt: string;
   finishedAt: string;
   outDir: string;
@@ -321,6 +324,7 @@ export function buildRunStamp(input: RunStampInput): RunStamp {
       version: input.pkg.version,
     },
     command: input.command,
+    ...(input.command === 'assemble' && input.route !== undefined ? { route: input.route } : {}),
     started_at: input.startedAt,
     finished_at: input.finishedAt,
     config: {
@@ -377,6 +381,7 @@ export type RunRecord =
   | (RunRecordFields & {
       spec: typeof BUILD_RUN_RECORD_SPEC;
       command: 'build';
+      route?: PartsRoute;
       config: RunStampFileEntry;
       inputs: RunStampInputEntry<BuildRunInputRole>[];
       wrapper_pngs?: RunStampInputEntry<BuildRunInputRole>[];
@@ -503,6 +508,7 @@ export type RunRecordInput = RunRecordInputFields & (
   | { command: 'check'; partsInput?: RunStampFileEntry }
   | {
       command: 'build';
+      route?: PartsRoute;
       configPath: string;
       inputs: BuildRunInputs;
       wrapperPngs?: readonly RunStampInputEntry<BuildRunInputRole>[];
@@ -553,6 +559,7 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
     spec: BUILD_RUN_RECORD_SPEC,
     package: pkg,
     command: 'build',
+    ...(input.route === undefined ? {} : { route: input.route }),
     ...times,
     config: { path: recordedConfigPath(input.outDir, input.configPath), sha256: sha256OnDisk(input.configPath) },
     inputs: buildRunInputs(input.inputs, input.outDir),

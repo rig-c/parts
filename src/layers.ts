@@ -248,6 +248,8 @@ export interface WrapperManifestReading {
 /** Optional capture of consumed files for a primary assemble input. Paths retain their reader spelling. */
 export interface WrapperReadings {
   manifest?: WrapperManifestReading;
+  /** The validated manifest names a PSD as its immediate export source. */
+  exportedFromPsd?: true;
   pngs: Array<{ path: string; sha256: string }>;
 }
 
@@ -332,7 +334,13 @@ export function readWrapperLayers(
     refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "layers"`, `is ${describe(m.layers)}; an array is required`);
   }
   const malformedManifest = problems.length > 0;
-  if ('source' in m) checkExportSource(m.source, manifestPath, problems);
+  if ('source' in m) {
+    const firstProblem = problems.length;
+    checkExportSource(m.source, manifestPath, problems);
+    if (readings !== undefined && problems.length === firstProblem && (m.source as LayerExportSource).format === 'psd') {
+      readings.exportedFromPsd = true;
+    }
+  }
   if (malformedManifest) refuseIfAny(problems);
   const W = width as number;
   const H = height as number;

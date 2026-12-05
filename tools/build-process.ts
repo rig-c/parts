@@ -6,7 +6,7 @@ import { assembleStage, checkStage, rigStage, type AssembleOutputs, type Assembl
 import { rigcRunnerAt, type CheckReport, type RigcRunner } from '../src/check.ts';
 import type { Mask } from '../src/raster/types.ts';
 import { PartsError, type Problem } from '../src/errors.ts';
-import { bindBuildWrapperInputs, type RunStampInputEntry } from '../src/runstamp.ts';
+import { bindBuildWrapperInputs, type PartsRoute, type RunStampInputEntry } from '../src/runstamp.ts';
 
 /** Preserve native/custom executables; adapt only a proven package-manager script shim. */
 export function selectedRigcCommand(bin: string, platform: NodeJS.Platform = process.platform): { command: string; prefix: string[] } {
@@ -74,7 +74,7 @@ export type BuildProcessJob =
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-type AssemblyReading = { supportFigure?: Mask; wrapperPngs?: RunStampInputEntry<BuildWrapperRole>[] };
+type AssemblyReading = { supportFigure?: Mask; wrapperPngs?: RunStampInputEntry<BuildWrapperRole>[]; route?: PartsRoute };
 type StageReading = CheckReport | AssemblyReading | void;
 
 /** Private inter-process source observation, never written to build outputs. */
@@ -145,6 +145,10 @@ export function readBuildReceipt(stage: Stage, status: number | null, signal: st
   }
   if (row.kind !== 'done') return resultError(stage, 'unknown receipt kind');
   if (status !== 0) throw new Error('BUILD_STAGE_CHILD: ' + stage + ' child — exit ' + status + ' with a completion receipt; no later stage ran');
+  const route = row.route;
+  if (route !== undefined && (stage !== 'assemble' || (route !== 'layered-file' && route !== 'see-through'))) {
+    return resultError(stage, 'only assembly returns a route of see-through or layered-file');
+  }
   if (stage !== 'check') {
     if (Object.hasOwn(row, 'report') || Object.hasOwn(row, 'sweepSteps')) return resultError(stage, 'a void stage returned an invented check report');
     if (stage !== 'assemble') {
@@ -154,10 +158,11 @@ export function readBuildReceipt(stage: Stage, status: number | null, signal: st
     }
     const supportFigure = row.supportFigure === undefined ? undefined : decodeSupportFigure(row.supportFigure);
     const wrapperPngs = row.wrapperPngs === undefined ? undefined : decodeWrapperPngs(row.wrapperPngs);
-    if (supportFigure === undefined && wrapperPngs === undefined) return;
+    if (supportFigure === undefined && wrapperPngs === undefined && route === undefined) return;
     return {
       ...(supportFigure === undefined ? {} : { supportFigure }),
       ...(wrapperPngs === undefined ? {} : { wrapperPngs }),
+      ...(route === undefined ? {} : { route }),
     };
   }
   if (!checkReport(row.report)) return resultError(stage, 'check report is incomplete');
@@ -238,6 +243,7 @@ function worker(args: string[]): number {
     let report: CheckReport | undefined;
     let supportFigure: Mask | undefined;
     let wrapperPngs: RunStampInputEntry<BuildWrapperRole>[] | undefined;
+    let route: PartsRoute | undefined;
     if (job.stage === 'assemble') {
       supportFigure = assembleStage(
         job.input,
@@ -246,6 +252,7 @@ function worker(args: string[]): number {
         (readings) => {
           const bound = bindBuildWrapperInputs(readings);
           wrapperPngs = bound !== undefined && bound.pngs.length > 0 ? bound.pngs : undefined;
+          route = readings.route;
         },
       ).supportFigure;
     } else if (job.stage === 'rig') rigStage(job.input, runner, job.scratch, log);
@@ -259,6 +266,7 @@ function worker(args: string[]): number {
             kind: 'done',
             ...(supportFigure === undefined ? {} : { supportFigure: encodeSupportFigure(supportFigure) }),
             ...(wrapperPngs === undefined ? {} : { wrapperPngs }),
+            ...(route === undefined ? {} : { route }),
           })
         : encodeCheckReceipt(report),
     );

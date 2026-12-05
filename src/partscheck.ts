@@ -10,7 +10,7 @@ import { NotAPngError } from '@rig-c/core/png';
 import { SOURCE_COVER_SPEC, sourceCoverReport } from './sourcecover.ts';
 import { readRegularFile, walkPartsFiles } from './partsfiles.ts';
 
-export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/1';
+export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/2';
 export const PARTS_CHECK_FILE = 'parts-check.json';
 
 /** Closed diagnostic vocabulary for this spec, including reused metadata readers. */
@@ -54,6 +54,7 @@ export const PARTS_CHECK_CODES: readonly string[] = [
   'PARTS_PLATE_SMEAR',
   'PARTS_PLATE_STEPS',
   'PARTS_PLATE_STRUCTURE',
+  'PARTS_ROUTE_DECLARED',
   'PARTS_SINGLE_RUN_PAD',
   'PARTS_SOURCE_COVER',
   'PARTS_TAKEN_LAYERS',
@@ -62,14 +63,29 @@ export const PARTS_CHECK_CODES: readonly string[] = [
   'USAGE',
 ];
 
-export const PARTS_QUALITY_HOLES = [
+const PARTS_PLATE_HOLES = [
   ['PARTS_PLATE_GHOST', 'no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline'],
   ['PARTS_PLATE_STRUCTURE', 'no adopted background-structure continuation measure or reference'],
   ['PARTS_PLATE_SMEAR', 'no adopted plate-smear discriminator'],
   ['PARTS_PLATE_STEPS', 'no adopted plate-fill continuity measure'],
+] as const;
+const PARTS_MATERIAL_HOLES = [
   ['PARTS_INVENTED_MATERIAL', 'no validated producer-bound per-pixel painted-versus-invented record'],
   ['PARTS_INVENTED_EXPOSURE', 'invented-material identity and posed-frame observations are unavailable at the parts stage'],
 ] as const;
+export const PARTS_QUALITY_HOLES = [...PARTS_PLATE_HOLES, ...PARTS_MATERIAL_HOLES] as const;
+
+const ROUTE_STAMPS = [
+  { path: 'build-run.json', spec: 'rig-run/3', command: 'build' },
+  { path: 'run.json', spec: 'rig-run/1', command: 'assemble' },
+] as const;
+const DECLARED_ROUTES = ['see-through', 'layered-file'] as const;
+type RouteSource = typeof ROUTE_STAMPS[number]['path'];
+type PartsRoute = { value: typeof DECLARED_ROUTES[number]; source: RouteSource } | { value: 'unknown'; source: null };
+
+function routeSource(path: string): path is RouteSource {
+  return ROUTE_STAMPS.some(stamp => stamp.path === path);
+}
 
 export interface PartsCheckInput {
   path: string;
@@ -77,7 +93,7 @@ export interface PartsCheckInput {
   sha256: string | null;
 }
 interface Refusal extends Problem { found: unknown; required: unknown }
-interface Hole { code: string; object: string; reason: string; line: string }
+interface QualityRow { code: string; object: string; reason: string; line: string }
 interface CoverRow { code: 'PARTS_UNPLANNED_SOURCE_COVER'; set: string | null; part: string; source: string; count: number; spans: unknown[] }
 interface MaterialRow {
   code: 'PARTS_INVENTED_MATERIAL';
@@ -92,14 +108,53 @@ export interface PartsCheckReport {
   stage: 'parts';
   inputs: PartsCheckInput[];
   parts: { primary: string[]; alternates: unknown[]; source_cover: unknown; painting_allocation: unknown[] };
+  route: PartsRoute;
   refusals: Refusal[];
   reported: (CoverRow | MaterialRow | OverlapRow)[];
-  holes: Hole[];
+  holes: QualityRow[];
+  not_applicable: QualityRow[];
   exit_code: number;
 }
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Read both producer stamps from the caller's bound inventory, preferring build to assemble. */
+export function readPartsRoute(read: (path: RouteSource) => Buffer | undefined): { route: PartsRoute; problems: Refusal[] } {
+  let route: PartsRoute = { value: 'unknown', source: null };
+  const problems: Refusal[] = [];
+  for (const { path: source, spec, command } of ROUTE_STAMPS) {
+    const bytes = read(source);
+    if (bytes === undefined) continue;
+    const problem = (found: unknown, required: unknown, detail: string): void => {
+      problems.push({ code: 'PARTS_ROUTE_DECLARED', object: `${source}.route`, found, required, detail });
+    };
+    let stamp: unknown;
+    try { stamp = JSON.parse(bytes.toString('utf8')); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      problem('invalid JSON', 'run record JSON object', 'run record is invalid JSON; expected a JSON object to read its route declaration');
+      continue;
+    }
+    if (!object(stamp)) {
+      problem(stamp, 'run record JSON object', `run record is ${JSON.stringify(stamp)}; expected a JSON object to read its route declaration`);
+      continue;
+    }
+    if (!Object.hasOwn(stamp, 'route')) continue;
+    if (stamp.route !== 'see-through' && stamp.route !== 'layered-file') {
+      const found = canonical(stamp.route);
+      problem(found, DECLARED_ROUTES, `route is ${JSON.stringify(found)}; expected "see-through" or "layered-file"`);
+      continue;
+    }
+    if (stamp.spec !== spec || stamp.command !== command) {
+      const found = { spec: canonical(stamp.spec ?? null), command: canonical(stamp.command ?? null) };
+      problem(found, { spec, command }, `route is on a record with spec ${JSON.stringify(found.spec)} and command ${JSON.stringify(found.command)}; expected ${spec} ${command}`);
+      continue;
+    }
+    if (route.source === null) route = { value: stamp.route, source };
+  }
+  return { route, problems };
 }
 function count(value: unknown): value is number { return Number.isSafeInteger(value) && Number(value) >= 0; }
 function strings(value: unknown): value is string[] { return Array.isArray(value) && value.every(v => typeof v === 'string'); }
@@ -178,6 +233,7 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   const requiredPaths = new Set(['parts.json']);
   const optionalPaths = new Set(['source_cover.json', 'painting_allocation.json']);
   const ignoredPaths = new Set<string>();
+  const routeStamps = new Map<RouteSource, Buffer>();
   let initialManifestHash: string | undefined;
   // Only metadata is read here. Figure masks have a layout-dependent location (#1177).
   try {
@@ -200,7 +256,9 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   const inventory = (reportErrors: boolean): PartsCheckInput[] => {
     const rows = new Map<string, PartsCheckInput>();
     walkPartsFiles(home, ignoredPaths, (name, path) => {
-      rows.set(name, { path: name, status: 'read', sha256: createHash('sha256').update(readRegularFile(path)).digest('hex') });
+      const bytes = readRegularFile(path);
+      if (reportErrors && routeSource(name)) routeStamps.set(name, bytes);
+      rows.set(name, { path: name, status: 'read', sha256: createHash('sha256').update(bytes).digest('hex') });
     }, (name, error) => {
       const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
       rows.set(name, { path: name, status: missing ? 'missing' : 'unreadable', sha256: null });
@@ -219,6 +277,8 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   if (initialManifestHash !== undefined && before.find(row => row.path === 'parts.json')?.sha256 !== initialManifestHash) {
     fatal('PARTS_CHECK_INPUT_CHANGED', 'parts.json', 'manifest changed while reading references; no report was published');
   }
+  const { route, problems: routeProblems } = readPartsRoute(path => routeStamps.get(path));
+  for (const { code, object: at, found, required, detail } of routeProblems) refuse(code, at, found, required, detail);
   let file: PartsFile | undefined;
   let references: ReturnType<typeof partsFileReferences> = [];
   try {
@@ -234,8 +294,17 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   // Add missing declared references to the initial inventory, without re-reading bytes.
   for (const name of requiredPaths) if (!before.some(row => row.path === name)) before.push({ path: name, status: 'missing', sha256: null });
   before.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  const holes: Hole[] = [];
+  const holes: QualityRow[] = [];
   const hole = (code: string, at: string, reason: string): void => { holes.push({ code, object: at, reason, line: `${code}: HOLE — ${reason}` }); };
+  const notApplicable: QualityRow[] = [];
+  for (const [code, reason] of PARTS_PLATE_HOLES) {
+    if (route.value === 'layered-file') {
+      const exclusion = 'the layered-file route has no model-inpainted plate';
+      notApplicable.push({ code, object: 'parts', reason: exclusion, line: `${code}: NOT_APPLICABLE — ${exclusion}` });
+    } else {
+      hole(code, 'parts', reason);
+    }
+  }
   const partRows = file === undefined ? [] : [
     ...file.parts.map(part => ({ part, set: null, path: partImageReference(part).path })),
     ...(file.alternates ?? []).flatMap(set => set.records.map(part => ({ part, set: set.name, path: partImageReference(part, set.name).path }))),
@@ -247,7 +316,7 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
   });
   const overlapRows: OverlapRow[] = partRows.flatMap(({ part, set }) => (part.source_overlaps ?? [])
     .map(row => ({ code: 'PARTS_DRAW_ORDER_INVERTED' as const, set, part: part.name, ...orderedSourceOverlap(row) })));
-  for (const [code, reason] of PARTS_QUALITY_HOLES) {
+  for (const [code, reason] of PARTS_MATERIAL_HOLES) {
     if (code !== 'PARTS_INVENTED_MATERIAL' || materialRows.length === 0) {
       hole(code, 'parts', reason);
     } else if (materialRows.length < partRows.length) {
@@ -412,7 +481,8 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
     spec: PARTS_CHECK_SPEC, stage: 'parts', inputs: before,
     parts: { primary: file?.parts.map(part => part.name) ?? [], alternates: canonical(file?.alternates ?? []) as unknown[],
       source_cover: canonical(cover), painting_allocation: allocations },
-    refusals, reported: [...reported, ...materialRows, ...overlapRows], holes, exit_code: refusals.length === 0 ? 0 : 1,
+    route, refusals, reported: [...reported, ...materialRows, ...overlapRows], holes, not_applicable: notApplicable,
+    exit_code: refusals.length === 0 ? 0 : 1,
   };
   if (JSON.stringify(before) !== JSON.stringify(inventory(false))) {
     fatal('PARTS_CHECK_INPUT_CHANGED', '--parts', 'input inventory changed during the read; no report was published');
@@ -448,5 +518,6 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
       `agreeing ${row.agreeing_px}, unordered ${row.unordered_px}, undecided (${undecided}), unrecorded ${row.unrecorded_px}${native}`);
   }
   for (const row of holes) log(row.line);
+  for (const row of notApplicable) log(row.line);
   return report;
 }
