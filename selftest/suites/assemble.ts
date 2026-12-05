@@ -4041,7 +4041,8 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
       asPlantedExtra.join(';') === 'planted-extra: in outputs[].path but not on disk: rig/ghost.json';
     const asStamp1Valid =
       asStamp1 !== null &&
-      Object.keys(asStamp1).join(',') === 'spec,package,command,started_at,finished_at,config,inputs,wrapper_pngs,outputs' &&
+      Object.keys(asStamp1).join(',') === 'spec,package,command,route,started_at,finished_at,config,inputs,wrapper_pngs,outputs' &&
+      asStamp1.route === 'see-through' &&
       Object.keys(asStamp1.package).join(',') === 'name,version' &&
       Object.keys(asStamp1.config).join(',') === 'path,sha256' &&
       asStamp1.spec === RUN_STAMP_SPEC &&
@@ -4173,6 +4174,19 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     const asSingleWrapperOut = join(asSingleDir, 'wrapper-out');
     const rSingleWrapper = runCliInCwd(asSingleDir, ['assemble', '--source', 'painting.png', '--full', 'wrapper', '--config', 'config.json', '--out', 'wrapper-out']);
     const asSingleWrapperStamp = readWrapperPngStamp(asSingleWrapperOut);
+    const exportFromPsd = runCliInCwd(asSingleDir, ['layers', '--export', 'psd-export', 'art.psd']);
+    const assemblePsdExport = runCliInCwd(asSingleDir, ['assemble', '--source', 'painting.png', '--full', 'psd-export', '--config', 'config.json', '--out', 'psd-export-out']);
+    const psdExportStamp = readWrapperPngStamp(join(asSingleDir, 'psd-export-out'));
+    const authoredRoute = (stamp: RunStamp | null | undefined): boolean =>
+      stamp?.route === 'layered-file' && Object.keys(stamp)[3] === 'route';
+    say('AS1688_ASSEMBLE_ROUTE_IS_BOUND_TO_THE_INPUT_FORM',
+      rInputsSingle.status === 0 && authoredRoute(asSingleStamp) &&
+        exportFromPsd.status === 0 && assemblePsdExport.status === 0 && authoredRoute(psdExportStamp) &&
+        rSingleWrapper.status === 0 && asSingleWrapperStamp != null && !Object.hasOwn(asSingleWrapperStamp, 'route') &&
+        asStamp1?.route === 'see-through' && !authoredRoute(asStamp1) &&
+        !existsSync(join(asSingleDir, 'out', 'rig', RUN_STAMP_FILE)),
+      `PSD ${asSingleStamp?.route}; immediate PSD export ${psdExportStamp?.route}; undeclared wrapper ${asSingleWrapperStamp?.route}; two-run wrapper ${asStamp1?.route}`,
+      'The same single-run layers without an export declaration do not prove an authored route. The two-run wrapper cannot enter the layered-file branch.');
     const expectedSingleWrapperPngs = asSingleWrapper.files.map(file => ({
       role: 'full', path: basename(file), sha256: asSha256(file),
     })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);

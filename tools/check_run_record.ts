@@ -28,7 +28,7 @@ const ROOT = resolve(import.meta.dir, '..');
 export const RECORD_KEYS_CHECK = ['spec', 'package', 'command', 'started_at', 'finished_at', 'outputs', 'argv'];
 const RECORD_KEYS_CHECK_WITH_PARTS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'parts_input', 'outputs', 'argv'];
 export const RECORD_KEYS_BUILD = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs', 'argv'];
-export const RECORD_KEYS_BUILD_WITH_WRAPPER = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'wrapper_pngs', 'outputs', 'argv'];
+export const RECORD_KEYS_BUILD_WITH_WRAPPER = ['spec', 'package', 'command', 'route', 'started_at', 'finished_at', 'config', 'inputs', 'wrapper_pngs', 'outputs', 'argv'];
 const FIXED_EPOCH = '1762560000';
 const FIXED_TIME = '2025-11-08T00:00:00.000Z';
 
@@ -182,7 +182,8 @@ export function runRunRecordCliChecks(dir: string, out: string, say: Say): void 
   const outputs = built?.outputs.map((o) => o.path) ?? [];
   const buildRecord = built?.command === 'build' ? built : undefined;
   say('BU1541E_A_GREEN_BUILD_WRITES_BUILD_RUN_JSON_WITH_ITS_KEYS_ITS_VERSION_AND_ITS_ARGV',
-    buildRecord !== undefined && JSON.stringify(Object.keys(buildRecord)) === JSON.stringify(RECORD_KEYS_BUILD_WITH_WRAPPER) && buildRecord.spec === 'rig-run/3' &&
+    buildRecord !== undefined && JSON.stringify(Object.keys(buildRecord)) === JSON.stringify(RECORD_KEYS_BUILD_WITH_WRAPPER) &&
+      buildRecord.spec === 'rig-run/3' && buildRecord.route === 'see-through' &&
       buildRecord.package.name === pkgName && buildRecord.package.version === version && buildRecord.config?.path === '../config.json' &&
       buildRecord.argv[0] === 'build' && buildRecord.argv[buildRecord.argv.indexOf('--out') + 1] === '.' &&
       buildRecord.argv[buildRecord.argv.indexOf('--config') + 1] === '../config.json' &&
@@ -1113,6 +1114,7 @@ function runBuildWrapperPngRecordChecks(dir: string, greenOut: string, say: Say)
     'BU1669D_ALL_PSD_BUILD_OMITS_WRAPPER_PNGS_AND_REJECTS_EMPTY_WORKER_WRAPPER_ARRAY',
     psdRun.status === 0 &&
       psdBuild !== undefined &&
+      !Object.hasOwn(psdBuild, 'route') &&
       !Object.hasOwn(psdBuild, 'wrapper_pngs') &&
       JSON.stringify(Object.keys(psdBuild)) === JSON.stringify(RECORD_KEYS_BUILD) &&
       JSON.stringify(plantedEmptyWrapperKey) !== JSON.stringify(RECORD_KEYS_BUILD) &&

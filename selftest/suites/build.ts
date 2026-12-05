@@ -1720,7 +1720,19 @@ export function runBuildSuite({
       `no --head: exit ${single.status}, ${single.out.split('\n').find((l) => l.startsWith('build: ')) ?? 'no build line'}; without the face: exit ${faceless.status}, ${facelessFail.map((l) => l.trim().slice(0, 140)).join(' | ')}, --out holds [${entries(join(facelessDir, 'out')).join(', ')}]`,
       'issue #359: the card\'s own test — an artist-style PSD with a separated face builds green as one run, and the refusal when the face is missing names the rule before anything is written',
     );
-    const psdInputs = readJsonFile(join(artDir, 'out', BUILD_RUN_FILE))?.inputs;
+    const psdBuildRecord = readJsonFile(join(artDir, 'out', BUILD_RUN_FILE));
+    const psdInputs = psdBuildRecord?.inputs;
+    const routeReportOut = join(artDir, 'route-report');
+    const routeCheck = runBuildCli(['check-parts', '--parts', join(artDir, 'out'), '--out', routeReportOut]);
+    const routeReport = readJsonFile(join(routeReportOut, 'parts-check.json'));
+    say('BU1688_ARTIST_BUILD_REPORT_BINDS_LAYERED_ROUTE_FROM_BUILD_RUN',
+      single.status === 0 && psdBuildRecord?.route === 'layered-file' &&
+        Object.keys(psdBuildRecord).indexOf('route') === Object.keys(psdBuildRecord).indexOf('command') + 1 &&
+        routeCheck.status === 0 && JSON.stringify(routeReport?.route) === '{"value":"layered-file","source":"build-run.json"}' &&
+        Array.isArray(routeReport?.not_applicable) && routeReport.not_applicable.length === 4 &&
+        !existsSync(join(facelessDir, 'out', BUILD_RUN_FILE)),
+      `route ${JSON.stringify(routeReport?.route)}; report exit ${routeCheck.status}; faceless exit ${faceless.status}`,
+      'The authored single-run worker sends the route to the build writer and check-parts binds that record. A refused single run leaves no declaration.');
     const expectedPsdInputs = ([['source', 'painting.png'], ['full', 'art.psd']] as const).map(([role, file]) => ({
       role, path: `../${file}`, sha256: createHash('sha256').update(readFileSync(join(artDir, file))).digest('hex'),
     }));

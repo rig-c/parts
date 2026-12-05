@@ -83,6 +83,13 @@ edit's author declaration and both encoded PNG hashes. `from_sha256` is
 required even when the caller omits `--source-sha256`. See the
 [authoring command](AUTHORING.md#replace-parts) for the edit file.
 
+`replace-parts` hashes source `run.json` and `build-run.json` as inventory
+bytes without parsing their route declarations and omits both root stamps
+from the result. A `rig-parts-parts-check/2` report on the result gives
+`route: { "value": "unknown", "source": null }`, four plate HOLEs and an
+empty `not_applicable` list. Checking the original source with a malformed
+stamp still produces `PARTS_ROUTE_DECLARED`.
+
 The depth variant carries `change: "depth"`, `depth_changes`, and `groups`.
 It omits `replaced`. `depth_changes` is sorted by base part. Each row has
 `part`, `group`, `before`, and `after`. A clear has `group: null` and
@@ -121,9 +128,9 @@ without loading the CLI.
 ## Parts-stage integrity report
 
 `rig-parts check-parts --parts <assembled-dir> --out <disjoint-report-dir>
-[--json]` writes `parts-check.json`, spec `rig-parts-parts-check/1`.
-Exit 0 records input integrity. Plate ghost, plate structure, plate smear,
-stepped fill and invented-material exposure always report HOLEs.
+[--json]` writes `parts-check.json`, spec `rig-parts-parts-check/2`
+(issue #1688). Exit 0 records input integrity. Invented-material exposure
+always reports a HOLE.
 `PARTS_INVENTED_MATERIAL` reports a measurement for each primary or alternate
 part with a validated `source_visibility` block from assembly. The measurement
 describes visibility within the producing See-through run. Painted-versus-
@@ -131,8 +138,8 @@ invented material remains unknown. When only some parts have a measurement,
 the report keeps those rows and emits one material HOLE whose reason gives the
 count and names every unmeasured part and its primary or alternate set.
 When every part has a measurement, there is no material HOLE. When neither
-the primary set nor any alternate has a measurement, the existing material
-HOLE remains and both the JSON report and command output keep their legacy bytes.
+the primary set nor any alternate has a measurement, the report includes the
+material HOLE.
 `PARTS_DRAW_ORDER_INVERTED` reports one measurement for each recorded pair of
 overlapping parts, from the carrying part's `source_overlaps`. It counts the
 pixels where the record shows the part drawn behind and hides the part drawn in
@@ -144,8 +151,9 @@ non-unit registration scale. It does not enter the output-pixel partition or
 change `source_layers`. See the
 [sample coverage rules](AUTHORING.md#draw-order-inversions-source_overlaps-issue-1474).
 
-The top-level key order is `spec`, `stage`, `inputs`, `parts`, `refusals`,
-`reported`, `holes`, `exit_code`. `stage` is `parts`. `inputs` is sorted by
+The top-level key order is `spec`, `stage`, `inputs`, `parts`, `route`,
+`refusals`, `reported`, `holes`, `not_applicable`, `exit_code`.
+`stage` is `parts`. `inputs` is sorted by
 relative POSIX path. Each row has `path`, `status`, `sha256`, in that order.
 Status is `read`, `missing`, `unreadable` or optional `absent`; SHA-256 is null
 unless the file was read. The inventory binds regular files under `--parts`,
@@ -153,6 +161,23 @@ including primary and alternate PNGs, declared depth images, `parts.json`,
 `painting_in_rig.png` and present source-cover/allocation reports. Missing
 required references are explicit inventory rows. Symlinks and special files
 are refused. Inputs are hashed again before atomic publication.
+
+`route` contains `value`, `source` in that order. `value` is
+`see-through`, `layered-file` or `unknown`. The checker reads route declarations
+from two regular files at the root of `--parts`, `build-run.json` (`rig-run/3`,
+`build`) and `run.json` (`rig-run/1`, `assemble`). It validates both and selects
+the first valid declaration in that order. The `source` is the relative POSIX
+path of the selected record and names the `inputs` row that binds its SHA-256.
+It is `null` when the route is `unknown`. An absent record or an older record
+with no `route` field contributes no declaration. A malformed JSON record,
+an invalid `route` value or type, or a declaration on the wrong record spec or
+command produces `PARTS_ROUTE_DECLARED` for the named file.
+
+Standalone `assemble --out <out>` writes `<out>/run.json` and places
+`parts.json` under `<out>/rig`. With `check-parts --parts <out>/rig`, the route
+is `unknown` unless a declaring record is inside that root. The checker
+confines route lookup to `--parts`. The usual `build --out <out>` layout places
+`build-run.json` and `parts.json` together.
 
 Base and alternate `scene.figure_mask` are declared but not consumed, read,
 hashed or bound by this command. Standalone `assemble` on a scene painting writes
@@ -182,6 +207,17 @@ base order with each front-slot part after its slot's target. `holes` rows have
 `code`, `object`, `reason`, `line`. Absent source cover or allocation adds its
 own HOLE; malformed present reports are refused. A HOLE carries no measured zero.
 
+`not_applicable` rows have the same `code`, `object`, `reason`, `line` keys
+as HOLE rows. For `layered-file`, exactly `PARTS_PLATE_GHOST`,
+`PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR` and `PARTS_PLATE_STEPS` move from
+`holes` to `not_applicable` in that order, with object `parts`. The reason
+states that the route has no model-inpainted plate, and the line prints
+`NOT_APPLICABLE`. For `see-through` and `unknown`, all four remain HOLEs and
+`not_applicable` is empty. Consumers count `holes` and list `not_applicable`
+separately. Each exclusion carries no measurement or pass. Readers of the
+previous `rig-parts-parts-check/1` report treat its route as `unknown` and its
+`not_applicable` list as empty.
+
 Bad arguments (exit 2), overlapping output, changing inputs, internal exceptions
 and publication failures (exit 1) produce no new report. After parsing `--out`
 and checking overlap, the command removes exactly `parts-check.json` and
@@ -194,7 +230,7 @@ exclusively created, cleaned up after a failed write, then renamed into place.
 Identical inputs produce identical report bytes on repeat
 runs and under output roots with different parents.
 
-The diagnostic code vocabulary below is closed for `rig-parts-parts-check/1`,
+The diagnostic code vocabulary below is closed for `rig-parts-parts-check/2`,
 including reused reader and invocation codes. Adding a code requires a new spec
 version. The generated controls derive literals from `src/parts.ts`,
 `src/takesource.ts`, `src/depthsheets.ts`, `src/setfocus.ts` and `src/partscheck.ts`,
@@ -240,6 +276,7 @@ compare this list with the command's allowlist, and plant an undeclared code.
 - `PARTS_PLATE_SMEAR`
 - `PARTS_PLATE_STEPS`
 - `PARTS_PLATE_STRUCTURE`
+- `PARTS_ROUTE_DECLARED`
 - `PARTS_SINGLE_RUN_PAD`
 - `PARTS_SOURCE_COVER`
 - `PARTS_TAKEN_LAYERS`
@@ -1903,6 +1940,14 @@ and writes no stamp. `build` and the in-process stages write no `run.json`.
 The optional `parts_input` and `wrapper_pngs` are additive to `rig-run/1`.
 Older stamps may omit them.
 
+Issue #1688 adds optional `route` on `assemble` immediately after `command`.
+`layered-file` declares a single run from a PSD or a wrapper with a validated
+immediate PSD export declaration. `see-through` declares a two-run input with
+bound See-through visibility or a numeric-depth wrapper. The producer omits
+the field for ambiguous inputs or when its sets do not establish the same
+route. Standalone `rig` omits the field. Create 3.1.0 accepts the optional
+field. Create 3.0.0 refuses records containing it with `RUN_RECORD_MALFORMED`.
+
 ### Run record (`check-run.json` and `build-run.json`, spec `rig-run/2`)
 
 `check` writes `<out>/check-run.json` after the check report completes and the
@@ -1984,9 +2029,12 @@ resolved parts directory refuses the receipt as `RUN_PARTS_INPUT_CHANGED`.
 report with failing bars. Issue #1556 advances `spec` to `rig-run/3` and adds
 `inputs` between `config` and `outputs`; issue #1669 adds optional `wrapper_pngs`
 between `inputs` and `outputs`. The fixed key order is `spec`, `package`,
-`command`, `started_at`, `finished_at`, `config`, `inputs`, optional
+`command`, optional `route`, `started_at`, `finished_at`, `config`, `inputs`, optional
 `wrapper_pngs`, `outputs`, `argv`. The other fields and the write timing follow
 the `rig-run/2` build contract above.
+
+`build` applies the same route declaration rule as `assemble`. The report
+from `check-parts --parts <out>` binds `build-run.json` to the declared route.
 
 This example shows a build with full and head layer directories and one alternate tuple.
 The version and digests are illustrative, and the wrapper PNG and output lists are abbreviated.

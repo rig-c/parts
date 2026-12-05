@@ -7052,6 +7052,14 @@ the assembly counters. Read the `replacement_record` pointer in
 `revised/parts.json` for the sorted path lists and the source and result
 digests. Keep the source set to consult its original measurements.
 
+The source digest includes root `run.json` and `build-run.json` when present.
+`replace-parts` omits both stamps from `revised` and hashes their bytes
+without parsing their route declarations. Run `check-parts --parts revised`
+with a disjoint `--out` to get a `rig-parts-parts-check/2` report with
+`route.value` set to `unknown`, `route.source` set to `null`, all four plate
+HOLEs and an empty `not_applicable` list. On the original source, `check-parts`
+still refuses a malformed stamp with `PARTS_ROUTE_DECLARED`.
+
 In Bun, import `replacementTreeDigest` from `@rig-c/parts/replace-parts`.
 `replacementTreeDigest(recorded)` returns the digest accepted by
 `--source-sha256`. `replacementTreeDigest(revised, { result: true })`
@@ -7096,6 +7104,7 @@ outside the consumed inputs.
 | <a id="PARTS_CHECK_INPUT_CHANGED"></a>`PARTS_CHECK_INPUT_CHANGED` | bytes or inventory membership changed while reading | freeze the input and run again |
 | <a id="PARTS_CHECK_PUBLISH"></a>`PARTS_CHECK_PUBLISH` | the report could not be atomically published | supply a writable output root and resolve any existing temporary file |
 | <a id="PARTS_CHECK_INTERNAL"></a>`PARTS_CHECK_INTERNAL` | an unexpected exception or undeclared diagnostic occurred | report the tool failure |
+| <a id="PARTS_ROUTE_DECLARED"></a>`PARTS_ROUTE_DECLARED` | a parts-root run record cannot supply a valid route declaration | restore the producer record with its original bytes |
 | <a id="PARTS_UNPLANNED_SOURCE_COVER"></a>`PARTS_UNPLANNED_SOURCE_COVER` | REPORTED direct input support under an unplanned front owner, with part/source/count/spans | review its provenance; no quality threshold is applied |
 | <a id="PARTS_SOURCE_COVER"></a>`PARTS_SOURCE_COVER` | HOLE when source_cover.json is absent | re-run assemble when a cover inventory is required |
 | <a id="PARTS_PAINTING_ALLOCATION"></a>`PARTS_PAINTING_ALLOCATION` | HOLE when painting_allocation.json is absent | retain the missing transfer observation in review |
@@ -7104,11 +7113,15 @@ outside the consumed inputs.
 | <a id="PARTS_INVENTED_EXPOSURE"></a>`PARTS_INVENTED_EXPOSURE` | HOLE: `check-parts` reads an assembled directory, which has no rig, motion or build to pose. The measurement lives in `check`, as [`SOURCE_EXPOSURE`](#SOURCE_EXPOSURE), over the gated build's setup pose and every animation | run `rig-parts check` on the rig, and read its `SOURCE_EXPOSURE` line |
 | <a id="PARTS_DRAW_ORDER_INVERTED"></a>`PARTS_DRAW_ORDER_INVERTED` | REPORTED for each recorded pair of overlapping parts: inverted pixels, where the [record](#draw-order-inversions-source_overlaps-issue-1474) shows the part drawn behind and hides the part drawn in front, with the other classes of the shared pixels. Never a pass; a set with no record has no row. | read the inverted pixels; move the material to a layer drawn in front, or change the plan order |
 
-Whether a route can ever measure a quality class that `check-parts` reports as a HOLE:
+How `check-parts` reports quality classes by declared route. A parts set
+without a declaration under its `--parts` root has route `unknown` and keeps
+the four plate HOLEs. Standalone `assemble --out <out>` writes
+`<out>/run.json`. For `check-parts --parts <out>/rig`, a declaring record
+must be at the root of `<out>/rig` to establish the route.
 
-| HOLE | See-through route | authored layered-file route |
+| Quality class | See-through route | authored layered-file route |
 | --- | --- | --- |
-| `PARTS_PLATE_GHOST`, `PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR`, `PARTS_PLATE_STEPS` | HOLE on every input: no measure exists, and `check-parts` reads no plate | HOLE on every input, for the same reason |
+| `PARTS_PLATE_GHOST`, `PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR`, `PARTS_PLATE_STEPS` | HOLE. The parts check has no plate measure. | NOT_APPLICABLE. This route has no model-inpainted plate. |
 | `PARTS_INVENTED_MATERIAL` | REPORTED when the parts carry the [See-through visibility record](#see-through-layer-visibility), which only `comfy seethrough` writes | HOLE: no producer writes that record for an artist's file |
 | `PARTS_INVENTED_EXPOSURE` | HOLE here; measured by `check` as [`SOURCE_EXPOSURE`](#SOURCE_EXPOSURE) | HOLE here, and `SOURCE_EXPOSURE` has no visibility record to read |
 | `PARTS_PAINTING_ALLOCATION` | a config choice: `assemble.project: "visible"` writes `painting_allocation.json`; the default `core` does not | the same config choice |
