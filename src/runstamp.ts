@@ -38,9 +38,10 @@ export interface RunStampFileEntry {
   sha256: string;
 }
 
-/** Compose's consumed inputs and placement, with the output profile recorded on success. */
+/** Compose's consumed inputs, producer version and placement, with the output profile recorded on success. */
 export interface ComposeRun {
   spec: typeof COMPOSE_RUN_SPEC;
+  parts_version?: string;
   scene: RunStampFileEntry;
   characters: Array<{
     id: string;

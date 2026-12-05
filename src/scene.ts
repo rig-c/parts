@@ -2757,6 +2757,7 @@ function composeLoadedScene(scene: SceneFile, scenePath: string, mode: PackMode,
   const { builds, plate, plateLayers, composed } = readSceneComposition(scene, mode, accept, true, requirementsPath, verifyRepeatSource);
   const runRecord: ComposeRun = {
     spec: COMPOSE_RUN_SPEC,
+    parts_version: partsPackage.version,
     scene: { path: scenePath, sha256: scene.sha256 },
     characters: composed.report.characters.map(c => ({
       id: c.id,

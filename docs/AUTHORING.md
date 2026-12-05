@@ -8979,11 +8979,12 @@ rig-c gate, check or accepted failing character leaves no record. Compose
 uses this path across diagnostic profiles and placement options. Core's
 separate `check/build/run.json` retains its own clocks.
 
-The fixed top-level key order is `spec`, `scene`, `characters`, `plate`, `plates`,
-then `output_profile` when selected.
+The fixed top-level key order is `spec`, `parts_version`, `scene`, `characters`,
+`plate`, `plates`, then `output_profile` when selected.
 
 | entry | exact binding |
 | --- | --- |
+| `parts_version` | the `@rig-c/parts` package `version` that wrote the record (issue #1705; read by `@rig-c/create` 3.1.0 and newer, while `@rig-c/create` 3.0.0 refuses the extra key with `DIRECTION_COMPOSE_RUN`) |
 | `scene` | `{path, sha256}`: `path` as supplied to compose and SHA-256 of the raw scene JSON bytes parsed, including whitespace |
 | `characters` | sorted by `id` in code-unit order. Each row has `id`, `build`, `files`, then `placement` only for `canvas_clip: true`. `build` is as declared and `files` contains `{path, sha256}` entries sorted by build-relative `path`. `placement` holds `{canvas_clip: true, bounds, clipped_bounds}` from the scene report |
 | `plate` | legacy plate `{path, sha256}`, with its image path as declared relative to the scene file, or `null` when absent |
@@ -9003,13 +9004,15 @@ It does not enumerate the build directory: unused images, packed pages,
 source configs and the character's own `run.json` are excluded. A declared
 `parts.json` painting binding and editor receipts keep their existing validation;
 their declarations are bound through the containing input bytes. This record
-inventories the listed compose inputs and the selected output profile. External
-requirements and other CLI options are outside its inventory.
+inventories the listed compose inputs, the producer version and the selected
+output profile. External requirements and other CLI options are outside its
+inventory.
 
 Hashes are captured from the same byte buffers consumed before the gate, never
 by rereading inputs after it. Image hashes bind encoded file bytes, including
 any trailing bytes, rather than decoded pixels. Identical inputs at identical
-supplied paths with the same output profile give identical record bytes. A changed
+supplied paths with the same Parts version and output profile give identical
+record bytes. A changed
 byte changes its input entry's hash. If multiple entries reference one physical file,
 each reference changes. Missing scene, build and plate files retain their named
 `SCENE_FILE`, `SCENE_BUILD_PRESENT` and `SCENE_PLATE_PRESENT` refusals.
