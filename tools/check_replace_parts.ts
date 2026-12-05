@@ -204,6 +204,72 @@ function diagnosticsRevised(result: string, rederived: string[], omitted: string
     rederived.includes(path) && existsSync(join(result, path)) && same(pixel(path), rgba));
 }
 
+function checkReplacementRoutes(home: string, source: string, edits: string, run: RunCli, say: Say): void {
+  const stamps = [
+    { path: 'build-run.json', spec: 'rig-run/3', command: 'build' },
+    { path: 'run.json', spec: 'rig-run/1', command: 'assemble' },
+  ];
+  const plateHoles = [
+    ['PARTS_PLATE_GHOST', 'no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline'],
+    ['PARTS_PLATE_STRUCTURE', 'no adopted background-structure continuation measure or reference'],
+    ['PARTS_PLATE_SMEAR', 'no adopted plate-smear discriminator'],
+    ['PARTS_PLATE_STEPS', 'no adopted plate-fill continuity measure'],
+  ].map(([code, reason]) => ({ code, object: 'parts', reason, line: `${code}: HOLE — ${reason}` }));
+  const check = (parts: string, name: string) => {
+    const { status, out } = run(['check-parts', '--parts', parts, '--out', join(home, name), '--json']);
+    const report = out.trimStart().startsWith('{') ? JSON.parse(out) as PartsCheckReport : undefined;
+    return { status, report };
+  };
+  const plateRows = (report: PartsCheckReport) => report.holes.filter(row => row.code.startsWith('PARTS_PLATE_'));
+  const unknownRoute = ({ status, report }: ReturnType<typeof check>): boolean =>
+    status === 0 && report?.spec === 'rig-parts-parts-check/2' && report.exit_code === 0 &&
+    same(report.route, { value: 'unknown', source: null }) && same(plateRows(report), plateHoles) &&
+    report.not_applicable.length === 0;
+
+  const stampedSource = join(home, 'stamped-source'), revised = join(home, 'stamped-result');
+  cpSync(source, stampedSource, { recursive: true });
+  for (const { path, spec, command } of stamps) {
+    save(join(stampedSource, path), { spec, command, route: 'layered-file' });
+  }
+  const replaced = replace(run, stampedSource, edits, revised);
+  const checked = check(revised, 'stamped-result-report');
+  const present = stamps.filter(({ path }) => existsSync(join(revised, path))).map(({ path }) => path);
+  const edited = existsSync(join(revised, underPng)) && fileHash(revised, underPng) !== fileHash(stampedSource, underPng);
+  say('REPLACEMENT_OMITS_SOURCE_ROUTE_STAMPS', replaced.status === 0 && edited && present.length === 0 && unknownRoute(checked),
+    `replace exit ${replaced.status}, edited ${edited}, check exit ${checked.status}, stamps ${JSON.stringify(present)}, ` +
+    `route ${JSON.stringify(checked.report?.route)}, plate HOLEs ${checked.report && plateRows(checked.report).length}, ` +
+    `exclusions ${checked.report?.not_applicable.length}`);
+
+  const restored = stamps.map(({ path }) => {
+    const clone = join(home, `restored-${path}`);
+    if (replaced.status !== 0) return { path, ok: false, detail: `replace exit ${replaced.status}` };
+    cpSync(revised, clone, { recursive: true });
+    cpSync(join(stampedSource, path), join(clone, path));
+    const planted = check(clone, `restored-${path}-report`);
+    const { status, report } = planted;
+    const ok = !unknownRoute(planted) && status === 0 && report?.route.value === 'layered-file' &&
+      report.route.source === path && plateRows(report).length === 0 &&
+      report.inputs.some(input => input.path === path && input.sha256 === fileHash(stampedSource, path)) &&
+      same(report.not_applicable.map(row => row.code), plateHoles.map(row => row.code));
+    return { path, ok, detail: `check exit ${status}, route ${JSON.stringify(report?.route)}` };
+  });
+  say('RESTORED_SOURCE_STAMPS_REJECT_UNKNOWN_ROUTE', restored.every(({ ok }) => ok),
+    restored.map(({ path, detail }) => `${path}: ${detail}`).join(' | '));
+
+  const malformed = join(home, 'malformed-stamp-source'), derived = join(home, 'malformed-stamp-result');
+  cpSync(source, malformed, { recursive: true });
+  writeFileSync(join(malformed, 'build-run.json'), '{');
+  const refused = check(malformed, 'malformed-source-report');
+  const fromMalformed = replace(run, malformed, edits, derived);
+  const checkedDerived = check(derived, 'malformed-result-report');
+  say('REPLACEMENT_IGNORES_MALFORMED_SOURCE_ROUTE_STAMP', refused.status === 1 && refused.report?.exit_code === 1 &&
+    same(refused.report.refusals.map(({ code, object, found }) => [code, object, found]),
+      [['PARTS_ROUTE_DECLARED', 'build-run.json.route', 'invalid JSON']]) &&
+    fromMalformed.status === 0 && stamps.every(({ path }) => !existsSync(join(derived, path))) && unknownRoute(checkedDerived),
+    `source check exit ${refused.status}, refusal ${refused.report?.refusals[0]?.code}, replace exit ${fromMalformed.status}, ` +
+      `derived check exit ${checkedDerived.status}, route ${JSON.stringify(checkedDerived.report?.route)}`);
+}
+
 export function runReplacePartsChecks(home: string, run: RunCli, say: Say): void {
   const source = join(home, 'source'), result = join(home, 'result'), pinned = join(home, 'pinned');
   const base = fixture(source);
@@ -227,27 +293,7 @@ export function runReplacePartsChecks(home: string, run: RunCli, say: Say): void
     existsSync(result) && existsSync(pinned) && same(inventory(result), inventory(pinned)),
   `without digest exit ${unpinned.status}: ${cliLine(unpinned)} | matching digest exit ${matching.status}: ${cliLine(matching)}`);
   plantedRefusals(home, source, sourceSha, good, run, say);
-  const routedSource = join(home, 'routed-source'), routedResult = join(home, 'routed-result');
-  const buildStamp = 'build-run.json';
-  cpSync(source, routedSource, { recursive: true });
-  save(join(routedSource, buildStamp), { spec: 'rig-run/3', command: 'build', route: 'layered-file' });
-  const routedRun = replace(run, routedSource, edits, routedResult);
-  const checkRoute = (parts: string, name: string): PartsCheckReport | undefined => {
-    const checked = run(['check-parts', '--parts', parts, '--out', join(home, name), '--json']);
-    return checked.status === 0 ? JSON.parse(checked.out) as PartsCheckReport : undefined;
-  };
-  const routed = routedRun.status === 0 ? checkRoute(routedResult, 'routed-report') : undefined;
-  const unrouted = unpinned.status === 0 ? checkRoute(result, 'unrouted-report') : undefined;
-  const declaringHash = fileHash(routedSource, buildStamp);
-  const routedManifest = routedRun.status === 0 ? readParts(join(routedResult, manifest)) : undefined;
-  const routedRecord = routedManifest?.replacement_record === undefined ? undefined :
-    readReplacementRecord(readFileSync(join(routedResult, routedManifest.replacement_record)));
-  say('REPLACEMENT_CARRIES_BOUND_ROUTE_FROM_SOURCE_SET',
-    routed?.route.value === 'layered-file' && routed.route.source === buildStamp &&
-    routed.inputs.some(input => input.path === buildStamp && input.sha256 === declaringHash) &&
-    routedRecord?.copied.includes(buildStamp) === true &&
-    unrouted?.route.value === 'unknown' && unrouted.route.source === null && !existsSync(join(result, buildStamp)),
-    `stamped source exit ${routedRun.status} route ${JSON.stringify(routed?.route)}; unstamped source exit ${unpinned.status} route ${JSON.stringify(unrouted?.route)}`);
+  checkReplacementRoutes(home, source, edits, run, say);
   say('SOURCE_SET_IS_UNCHANGED', same(inventory(source), sourceRows), `${sourceRows.length} original path and byte-hash rows`);
   if (unpinned.status !== 0 || !existsSync(join(result, manifest))) return;
 

@@ -7052,6 +7052,14 @@ the assembly counters. Read the `replacement_record` pointer in
 `revised/parts.json` for the sorted path lists and the source and result
 digests. Keep the source set to consult its original measurements.
 
+The source digest includes root `run.json` and `build-run.json` when present.
+`replace-parts` omits both stamps from `revised` and hashes their bytes
+without parsing their route declarations. Run `check-parts --parts revised`
+with a disjoint `--out` to get a `rig-parts-parts-check/2` report with
+`route.value` set to `unknown`, `route.source` set to `null`, all four plate
+HOLEs and an empty `not_applicable` list. On the original source, `check-parts`
+still refuses a malformed stamp with `PARTS_ROUTE_DECLARED`.
+
 In Bun, import `replacementTreeDigest` from `@rig-c/parts/replace-parts`.
 `replacementTreeDigest(recorded)` returns the digest accepted by
 `--source-sha256`. `replacementTreeDigest(revised, { result: true })`

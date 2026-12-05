@@ -83,6 +83,13 @@ edit's author declaration and both encoded PNG hashes. `from_sha256` is
 required even when the caller omits `--source-sha256`. See the
 [authoring command](AUTHORING.md#replace-parts) for the edit file.
 
+`replace-parts` hashes source `run.json` and `build-run.json` as inventory
+bytes without parsing their route declarations and omits both root stamps
+from the result. A `rig-parts-parts-check/2` report on the result gives
+`route: { "value": "unknown", "source": null }`, four plate HOLEs and an
+empty `not_applicable` list. Checking the original source with a malformed
+stamp still produces `PARTS_ROUTE_DECLARED`.
+
 The depth variant carries `change: "depth"`, `depth_changes`, and `groups`.
 It omits `replaced`. `depth_changes` is sorted by base part. Each row has
 `part`, `group`, `before`, and `after`. A clear has `group: null` and
@@ -2028,9 +2035,6 @@ the `rig-run/2` build contract above.
 
 `build` applies the same route declaration rule as `assemble`. The report
 from `check-parts --parts <out>` binds `build-run.json` to the declared route.
-`replace-parts` carries the source set's declaring record as copied historical
-evidence, byte for byte. The record's output hashes describe the source run.
-The replacement record's result digest binds the revised parts.
 
 This example shows a build with full and head layer directories and one alternate tuple.
 The version and digests are illustrative, and the wrapper PNG and output lists are abbreviated.
