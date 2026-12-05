@@ -7,7 +7,7 @@ import { BEHIND_SEAM_LINE, UNDECLARED_BEHIND_SEAM_REASON } from '../../src/behin
 import { counter, section, threw } from '../support.ts';
 import { UNDECLARED_SETUP_PAINTING_REASON } from '../../src/setuppainting.ts';
 import { composePublicExample } from '../../tools/regenerate_examples.ts';
-import { COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, RUN_STAMP_FILE } from '../../src/runstamp.ts';
+import { buildRunRecord, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun, isRunRecordFile, readPackageIdentity, RUN_STAMP_FILE } from '../../src/runstamp.ts';
 import fs, { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -661,7 +661,8 @@ export function runPlacementPivotSceneControls(
 
   const receipt = (run: ReturnType<typeof cli>) => readJsonFile(join(run.dir, COMPOSE_RUN_FILE)) as unknown as ComposeRun | null;
   const bindsScene = (record: ComposeRun | null, run: ReturnType<typeof cli>) => record?.spec === COMPOSE_RUN_SPEC &&
-    Object.keys(record).join(',') === 'spec,scene,characters,plate,plates' && same(record.scene, { path: source, sha256: run.sha256 });
+    typeof record.parts_version === 'string' && record.parts_version.length > 0 &&
+    Object.keys(record).join(',') === 'spec,parts_version,scene,characters,plate,plates' && same(record.scene, { path: source, sha256: run.sha256 });
   const originalReceipt = receipt(legacy), optReceipt = receipt(green);
   const receiptKeys = (record: ComposeRun | null) => Object.keys(record?.characters[0] ?? {}).join(',');
   say('SPV04_PIVOT_CHANGES_ONLY_THE_SCENE_HASH_IN_THE_WIRE_RECEIPT',
@@ -2271,6 +2272,7 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       order: ['z-layer', 'plain', 'a-layer', 'reach'] }));
       const receipt = (): ComposeRun => composeFromFiles(source).runRecord;
       const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+      const partsPkg = readPackageIdentity(join(ROOT, 'package.json'));
       const before = receipt();
       const hashRows = (r: ComposeRun): Array<[string, string]> => [
         ['scene', r.scene.sha256],
@@ -2290,11 +2292,11 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           c.files.every(f => f.sha256 === digest(readFileSync(join(dir, c.build, f.path))));
       });
       say('SC104_COMPOSE_RUN_BINDS_EXACT_BUILD_SCENE_LEGACY_AND_NAMED_PLATE_BYTES',
-        before.spec === COMPOSE_RUN_SPEC && inventory && before.scene.path === source && before.scene.sha256 === digest(readFileSync(source)) &&
+        before.spec === COMPOSE_RUN_SPEC && before.parts_version === partsPkg.version && inventory && before.scene.path === source && before.scene.sha256 === digest(readFileSync(source)) &&
           before.plate?.sha256 === digest(readFileSync(join(dir, 'plate.png'))) && before.plates.length === 2 &&
           before.plates.every(p => p.sha256 === digest(readFileSync(join(dir, p.path)))) &&
           before.characters.map(c => c.id).join(',') === 'plain,reach' && before.plates.map(p => p.name).join(',') === 'a-layer,z-layer' &&
-          Object.keys(before).join(',') === 'spec,scene,characters,plate,plates' &&
+          Object.keys(before).join(',') === 'spec,parts_version,scene,characters,plate,plates' &&
           Object.keys(before.scene).join(',') === 'path,sha256' && before.characters.every(c => Object.keys(c).join(',') === 'id,build,files' && c.files.every(f => Object.keys(f).join(',') === 'path,sha256')) &&
           before.plates.every(p => Object.keys(p).join(',') === 'name,path,sha256'),
         `characters ${before.characters.length}; build files ${buildFiles.length}; plates ${before.plates.length + Number(before.plate !== null)}; inventory ${inventory}`, why);
@@ -2415,6 +2417,44 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           preflight.every(r => r.exit === 1 && r.named && r.cleared && r.legacyKept),
         `green CLI exit ${cliGreen.status}, wrote record ${greenRecord !== null}; ${JSON.stringify(preflight)}`,
         'issue #1348: a real green compose followed at the same --out by --page-size 0 must clear its record before cmdCompose refuses; other invalid values take the same pre-stage path and keep legacy outputs');
+
+      const cliVersion = runCli(['--version']).out.trim();
+      const cliParsed = greenRecord === null ? null : JSON.parse(greenRecord.toString('utf8')) as Record<string, unknown>;
+      const holdsComposeRunVersion = (row: Record<string, unknown> | null, expectedVersion: string, withProfile = false): boolean => {
+        const expectedKeys = withProfile
+          ? 'spec,parts_version,scene,characters,plate,plates,output_profile'
+          : 'spec,parts_version,scene,characters,plate,plates';
+        return row !== null && row.spec === COMPOSE_RUN_SPEC &&
+          typeof row.parts_version === 'string' && row.parts_version === expectedVersion &&
+          Object.keys(row).join(',') === expectedKeys;
+      };
+      const omittedVersionPlant = cliParsed === null ? null
+        : Object.fromEntries(Object.entries(cliParsed).filter(([k]) => k !== 'parts_version'));
+      const wrongVersionPlant = cliParsed === null ? null : { ...cliParsed, parts_version: '0.0.0' };
+      const emptyVersionPlant = cliParsed === null ? null : { ...cliParsed, parts_version: '' };
+      const misplacedVersionPlant = cliParsed === null ? null : {
+        spec: cliParsed.spec,
+        scene: cliParsed.scene,
+        parts_version: partsPkg.version,
+        characters: cliParsed.characters,
+        plate: cliParsed.plate,
+        plates: cliParsed.plates,
+      };
+      const bumpedSpecPlant = cliParsed === null ? null : { ...cliParsed, spec: 'rig-compose-run/2' };
+      const plantsCaught1705A =
+        !holdsComposeRunVersion(omittedVersionPlant, partsPkg.version) &&
+        !holdsComposeRunVersion(wrongVersionPlant, partsPkg.version) &&
+        !holdsComposeRunVersion(emptyVersionPlant, partsPkg.version) &&
+        !holdsComposeRunVersion(misplacedVersionPlant, partsPkg.version) &&
+        !holdsComposeRunVersion(bumpedSpecPlant, partsPkg.version);
+      say('SC1705A_COMPOSE_RUN_NAMES_PACKAGE_VERSION_RIGHT_AFTER_SPEC',
+        partsPkg.version === cliVersion &&
+          holdsComposeRunVersion(before as unknown as Record<string, unknown>, partsPkg.version) &&
+          holdsComposeRunVersion(cliParsed, partsPkg.version) &&
+          holdsComposeRunVersion(cliParsed === null ? null : { ...cliParsed, output_profile: 'no-extremes' }, partsPkg.version, true) &&
+          plantsCaught1705A,
+        `package.json ${partsPkg.version}, --version ${cliVersion}, CLI keys ${Object.keys(cliParsed ?? {}).join(',')}; plants caught=${plantsCaught1705A}`,
+        'issue #1705: compose-run.json keeps spec rig-compose-run/1 and writes parts_version equal to package.json version immediately after spec; planted omitted, mismatched, empty, misplaced and spec-bumped records fail');
     }
 
     // SC137..SC139: measured dial-sign controls (#1358).
@@ -6114,6 +6154,93 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
           { label: 'null model duration verifier', run: nonNumberModelVerify },
           { label: 'negative model duration verifier', run: negativeModelVerify },
           { label: 'restored model duration verifier', run: modelDurationRestored },
+        );
+
+        const partsPkg1705 = readPackageIdentity(join(ROOT, 'package.json'));
+        const holdComposeRunPath = join(holdOut, COMPOSE_RUN_FILE);
+        const holdSceneReportPath = join(holdOut, SCENE_REPORT_FILE);
+        let origBoundRunHasVersion = false;
+        let legacyOmittedHadNoField = false;
+        let legacyVerifyRun = { status: -1, out: '' };
+        let legacyRunRecordExcludesComposeRun = false;
+        let plantedTamperedSceneVerify = { status: -1, out: '' };
+        let plantedNonRecordIncluded = false;
+        let restoredBoundVerify = { status: -1, out: '' };
+        let boundRunBytesRestored = false;
+        if (existsSync(holdComposeRunPath) && existsSync(holdSceneReportPath)) {
+          const origRunBytes = readFileSync(holdComposeRunPath);
+          const origSceneBytes = readFileSync(holdSceneReportPath);
+          const origRunObj = JSON.parse(origRunBytes.toString('utf8')) as Record<string, unknown>;
+          origBoundRunHasVersion = origRunObj.spec === COMPOSE_RUN_SPEC &&
+            origRunObj.parts_version === partsPkg1705.version &&
+            Object.keys(origRunObj).join(',') === 'spec,parts_version,scene,characters,plate,plates,output_profile';
+          const legacyRunObj = Object.fromEntries(Object.entries(origRunObj).filter(([k]) => k !== 'parts_version'));
+          legacyOmittedHadNoField = !Object.hasOwn(legacyRunObj, 'parts_version') &&
+            Object.keys(legacyRunObj).join(',') === 'spec,scene,characters,plate,plates,output_profile';
+          const plantedNonRecordPath = join(holdOut, 'compose_run.json');
+          try {
+            const legacyText = rigJsonText(legacyRunObj);
+            writeFileSync(holdComposeRunPath, legacyText);
+            legacyVerifyRun = verifyBound(holdOut, requestAct12);
+            const builtRecord = buildRunRecord({
+              command: 'check',
+              pkg: partsPkg1705,
+              startedAt: '2026-01-01T00:00:00.000Z',
+              finishedAt: '2026-01-01T00:00:01.000Z',
+              outDir: holdOut,
+              outputs: readdirSync(holdOut),
+              argv: ['check', '--rig', 'rig', '--out', '.'],
+            });
+            const recordedPaths = builtRecord.outputs.map(o => o.path);
+            legacyRunRecordExcludesComposeRun =
+              isRunRecordFile(COMPOSE_RUN_FILE) &&
+              isRunRecordFile(`nested/${COMPOSE_RUN_FILE}`) &&
+              recordedPaths.includes(SCENE_REPORT_FILE) &&
+              recordedPaths.includes('check/check.json') &&
+              !recordedPaths.includes(COMPOSE_RUN_FILE) &&
+              !recordedPaths.some(isRunRecordFile);
+
+            // Planted red 1: on the same legacy compose-run.json directory, tampering with bound scene.json refuses.
+            writeFileSync(holdSceneReportPath, Buffer.concat([origSceneBytes, Buffer.from(' ')]));
+            plantedTamperedSceneVerify = verifyBound(holdOut, requestAct12);
+            writeFileSync(holdSceneReportPath, origSceneBytes);
+
+            // Planted red 2: non-record filenames (and an underscore-spelled copy of the legacy record) are not filtered out.
+            writeFileSync(plantedNonRecordPath, legacyText);
+            const plantedBuiltRecord = buildRunRecord({
+              command: 'check',
+              pkg: partsPkg1705,
+              startedAt: '2026-01-01T00:00:00.000Z',
+              finishedAt: '2026-01-01T00:00:01.000Z',
+              outDir: holdOut,
+              outputs: readdirSync(holdOut),
+              argv: ['check', '--rig', 'rig', '--out', '.'],
+            });
+            plantedNonRecordIncluded =
+              [SCENE_REPORT_FILE, REFUSAL_FILE, 'motion-seams/report.json', 'compose-run.json.bak', 'compose_run.json'].every(p => !isRunRecordFile(p)) &&
+              plantedBuiltRecord.outputs.some(o => o.path === 'compose_run.json');
+          } finally {
+            rmSync(plantedNonRecordPath, { force: true });
+            writeFileSync(holdSceneReportPath, origSceneBytes);
+            writeFileSync(holdComposeRunPath, origRunBytes);
+          }
+          restoredBoundVerify = verifyBound(holdOut, requestAct12);
+          boundRunBytesRestored = readFileSync(holdComposeRunPath).equals(origRunBytes);
+        }
+        saySeamCase(
+          'SC1705B_VERIFY_MOTION_SEAMS_AND_RUN_RECORD_FILTER_ACCEPT_LEGACY_COMPOSE_RUN_WITHOUT_PARTS_VERSION',
+          origBoundRunHasVersion && legacyOmittedHadNoField &&
+            legacyVerifyRun.status === 0 && legacyVerifyRun.out === holdRestored.out &&
+            legacyVerifyRun.out.includes('bound motion seams: PASS — COMPLETE, 13 verified frame(s);') &&
+            legacyRunRecordExcludesComposeRun &&
+            plantedTamperedSceneVerify.status === 1 && plantedTamperedSceneVerify.out.includes('COMPOSE_MOTION_SEAMS_BUILD') &&
+            plantedTamperedSceneVerify.out.includes('the packed build, scene and check bytes must match the report') &&
+            plantedNonRecordIncluded && restoredBoundVerify.status === 0 && boundRunBytesRestored,
+          `orig versioned=${origBoundRunHasVersion}; legacy omitted exit=${legacyVerifyRun.status}; run-record filter=${legacyRunRecordExcludesComposeRun}; planted scene tamper exit=${plantedTamperedSceneVerify.status}; planted non-record caught=${plantedNonRecordIncluded}; restored exit=${restoredBoundVerify.status}`,
+          'issue #1705: compose --verify-motion-seams and isRunRecordFile accept a compose output directory whose compose-run.json lacks parts_version, while still refusing a tampered scene.json and keeping non-record filenames in outputs',
+          { label: 'legacy compose-run verifier', run: legacyVerifyRun },
+          { label: 'planted tampered scene verifier', run: plantedTamperedSceneVerify },
+          { label: 'restored compose-run verifier', run: restoredBoundVerify },
         );
 
         // (I) Fix D4 control: PHYSICS_CONTRIBUTES residuals at scale !== 1 normalize to the character's source rig units.
