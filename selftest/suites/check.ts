@@ -4771,7 +4771,8 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
       rigidS.row?.tip_rig_px === 0 &&
       rigidS.row?.world_ratio === 1 &&
       rigidS.fail.includes('nothing in it moves against `s0`: it rides that bone whole') &&
-      pendS.fail !== null &&
+      rigidS.fail.includes('`"not_swinging": ["back"]`') &&
+      pendS.fail !== null && !pendS.fail.includes('"not_swinging"') &&
       pendS.row?.hang_from === 'chest' &&
       tipNum(pendS.row, 'ratio') < TIP_RATIO_FLOOR &&
       tipNum(pendS.row, 'world_ratio') >= TIP_RATIO_FLOOR &&
@@ -4819,7 +4820,7 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
   // moving carrier whose cloth rides it whole. Both remain failed readings.
   const pinned1308 = hungRun('tip-hung-pinned', { carry: 0, swing: 0, pivot: 'top' });
   const pinnedFail1308 = failLine(pinned1308.out, 'CHECK_CARRIER_NOT_EXCITED');
-  const pinnedDetail1308 = 'the art in its lower half travels 0 rig px and in its upper half 0 rig px against `s0`, the bone it hangs from; root-to-carrier chain [`root` > `chest_ctl` > `chest` > `s0`] has no measured world translation or affine motion on the sampled idle frames; a moving carrier or ancestor is required to measure trailing motion — excite that chain and measure again';
+  const pinnedDetail1308 = 'the art in its lower half travels 0 rig px and in its upper half 0 rig px against `s0`, the bone it hangs from; root-to-carrier chain [`root` > `chest_ctl` > `chest` > `s0`] has no measured world translation or affine motion on the sampled idle frames; a moving carrier or ancestor is required to measure trailing motion — excite that chain and measure again; if this part is meant to stay still, list it in the requirements JSON passed to `--requirements` as `"not_swinging": ["back"]` (remove this part from `rises` and `rests` if listed there)';
   say('CK1308_PINNED_CARRIER_FAILS_NAMING_THE_STATIC_ROOT_TO_CARRIER_CHAIN',
     pinned1308.status === 1 && pinned1308.line?.status === 'FAIL' && pinned1308.fig?.PASS === false &&
       pinned1308.row?.root_rig_px === 0 && pinned1308.row.tip_rig_px === 0 &&
@@ -5454,7 +5455,7 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
     'CK1052_STRUCTURAL_ZERO_TRAVEL_FAILS_BEFORE_THE_DECLARED_RESTS_RELATION',
     lineStatus(restAt.fig, 'TIP_OVER_ROOT') === 'PASS' && lineStatus(rigidRestFig, 'TIP_OVER_ROOT') === 'FAIL' &&
       (failLine(rigidRest.out, 'CHECK_TIP_OVER_ROOT') ?? '').includes('it rides that bone whole') &&
-      (failLine(rigidRest.out, 'CHECK_TIP_OVER_ROOT') ?? '').includes('declare it in `not_swinging` if it is meant to ride rigidly'),
+      (failLine(rigidRest.out, 'CHECK_TIP_OVER_ROOT') ?? '').includes('`"not_swinging": ["front"]` (remove this part from `rises` and `rests` if listed there)'),
     `moving root with resting tip ${JSON.stringify(restLine(restAt.fig))}; rigid carriage ${JSON.stringify(restLine(rigidRestFig))}`,
     'issue #994 puts the structural zero guard first, including a declared rests part, while CK237 keeps the nonzero-root rests relation',
   );
