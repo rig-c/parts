@@ -309,6 +309,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
 
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-placement.ts', suites: ['scene', 'tree'], why: 'named scene placement query entry' },
   { pattern: 'src/compose-seams.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
   { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },
   { pattern: 'src/physics-clips.ts', suites: ['scene', 'requirements', 'config', 'chain', 'tree'], why: 'retained clip classification used by compose and its synthetic and sample controls' },
