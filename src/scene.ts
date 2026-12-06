@@ -705,6 +705,38 @@ function readJson(path: string, what: string, problems: Problem[], consumed: (by
   }
 }
 
+function readCharacterParts(c: SceneCharacter, problems: Problem[], consumed: (bytes: Uint8Array) => void = () => {}): unknown {
+  const path = join(c.buildDir, 'parts.json');
+  const parts = readJson(path, "assemble's parts.json, which holds the rig_scale and the art's place", problems, consumed);
+  // Legacy scene records keep their existing checks; a declared package raster
+  // goes through the same file binding reader as rig, check, sheet and propose.
+  if (isRecord(parts) && 'painting_in_rig' in parts) {
+    try { readParts(path); }
+    catch (err) {
+      if (!(err instanceof PartsError)) throw err;
+      problems.push(...err.problems);
+    }
+  }
+  return parts;
+}
+
+// Compose measures the boxes after reading the rig and motion files, so this
+// stays separate from the parts and painting reads above.
+function measureCharacterParts(parts: unknown, who: string, problems: Problem[]) {
+  if (parts === undefined) return null;
+  const p = isRecord(parts) ? parts : {};
+  const list = Array.isArray(p.parts) ? (p.parts as unknown[]).filter(isRecord) : [];
+  if (typeof p.scale_rig_per_source !== 'number' || !Array.isArray(p.rig_size) || list.length === 0) {
+    problems.push({ code: 'SCENE_BUILD_PRESENT', object: `${who} parts.json`, detail: 'needs scale_rig_per_source, rig_size and at least one part; assemble writes all three' });
+    return null;
+  }
+  const rigSize: CharacterBuild['rigSize'] = [Number(p.rig_size[0]), Number(p.rig_size[1])];
+  const xs = list.map((q) => Number(q.x));
+  const ys = list.map((q) => Number(q.y));
+  const artBox: CharacterBuild['artBox'] = [Math.min(...xs), Math.min(...ys), Math.max(...list.map((q) => Number(q.x) + Number(q.w))), Math.max(...list.map((q) => Number(q.y) + Number(q.h)))];
+  return { rigSize, rigScale: p.scale_rig_per_source, artBox, list };
+}
+
 /**
  * The bars a character's `check/check.json` says failed: on a versioned
  * {@link CHECK_SPEC} report, the declared `bar_outcomes` ids whose outcome
@@ -807,16 +839,7 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
       });
     }
   }
-  const parts = json('parts.json', "assemble's parts.json, which holds the rig_scale and the art's place");
-  // Legacy scene records keep their existing checks; a declared package raster
-  // goes through the same file binding reader as rig, check, sheet and propose.
-  if (isRecord(parts) && 'painting_in_rig' in parts) {
-    try { readParts(join(dir, 'parts.json')); }
-    catch (err) {
-      if (!(err instanceof PartsError)) throw err;
-      problems.push(...err.problems);
-    }
-  }
+  const parts = readCharacterParts(c, problems, bytes => consumed('parts.json', bytes));
   const rigRaw = json('rig/rig.json', "the rig stage's rig.json");
   const motionRaw = json('rig/motion.json', "the rig stage's motion.json");
   let meshReport: Array<Record<string, unknown>> | undefined;
@@ -838,38 +861,23 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
       if (!keys.includes(k)) problems.push({ code: 'SCENE_BUILD_FIELD_KNOWN', object: `${who} ${where}.${k}`, detail: `is a key compose does not know how to prefix or place (it knows ${keys.join(', ')}); what build writes is composed, and a key nobody prefixes could name a bone of the wrong character` });
     }
   };
-  let rigScale = Number.NaN;
-  let rigSize: [number, number] = [0, 0];
-  let artBox: [number, number, number, number] = [0, 0, 0, 0];
-  if (parts !== undefined) {
-    const p = isRecord(parts) ? parts : {};
-    const list = Array.isArray(p.parts) ? (p.parts as unknown[]).filter(isRecord) : [];
-    if (typeof p.scale_rig_per_source !== 'number' || !Array.isArray(p.rig_size) || list.length === 0) {
-      problems.push({ code: 'SCENE_BUILD_PRESENT', object: `${who} parts.json`, detail: 'needs scale_rig_per_source, rig_size and at least one part; assemble writes all three' });
-    } else {
-      rigScale = p.scale_rig_per_source;
-      rigSize = [Number(p.rig_size[0]), Number(p.rig_size[1])];
-      const xs = list.map((q) => Number(q.x));
-      const ys = list.map((q) => Number(q.y));
-      artBox = [Math.min(...xs), Math.min(...ys), Math.max(...list.map((q) => Number(q.x) + Number(q.w))), Math.max(...list.map((q) => Number(q.y) + Number(q.h)))];
-      if (check !== undefined && isRecord(check) && isRecord(check.TIP_OVER_ROOT) &&
-          check.TIP_OVER_ROOT.status === 'SKIP' && check.TIP_OVER_ROOT.declared_not_swinging === undefined &&
-          typeof check.TIP_OVER_ROOT.reason === 'string') {
-        const tipSkipReason = check.TIP_OVER_ROOT.reason;
-        const legacyNotSwinging = list
-          .map((q) => (typeof q.name === 'string' ? q.name : ''))
-          .filter((name) => name !== '' && tipSkipReason.includes(`${name}: declared not swinging by `))
-          .map((name) => prefixed(c.id, name));
-        if (legacyNotSwinging.length > 0) {
-          forwardedExceptions = {
-            build: c.build,
-            not_swinging: legacyNotSwinging,
-            rises: forwardedExceptions?.rises ?? [],
-            rests: forwardedExceptions?.rests ?? [],
-            not_planted: forwardedExceptions?.not_planted ?? [],
-          };
-        }
-      }
+  const measured = measureCharacterParts(parts, who, problems);
+  if (measured !== null && check !== undefined && isRecord(check) && isRecord(check.TIP_OVER_ROOT) &&
+      check.TIP_OVER_ROOT.status === 'SKIP' && check.TIP_OVER_ROOT.declared_not_swinging === undefined &&
+      typeof check.TIP_OVER_ROOT.reason === 'string') {
+    const tipSkipReason = check.TIP_OVER_ROOT.reason;
+    const legacyNotSwinging = measured.list
+      .map((q) => (typeof q.name === 'string' ? q.name : ''))
+      .filter((name) => name !== '' && tipSkipReason.includes(`${name}: declared not swinging by `))
+      .map((name) => prefixed(c.id, name));
+    if (legacyNotSwinging.length > 0) {
+      forwardedExceptions = {
+        build: c.build,
+        not_swinging: legacyNotSwinging,
+        rises: forwardedExceptions?.rises ?? [],
+        rests: forwardedExceptions?.rests ?? [],
+        not_planted: forwardedExceptions?.not_planted ?? [],
+      };
     }
   }
   const images: Array<[string, Uint8Array]> = [];
@@ -1053,7 +1061,8 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
       }
     }
   }
-  if (problems.length > before) return null;
+  if (problems.length > before || measured === null) return null;
+  const { rigSize, rigScale, artBox } = measured;
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return {
     id: c.id, dir, rig: rigRaw as RigSpec, motion: motionRaw as MotionSpec, rigSize, rigScale, artBox, images, files, hasPartsDir, accepted,
@@ -1131,6 +1140,70 @@ function scaledBy(v: number, s: number): number {
   if (s === 1) return v;
   const r = pyRound(v * s, OFFSET_PLACES);
   return r === 0 ? 0 : r;
+}
+
+/** One character's placed part bounds in canvas pixels, with y down. */
+export interface ScenePlacement {
+  id: string;
+  /** [x0, y0, x1, y1], with x1 and y1 exclusive. */
+  bounds: [number, number, number, number];
+  overflow: boolean;
+  clip: 'unused' | 'empty' | 'ok';
+}
+
+type CalculatedPlacement = Pick<ScenePlacement, 'bounds' | 'overflow'> & (
+  | { clip: 'nonfinite'; problem: Problem }
+  | { clip: 'unused' }
+  | { clip: 'empty' }
+  | { clip: 'ok'; clippedBounds: ScenePlacement['bounds'] }
+);
+
+function describePlacement(c: SceneCharacter, [x0, y0, x1, y1]: CharacterBuild['artBox'], bounds: ScenePlacement['bounds']): string {
+  const s = c.scale;
+  return `its parts' boxes (rig px [${x0}, ${y0}, ${x1}, ${y1}]) at offset [${c.offset.join(', ')}]${s === 1 ? '' : ` and scale ${s}`} cover canvas px [${bounds.join(', ')}]`;
+}
+
+function calculatePlacement(c: SceneCharacter, i: number, artBox: CharacterBuild['artBox'], canvas: SceneFile['canvas']): CalculatedPlacement {
+  const [x0, y0, x1, y1] = artBox;
+  const s = c.scale;
+  const bounds: ScenePlacement['bounds'] = [scaledBy(x0, s) + c.offset[0], scaledBy(y0, s) + c.offset[1], scaledBy(x1, s) + c.offset[0], scaledBy(y1, s) + c.offset[1]];
+  const overflow = bounds[0] < 0 || bounds[1] < 0 || bounds[2] > canvas.width || bounds[3] > canvas.height;
+  if (!bounds.every(Number.isFinite)) {
+    return { bounds, overflow, clip: 'nonfinite', problem: {
+      code: 'SCENE_CHARACTER_CLIP_BOUNDS',
+      object: `scene.characters[${i}] "${c.id}"`,
+      detail: `${describePlacement(c, artBox, bounds)}; canvas_clip requires four finite bounds`,
+    } };
+  }
+  if (!overflow) return { bounds, overflow, clip: 'unused' };
+  const left = Math.max(0, bounds[0]);
+  const top = Math.max(0, bounds[1]);
+  const right = Math.min(canvas.width, bounds[2]);
+  const bottom = Math.min(canvas.height, bounds[3]);
+  if (left >= right || top >= bottom) return { bounds, overflow, clip: 'empty' };
+  return { bounds, overflow, clip: 'ok', clippedBounds: [left, top, right, bottom] };
+}
+
+/** Read a scene and its assembled character parts for placement preflight. */
+export function queryScenePlacement(scenePath: string): ScenePlacement[] {
+  const scene = loadScene(scenePath);
+  const problems: Problem[] = [];
+  const artBoxes = scene.characters.map(c => {
+    const before = problems.length;
+    const parts = readCharacterParts(c, problems);
+    const measured = measureCharacterParts(parts, `character "${c.id}" (${c.build})`, problems);
+    return problems.length === before ? measured?.artBox : undefined;
+  });
+  const rows: ScenePlacement[] = [];
+  scene.characters.forEach((c, i) => {
+    const artBox = artBoxes[i];
+    if (artBox === undefined) return;
+    const placement = calculatePlacement(c, i, artBox, scene.canvas);
+    if (placement.clip === 'nonfinite') problems.push(placement.problem);
+    else rows.push({ id: c.id, bounds: placement.bounds, overflow: placement.overflow, clip: placement.clip });
+  });
+  refuseIfAny(problems);
+  return rows;
 }
 
 /** A nonzero `wind` or `gravity` on a physics constraint: Spine multiplies it by the skeleton-wide `referenceScale` (translation) and by bone length over it (rotation), so no per-constraint value reproduces a scaled character. */
@@ -1913,28 +1986,21 @@ export function composeScene(
   scene.characters.forEach((c, i) => {
     const b = byId.get(c.id);
     if (b === undefined) return;
-    const [x0, y0, x1, y1] = b.artBox;
     const s = c.scale;
-    const bounds: [number, number, number, number] = [scaledBy(x0, s) + c.offset[0], scaledBy(y0, s) + c.offset[1], scaledBy(x1, s) + c.offset[0], scaledBy(y1, s) + c.offset[1]];
-    const overflow = bounds[0] < 0 || bounds[1] < 0 || bounds[2] > canvas.width || bounds[3] > canvas.height;
+    const placed = calculatePlacement(c, i, b.artBox, canvas);
+    const { bounds, overflow } = placed;
     const where = `scene.characters[${i}] "${c.id}"`;
-    const placement = `its parts' boxes (rig px [${x0}, ${y0}, ${x1}, ${y1}]) at offset [${c.offset.join(', ')}]${s === 1 ? '' : ` and scale ${s}`} cover canvas px [${bounds.join(', ')}]`;
+    const placement = describePlacement(c, b.artBox, bounds);
     let clippedBounds: SceneCharacterReport['clipped_bounds'];
     if (c.canvas_clip === true) {
-      if (!bounds.every(Number.isFinite)) {
-        fail('SCENE_CHARACTER_CLIP_BOUNDS', where, `${placement}; canvas_clip requires four finite bounds`);
-      } else if (!overflow) {
+      if (placed.clip === 'nonfinite') {
+        problems.push(placed.problem);
+      } else if (placed.clip === 'unused') {
         fail('SCENE_CHARACTER_CLIP_UNUSED', where, `${placement}, entirely within the ${canvas.width}x${canvas.height} canvas; canvas_clip requires overflow past at least one edge`);
+      } else if (placed.clip === 'empty') {
+        fail('SCENE_CHARACTER_CLIP_EMPTY', where, `${placement}; canvas_clip requires positive intersection width and height on the ${canvas.width}x${canvas.height} canvas`);
       } else {
-        const left = Math.max(0, bounds[0]);
-        const top = Math.max(0, bounds[1]);
-        const right = Math.min(canvas.width, bounds[2]);
-        const bottom = Math.min(canvas.height, bounds[3]);
-        if (left >= right || top >= bottom) {
-          fail('SCENE_CHARACTER_CLIP_EMPTY', where, `${placement}; canvas_clip requires positive intersection width and height on the ${canvas.width}x${canvas.height} canvas`);
-        } else {
-          clippedBounds = [left, top, right, bottom];
-        }
+        clippedBounds = placed.clippedBounds;
       }
     } else if (overflow) {
       fail(

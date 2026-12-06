@@ -8552,6 +8552,33 @@ and a per-pixel vote that holds for a still pose would not hold once the bodies
 move; person detection, segmentation, isolation or occlusion completion (each
 character's input arrives isolated); a single merged `parts.json` file (composed `check` reads each character's own manifest under `<id>:` and maps its boxes through `offset` and `scale`); a rig `build` did not write.
 
+#### Querying scene placement
+
+Use the existing scene file to inspect placement after `assemble`. Each
+`characters[].build` path resolves relative to the scene file and can point to
+the assemble output. Keep the declared `painting_in_rig` raster alongside its
+manifest when present, as for compose.
+
+```ts
+import { queryScenePlacement } from '@rig-c/parts/scene-placement';
+
+const placements = queryScenePlacement('scene.json');
+```
+
+Rows follow `characters` order. Each gives the character `id`, the placed
+part-box union as `bounds: [x0, y0, x1, y1]` in canvas pixels (y down),
+and `overflow`. A `clip` of `unused` means the bounds fit in the canvas,
+including flush edges. A `clip` of `empty` means the bounds overflow and the
+intersection has zero or negative width or height. A `clip` of `ok` means
+the bounds overflow and the intersection has positive area. These values let
+you decide whether to declare `canvas_clip: true`.
+
+The query writes no files and uses compose's placement math and parts reader.
+Nonfinite placed bounds are refused with `SCENE_CHARACTER_CLIP_BOUNDS`,
+even before `canvas_clip` is declared. The result describes static part boxes.
+Use `compose` for rig, motion, plate and draw-order validation and its gate and
+check. See [the API contract](STABILITY.md#programmatic-scene-placement).
+
 #### Compose output profiles (issue #1610)
 
 | Options | Omitted diagnostics under `<out>/check/` | Successful terminal verdict | `compose-run.json` `output_profile` |

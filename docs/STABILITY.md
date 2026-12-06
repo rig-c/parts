@@ -577,6 +577,29 @@ Invalid motion is refused with
 `compose` uses the same export to discover clips for `characters[].with_idle`.
 See [Physics clips and scene repeats](AUTHORING.md#physics-clips-and-scene-repeats-issue-1615).
 
+## Programmatic scene placement
+
+The stable named subpath `@rig-c/parts/scene-placement` exports
+`queryScenePlacement(scenePath: string): ScenePlacement[]` and the
+`ScenePlacement` type. The synchronous query reads a `spine-parts-scene/1`
+file and each `<build>/parts.json`, with its `painting_in_rig` binding when
+declared. `assemble` output at each declared build path is sufficient.
+
+Each row has `id`, `bounds`, `overflow` and `clip`, in `characters` declaration
+order. `bounds` is the union of part boxes placed with compose's scale,
+rounding and offset, in canvas pixels with y down and exclusive right and bottom
+edges. `overflow` means the bounds cross a canvas edge. `clip` is `unused`
+for contained bounds (including flush edges), `empty` for overflow with no
+positive-area canvas intersection, or `ok` for overflow with a positive-area
+intersection. These results depend on the geometry regardless of the
+`canvas_clip` opt-in.
+
+The query reports scene and parts reader problems and refuses nonfinite placed
+bounds with `SCENE_CHARACTER_CLIP_BOUNDS`. It writes no files. Its scope is
+static part-box placement. Rig and motion inputs, plates, draw-order resolution,
+camera coverage and compose's gate and check are outside that scope.
+See [Querying scene placement](AUTHORING.md#querying-scene-placement).
+
 ## Programmatic parts file references
 
 `@rig-c/parts/src/parts.ts` exports `partsFileReferences(dir: string):
