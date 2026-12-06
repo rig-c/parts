@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.79.1 (2026-12-06)
+
+`check` now names the declaration that clears a refusal for a part kept still on purpose. Exit codes, rule codes and the check report are unchanged.
+
+**Read before upgrading:**
+
+* **`CHECK_CARRIER_NOT_EXCITED` and `CHECK_TIP_OVER_ROOT` name `not_swinging`.** For a rigidly carried part, the diagnostic detail now ends with the entry to add to the requirements JSON passed to `--requirements`, `"not_swinging": ["<part>"]`, and says to remove that part from `rises` and `rests` if it is listed there. Before, `CHECK_TIP_OVER_ROOT` gave the hint only for a rigid part that also declared `rests`, and `CHECK_CARRIER_NOT_EXCITED` told the author to remove a movement requirement that might never have been declared. A non-rigid part keeps its motion remedies only. The AUTHORING rows and the STABILITY note say the same. `check.json` is byte-identical to 2.79.0's for the same inputs. ([#1722](https://github.com/rig-c/parts/issues/1722))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.79.1`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.79.0 (2026-12-05)
 
 A consumer needs `@rig-c/create` 3.1.0 or newer to read this release's run records, `parts-check.json` and `compose-run.json`; `@rig-c/create` 3.0.0 refuses all three. Producers now declare which input route a parts set came from, so `check-parts` can list the four plate checks as not applicable on an artist's own layered file, and `compose-run.json` names the Parts version that composed it.
