@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.80.0 (2026-12-06)
+
+A consumer can now ask, before it prints a compose command, whether each scene character's placed box leaves the canvas. Compose's output and refusals are unchanged.
+
+**Read before upgrading:**
+
+* **New stable subpath `@rig-c/parts/scene-placement`.** It exports `queryScenePlacement(scenePath: string): ScenePlacement[]` and the `ScenePlacement` type. The query reads a `spine-parts-scene/1` file and each `<build>/parts.json`, so `assemble` output is enough. It returns `{id, bounds, overflow, clip}` per character, in `characters` declaration order. `bounds` is `[x0, y0, x1, y1]` in canvas px with y down and exclusive right and bottom edges. `overflow` is true when the bounds cross a canvas edge; touching an edge counts as inside. `clip` is `unused` for contained bounds, `empty` for overflow with no positive-area intersection, or `ok` for overflow with one. These are the outcomes `canvas_clip` would reach, whether or not it is declared. Unreadable inputs are refused by the names compose uses. Nonfinite bounds are refused with `SCENE_CHARACTER_CLIP_BOUNDS`, which compose does only under `canvas_clip`. The query writes no files. Compose and the query share one placement calculation. ([#1725](https://github.com/rig-c/parts/issues/1725))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.80.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.79.1 (2026-12-06)
 
 `check` now names the declaration that clears a refusal for a part kept still on purpose. Exit codes, rule codes and the check report are unchanged.
