@@ -1,11 +1,14 @@
 /** Weighted surface controls: flat art, analytic ramps, and the mandatory Core gate. */
 import { runTurnCoverageChecks } from './check_turn_coverage.ts';
 import { runTurnUnitChecks } from './check_turn_units.ts';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { abuttingSurfaceFixture, mixedDepthSurfaceFixture, sleeveSurfaceFixture, weightedSurfaceEarFixture, weightedSurfaceFixture } from '../fixtures/turn_surface.ts';
+import { syntheticPolicy } from '../fixtures/automesh.ts';
+import { withPolicyMotion } from '../fixtures/automotion.ts';
 import { explicitFixture, explicitIslandsFixture } from '../fixtures/explicitmesh.ts';
 import { block, rigImages, rigParts } from '../fixtures/rig.ts';
 import { parseConfig } from '../src/config.ts';
@@ -13,8 +16,8 @@ import { buildRig, type MeshAttachment, type RigOutput } from '../src/rig.ts';
 import { rigOutputTexts } from '../src/build.ts';
 import { computeWorldTransforms, setupToPaintingPoint, toWorld } from '../src/coords.ts';
 import { depthReading } from '../src/depthsheets.ts';
-import { writePng } from '../src/raster/png.ts';
-import { PartsError } from '../src/errors.ts';
+import { encodePngBytes, writePng } from '../src/raster/png.ts';
+import { PartsError, type Problem } from '../src/errors.ts';
 import { pyRound } from '../src/round.ts';
 import type { Raster } from '../src/raster/types.ts';
 import { evaluateDeformTransform, type DeformTransform } from '@rig-c/core/deformgen';
@@ -34,7 +37,8 @@ function withAssembledSet(f: SurfaceFixture, set: { name: string; parts?: string
     recomposite: { mean_abs: 0, within_limit: 0, within_share: 1, error_limit: 0, error_px: 0, covered_alpha: 8, uncovered_error_px: 0, hole_count: 0, holes_listed: 0, holes: [] } }];
   return f;
 }
-const codes = (f: () => unknown): string[] => { try { f(); return []; } catch (e) { if (e instanceof PartsError) return e.problems.map(p => p.code); throw e; } };
+const problemsOf = (f: () => unknown): readonly Problem[] => { try { f(); return []; } catch (e) { if (e instanceof PartsError) return e.problems; throw e; } };
+const codes = (f: () => unknown): string[] => problemsOf(f).map(p => p.code);
 
 /** Analytic oracle: these sheets are level=60+25*part+x+y; art is an opaque rectangle. */
 function displacementError(built: RigOutput, plant: 'none' | 'plate' | 'weight-twice' = 'none'): { max: number; pairs: number; span: number } {
@@ -80,12 +84,182 @@ function displacementError(built: RigOutput, plant: 'none' | 'plate' | 'weight-t
   return { max, pairs, span };
 }
 
+/** A counter mesh and a surface ornament share back_l, with independent depth sheets. */
+function weightedCounterFixture() {
+  const f = weightedSurfaceFixture();
+  const pin = { ...f.parts.parts[1], name: 'hairpin', from: 'head:headwear', x: 18, y: 22, w: 12, h: 8, opaque_px: 96 };
+  const art = block(pin.w, pin.h), scalar = block(pin.w, pin.h);
+  for (let y = 0; y < pin.h; y++) for (let x = 0; x < pin.w; x++) {
+    const v = 99 + 2 * x + y;
+    scalar.data.set([v, v, v, 255], (y * pin.w + x) * 4);
+  }
+  pin.depth = { image: 'hairpin_depth.png', near: 'white', zScale: 40,
+    sources: [{ from: pin.from, image: 'scalar.png', sha256: createHash('sha256').update(encodePngBytes(scalar)).digest('hex'),
+      crop: [pin.x, pin.y, pin.x + pin.w, pin.y + pin.h], reading: depthReading(scalar, art, null) }] };
+  f.parts.parts.push(pin);
+  f.images.set(pin.name, art);
+  f.images.set(pin.depth.image, scalar);
+  (f.config.assemble as { plan: string[][] }).plan.push([pin.name, 'head', 'headwear']);
+  (f.config.meshes as Record<string, unknown>).hairpin = { grid: 4, r: 20, segments: ['back_l'] };
+  const turn = { pivot: 20, counter: 0.25, roles: { hair_back: 'counter', hair_front: 'surface', hairpin: 'surface' } };
+  f.config.turn = turn;
+  return { ...f, turn };
+}
+
+function counterDisplacementReading(built: RigOutput, f: ReturnType<typeof weightedCounterFixture>, counterOnly = false) {
+  const world = computeWorldTransforms(built.rig.bones);
+  // The first ordinary surface is hair_front (median 106); the fallback is hair_back (median 93).
+  const backMedian = pyRound(93 * 40 / 255, 4);
+  const zRef = counterOnly ? backMedian : pyRound(106 * 40 / 255, 4);
+  const counterDepth = f.turn.counter * f.turn.pivot;
+  const parts = counterOnly ? ['hair_back'] : ['hair_back', 'hairpin'];
+  const errors = { world: 0, surfacePivot: 0, rigidRear: 0, ownReference: 0, doubleWeight: 0 };
+  let shape = true, pairs = 0, weightedRows = 0;
+  for (const [animName, axis, band] of [['turn', 0, 15], ['tilt', 1, 12]] as const) {
+    const animation = built.motion.animations[animName] as unknown as Animation | undefined;
+    for (const part of parts) {
+      const rec = f.parts.parts.find(p => p.name === part)!;
+      const att = meshOf(built, part), isCounter = part === 'hair_back';
+      const timelines = animation?.deform?.filter(d => d.slot === part) ?? [];
+      const timeline = timelines[0];
+      if (animation === undefined || timelines.length !== 1 || timeline.attachment !== part || timeline.keys.length !== 5) {
+        shape = false;
+        continue;
+      }
+      shape &&= att.uvs.length === 2 * att.weights.length;
+      const pairCount = att.weights.flat().length;
+      for (const [i, key] of timeline.keys.entries()) {
+        shape &&= Math.abs(key.t - animation.duration * i / 4) < 0.000001;
+        if (i === 2) {
+          shape &&= Object.keys(key).length === 1;
+          continue;
+        }
+        const values = key.vertices;
+        if (Object.keys(key).length !== 2 || values?.length !== 2 * pairCount) {
+          shape = false;
+          continue;
+        }
+        const sin = Math.sin((i - 2) * band * Math.PI / 360);
+        let at = 0;
+        for (const row of att.weights) {
+          let wx = 0, wy = 0;
+          for (const w of row) {
+            const [x, y] = toWorld(world.get(w.bone)!, w.x, w.y);
+            wx += x * w.weight;
+            wy += y * w.weight;
+          }
+          const [cx, cy] = setupToPaintingPoint([wx, wy], f.parts.rig_size, f.parts.rig_size);
+          const x = Math.max(0, Math.min(rec.w - 1, cx - rec.x - 0.5));
+          const y = Math.max(0, Math.min(rec.h - 1, cy - rec.y - 0.5));
+          const z = (isCounter ? 60 + x + y : 99 + 2 * x + y) * 40 / 255;
+          const expected = -(z - zRef + (isCounter ? -counterDepth : f.turn.pivot)) * sin;
+          if (isCounter && row.filter(w => w.weight > 0).length > 1) weightedRows++;
+          for (const w of row) {
+            const frame = world.get(w.bone)!, lx = values[at++], ly = values[at++];
+            const dx = frame.a * lx + frame.b * ly, dy = frame.c * lx + frame.d * ly;
+            const actual = axis === 0 ? dx : dy;
+            errors.world = Math.max(errors.world, Math.abs(actual - expected), Math.abs(axis === 0 ? dy : dx));
+            if (isCounter) {
+              errors.surfacePivot = Math.max(errors.surfacePivot, Math.abs(actual - (f.turn.pivot + counterDepth) * sin - expected));
+              errors.rigidRear = Math.max(errors.rigidRear, Math.abs(counterDepth * sin - expected));
+              errors.ownReference = Math.max(errors.ownReference, Math.abs(actual + (backMedian - zRef) * sin - expected));
+              errors.doubleWeight = Math.max(errors.doubleWeight, Math.abs(actual * w.weight - expected));
+            }
+            pairs++;
+          }
+        }
+      }
+    }
+  }
+  return { shape, pairs, weightedRows, errors };
+}
+
+function runTurnCounterChecks(say: Say): void {
+  const f = weightedCounterFixture();
+  const input = JSON.stringify(f.config);
+  const built = buildRig(parseConfig(f.config), f.parts, f.images);
+  const reading = counterDisplacementReading(built, f);
+  const { world, ...plants } = reading.errors;
+  say('WTS26_COUNTER_USES_SHARED_REFERENCE_AND_PER_VERTEX_RELIEF',
+    reading.shape && reading.pairs > 0 && reading.weightedRows > 0 && world < 0.000003 && Object.values(plants).every(error => error > 0.1),
+    `world-vector oracle for all five head keys, with surface-pivot, rigid-rear, own-reference, double-weight plants: ${JSON.stringify(reading)}`);
+
+  const unlisted = weightedCounterFixture();
+  unlisted.config.turn = { ...unlisted.turn, roles: { hair_front: 'surface', hairpin: 'surface' } };
+  const legacy = buildRig(parseConfig(unlisted.config), unlisted.parts, unlisted.images);
+  const stripped = structuredClone(built.motion);
+  for (const name of ['turn', 'tilt']) {
+    const animation = stripped.animations[name] as unknown as Animation;
+    animation.deform = animation.deform.filter(d => d.slot !== 'hair_back');
+  }
+  const backBones = new Set(meshOf(built, 'hair_back').weights.flat().filter(w => w.weight > 0).map(w => w.bone));
+  const shared = [...new Set(meshOf(built, 'hairpin').weights.flat().filter(w => w.weight > 0 && backBones.has(w.bone)).map(w => w.bone))];
+  const physics = built.rig.constraints?.filter(c => c.type === 'physics') ?? [];
+  const stableRig = JSON.stringify(built.rig) === JSON.stringify(legacy.rig);
+  const stableMotion = JSON.stringify(stripped) === JSON.stringify(legacy.motion);
+  const noRear = !built.rig.bones.some(b => b.name === 'rear_shift');
+  say('WTS27_SHARED_HAIRPIN_AND_PHYSICS_KEEP_THEIR_AUTHORED_FRAMES',
+    shared.length > 0 && physics.some(c => c.bone === 'back_l1') && stableRig && stableMotion && noRear && JSON.stringify(f.config) === input,
+    `shared bindings ${shared.join(', ')}; ${physics.length} physics constraints; rig bytes equal ${stableRig}; unrelated motion bytes equal ${stableMotion}; rear carrier absent ${noRear}`);
+
+  const moving = (['unit', 'rear'] as const).map(role => {
+    const fixture = weightedCounterFixture();
+    fixture.config.turn = { ...fixture.turn, roles: { ...fixture.turn.roles, hairpin: role }, unitDepths: { hairpin: 5 } };
+    const config = parseConfig(fixture.config);
+    const problems = problemsOf(() => buildRig(config, fixture.parts, fixture.images));
+    const carrier = role === 'unit' ? 'faceshift' : 'rear_shift';
+    const matched = problems.some(p => p.code === 'RIG_TURN_SURFACE_MESH_BINDINGS' && p.object === 'config.turn.roles.hair_back' &&
+      p.detail.includes(`through turn carrier "${carrier}"`));
+    return { role, carrier, matched, codes: [...new Set(problems.map(p => p.code))] };
+  });
+  say('WTS28_COUNTER_REFUSES_SHARED_MOVING_UNIT_AND_REAR_ANCESTRY', moving.every(x => x.matched), JSON.stringify(moving));
+
+  const missing = weightedCounterFixture();
+  delete missing.parts.parts[0].depth;
+  const missingConfig = parseConfig(missing.config);
+  const depthProblems = problemsOf(() => buildRig(missingConfig, missing.parts, missing.images));
+  say('WTS29_COUNTER_REQUIRES_ITS_OWN_DEPTH_SHEET',
+    depthProblems.some(p => p.code === 'RIG_TURN_SURFACE_DEPTH_REQUIRED' && p.object === 'config.turn.roles.hair_back'),
+    `counter sheet removed with both ordinary sheets present: ${depthProblems.map(p => p.code).join(', ')}`);
+
+  const region = weightedCounterFixture();
+  delete (region.config.meshes as Record<string, unknown>).hair_back;
+  region.config.regions = { hair_back: 'head' };
+  const kindProblems = problemsOf(() => parseConfig(region.config));
+  say('WTS30_COUNTER_ROLE_REFUSES_AN_ATTACHED_REGION',
+    kindProblems.some(p => p.code === 'CONFIG_TURN_COUNTER_MESH' && p.object === 'config.turn.roles.hair_back'),
+    `an attached region with a depth sheet still requires a weighted mesh for counter: ${kindProblems.map(p => p.code).join(', ')}`);
+
+  const automatic = weightedCounterFixture();
+  const meshes = automatic.config.meshes as Record<string, unknown>;
+  meshes.hair_back = { r: 20, segments: ['back_l', 'back_r'], auto: withPolicyMotion(syntheticPolicy(4)) };
+  const autoProblems = problemsOf(() => parseConfig(automatic.config));
+  say('WTS31_COUNTER_REUSES_AUTO_TOPOLOGY_REFUSAL',
+    autoProblems.length === 1 && autoProblems[0].code === 'CONFIG_TURN_SURFACE_AUTO' && autoProblems[0].object === 'config.turn.roles.hair_back',
+    `replacing the accepted grid with a valid auto policy: ${autoProblems.map(p => p.code).join(', ')}`);
+
+  const alternate = withAssembledSet(weightedCounterFixture(), { name: 'other', parts: ['hair_back'] });
+  const alternateConfig = parseConfig(alternate.config);
+  const alternateProblems = problemsOf(() => buildRig(alternateConfig, alternate.parts, alternate.images));
+  say('WTS32_COUNTER_REFUSES_UNREGISTERED_ALTERNATE_DRAWING',
+    alternateProblems.some(p => p.code === 'RIG_TURN_SURFACE_MESH_ATTACHMENT' && p.object === 'config.turn.roles.hair_back'),
+    `assembled alternate redraws the counter mesh: ${alternateProblems.map(p => p.code).join(', ')}`);
+
+  const only = weightedCounterFixture();
+  only.config.turn = { ...only.turn, roles: { hair_back: 'counter' } };
+  const onlyBuild = buildRig(parseConfig(only.config), only.parts, only.images);
+  const onlyReading = counterDisplacementReading(onlyBuild, only, true);
+  say('WTS33_COUNTER_ONLY_USES_ITS_OWN_REFERENCE', onlyReading.shape && onlyReading.pairs > 0 && onlyReading.errors.world < 0.000003,
+    `no ordinary head surface; the counter ramp median anchors both axes: ${JSON.stringify(onlyReading)}`);
+}
+
 export function runTurnSurfaceChecks(dir: string, say: Say): void {
   runTurnSharedReferenceChecks(say);
   runTurnMixedDepthChecks(say);
   runSleeveSurfaceChecks(say);
   runTurnUnitChecks(say);
   runTurnCoverageChecks(say);
+  runTurnCounterChecks(say);
   const f = weightedSurfaceFixture(), before = JSON.stringify(f.config), built = buildRig(parseConfig(f.config), f.parts, f.images);
   const old = weightedSurfaceFixture(false), plain = buildRig(parseConfig(old.config), old.parts, old.images);
   const sameMeshes = f.parts.parts.every(p => JSON.stringify(meshOf(built, p.name)) === JSON.stringify(meshOf(plain, p.name)));

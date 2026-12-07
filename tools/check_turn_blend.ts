@@ -194,6 +194,7 @@ export function runTurnBlendChecks(say: Say): void {
   explicit.weights[13]=[{bone:'torso',x:0,y:16,weight:0.5},{bone:'crown',x:0,y:-10,weight:0.3},{bone:'other',x:0,y:0,weight:0.2}];
   const missingCode=code(()=>buildRig(parseConfig(absent.config),absent.parts,absent.images)),groupCode=code(()=>buildRig(parseConfig(oneGroup.config),oneGroup.parts,oneGroup.images)),unitCode=code(()=>buildRig(parseConfig(unit.config),unit.parts,unit.images)),outsideCode=code(()=>buildRig(parseConfig(outside.config),outside.parts,outside.images));
   say('BT06_MISSING_DEPTH_GROUP_AND_UNIT_ROLE_REFUSED',missingCode.includes('RIG_TURN_SURFACE_DEPTH_REQUIRED')&&groupCode.includes('RIG_TURN_SURFACE_MESH_GROUPS')&&unitCode.includes('CONFIG_TURN_UNIT_MESH_BONES')&&outsideCode.includes('RIG_TURN_SURFACE_MESH_GROUPS'),`depth=${missingCode}; one group=${groupCode}; unit=${unitCode}; ungrouped=${outsideCode}`);
+  runCounterBlendChecks(say);
   const rotated=structuredClone(b);
   rotated.rig.bones.find(b=>b.name==='torso')!.rotation=37;
   rotated.rig.bones.find(b=>b.name==='crown')!.rotation=-23;
@@ -309,4 +310,45 @@ export function runTurnBlendChecks(say: Say): void {
       code(() => buildRig(parseConfig(outsideNonSurface.config), outsideNonSurface.parts, outsideNonSurface.images)) === '',
     `outside crown region -> ${outsideHit === undefined ? 'none' : `${outsideHit.code}: ${outsideHit.object} — ${outsideHit.detail}`}; outside same-group torso and non-surface part quiet`,
   );
+}
+
+function runCounterBlendChecks(say: Say): void {
+  const turn = {
+    pivot: 16,
+    counter: 0.25,
+    roles: { face: 'surface', neck: 'counter' },
+    body: { pivot: 24, roles: { topwear: 'surface' } },
+  };
+  const groupsRefused = (problems: readonly Problem[]) =>
+    problems.some(p => p.code === 'RIG_TURN_SURFACE_MESH_GROUPS' && p.object === 'counter mesh "neck/neck"');
+  const mixed = blendedTurnFixture();
+  mixed.config.turn = turn;
+  const mixedCfg = parseConfig(mixed.config);
+  const mixedProblems = problemsOf(() => buildRig(mixedCfg, mixed.parts, mixed.images));
+  say('BT21_COUNTER_REFUSES_POSITIVE_HEAD_AND_BODY_BINDINGS', groupsRefused(mixedProblems),
+    `changing the existing blended neck from surface to counter: ${mixedProblems.map(p => p.code).join(', ')}`);
+
+  const f = singleGroupTurnFixture('head', 'head', true);
+  f.config.turn = turn;
+  const b = buildRig(parseConfig(f.config), f.parts, f.images);
+  const att = mesh(b);
+  const zeroBody = att.weights.some(row => row.some(w => w.bone === 'torso' && w.weight === 0));
+  const onlyHead = att.weights.every(row => row.every(w => w.weight <= 0 || w.bone === 'crown'));
+  const targets = (name: string) => (b.motion.animations[name] as unknown as Animation).deform?.filter(d => d.slot === 'neck') ?? [];
+  const counts = ['turn', 'tilt', 'body_turn'].map(name => targets(name).length);
+  say('BT22_ZERO_BODY_INFLUENCE_DOES_NOT_MAKE_COUNTER_BLEND', zeroBody && onlyHead && counts.join(',') === '1,1,0',
+    `counter retains zero-weight torso bindings and emits ${counts.join(', ')} neck timelines for yaw, pitch and body yaw`);
+
+  f.config.turn = { ...turn, body: { ...turn.body, roles: { ...turn.body.roles, neck: 'surface' } } };
+  const doubleCfg = parseConfig(f.config);
+  const doubleProblems = problemsOf(() => buildRig(doubleCfg, f.parts, f.images));
+  say('BT23_COUNTER_REFUSES_A_SECOND_BODY_ROLE_WITHOUT_BLENDING', groupsRefused(doubleProblems),
+    `adding a body surface role to the accepted head-only counter: ${doubleProblems.map(p => p.code).join(', ')}`);
+
+  const bodyLiteral = blendedTurnFixture('none');
+  bodyLiteral.config.turn = { ...turn, roles: { face: 'surface' }, body: { ...turn.body, roles: { ...turn.body.roles, neck: 'counter' } } };
+  const literalProblems = problemsOf(() => parseConfig(bodyLiteral.config));
+  say('BT24_BODY_ROLE_ENUM_REFUSES_COUNTER',
+    literalProblems.length === 1 && literalProblems[0].code === 'CONFIG_TURN_ROLE_UNKNOWN' && literalProblems[0].object === 'config.turn.body.roles.neck',
+    `declaring counter only in the body role map: ${literalProblems.map(p => p.code).join(', ')}`);
 }

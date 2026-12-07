@@ -2597,19 +2597,22 @@ export function buildWaistPairSource(
       }
     }
 
-    const isHeadSurface = cfg.turn?.roles?.[p.name] === 'surface';
+    const headRole = cfg.turn?.roles?.[p.name];
+    const isHeadSurface = headRole === 'surface';
     const isBodySurface = cfg.turn?.body?.roles?.[p.name] === 'surface';
-    if (isHeadSurface || isBodySurface) {
-      const roleField = isHeadSurface ? `config.turn.roles.${p.name}` : `config.turn.body.roles.${p.name}`;
+    const headSampled = isHeadSurface || headRole === 'counter';
+    if (headSampled || isBodySurface) {
+      const role = headSampled ? headRole : 'surface';
+      const roleField = headSampled ? `config.turn.roles.${p.name}` : `config.turn.body.roles.${p.name}`;
       if (cfg.meshes[p.name] !== undefined && configuredAlts.some((a) => (a.parts === undefined || a.parts.includes(p.name)) && !(a.hides ?? []).includes(p.name))) {
-        fail('RIG_TURN_SURFACE_MESH_ATTACHMENT', roleField, `declares an alternate drawing for surface mesh "${p.name}"; alternate drawings need their own registered depth sampling frame`);
+        fail('RIG_TURN_SURFACE_MESH_ATTACHMENT', roleField, `declares an alternate drawing for ${role} mesh "${p.name}"; alternate drawings need their own registered depth sampling frame`);
         continue;
       }
       if (p.depth === undefined || scalar === undefined) {
         fail(
           'RIG_TURN_SURFACE_DEPTH_REQUIRED',
           roleField,
-          `declares role "surface" for "${p.name}", which requires a depth sheet in parts.json; run assemble with config.depth or provide "${p.name}_depth.png"`,
+          `declares role "${role}" for "${p.name}", which requires a depth sheet in parts.json; run assemble with config.depth or provide "${p.name}_depth.png"`,
         );
         for (const [mPart, mSpec] of Object.entries(cfg.meshes)) {
           if ('contour' in mSpec && mSpec.contour.regions !== undefined) {
@@ -4415,7 +4418,8 @@ function turnSurfaceMeshes(
 ) {
   const meshes = [];
   for (const part of Object.keys(cfg.meshes)) {
-    if (cfg.turn?.roles?.[part] !== 'surface' && cfg.turn?.body?.roles?.[part] !== 'surface') continue;
+    const headRole = cfg.turn?.roles?.[part];
+    if (headRole !== 'surface' && headRole !== 'counter' && cfg.turn?.body?.roles?.[part] !== 'surface') continue;
     let firstForPart = true;
     for (const slot of rig.slots) {
       if (slot.name !== part && !slot.name.startsWith(`${part}__island`)) continue;
@@ -4452,7 +4456,8 @@ export function turnNeighbourMeshes(cfg: CharacterConfig, rig: RigSpec, parts: P
   const aliases = new Map<string, string>((rig.stops ?? []).flatMap(s => s.links.map(link => [`${link}_d`, link])));
   const world = computeWorldTransforms(rig.bones.map(b => b.parent === undefined ? b : { ...b, parent: aliases.get(b.parent) ?? b.parent }));
   for (const part of new Set([...Object.keys(cfg.turn?.roles ?? {}), ...Object.keys(cfg.turn?.body?.roles ?? {}), ...(coverage ? parts.parts.map(p => p.name) : [])])) {
-    if (!coverage && cfg.meshes[part] !== undefined && [cfg.turn?.roles?.[part], cfg.turn?.body?.roles?.[part]].includes('surface')) continue;
+    const headRole = cfg.turn?.roles?.[part];
+    if (!coverage && cfg.meshes[part] !== undefined && (headRole === 'surface' || headRole === 'counter' || cfg.turn?.body?.roles?.[part] === 'surface')) continue;
     const record = parts.parts.find(p => p.name === part);
     if (record === undefined) continue;
     const split = cfg.regions[part] !== undefined && cfg.motion.blink?.still?.[part] !== undefined

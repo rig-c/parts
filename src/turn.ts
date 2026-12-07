@@ -230,7 +230,8 @@ export const DEFAULT_HEAD_TURN_PARTS: readonly string[] = [
   'topknot',
 ];
 
-export const TURN_ROLES = ['surface', 'unit', 'rear'] as const;
+export const BODY_TURN_ROLES = ['surface', 'unit', 'rear'] as const;
+export const TURN_ROLES = [...BODY_TURN_ROLES, 'counter'] as const;
 export type TurnRole = (typeof TURN_ROLES)[number];
 
 export const DEFAULT_TURN_PIVOT_25D = 55;
@@ -261,7 +262,7 @@ export function turnUnitBone(part: string): string {
 /** Optional 2.5D body-yaw turn block under `config.turn.body` (#787). */
 export interface TurnBodySpec {
   pivot?: number;
-  roles: Record<string, TurnRole>;
+  roles: Record<string, (typeof BODY_TURN_ROLES)[number]>;
   bone?: string;
   slider?: string;
   counter?: number;
@@ -1710,7 +1711,15 @@ function buildDepth25DTurnGroup(
     }
   >();
   for (const [part, role] of Object.entries(roles)) {
-    if (role !== 'surface') continue;
+    if (role !== 'surface' && role !== 'counter') continue;
+    if (role === 'counter' && !opts.surfaceMeshes?.some(m => m.part === part && m.gridSamples === undefined && m.weights.length > 0)) {
+      problems.push({
+        code: 'CONFIG_TURN_COUNTER_MESH',
+        object: `${group.fieldPrefix}.roles.${part}`,
+        detail: `declares "${part}" as "counter"; a weighted mesh is required`,
+      });
+      continue;
+    }
     const rec = partMap.get(part);
     const art = opts.images.get(part);
     const scalar = rec?.depth === undefined ? undefined : opts.images.get(rec.depth.image);
@@ -1718,7 +1727,7 @@ function buildDepth25DTurnGroup(
       problems.push({
         code: 'RIG_TURN_SURFACE_DEPTH_REQUIRED',
         object: `${group.fieldPrefix}.roles.${part}`,
-        detail: `declares role "surface" for "${part}", which requires a depth sheet in parts.json; run assemble with config.depth or provide "${part}_depth.png"`,
+        detail: `declares role "${role}" for "${part}", which requires a depth sheet in parts.json; run assemble with config.depth or provide "${part}_depth.png"`,
       });
       continue;
     }
@@ -1742,7 +1751,12 @@ function buildDepth25DTurnGroup(
   }
   if (problems.length > startProblems) return [];
 
-  const primarySurface = (group.useEyeLandmarksForZRef ? surfaceSheets.get('face') : undefined) ?? [...surfaceSheets.values()][0];
+  // Counter meshes use the existing surface reference whenever one is present.
+  const firstSurface = Object.keys(roles).find(part => roles[part] === 'surface');
+  const primarySurface =
+    (group.useEyeLandmarksForZRef && roles.face === 'surface' ? surfaceSheets.get('face') : undefined) ??
+    (firstSurface === undefined ? undefined : surfaceSheets.get(firstSurface)) ??
+    [...surfaceSheets.values()][0];
   // Units already use this anchor. Surfaces must share it too: subtracting
   // each sheet's own eye sample or median erases their relative placement.
   if (primarySurface !== undefined) {
@@ -2119,6 +2133,7 @@ function buildDepth25DTurnGroup(
       }>;
     }> = [];
     for (const [part, { rec, ext, zRef }] of surfaceSheets) {
+      const role = roles[part];
       const boundarySample = boundarySamples.get(part);
       const authored = opts.surfaceMeshes?.filter((m) => m.part === part) ?? [];
       // Core grids already expose their exact topology as neighbour support.
@@ -2140,14 +2155,14 @@ function buildDepth25DTurnGroup(
             for (const w of row) {
               const frame = world.get(setup.resolve(w.bone));
               if (frame === undefined) {
-                problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `surface mesh "${mesh.slot}/${mesh.attachment}" vertex ${index}`, detail: `names missing bone "${w.bone}"; every influence must resolve in the final setup` });
+                problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `${role} mesh "${mesh.slot}/${mesh.attachment}" vertex ${index}`, detail: `names missing bone "${w.bone}"; every influence must resolve in the final setup` });
                 continue;
               }
               // A unit/rear mesh sharing this root would move our bindings too.
               let ancestor = setup.bones.find((b) => b.name === setup.resolve(w.bone));
               while (ancestor !== undefined && mesh.gridSamples === undefined) {
                 if ([FACESHIFT_BONE, REAR_SHIFT_BONE, BODYSHIFT_BONE, BODY_REAR_SHIFT_BONE].includes(ancestor.name)) {
-                  problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `${group.fieldPrefix}.roles.${part}`, detail: `binds "${w.bone}" through turn carrier "${ancestor.name}" shared with another role; surface mesh bindings must retain their authored frame` });
+                  problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `${group.fieldPrefix}.roles.${part}`, detail: `binds "${w.bone}" through turn carrier "${ancestor.name}" shared with another role; ${role} mesh bindings must retain their authored frame` });
                   break;
                 }
                 ancestor = setup.bones.find((b) => b.name === ancestor?.parent);
@@ -2156,14 +2171,16 @@ function buildDepth25DTurnGroup(
               wx += x * w.weight; wy += y * w.weight; total += w.weight;
             }
             if (!Number.isFinite(total) || Math.abs(total - 1) > 0.0001) {
-              problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `surface mesh "${mesh.slot}/${mesh.attachment}" vertex ${index}`, detail: `has influence sum ${total}; weights closing at 1 are required to sample a setup position` });
+              problems.push({ code: 'RIG_TURN_SURFACE_MESH_BINDINGS', object: `${role} mesh "${mesh.slot}/${mesh.attachment}" vertex ${index}`, detail: `has influence sum ${total}; weights closing at 1 are required to sample a setup position` });
             }
             const [cx, cy] = setupToPaintingPoint([wx, wy], mesh.canvas, mesh.canvas);
             const point = mesh.gridSamples?.[index] ?? [cx, cy];
             const level = boundarySample?.(point[0], point[1]) ?? sampleDepthFloat(ext, point[0] - rec.x, point[1] - rec.y);
             const z = levelToDepthZ(level, rec.depth);
             // Grid carrier tracks already contribute pivot-zRef once.
-            return { row, depth: mesh.gridSamples === undefined ? pivot + z - zRef : z };
+            const depth = role === 'counter' ? z - zRef - counter * pivot
+              : mesh.gridSamples === undefined ? pivot + z - zRef : z;
+            return { row, depth };
           });
           if (problems.length > startProblems || !active) continue;
           const coverDepths = bandCoverDepthsByPart.get(part);
@@ -2263,7 +2280,7 @@ function buildDepth25DTurnGroup(
               const v = generated === undefined ? [key?.vertices?.[at], key?.vertices?.[at + 1]] : toBoneLocalVector(frame, generated[2 * vi], generated[2 * vi + 1]);
               // Surface fields require an emitted vertex run (or Core's grid
               // transform); absence is never interpreted as target depth.
-              if (roles[mesh.part] === 'surface' && (v[0] === undefined || v[1] === undefined)) return [NaN, NaN];
+              if ((roles[mesh.part] === 'surface' || roles[mesh.part] === 'counter') && (v[0] === undefined || v[1] === undefined)) return [NaN, NaN];
               const dx = f32(v[0] ?? 0), dy = f32(v[1] ?? 0), c = carried(w.bone);
               x += (frame.a * dx + frame.b * dy + c[0]) * w.weight;
               y += (frame.c * dx + frame.d * dy + c[1]) * w.weight; at += 2;
@@ -2583,6 +2600,13 @@ export function buildDepth25DTurn(
   // A part's role covers every island, but each attachment keeps its own mask.
   // Without a blended attachment the explicit role still owns the legacy path.
   const surfaceMeshes = classified?.map(({ mesh, groups, outside }) => {
+    if (opts.turn.roles?.[mesh.part] === 'counter' && (blended.has(mesh.part) || opts.turn.body?.roles[mesh.part] !== undefined)) {
+      problems.push({
+        code: 'RIG_TURN_SURFACE_MESH_GROUPS', object: `counter mesh "${mesh.slot}/${mesh.attachment}"`,
+        detail: 'requires a single head turn field; a counter mesh cannot blend head and body bindings or declare a body turn role',
+      });
+      return mesh;
+    }
     if (!blended.has(mesh.part)) return mesh;
     if (opts.turn.roles === undefined || opts.turn.body === undefined || outside.size > 0 || descends(bodyRoot, 'head')) {
       problems.push({
