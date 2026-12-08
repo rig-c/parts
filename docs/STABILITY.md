@@ -934,7 +934,7 @@ part name, `[i]` an entry of a list):
 - **turn.boundaryDepths.&lt;part&gt;**, when an object — required: `neighbour`, `band` (issue #1342)
 - **turn.body.boundaryDepths.&lt;part&gt;**, when an object — required: `neighbour`, `band` (issue #1342)
 - **turn.depths.&lt;part&gt;** — a See-through depth
-- **turn.roles.&lt;part&gt;** — `"surface"`, `"unit"` or `"rear"` (issue #763)
+- **turn.roles.&lt;part&gt;** — `"surface"`, `"unit"`, `"rear"` (issue #763) or weighted-mesh `"counter"` (issue #1728; [per-layer depth sheets](AUTHORING.md#per-layer-depth-sheets-773))
 - **turn.unitDepths.&lt;part&gt;** — a calibrated world depth in rig pixels (issue #763)
 - **turn.body**, when an object — required: `roles`, `pivot` (when `turn.pivot` is absent); optional: `bone`, `slider`, `counter`, `grid`, `unitDepths`, `boundaryDepths` (issue #787)
 - **turn.body.roles.&lt;part&gt;** — `"surface"`, `"unit"` or `"rear"` (issue #787)

@@ -110,7 +110,7 @@ import { parseReceiptProducer } from './receiptproducer.ts';
 import { type EditorReceipts, SHA256_PATTERN, SHA256_RULE } from './editreceipt.ts';
 import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, type PosePoints, scaledPoints, SKELETON_NAMES, type SkeletonName } from './skeleton.ts';
 import { acceptedTagNames, AUTHOR_LABEL_RULE, AUTHOR_PREFIX, readLayerTag } from './tags.ts';
-import { BODYSHIFT_BONE, BODY_REAR_SHIFT_BONE, BODY_YAW_DIAL_BONE, EAR_DEPTH_RANGE, FACESHIFT_BONE, FACE_DEFORM_FRACTIONS, FACE_DEFORM_RANGES, FACE_RATED_PITCH_BAND, FACE_RATED_YAW_BAND, type FaceDeformKey, PITCH_DIAL_BONE, REAR_SHIFT_BONE, TURN_BONE, TURN_ROLES, type TurnRole, type TurnSpec, YAW_DIAL_BONE, turnNearest, turnSurfaceBone, turnUnitBone } from './turn.ts';
+import { BODYSHIFT_BONE, BODY_TURN_ROLES, BODY_REAR_SHIFT_BONE, BODY_YAW_DIAL_BONE, EAR_DEPTH_RANGE, FACESHIFT_BONE, FACE_DEFORM_FRACTIONS, FACE_DEFORM_RANGES, FACE_RATED_PITCH_BAND, FACE_RATED_YAW_BAND, type FaceDeformKey, PITCH_DIAL_BONE, REAR_SHIFT_BONE, TURN_BONE, TURN_ROLES, type TurnRole, type TurnSpec, YAW_DIAL_BONE, turnNearest, turnSurfaceBone, turnUnitBone } from './turn.ts';
 export type { TurnSpec };
 import { FLOOR_FORMS, type FloorForm, type MeshInfluences } from './weights.ts';
 
@@ -1065,7 +1065,7 @@ export function turnMovingPartPair<C extends Pick<ConfigConstraint, 'type'> & { 
       const rB = g.roles[b] ?? g.roles[baseName(b)];
       if (rA === undefined && rB === undefined) continue;
       if (rA !== rB) return true;
-      if (rA === 'surface') return true;
+      if (rA === 'surface' || rA === 'counter') return true;
       if (rA === 'unit' && (isMeshPart(a) || isMeshPart(b) || !sameNonEmptyBones(bA, bB))) return true;
       const ud = g.unitDepths;
       if (ud !== undefined) {
@@ -5306,12 +5306,12 @@ function checkTurn(
   // The auto motion gate swaps in the unreduced source but retains the motion.
   // A depth surface's numeric deform belongs to the emitted topology and its
   // influence order; it cannot also describe that reference attachment.
-  const checkSurfaceMeshMode = (part: string, roleAt: string): void => {
+  const checkSurfaceMeshMode = (part: string, roleAt: string, role: 'surface' | 'counter'): void => {
     if (isPlainObject(rawMeshes) && isPlainObject(rawMeshes[part]) && 'auto' in rawMeshes[part]) {
       c.fail(
         'CONFIG_TURN_SURFACE_AUTO',
         roleAt,
-        `declares "${part}" as "surface", but config.meshes.${part} uses auto; depth-turn deform keys target the emitted mesh, while auto's motion gate also builds its unreduced source with the same motion; use grid or contour for config.meshes.${part} to keep the depth turn`,
+        `declares "${part}" as "${role}", but config.meshes.${part} uses auto; depth-turn deform keys target the emitted mesh, while auto's motion gate also builds its unreduced source with the same motion; use grid or contour for config.meshes.${part} to keep the depth turn`,
       );
     }
   };
@@ -5475,7 +5475,7 @@ function checkTurn(
   if ('roles' in o) {
     const r = o.roles;
     if (!isPlainObject(r) || Object.keys(r).length === 0) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.roles`, `is ${show(r)}; a non-empty object of part name -> ("surface" | "unit" | "rear") is required`);
+      c.fail('CONFIG_FIELD_TYPE', `${at}.roles`, `is ${show(r)}; a non-empty object of part name -> ("surface" | "unit" | "rear" | "counter") is required`);
     } else {
       const surfaceParts: string[] = [];
       const unitMeshParts: string[] = [];
@@ -5491,7 +5491,14 @@ function checkTurn(
         } else {
           if (role === 'surface') {
             surfaceParts.push(part);
-            checkSurfaceMeshMode(part, `${at}.roles.${part}`);
+            checkSurfaceMeshMode(part, `${at}.roles.${part}`, role);
+          } else if (role === 'counter') {
+            const roleAt = `${at}.roles.${part}`;
+            if (!meshParts.has(part)) {
+              c.fail('CONFIG_TURN_COUNTER_MESH', roleAt, `declares "${part}" as "counter"; a weighted mesh is required`);
+            } else {
+              checkSurfaceMeshMode(part, roleAt, role);
+            }
           }
           if (role === 'unit') {
             if (part === 'ear_r' || part === 'ear_l') earParts.push(part);
@@ -5535,8 +5542,8 @@ function checkTurn(
           }
         }
       }
-      if (surfaceParts.length === 0) {
-        c.fail('CONFIG_TURN_SURFACE_REQUIRED', `${at}.roles`, 'declares no part with role "surface"; at least one surface part (such as "face") is required for 2.5D head turn');
+      if (surfaceParts.length === 0 && !Object.values(r).includes('counter')) {
+        c.fail('CONFIG_TURN_SURFACE_REQUIRED', `${at}.roles`, 'declares no part with role "surface" or "counter"; 2.5D head turn requires a surface part (such as "face") or a weighted counter mesh');
       }
       for (const ear of earParts) {
         const earIdx = parts.indexOf(ear);
@@ -5620,11 +5627,11 @@ function checkTurn(
           if (!attached.has(part)) {
             c.fail('CONFIG_NAME_RESOLVES', `${bAt}.roles.${part}`, `names "${part}", which neither config.meshes nor config.regions attaches; a part the rig draws is required`);
           }
-          if (typeof role !== 'string' || !(TURN_ROLES as readonly string[]).includes(role)) {
-            c.fail('CONFIG_TURN_ROLE_UNKNOWN', `${bAt}.roles.${part}`, `is ${show(role)}; expected one of ${TURN_ROLES.map((x) => `"${x}"`).join(', ')}`);
+          if (typeof role !== 'string' || !(BODY_TURN_ROLES as readonly string[]).includes(role)) {
+            c.fail('CONFIG_TURN_ROLE_UNKNOWN', `${bAt}.roles.${part}`, `is ${show(role)}; expected one of ${BODY_TURN_ROLES.map((x) => `"${x}"`).join(', ')}`);
           } else if (role === 'surface') {
             bodySurfaceParts.push(part);
-            checkSurfaceMeshMode(part, `${bAt}.roles.${part}`);
+            checkSurfaceMeshMode(part, `${bAt}.roles.${part}`, role);
           } else if (role === 'unit' && meshParts.has(part)) {
             bodyUnitMeshParts.push(part);
             if (bones.has(bodyRoot)) {
