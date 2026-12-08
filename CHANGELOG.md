@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.81.0 (2026-12-08)
+
+A head can now turn a weighted mesh against the face without losing the mesh's own depth. Back hair, for example, can sway opposite to the face and still bend by depth. Configurations that do not declare the new role build byte-identical output.
+
+**Read before upgrading:**
+
+* **New `turn.roles` value `"counter"`, for a weighted mesh part.** The part keeps its sampled per-vertex depth. That depth is offset by the counter fraction, `z − zRef − turn.counter · pivot`, so the part turns against the face and still bends by depth. The part stays on its authored bones, skinning and physics constraints. It is not moved onto the `rear_shift` carrier, and only a `"rear"` part creates that carrier. When a `"surface"` part is present, it supplies the head reference depth; otherwise the first `"counter"` part does. `"counter"` is a head role only, so `turn.body.roles` still accepts `"surface"`, `"unit"` and `"rear"`. ([#1728](https://github.com/rig-c/parts/issues/1728))
+* **Refusals for `"counter"`.** `CONFIG_TURN_COUNTER_MESH` (new) refuses the role on a part that is not a weighted mesh. `RIG_TURN_SURFACE_MESH_BINDINGS` refuses a counter mesh weighted through a unit or rear carrier. `RIG_TURN_SURFACE_MESH_GROUPS` refuses one with positive head and torso weights, or with a body turn role. A surface mesh may share a bone chain with a counter mesh. The depth-sheet, alternate-attachment and auto-mesh checks for `"surface"` apply to `"counter"` too.
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.81.0`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.80.0 (2026-12-06)
 
 A consumer can now ask, before it prints a compose command, whether each scene character's placed box leaves the canvas. Compose's output and refusals are unchanged.
