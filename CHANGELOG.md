@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.81.1 (2026-12-12)
+
+Three fixes for refusals the documented authoring loop ran into. Configurations that never hit those refusals build byte-identical output.
+
+**Read before upgrading:**
+
+* **The assembly digest binds only the setup-painting inputs that assembly reads.** These are `setup_painting.figure_mask` (PNG bytes and declared SHA-256) under `ground: "busy"` with `project: "visible"`, and `setup_painting.rgb_tolerance` when a seeded region take reads it. Editing `required`, region names, boxes or order, `max_pixels`, the backdrop, extensions or notes no longer marks assembled parts stale. When a saved stamp contains the legacy `requirements.setup_painting` row, run `assemble` once to upgrade it; `ASSEMBLY_CONFIG_STALE` names that cause and that command. The stamp keeps its shape. ([#1734](https://github.com/rig-c/parts/issues/1734))
+* **`comfy plate --mask-from seethrough:` accepts a run made from `rig-parts inputs`' padded square.** The plate rebuilds the exact `st_input_full.png` from the supplied painting and accepts the run only when its hash matches the run's `image_sha256`. It then samples the square mask back onto the painting grid, so the run needs no second See-through pass. `figure-mask:` still reads the assemble output's `rig/` child; the help, AUTHORING and `PLATE_MASK_SOURCE` now name that folder. ([#1733](https://github.com/rig-c/parts/issues/1733))
+* **`depth-apply` with `source: "normals"` accepts a face with corner-only rim pixels.** Single pixels that touch the sole four-connected body only at a corner are left out of the integration raster. The part PNG and the normalisation support keep them. Two bodies, a detached pixel and a corner blob are still refused with `DEPTH_NORMAL_ISLANDS`. ([#1732](https://github.com/rig-c/parts/issues/1732))
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.81.1`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.81.0 (2026-12-08)
 
 A head can now turn a weighted mesh against the face without losing the mesh's own depth. Back hair, for example, can sway opposite to the face and still bend by depth. Configurations that do not declare the new role build byte-identical output.
