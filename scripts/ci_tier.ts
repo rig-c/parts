@@ -197,7 +197,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/layers.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layer reader owned by layers-wrapper, layers-psd, corpus' },
   { pattern: 'src/tags.ts', suites: ['layers-wrapper', 'layers-psd', 'plausibility', 'tree'], why: 'tag vocabulary owned by layers-* and plausibility' },
   { pattern: 'src/sheet.ts', suites: ['sheet', 'tree'], why: 'contact sheet renderer owned by sheet suite' },
-  { pattern: 'src/inputs.ts', suites: ['inputs', 'inputs-examples', 'tree'], why: 'inputs reader owned by inputs and inputs-examples' },
+  { pattern: 'src/inputs.ts', suites: ['inputs', 'inputs-examples', 'comfy', 'tree'], why: 'inputs generation and exact See-through plate source binding' },
   { pattern: 'src/graphs.ts', suites: ['prompt', 'comfy', 'tree'], why: 'workflow graph builder owned by prompt and comfy' },
   { pattern: 'src/guide.ts', suites: ['tree', 'config-write'], why: 'guide reader owned by tree (TY16/TY17) and config-write' },
   { pattern: 'src/errors.ts', suites: ['tree', 'config'], why: 'PartsError and failLine owned by tree (TY16/TY17) and config' },

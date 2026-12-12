@@ -205,6 +205,27 @@ const plate = (url: string, out: string, graph: 'lama' | 'core', mask: string | 
 /** Issue #1230: the background plate's flags with `--mode occluder`, no --mask-from, and the occluder named. */
 const occluderPlate = (url: string, out: string, occluder: string, extra: string[] = []): string[] =>
   [...plate(url, out, 'lama', null).map((x, i, all) => (x === 'background' && all[i - 1] === '--mode' ? 'occluder' : x)), '--occluder', occluder, ...extra];
+// The README's inputs -> comfy seethrough path, with an odd white pad.
+const paddedPath = join(work, 'plate-padded-inputs', 'st_input_full.png');
+const unpaddedPath = join(work, 'plate-unpadded.png');
+const changedUnpaddedPath = join(work, 'plate-unpadded-other.png');
+{
+  const painting = decodePngBytes(readFileSync(platePainting), platePainting);
+  const unpadded = { ...painting, height: painting.height - 1, data: painting.data.slice(0, (painting.height - 1) * painting.width * 4) };
+  writeFileSync(unpaddedPath, encodePngBytes(unpadded));
+  unpadded.data[0] ^= 1;
+  writeFileSync(changedUnpaddedPath, encodePngBytes(unpadded));
+  const inputs = await cli(['inputs', '--source', unpaddedPath, '--config', join(work, 'config.json'), '--out', join(work, 'plate-padded-inputs')]);
+  if (inputs.status !== 0) throw new Error(inputs.out);
+}
+const paddedRun = (url: string, out: string, resolution: string): string[] => [
+  'comfy', 'seethrough', '--image', paddedPath, '--out', out, '--host', url, '--resolution', resolution,
+  '--steps', '3', '--seed', '7', '--offload', '--wait', '2', ...fast,
+];
+const foreground = (painting: string, source: string, out: string): string[] => [
+  'comfy', 'plate', '--mode', 'foreground', '--painting', painting, '--mask-from', source, '--out', out,
+];
+
 const scenarios: Scenario[] = [
   { name: 'st-ok', mode: 'ok', args: (u, o) => st(u, o) },
   // The guide supplies image/out/host only: a config beside the command is not discovered.
@@ -253,6 +274,12 @@ const scenarios: Scenario[] = [
   { name: 'plate-bad-sha', mode: 'ok', args: (u, o) => plate(u, o, 'lama', undefined, [], '2', 'not-a-hash') },
   { name: 'plate-no-sha', mode: 'ok', args: (u, o) => plate(u, o, 'lama', undefined, [], '2', null) },
   { name: 'plate-fg', mode: 'ok', args: (_u, o) => ['comfy', 'plate', '--mode', 'foreground', '--painting', platePainting, '--mask-from', `figure-mask:${figureMaskDir}`, '--out', o] },
+  { name: 'plate-figure-root', mode: 'ok', args: (_u, o) => foreground(platePainting, `figure-mask:${figureMaskRoot}`, o) },
+  { name: 'st-padded', mode: 'ok', args: (u, o) => paddedRun(u, o, String(CANVAS.w)) },
+  { name: 'st-padded-nonsquare-grid', mode: 'ok', args: (u, o) => paddedRun(u, o, '512') },
+  { name: 'plate-unpadded', mode: 'ok', args: (_u, o) => foreground(unpaddedPath, `seethrough:${join(work, 'st-padded')}`, o) },
+  { name: 'plate-unpadded-other', mode: 'ok', args: (_u, o) => foreground(changedUnpaddedPath, `seethrough:${join(work, 'st-padded')}`, o) },
+  { name: 'plate-unpadded-nonsquare-grid', mode: 'ok', args: (_u, o) => foreground(unpaddedPath, `seethrough:${join(work, 'st-padded-nonsquare-grid')}`, o) },
   { name: 'plate-fg-no-mask', mode: 'ok', args: (_u, o) => ['comfy', 'plate', '--mode', 'foreground', '--painting', platePainting, '--out', o] },
   { name: 'plate-unstamped', mode: 'ok', args: (u, o) => plate(u, o, 'lama', `figure-mask:${join(unstampedRoot, 'rig')}`) },
   { name: 'plate-stale-mask', mode: 'ok', args: (u, o) => plate(u, o, 'lama', `figure-mask:${join(staleRoot, 'rig')}`) },

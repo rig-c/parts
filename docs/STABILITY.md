@@ -1411,7 +1411,11 @@ See-through run metadata (`meta.json`, written by `comfy seethrough`) includes
 directory) (issue #1188, additive under *What "stable" means here*). `comfy
 plate` with `--mask-from seethrough:<dir>` binds every layer file read and
 `--painting` against those hashes and refuses a legacy `meta.json` that lacks
-them.
+them. For a run without `input_transform`, the plate also accepts a match
+against the exact `st_input_full.png` bytes regenerated from the painting by
+the same raster and PNG writers as `inputs`. On this path the run canvas must
+be square. The offsets are those of the centred white padding, and the scale
+is the run canvas side divided by the padded input side.
 
 When the wrapper supplies readable writer depth for every drawn layer, the
 adapter also emits a [visibility record](AUTHORING.md#see-through-layer-visibility)
@@ -1443,8 +1447,8 @@ dropped at `LoadImage`.
 For each source pixel `(x,y)`, the inverse samples the layer union at
 `floor((x+left+0.5)*scale), floor((y+top+0.5)*scale)`.
 Exactness holds for representable masks, and detail below the See-through
-grid's resolution is not recovered. Missing records on another grid and
-invalid records refuse `PLATE_MASK_GRID`, while mismatched source bytes
+grid's resolution is not recovered. Unsupported grids and invalid transform
+records refuse `PLATE_MASK_GRID`, while mismatched source bytes
 refuse `PLATE_MASK_PAINTING`. Existing runs are never backfilled.
 
 Revision ancestry is additive (issue #531): a previous root `remesh.json` or

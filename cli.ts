@@ -986,8 +986,10 @@ usage:
                     [--host <url>] [--wait 1800] [--timeout 3600] [--poll 3]
       A step-4 plate with a receipt: <out>/plate.png, mask.png and receipt.json
       (spec rig-parts-plate-receipt/1). The mask comes from a source only — the
-      figure layers of a See-through run, an assemble scene figure, a receipted
-      matte, or an assemble-backed manifest with explicit component roles.
+      figure layers of a See-through run on the painting or on inputs'
+      st_input_full.png (for the padded square, pass the original --painting);
+      the assemble output's rig/ child from assemble with config.scene;
+      a receipted matte; or an assemble-backed manifest with explicit component roles.
       background grows on the painting grid and clips declared background prop
       pixels from a classified source before inpainting on a ComfyUI
       box (--graph lama, the default: the inpaint pack's LaMa model, --model

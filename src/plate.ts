@@ -12,7 +12,7 @@
  * - `seethrough:<dir>`: a See-through run in the wrapper form (`layers.json`
  *   and `parts/`), the figure being every drawn layer's alpha above
  *   `OPAQUE_ALPHA_ABOVE`, on the run's own canvas;
- * - `figure-mask:<dir>`: an assemble output whose `parts.json` declares a
+ * - `figure-mask:<dir>`: an assemble output's `rig/` child whose `parts.json` declares a
  *   `scene`, the figure being the `figure_rig.png` assemble wrote beside it
  *   (opaque white inside the figure, opaque black outside);
  * - `matte:<dir>`: a model mask whose receipt binds both raw and final masks
@@ -40,6 +40,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { sourceInRig } from './assemble.ts';
 import { PartsError, type Problem } from './errors.ts';
 import type { Graph } from './graphs.ts';
+import { makeInputs, type SquarePad } from './inputs.ts';
 import { type LayerSet, OPAQUE_ALPHA_ABOVE, readWrapperLayers } from './layers.ts';
 import { FIGURE_MASK_FILE, PAINTING_IN_RIG_FILE } from './parts.ts';
 import { readClassifiedPlateMask } from './platecomponents.ts';
@@ -143,7 +144,7 @@ export function coreCfg(value: number | string | undefined, graph: PlateGraph): 
 export function parseMaskFrom(value: string | undefined): { source: MaskSource; dir: string } {
   if (value === undefined) {
     fail('PLATE_MASK_SOURCE', '--mask-from',
-      'is absent; a source mask is required — seethrough:<run dir> (run comfy seethrough on the painting), ' +
+      'is absent; a source mask is required — seethrough:<run dir> (run comfy seethrough on the painting or inputs\' st_input_full.png), ' +
       'figure-mask:<assemble rig dir> (run assemble with config.scene), matte:<matte out dir> (run comfy matte), ' +
       'or classified:<manifest.json> (declare roles for the assemble mask); a hand-drawn mask is not taken');
   }
@@ -174,10 +175,10 @@ function maskRecord(path: string, code: string, remedy = 're-run assemble'): { r
 /**
  * comfy seethrough writes meta.json with image_sha256 and per-layer {path, sha256}.
  * A missing or legacy meta without hashes is refused by name, every layer file
- * readWrapperLayers read must match its recorded entry in meta.json, and the
- * supplied --painting bytes must match image_sha256.
+ * readWrapperLayers read must match its recorded entry in meta.json, and
+ * image_sha256 must match the supplied --painting or the full input made from it.
  */
-function bindSeeThroughSource(dir: string, set: LayerSet, paintingBytes: Uint8Array | undefined): Record<string, unknown> {
+function bindSeeThroughSource(dir: string, set: LayerSet, paintingBytes: Uint8Array | undefined, painting: Raster | undefined): { transform: unknown; fullPad?: SquarePad } {
   const root = resolve(dir);
   const metaPath = join(root, 'meta.json');
   const { record: meta } = maskRecord(metaPath, 'PLATE_MASK_RUN', 're-run comfy seethrough');
@@ -212,10 +213,14 @@ function bindSeeThroughSource(dir: string, set: LayerSet, paintingBytes: Uint8Ar
     fail('PLATE_MASK_PAINTING', metaPath, 'the supplied painting bytes are required to compare with meta.json image_sha256');
   }
   const actualPainting = sha256(paintingBytes);
-  if (actualPainting !== meta.image_sha256) {
-    fail('PLATE_MASK_PAINTING', metaPath, `records image_sha256 ${meta.image_sha256}; the supplied painting has sha256 ${actualPainting} — use the painting this comfy seethrough run read`);
+  if (actualPainting === meta.image_sha256) return { transform: meta.input_transform };
+  if (meta.input_transform === undefined && painting !== undefined && painting.data.every((v, i) => i % 4 !== 3 || v === 255)) {
+    const { full, padLeft, padTop } = makeInputs(painting, {}, metaPath);
+    if (sha256(encodePngBytes(full)) === meta.image_sha256) {
+      return { transform: undefined, fullPad: { side: full.width, left: padLeft, top: padTop } };
+    }
   }
-  return meta;
+  return fail('PLATE_MASK_PAINTING', metaPath, `records image_sha256 ${meta.image_sha256}; the supplied painting has sha256 ${actualPainting} — use the PNG this comfy seethrough run read or the original painting used by inputs to make st_input_full.png`);
 }
 
 /**
@@ -285,7 +290,7 @@ export function readSourceMask(source: MaskSource, dir: string, width: number, h
     return mask;
   }
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    fail('PLATE_MASK_SOURCE', `${source}:${dir}`, `is not a directory; ${source === 'seethrough' ? 'a See-through run directory (from `rig-parts comfy seethrough`)' : source === 'matte' ? 'a comfy matte directory with receipt.json, model-mask.png and mask.png' : 'an assemble output directory with parts.json and figure_rig.png'} is required`);
+    fail('PLATE_MASK_SOURCE', `${source}:${dir}`, `is not a directory; ${source === 'seethrough' ? 'a See-through run directory (from `rig-parts comfy seethrough`)' : source === 'matte' ? 'a comfy matte directory with receipt.json, model-mask.png and mask.png' : "the assemble output's rig/ child with parts.json and figure_rig.png"} is required`);
   }
   if (source === 'matte') {
     const mask = readMatteSource(dir, paintingBytes, width, height);
@@ -293,16 +298,18 @@ export function readSourceMask(source: MaskSource, dir: string, width: number, h
   }
   let inside: Uint8Array = new Uint8Array(width * height);
   if (source === 'seethrough') {
-    if (!existsSync(join(dir, 'layers.json'))) fail('PLATE_MASK_SOURCE', `${source}:${dir}`, 'holds no layers.json; the figure layers of a See-through run are required — run `rig-parts comfy seethrough` on the painting first');
+    if (!existsSync(join(dir, 'layers.json'))) fail('PLATE_MASK_SOURCE', `${source}:${dir}`, "holds no layers.json; pass the run directory from comfy seethrough on the painting or on inputs' st_input_full.png");
     const set = readWrapperLayers(dir);
-    const meta = bindSeeThroughSource(dir, set, paintingBytes);
-    const transform = meta.input_transform;
-    const mapped = transform !== undefined && isSeeThroughTransform(transform, width, height, set.canvas.w, set.canvas.h);
-    if ((transform !== undefined && !mapped) || (!mapped && (set.canvas.w !== width || set.canvas.h !== height))) {
-      fail('PLATE_MASK_GRID', `${source}:${dir}`, `is a ${set.canvas.w}x${set.canvas.h} canvas; the painting's ${width}x${height} is required — a valid recorded input_transform is required for another grid; re-run comfy seethrough on the painting`);
-    }
+    const { transform, fullPad } = bindSeeThroughSource(dir, set, paintingBytes, painting);
     const maskWidth = set.canvas.w;
     const maskHeight = set.canvas.h;
+    const mapped = isSeeThroughTransform(transform, width, height, maskWidth, maskHeight) ? transform : undefined;
+    const gridMatches = fullPad !== undefined
+      ? maskWidth === maskHeight && maskWidth > 0
+      : transform === undefined ? maskWidth === width && maskHeight === height : mapped !== undefined;
+    if (!gridMatches) {
+      fail('PLATE_MASK_GRID', `${source}:${dir}`, `is a ${maskWidth}x${maskHeight} canvas for a ${width}x${height} painting — use a matching grid, a valid recorded input_transform, or a square run from inputs' exact st_input_full.png`);
+    }
     inside = new Uint8Array(maskWidth * maskHeight);
     for (const l of set.layers) {
       const w = l.right - l.left;
@@ -316,10 +323,15 @@ export function readSourceMask(source: MaskSource, dir: string, width: number, h
         }
       }
     }
-    if (mapped) inside = inverseSeeThroughMask(inside, transform);
+    if (mapped !== undefined) inside = inverseSeeThroughMask(inside, mapped);
+    if (fullPad !== undefined) {
+      inside = inverseSeeThroughMask(inside, {
+        source: [width, height], target: [maskWidth, maskHeight], pad: [fullPad.left, fullPad.top], scale: maskWidth / fullPad.side,
+      });
+    }
   } else {
     const partsPath = join(dir, 'parts.json');
-    if (!existsSync(partsPath)) fail('PLATE_MASK_SOURCE', `${source}:${dir}`, 'holds no parts.json; an assemble output with config.scene is required — run `assemble` on the painting first');
+    if (!existsSync(partsPath)) fail('PLATE_MASK_SOURCE', `${source}:${dir}`, "holds no parts.json; pass the assemble output's rig/ child from assemble with config.scene");
     const { record: parts, bytes: partsBytes } = maskRecord(partsPath, 'PLATE_MASK_SOURCE');
     const scene = parts.scene;
     if (typeof scene !== 'object' || scene === null || (scene as Record<string, unknown>).figure_mask !== FIGURE_MASK_FILE) {

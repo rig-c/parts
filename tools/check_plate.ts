@@ -622,9 +622,52 @@ function cutFillMaskScaleChecks(say: Say): void {
   );
 }
 
+function documentedSourceChecks(dir: string, results: Record<string, PlateHarnessResult>, say: Say): void {
+  const padded = results['st-padded'];
+  const accepted = results['plate-unpadded'];
+  const other = results['plate-unpadded-other'];
+  const badGrid = results['plate-unpadded-nonsquare-grid'];
+  let matches = false;
+  let figurePixels = 0;
+  if (accepted?.status === 0 && results['plate-fg-concurrent-a']?.status === 0) {
+    const mask = decodePngBytes(readFileSync(join(dir, 'plate-unpadded', 'mask.png')), 'mapped mask');
+    const reference = decodePngBytes(readFileSync(join(dir, 'plate-fg-concurrent-a', 'mask.png')), 'unpadded reference mask');
+    figurePixels = mask.data.filter((v, i) => i % 4 === 0 && v === 255).length;
+    matches = mask.width === reference.width && mask.height === reference.height - 1 &&
+      figurePixels > 0 && mask.data.every((v, i) => v === reference.data[i]);
+  }
+  const meta = padded?.status === 0 ? JSON.parse(readFileSync(join(dir, 'st-padded', 'meta.json'), 'utf8')) as Record<string, unknown> : {};
+  const paddedHash = sha256(readFileSync(join(dir, 'plate-padded-inputs', 'st_input_full.png')));
+  const otherRefused = other?.status === 1 && failLine(other.out, 'PLATE_MASK_PAINTING') !== null && !existsSync(join(dir, 'plate-unpadded-other'));
+  const gridRefused = results['st-padded-nonsquare-grid']?.status === 0 && badGrid?.status === 1 &&
+    failLine(badGrid.out, 'PLATE_MASK_GRID') !== null && !existsSync(join(dir, 'plate-unpadded-nonsquare-grid'));
+  say('PB29_INPUTS_PADDED_SEETHROUGH_MASK_BINDS_AND_MAPS_BACK_TO_THE_PAINTING',
+    matches && meta.image_sha256 === paddedHash && !('input_transform' in meta) && otherRefused && gridRefused,
+    `plate exit ${accepted?.status}, ${figurePixels} figure pixels, byte-exact mask ${matches}; changed painting refused ${otherRefused}; non-square run grid refused ${gridRefused}`,
+    'issue #1733: the exact inputs PNG binds the run and its odd pad; changing a painting pixel or supplying a non-square run grid must refuse without outputs');
+
+  const root = results['plate-figure-root'];
+  const rig = results['plate-fg'];
+  const refusal = root === undefined ? '' : failLine(root.out, 'PLATE_MASK_SOURCE') ?? '';
+  const hashRefusal = other === undefined ? '' : failLine(other.out, 'PLATE_MASK_PAINTING') ?? '';
+  const help = spawnSync(process.execPath, [join(import.meta.dir, '..', 'cli.ts'), 'comfy', 'plate', '--help'], { encoding: 'utf8' });
+  const guide = readFileSync(join(import.meta.dir, '..', 'docs', 'AUTHORING.md'), 'utf8').split('#### Step-4 plates', 2)[1] ?? '';
+  const namesSources = (text: string): boolean => {
+    const flat = text.replaceAll('`', '').replace(/\s+/g, ' ');
+    return flat.includes("assemble output's rig/ child") && flat.includes('st_input_full.png');
+  };
+  const textAgrees = help.status === 0 && namesSources(help.stdout) && namesSources(guide) && namesSources(`${refusal} ${hashRefusal}`);
+  const misleadingGuide = guide.replaceAll("rig/` child", "root");
+  say('PB30_PLATE_MASK_SOURCE_HELP_GUIDE_AND_REFUSALS_NAME_THE_WORKING_PATHS',
+    rig?.status === 0 && root?.status === 1 && !existsSync(join(dir, 'plate-figure-root')) && textAgrees && !namesSources(misleadingGuide),
+    `rig exit ${rig?.status}, parent exit ${root?.status}, help and guide agree ${textAgrees}, planted guide rejected ${!namesSources(misleadingGuide)}`,
+    'issue #1733: the assemble parent is refused with the working rig/ child named, and omitting the rig/ child from the guide breaks the contract');
+}
+
 export function runPlateChecks(dir: string, painting: string, R: Record<string, PlateHarnessResult>, say: Say): void {
   figureBindingChecks(dir, painting, say);
   seethroughBindingChecks(dir, painting, say);
+  documentedSourceChecks(dir, R, say);
   occluderChecks(dir, painting, R, say);
   runClassifiedPlateChecks(dir, say);
   const nothingAsked = (r: PlateHarnessResult | undefined): boolean => r !== undefined && r.paths.length === 0 && r.uploads.length === 0 && r.prompts === 0;
