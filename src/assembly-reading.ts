@@ -10,7 +10,7 @@ import { bonePlaces } from './limbs.ts';
 import type { AssemblyConfigRecord, PartsFile } from './parts.ts';
 import { PLATE_RECEIPT_FILE, verifyPlateReceipt } from './plate.ts';
 import { isSkeletonName } from './skeleton.ts';
-import { setupPaintingFilePath, type SetupPainting } from './setuppainting.ts';
+import { setupPaintingFilePath } from './setuppainting.ts';
 import { DEFAULT_GROUND, DEFAULT_PROJECT_RULE, type Ground, type ProjectRule } from './projectrule.ts';
 import { DEFAULT_SEAM_RULE, type SeamRule } from './seamrule.ts';
 import { readRequirements } from './requirements.ts';
@@ -107,10 +107,9 @@ interface ReadingContext extends ReturnType<typeof digestFiles>, Required<Assemb
   physicsPairs: Array<[string, string]>;
   limbs: unknown[];
   hybridWidths: ReadonlyMap<string, Array<{ set: string | null; width?: number }>>;
-  setup: SetupPainting | undefined;
-  /** The declared tolerance a region take reads, when no setup_painting digest already holds it. */
+  figureMask: { path: string; sha256: string } | undefined;
+  /** The declared tolerance a seeded region take reads. */
   regionTolerance: number | undefined;
-  setupImage: (declaration: SetupPainting['figure_mask'] | SetupPainting['backdrop'], field: string) => unknown;
   authoredDepths: () => unknown;
 }
 
@@ -151,6 +150,8 @@ function nonempty<T>(value: T[] | undefined): T[] | undefined {
 
 /** The region take's colour limit, bound from `config.requirements` (#1393). */
 export const REGION_TOLERANCE_FIELD = 'requirements.setup_painting.rgb_tolerance';
+const FIGURE_MASK_FIELD = 'requirements.setup_painting.figure_mask';
+const LEGACY_SETUP_PAINTING_FIELD = 'requirements.setup_painting';
 
 function projectionEntries(cfg: ProjectionSource) {
   // Requirements values reach this config view only through config.requirements.
@@ -258,11 +259,7 @@ function projectionEntries(cfg: ProjectionSource) {
     }),
     motion_seams: bound(cfg.motion_seams),
     requirements: named(cfg.requirements, {
-      'requirements.setup_painting': ctx => ctx.setup === undefined ? undefined : {
-        ...ctx.setup,
-        figure_mask: ctx.setupImage(ctx.setup.figure_mask, 'figure_mask'),
-        backdrop: ctx.setupImage(ctx.setup.backdrop, 'backdrop'),
-      },
+      [FIGURE_MASK_FIELD]: ctx => ctx.figureMask,
       [REGION_TOLERANCE_FIELD]: ctx => ctx.regionTolerance,
     }),
     scene: bound(cfg.scene === undefined ? undefined : true),
@@ -380,20 +377,16 @@ function readingContext(cfg: AssemblyView, parts: PartsFile, configPath: string,
   const base = dirname(resolve(configPath));
   const files = digestFiles(base);
   const { file } = files;
-  const requirementsPath = ground === 'busy' && cfg.requirements !== undefined
-    ? resolve(base, cfg.requirements) : undefined;
-  const setup = requirementsPath === undefined ? undefined : readRequirements(requirementsPath).setup_painting;
-  // A region take reads setup_painting.rgb_tolerance whatever the ground. The
-  // busy-visible setup_painting digest above already holds it; elsewhere it
-  // gets its own field, so no existing stamp moves where it was covered.
-  const regionTolerance = setup !== undefined || cfg.requirements === undefined ||
-    !(cfg.assemble.take ?? []).some(take => 'seed' in take)
-    ? undefined : readRequirements(resolve(base, cfg.requirements)).setup_painting?.rgb_tolerance;
-  const setupImage = (declaration: SetupPainting['figure_mask'] | SetupPainting['backdrop'], field: string) =>
-    declaration === undefined ? undefined : {
-      ...declaration,
-      path: sha256(fileBytes(setupPaintingFilePath(requirementsPath!, declaration.path), `requirements.setup_painting.${field}.path`)),
-    };
+  const regionTake = (cfg.assemble.take ?? []).some(take => 'seed' in take);
+  const requirements = cfg.requirements !== undefined && (ground === 'busy' || regionTake)
+    ? readRequirements(resolve(base, cfg.requirements)) : undefined;
+  const setup = requirements?.setup_painting;
+  const regionTolerance = regionTake ? setup?.rgb_tolerance : undefined;
+  const mask = ground === 'busy' ? setup?.figure_mask : undefined;
+  const figureMask = requirements === undefined || mask === undefined ? undefined : {
+    path: sha256(fileBytes(setupPaintingFilePath(requirements.path, mask.path), `${FIGURE_MASK_FIELD}.path`)),
+    sha256: mask.sha256,
+  };
   const names = [...new Set([
     ...parts.parts.map(part => part.name),
     ...(parts.alternates ?? []).flatMap(set => set.records.map(part => part.name)),
@@ -436,7 +429,7 @@ function readingContext(cfg: AssemblyView, parts: PartsFile, configPath: string,
   // Alternate skeleton and drawn registration also use the hierarchy.
   const bones = posesAlternate ? cfg.bones : geometry.length === 0 ? undefined : geometry;
   return {
-    ...files, seam, project, ground, setup, regionTolerance, setupImage, hasHeadRun,
+    ...files, seam, project, ground, figureMask, regionTolerance, hasHeadRun,
     basePairs, physicsPairs, bones, limbs, hybridWidths,
     authoredDepths: () => cfg.depth === undefined ? undefined
       : [...authoredUnitDepths(cfg)].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
@@ -510,6 +503,12 @@ export function refuseStaleAssembly(configPath: string, parts: PartsFile, loaded
 
 /** The stale refusal's detail for `changes` against a stamp recording `recorded`; a stamp that lacks only later bindings is told so. */
 export function staleAssemblyDetail(changes: readonly string[], recorded: ReadonlySet<string>): string {
+  if (recorded.has(LEGACY_SETUP_PAINTING_FIELD) && changes.includes(LEGACY_SETUP_PAINTING_FIELD)) {
+    const other = changes.filter(name => name !== LEGACY_SETUP_PAINTING_FIELD &&
+      name !== FIGURE_MASK_FIELD && name !== REGION_TOLERANCE_FIELD);
+    const also = other.length === 0 ? '' : ` Assembly config also changed at ${other.map(name => `config.${name}`).join(', ')}.`;
+    return `the recorded stamp predates the setup_painting digest that binds only figure_mask and rgb_tolerance.${also} Re-run assemble once with the current config`;
+  }
   // A field a newer binding adds, absent from the stamp, means the stamp predates that binding.
   const predated = changes.map(name => recorded.has(name) ? undefined : LATER_BINDINGS.find(later => later.field(name)));
   const bindings = LATER_BINDINGS.filter(later => predated.includes(later)).map(later => later.binding);

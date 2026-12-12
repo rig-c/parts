@@ -5003,17 +5003,24 @@ than the config specifies, put the values used for assembly in `assemble.seam`
 and `assemble.project` in the config you pass to the standalone command.
 To use other values, re-run assemble with the config you intend to keep.
 
-A region take reads `setup_painting.rgb_tolerance` from the requirements
-file, and under `ground: "busy"` with `project: "visible"` assembly reads
-`setup_painting.figure_mask`. The digest binds both from `config.requirements`,
-so declare the file there: `assemble` reads it from there as `build` does,
-and `assemble --requirements` and `build --requirements` are optional and may
+The assembly digest binds these setup-painting inputs from `config.requirements`.
+
+- `setup_painting.figure_mask` binds the PNG bytes and declared SHA-256 under
+  `ground: "busy"` with `project: "visible"`.
+- `setup_painting.rgb_tolerance` binds the tolerance when a seeded region take
+  reads it.
+
+Declare the file at `config.requirements`. The optional flags
+`assemble --requirements` and `build --requirements` may
 name the same file, by any path that resolves to it or by a copy of its
 bytes. A `--requirements` file the config does not name is
 refused when either field reaches assembly
 ([`ASSEMBLE_REQUIREMENTS_UNDECLARED`](#ASSEMBLE_REQUIREMENTS_UNDECLARED), or
 [`BUILD_REQUIREMENTS_CONFLICT`](#BUILD_REQUIREMENTS_CONFLICT) when the config
 names another file), so a stamp never records a value assemble did not use.
+
+A stamp with the legacy `requirements.setup_painting` row is stale once.
+Re-run `assemble` with the current config to record the narrower reading.
 
 Ordinary keyed-animation edits through `motion.animations_from` leave
 the assembly digest intact. Cloth changes can require reassembly when physics

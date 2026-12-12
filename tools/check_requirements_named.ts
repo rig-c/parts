@@ -9,9 +9,9 @@ import { writeTakeFixture } from '../fixtures/take_layers.ts';
 import type { AssembleResult } from '../src/assemble.ts';
 import { assembleStage } from '../src/build.ts';
 import { PartsError } from '../src/errors.ts';
-import { REGION_TOLERANCE_FIELD } from '../src/assembly-reading.ts';
+import { assemblyConfigChanges, assemblyFieldDigest, REGION_TOLERANCE_FIELD, refuseStaleAssembly } from '../src/assembly-reading.ts';
 import { exportLayers } from '../src/layers.ts';
-import { readParts } from '../src/parts.ts';
+import { readParts, serializeParts } from '../src/parts.ts';
 import { newRaster } from '../src/raster/types.ts';
 import { decodePngBytes, encodePngBytes } from '../src/raster/png.ts';
 import { readLayerTag } from '../src/tags.ts';
@@ -53,7 +53,7 @@ export function runRequirementsNamedChecks(dir: string, say: Say): void {
   const toleranceRow = (out: string): string | undefined => (JSON.parse(readFileSync(join(out, 'parts.json'), 'utf8')) as { assembly_config: { fields: Array<{ name: string; sha256: string }> } })
     .assembly_config.fields.find(row => row.name === REGION_TOLERANCE_FIELD)?.sha256;
   const setupRow = (out: string): boolean => (JSON.parse(readFileSync(join(out, 'parts.json'), 'utf8')) as { assembly_config: { fields: Array<{ name: string }> } })
-    .assembly_config.fields.some(row => row.name === 'requirements.setup_painting');
+    .assembly_config.fields.some(row => row.name === 'requirements.setup_painting.figure_mask');
   const tookAt = (notes: string[], tolerance: number): boolean => notes.some(line => line.includes(`RGB tolerance ${tolerance};`));
 
   // Region take, flag only: refused by name, nothing written.
@@ -116,13 +116,85 @@ export function runRequirementsNamedChecks(dir: string, say: Say): void {
   const busyConfigOnly = run('busy-config-only', { ...busy, requirements: 'masked.json' }, undefined);
   say('URQ07_A_FLAG_NAMING_THE_CONFIG_S_FIGURE_MASK_FILE_IS_ACCEPTED',
     busyNamed.ok && busyConfigOnly.ok && tree(busyNamed.out) === tree(busyConfigOnly.out) && setupRow(busyNamed.out),
-    `flag + config ${busyNamed.ok ? 'accepted' : busyNamed.text}; config only ${busyConfigOnly.ok ? 'accepted' : busyConfigOnly.text}; outputs identical: ${tree(busyNamed.out) === tree(busyConfigOnly.out)}; stamp binds requirements.setup_painting: ${busyNamed.ok && setupRow(busyNamed.out)}`);
+    `flag + config ${busyNamed.ok ? 'accepted' : busyNamed.text}; config only ${busyConfigOnly.ok ? 'accepted' : busyConfigOnly.text}; outputs identical: ${tree(busyNamed.out) === tree(busyConfigOnly.out)}; stamp binds requirements.setup_painting.figure_mask: ${busyNamed.ok && setupRow(busyNamed.out)}`);
   const unmasked = writeJson('unmasked.json', requirements);
   const busyWithout = run('busy-without', busy, undefined);
   const busyUnmasked = run('busy-unmasked', busy, unmasked);
   say('URQ08_A_FLAG_ONLY_SETUP_PAINTING_WITHOUT_A_FIGURE_MASK_UNDER_BUSY_VISIBLE_IS_ACCEPTED_BYTE_IDENTICAL',
     busyWithout.ok && busyUnmasked.ok && tree(busyWithout.out) === tree(busyUnmasked.out),
     `without flag ${busyWithout.ok ? 'accepted' : busyWithout.text}; flag-only, no figure_mask ${busyUnmasked.ok ? 'accepted' : busyUnmasked.text}; outputs identical: ${tree(busyWithout.out) === tree(busyUnmasked.out)}`);
+
+  // Keep both assembly readers active while changing one requirements field at a time.
+  const region = { name: 'stage', box: [0, 0, 64, 64], max_pixels: 0 };
+  const setup = { figure_mask: maskDeclaration, required: false, rgb_tolerance: 0, regions: [region] };
+  const writeSetup = (patch: Partial<typeof setup> = {}): void => {
+    writeJson('masked.json', { ...requirements, setup_painting: { ...setup, ...patch } });
+  };
+  const scoped = { ...busy, requirements: 'masked.json', assemble: { ...busy.assemble, take: assembleOf.take } };
+  writeSetup();
+  const setupBase = run('setup-base', scoped, undefined);
+  const setupConfig = join(home, 'setup-base.json');
+  const current = readParts(join(setupBase.out, 'parts.json'));
+  const currentStamp = current.assembly_config!;
+  const checkOnlyEdits: Array<[string, Partial<typeof setup>]> = [
+    ['MAX_PIXELS', { regions: [{ ...region, max_pixels: 1 }] }],
+    ['REGION_BOX', { regions: [{ ...region, box: [1, 0, 63, 64] }] }],
+    ['REQUIRED', { required: true }],
+  ];
+  for (const [label, patch] of checkOnlyEdits) {
+    writeSetup(patch);
+    const variant = run(`setup-${label.toLowerCase()}`, scoped, undefined);
+    const identical = tree(variant.out) === tree(setupBase.out);
+    say(`URQ10_${label}_KEEPS_THE_ASSEMBLY_DIGEST`,
+      variant.ok && identical && assemblyConfigChanges(setupConfig, current).length === 0,
+      variant.ok ? `byte-identical assembly: ${identical}` : variant.text);
+  }
+
+  const maskField = 'requirements.setup_painting.figure_mask';
+  mask.data[3] = 0;
+  const newMask = encodePngBytes(mask);
+  writeFileSync(join(home, 'changed-mask.png'), newMask);
+  for (const [label, patch, field] of [
+    ['FIGURE_MASK_PIXELS', { figure_mask: { path: 'changed-mask.png', sha256: sha(newMask) } }, maskField],
+    ['RGB_TOLERANCE', { rgb_tolerance: 255 }, REGION_TOLERANCE_FIELD],
+  ] as const) {
+    writeSetup(patch);
+    const variant = run(`setup-${label.toLowerCase()}`, scoped, undefined);
+    const changes = assemblyConfigChanges(setupConfig, current);
+    say(`URQ11_${label}_CHANGES_THE_ASSEMBLY_DIGEST`,
+      variant.ok && readParts(join(variant.out, 'parts.json')).assembly_config?.sha256 !== currentStamp.sha256 &&
+        changes.length === 1 && changes[0] === field,
+      variant.ok ? `changed assembly fields: ${changes.join(', ')}` : variant.text);
+  }
+
+  // A legacy producer recorded the entire block with the mask path replaced by its content hash.
+  writeSetup();
+  const legacyFields = currentStamp.fields.filter(row => row.name !== maskField && row.name !== REGION_TOLERANCE_FIELD);
+  const legacyReading = { figure_mask: { path: maskDeclaration.sha256, sha256: maskDeclaration.sha256 },
+    regions: [{ box: region.box, max_pixels: region.max_pixels, name: region.name }], required: false, rgb_tolerance: 0 };
+  legacyFields.push({ name: 'requirements.setup_painting', sha256: sha(JSON.stringify(legacyReading)) });
+  legacyFields.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const legacyPath = join(setupBase.out, 'legacy-parts.json');
+  writeFileSync(legacyPath, serializeParts({ ...current, assembly_config: { sha256: assemblyFieldDigest(legacyFields), fields: legacyFields } }));
+  const legacy = readParts(legacyPath);
+  let stale = '';
+  try { refuseStaleAssembly(setupConfig, legacy); }
+  catch (error) {
+    if (!(error instanceof PartsError)) throw error;
+    stale = error.message;
+  }
+  refuseStaleAssembly(setupConfig, current);
+  say('URQ12_LEGACY_SETUP_STAMP_NAMES_THE_ONE_TIME_REASSEMBLY',
+    stale === `ASSEMBLY_CONFIG_STALE: ${setupConfig} — the recorded stamp predates the setup_painting digest that binds only figure_mask and rgb_tolerance. Re-run assemble once with the current config`,
+    stale || 'accepted');
+
+  const authoring = readFileSync(join(import.meta.dir, '..', 'docs', 'AUTHORING.md'), 'utf8');
+  const section = authoring.match(/The assembly digest binds these setup-painting inputs from .*\.\r?\n\r?\n([\s\S]*?)\r?\n\r?\n/)?.[1] ?? '';
+  const documented = [...section.matchAll(/^- `(setup_painting\.[^`]+)`/gm)].map(match => `requirements.${match[1]}`).sort();
+  const stamped = currentStamp.fields.map(row => row.name).filter(name => name.startsWith('requirements.setup_painting'));
+  say('URQ13_AUTHORING_LIST_MATCHES_THE_STAMP_SETUP_FIELDS',
+    stamped.length > 0 && JSON.stringify(stamped) === JSON.stringify(documented),
+    `stamp: ${stamped.join(', ')}; AUTHORING: ${documented.join(', ')}`);
 
   // A whole-layer take (no seed) reads no tolerance: a flag-only file beside it reaches nothing.
   const whole = join(dir, 'whole-layer');
