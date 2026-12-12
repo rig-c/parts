@@ -421,6 +421,34 @@ function registeredMap(map: NumericMap, p: PreparedPart, frame: PartMap['frame']
   return { ...map, width: p.upscaled[0], height: p.upscaled[1], data };
 }
 
+/** Keep the four-neighbour solver domain and exclude corner-only single pixels
+ * before resampling can turn them into nodes. The original art still defines
+ * the output support for normalization and sheet encoding.
+ */
+function normalIntegrationArt(art: Raster, at: string): Raster {
+  const { width, height } = art, support = alphaSupport(art);
+  const { count, labels, stats } = connectedComponents({ width, height, data: support }, 4);
+  const islands = count - 1;
+  if (islands === 1) return art;
+
+  const specks = stats.slice(1).filter(s => s.area === 1);
+  const touchesBody = (x: number, y: number): boolean => {
+    for (const dy of [-1, 1]) for (const dx of [-1, 1]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      const label = labels[ny * width + nx];
+      if (label !== 0 && stats[label].area > 1) return true;
+    }
+    return false;
+  };
+  if (specks.length !== islands - 1 || !specks.every(s => touchesBody(s.left, s.top))) {
+    return fail('DEPTH_NORMAL_ISLANDS', at, `native part has ${islands} alpha>=128 islands; exactly one closed convex part is required`);
+  }
+  const data = art.data.slice();
+  for (const { left, top } of specks) data[(top * width + left) * 4 + 3] = 0;
+  return { ...art, data };
+}
+
 /** Extend the float field from its OWN stride2 integration support before BOX.
  * Keep every supported height unchanged; Euclidean nearest seeds use row-major
  * ties. A nearest seed must be on the four-neighbour boundary: an interior
@@ -764,9 +792,8 @@ export function applyDepth(input: ApplyDepthInput, log: (line: string) => void =
     let values: ArrayLike<number>, normal: ReturnType<typeof integrateNormals> | undefined;
     if (declaration.source === 'normals') {
       if (map.channels !== 3) fail('DEPTH_MAP_FORMAT', name, 'normals require three signed XYZ channels');
-      const islands = connectedComponents({ width: art.width, height: art.height, data: alphaSupport(art) }, 4).count - 1;
-      if (islands !== 1) fail('DEPTH_NORMAL_ISLANDS', name, `native part has ${islands} alpha>=128 islands; exactly one closed convex part is required`);
-      const maskArt = map.width === art.width && map.height === art.height ? art : resize(art, map.width, map.height, 'lanczos3');
+      const normalArt = normalIntegrationArt(art, name);
+      const maskArt = map.width === art.width && map.height === art.height ? normalArt : resize(normalArt, map.width, map.height, 'lanczos3');
       normal = integrateNormals(map, maskArt, name);
       values = floatBox(extendIntegratedHeight(normal.data, maskArt), Math.ceil(map.width / 2), Math.ceil(map.height / 2), art.width, art.height);
     } else {

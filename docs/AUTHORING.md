@@ -10835,8 +10835,12 @@ It reports measurements, not a depth-quality pass mark. `rig` still runs Core's
 gate; apply writes parts and configuration, never a skeleton or a gate verdict.
 Outputs must be absent or empty; all declared inputs validate before emitting.
 
-`source:"normals"` is optional and limited to one closed convex part. It refuses
-multiple four-connected alpha islands both before and after stride2 sampling.
+`source:"normals"` is optional and limited to one closed convex part. Before
+resampling for integration, `depth-apply` excludes one-pixel alpha islands that
+touch the sole four-connected body directly at a corner. The part PNG and the
+native alpha support for sheet normalization still include those pixels.
+The registered integration mask and its stride2 samples each require one
+four-connected alpha island.
 At half resolution it integrates adjacent gradients `-nx/max(abs(nz),0.15*norm)`
 and `-ny/max(abs(nz),0.15*norm)` with step2 trapezoids and matrix-free LSQR
 (maximum 3000 iterations, atol/btol 1e-6, condition limit 1e8). Cross erosion
