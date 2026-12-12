@@ -1433,6 +1433,44 @@ export function runDepthMapChecks(dir: string, say: Say): void {
     if (seeds.includes(Math.floor((Math.floor(i / 65) + .5) * 33 / 65) * 33 + Math.floor((i % 65 + .5) * 33 / 65))) { preserved++; if (legacyValues[i] === referenceValues[i]) equal++; }
   }
   say('DMP35_DISK_FLOAT_ORACLE_AND_INSIDE_SUPPORT_BOX_PRESERVATION', preserved > 0 && equal === preserved && Array.from(mask).every((v, i) => !v || actualSheet.data[i * 4] === referenceSheet.data[i * 4]), JSON.stringify({ fullySupportedBoxPixels: preserved, unchangedRawBoxValues: equal, normalizedSheetMatchesIndependentNearestSeedOracle: true }));
+  const runNormalWithArt = (key: string, candidate: typeof art) => {
+    const parts = join(dir, key), prepared = join(dir, key + '-prepared'), out = join(dir, key + '-out');
+    mkdirSync(join(parts, 'parts'), { recursive: true });
+    const candidateParts = structuredClone(pf);
+    candidateParts.parts[0].opaque_px = alphaSupport(candidate).reduce((sum, value) => sum + value, 0);
+    writeParts(join(parts, 'parts.json'), candidateParts);
+    const png = join(parts, 'parts/face.png');
+    writePng(png, candidate);
+    prepareDepth({ parts, config: normalConfig, out: prepared });
+    const result = runDepthApplyCli({ ...args, parts, config: normalConfig, manifest: join(prepared, 'manifest.json'), out });
+    return { result, out, png };
+  };
+  const withSpecks = { ...art, data: art.data.slice() };
+  // The two odd-column pixels extend the body without adding a stride2 node.
+  // The corner-only point at (58,34) would survive stride2 as an isolated node.
+  for (const [x, y] of [[57, 32], [57, 33], [15, 14], [49, 14], [14, 15], [50, 15], [58, 34]]) {
+    withSpecks.data[(y * art.width + x) * 4 + 3] = 255;
+  }
+  const diagonal = runNormalWithArt('diagonal-specks', withSpecks);
+  const diagonalExpected = mapToSheet(referenceValues, withSpecks, 50, 10, 'white', 100, 'diagonal-oracle').sheet;
+  const diagonalSheet = join(diagonal.out, 'parts/face_depth.png');
+  const sameSheet = existsSync(diagonalSheet) && readPng(diagonalSheet).data.every((v, i) => v === diagonalExpected.data[i]);
+  const sameArt = diagonal.result.outputExists && readFileSync(diagonal.png).equals(readFileSync(join(diagonal.out, 'parts/face.png')));
+  say('DMP1732_DIAGONAL_SPECKS_APPLY_WITH_ORIGINAL_ART', diagonal.result.status === 0 && sameSheet && sameArt,
+    JSON.stringify({ sheetMatchesDiskOracleOnOriginalSupport: sameSheet, artBytesPreserved: sameArt, exit: diagonal.result.status, failures: diagonal.result.failures }));
+
+  const detached = { ...art, data: art.data.slice() }; detached.data[3] = 255;
+  const cornerBlob = { ...art, data: art.data.slice() };
+  for (const y of [33, 34]) cornerBlob.data[(y * art.width + 57) * 4 + 3] = 255;
+  for (const [key, label, candidate] of [
+    ['two-bodies', 'TWO_BODIES', islands],
+    ['detached-pixel', 'DETACHED_PIXEL', detached],
+    ['corner-blob', 'CORNER_BLOB', cornerBlob],
+  ] as const) {
+    const { result } = runNormalWithArt(key, candidate);
+    const expected = '  FAIL  DEPTH_NORMAL_ISLANDS: face — native part has 2 alpha>=128 islands; exactly one closed convex part is required (see rig-parts guide DEPTH_NORMAL_ISLANDS)';
+    say(`DMP1732_${label}_REFUSED`, refusedDepthApply(result, [expected]), result.evidence);
+  }
   const mixedSource = join(dir, 'mixed-unit-source'); mkdirSync(join(mixedSource, 'parts'), { recursive: true });
   const mixedParts = structuredClone(twoParts); mixedParts.parts[1].provenance = structuredClone(unitParts.parts[0].provenance);
   writeParts(join(mixedSource, 'parts.json'), mixedParts); writePng(join(mixedSource, 'parts/face.png'), art); writePng(join(mixedSource, 'parts/badge.png'), art);
