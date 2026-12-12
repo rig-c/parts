@@ -6273,9 +6273,11 @@ or a joint.
 
 - **The mask comes from a source.** `seethrough:<dir>` is a See-through run in
   the wrapper form, and the figure is every drawn layer's alpha above 8 on the
-  run's canvas. `figure-mask:<dir>` is an assemble output whose `parts.json`
-  declares a `scene`, and the figure is its `figure_rig.png` on the painting's
-  grid. `matte:<dir>` reads a receipted matte. Use
+  run's canvas. Use the run on the painting or on `inputs`' `st_input_full.png`
+  with the original `--painting`. For `figure-mask:<dir>`, pass the assemble
+  output's `rig/` child from assemble with `config.scene` (for example,
+  `figure-mask:work/rig`). It holds `parts.json` and `figure_rig.png` on the
+  painting grid. `matte:<dir>` reads a receipted matte. Use
   `classified:<manifest.json>` to keep explicitly declared background props.
   With no source the command refuses by name, writes nothing and reaches no box.
 - **background** grows the mask by `--grow` px (a square, default 8) and
@@ -6485,16 +6487,18 @@ through `JoinImageWithAlpha` before `SeeThrough_GenerateLayers`, so the padded
 area reaches the model with transparent alpha (`alpha = 0`). Square uploads
 omit the transform and retain the existing upload bytes (an opaque square
 reaches the model unchanged; a square carrying transparent pixels now forwards
-its alpha through `JoinImageWithAlpha`). A legacy run on another grid still
-refuses `PLATE_MASK_GRID`; regenerate it through `comfy seethrough` to obtain a
-recorded transform. The record fields and sampling formula are specified in
-[STABILITY](STABILITY.md).
+its alpha through `JoinImageWithAlpha`). For a square run on `st_input_full.png`,
+the plate regenerates that PNG from the original painting in memory and compares
+the exact SHA-256 with `meta.json`. On a match it uses the floor-centred white
+padding from `inputs` and the ratio of the run's canvas side to the padded side
+to sample the union. Other grids require a matching `input_transform`. The record
+fields and sampling formula are specified in [STABILITY](STABILITY.md).
 
 | rule | means | change |
 | --- | --- | --- |
-| <a id="PLATE_MASK_SOURCE"></a><a id="PLATE_MASK_GRID"></a><a id="PLATE_MASK_VALUES"></a><a id="PLATE_MASK_EMPTY"></a>`PLATE_MASK_SOURCE`, `PLATE_MASK_GRID`, `PLATE_MASK_VALUES`, `PLATE_MASK_EMPTY` | no `--mask-from`, or a source directory holding no See-through run or no scene figure mask; a source on another grid without a valid recorded `input_transform`; a `figure_rig.png` holding other than opaque white and black; a mask with no figure pixel | run `comfy seethrough` on the original painting to record its input transform, or `assemble` with `config.scene` at the painting grid |
+| <a id="PLATE_MASK_SOURCE"></a><a id="PLATE_MASK_GRID"></a><a id="PLATE_MASK_VALUES"></a><a id="PLATE_MASK_EMPTY"></a>`PLATE_MASK_SOURCE`, `PLATE_MASK_GRID`, `PLATE_MASK_VALUES`, `PLATE_MASK_EMPTY` | no `--mask-from`, or a source directory holding no See-through run or no scene figure mask; an incompatible grid for the bound painting, recorded transform or square input; a `figure_rig.png` holding other than opaque white and black; a mask with no figure pixel | use the See-through run directory with a matching grid, valid recorded transform or exact `st_input_full.png`; for an assemble figure mask, pass the assemble output's `rig/` child with `config.scene` at the painting grid |
 | <a id="PLATE_MASK_RUN"></a>`PLATE_MASK_RUN` | the figure source has no readable `rig-run/1` assemble `run.json`, or its `figure_rig.png`, `parts.json` or declared `painting_in_rig.png` lacks exactly one matching output hash; or the See-through source has no readable `meta.json` with `image_sha256` and `layers` hashes, or a layer PNG on disk lacks a matching `layers` entry | re-run `assemble` with the source config to regenerate `run.json` and its `rig/` files together, or re-run `comfy seethrough` on the painting to regenerate `meta.json` and `parts/` together |
-| <a id="PLATE_MASK_PAINTING"></a>`PLATE_MASK_PAINTING` | `parts.json` has an invalid `painting_in_rig` declaration, its recorded painting is missing, undecodable or differs from its declared hash, or the supplied painting differs from the recorded opaque RGB; or the supplied painting's SHA-256 differs from a See-through source's `meta.json` `image_sha256` | use the original `--painting` file for this source, or re-run `assemble` or `comfy seethrough` on this painting |
+| <a id="PLATE_MASK_PAINTING"></a>`PLATE_MASK_PAINTING` | `parts.json` has an invalid `painting_in_rig` declaration, its recorded painting is missing, undecodable or differs from its declared hash, or the supplied painting differs from the recorded opaque RGB; or the See-through input hash matches neither the painting nor the exact `st_input_full.png` regenerated from it for a run without a transform | use the original painting for this source, including the original used by `inputs` for a run on `st_input_full.png` |
 | <a id="PLATE_COMPONENT_SOURCE"></a>`PLATE_COMPONENT_SOURCE` | the classified source declaration, its files, or its completed assemble stamp cannot establish the required source identity or mask geometry | use the exact assemble source painting and its completed scene output, and update the declaration's file hashes |
 | <a id="PLATE_COMPONENT_ROLE"></a>`PLATE_COMPONENT_ROLE` | the declaration fails to assign exactly one allowed role to each current component ID | use the current inventory and assign `background-prop` or `figure-accessory` to each ID |
 | <a id="PLATE_OCCLUDER_PRESENT"></a><a id="PLATE_OCCLUDER_GRID"></a><a id="PLATE_OCCLUDER_ALPHA"></a>`PLATE_OCCLUDER_PRESENT`, `PLATE_OCCLUDER_GRID`, `PLATE_OCCLUDER_ALPHA` | `--mode occluder` with no readable `--occluder` file; an occluder whose size is not the painting's; an occluder with no transparent pixel (it would mask the whole painting) | export the occluder as an RGBA PNG on the painting's grid, transparent outside it |

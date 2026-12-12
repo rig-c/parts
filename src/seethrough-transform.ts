@@ -55,7 +55,7 @@ export function isSeeThroughTransform(value: unknown, width: number, height: num
 }
 
 /** Sample the union at transformed source pixel centres. Sub-grid detail cannot be recovered. */
-export function inverseSeeThroughMask(mask: Uint8Array, transform: SeeThroughTransform): Uint8Array {
+export function inverseSeeThroughMask(mask: Uint8Array, transform: Pick<SeeThroughTransform, 'source' | 'target' | 'pad' | 'scale'>): Uint8Array {
   const [width, height] = transform.source;
   const [targetWidth, targetHeight] = transform.target;
   const out = new Uint8Array(width * height);
