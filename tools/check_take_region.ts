@@ -662,6 +662,6 @@ export function runRegionToleranceBindingChecks(dir: string, say: Say): void {
   const names = (record: { fields: Array<{ name: string }> }): string[] => record.fields.map(row => row.name);
   say('AS1393_NO_REGION_TAKE_OR_NO_TOLERANCE_KEEPS_THE_DIGEST',
     noTakeReading.sha256 === noTakeBaseline.sha256 && noToleranceReading.sha256 === undeclaredReading.sha256 &&
-      !names(undeclaredReading).includes(field) && !names(busy).includes(field) && names(busy).includes('requirements.setup_painting'),
+      !names(undeclaredReading).includes(field) && names(busy).filter(name => name.startsWith('requirements')).join(', ') === field,
     `no take ${noTakeReading.sha256.slice(0, 12)} = ${noTakeBaseline.sha256.slice(0, 12)}; no setup_painting ${noToleranceReading.sha256.slice(0, 12)} = undeclared ${undeclaredReading.sha256.slice(0, 12)}; busy-visible rows ${names(busy).filter(name => name.startsWith('requirements')).join(', ')}`);
 }
