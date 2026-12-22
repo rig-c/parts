@@ -7,6 +7,7 @@ import {
   poseRawAnimation as boundaryAnimation, poseRawSetup as boundarySetup, readModel as readBoundaryModel,
 } from '@rig-c/core/core';
 import { CONTOUR_TURN_STAGE_A_HASHES, writeContourFalloffTurnFixture, writeContourTurnFixture } from '../../fixtures/contour-turn.ts';
+import { pngPixelIdentity } from '../../tools/png_identity.ts';
 import { runTurnUnitPrecedenceChecks } from '../../tools/check_turn_unit_precedence.ts';
 import { writeEditorReceiptFixture } from '../../fixtures/editor_receipts.ts';
 import { counter, section } from '../support.ts';
@@ -204,10 +205,15 @@ function runContourBodyTurnRigCases(
       const images = built.images.map(([file, image]) => {
         const bytes = encodePngBytes(image);
         writeFileSync(join(home, 'images', file), bytes);
-        return { file, sha256: digest(bytes) };
+        return { file, pixels: pngPixelIdentity(bytes, file) };
       });
+      // The manifest with one channel of one pixel of one image a level off: it must not be the frozen one (#1740).
+      const [moved, original] = built.images[0];
+      const off = { ...original, data: new Uint8ClampedArray(original.data) };
+      off.data[0] ^= 1;
+      const planted = images.map(row => row.file === moved ? { file: moved, pixels: pngPixelIdentity(encodePngBytes(off), moved) } : row);
       const gate = spawnRigc(suiteRigc(), ['build', '--rig', join(home, 'rig.json'), '--motion', join(home, 'motion.json'), '--profile', 'rig-play', '--out', join(home, 'build')]);
-      return { gate, rig: digest(rig), motion: digest(motion), images: digest(JSON.stringify(images)), count: images.length, input, built };
+      return { gate, rig: digest(rig), motion: digest(motion), images: digest(JSON.stringify(images)), planted: digest(JSON.stringify(planted)), count: images.length, input, built };
     };
     const noTurn = control(f.noTurn, 'no-turn');
     say(
@@ -215,9 +221,9 @@ function runContourBodyTurnRigCases(
       noTurn.gate.status === 0 && noTurn.gate.out.includes('SKIP  A39_DEFORM_KEEPS_TRIANGLE_WINDING: no animation carries a deform timeline') &&
         !noTurn.gate.out.includes('RIG_CONTOUR_BODY_TURN_WINDING') &&
         noTurn.rig === CONTOUR_TURN_STAGE_A_HASHES.noTurn.rig && noTurn.motion === CONTOUR_TURN_STAGE_A_HASHES.noTurn.motion &&
-        noTurn.images === CONTOUR_TURN_STAGE_A_HASHES.images && noTurn.count === 6,
-      `actual rigc exit ${noTurn.gate.status}; no-turn rig ${noTurn.rig}; motion ${noTurn.motion}; ${noTurn.count} PNG manifest ${noTurn.images}`,
-      'The no-turn drawing is a positive build control with A39 correctly SKIP, and its synthetic Stage A rig/motion/image bytes remain exact; no rendered-appearance claim is made.',
+        noTurn.images === CONTOUR_TURN_STAGE_A_HASHES.images && noTurn.planted !== CONTOUR_TURN_STAGE_A_HASHES.images && noTurn.count === 6,
+      `actual rigc exit ${noTurn.gate.status}; no-turn rig ${noTurn.rig}; motion ${noTurn.motion}; ${noTurn.count} PNG pixel manifest ${noTurn.images}; one pixel off ${noTurn.planted}`,
+      'The no-turn drawing is a positive build control with A39 correctly SKIP, and its synthetic Stage A rig/motion bytes and image pixels remain exact; no rendered-appearance claim is made.',
     );
     const lattice = control(f.lattice, 'lattice');
     say(
@@ -225,9 +231,9 @@ function runContourBodyTurnRigCases(
       lattice.gate.status === 0 && lattice.gate.out.includes('PASS  A39_DEFORM_KEEPS_TRIANGLE_WINDING') &&
         !lattice.gate.out.includes('RIG_CONTOUR_BODY_TURN_WINDING') &&
         lattice.rig === CONTOUR_TURN_STAGE_A_HASHES.lattice.rig && lattice.motion === CONTOUR_TURN_STAGE_A_HASHES.lattice.motion &&
-        lattice.images === CONTOUR_TURN_STAGE_A_HASHES.images && lattice.count === 6,
-      `actual rigc exit ${lattice.gate.status}; lattice rig ${lattice.rig}; motion ${lattice.motion}; ${lattice.count} PNG manifest ${lattice.images}`,
-      'The same synthetic source and depth recipe on its existing lattice path stays green at the actual gate and retains the Stage A byte baseline.',
+        lattice.images === CONTOUR_TURN_STAGE_A_HASHES.images && lattice.planted !== CONTOUR_TURN_STAGE_A_HASHES.images && lattice.count === 6,
+      `actual rigc exit ${lattice.gate.status}; lattice rig ${lattice.rig}; motion ${lattice.motion}; ${lattice.count} PNG pixel manifest ${lattice.images}; one pixel off ${lattice.planted}`,
+      'The same synthetic source and depth recipe on its existing lattice path stays green at the actual gate and retains the Stage A baseline: rig and motion bytes, image pixels.',
     );
 
     const input = readRigInputs(f.config, f.parts);

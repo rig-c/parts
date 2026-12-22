@@ -2407,7 +2407,10 @@ the synthetic validation variants and holds `parts.json` (`CH02`), `rig.json`,
 gate file (`CH05`) to their tracked `expected/`, with the tolerances `CH07` plants
 against. The public examples' `expected/` files are this package's own snapshots:
 `tools/regenerate_examples.ts` writes them on Linux, and CI rebuilds the fetched
-examples and compares the files whole with its `--check` (issue #1439).
+examples and compares the files whole with its `--check` (issue #1439). In both, an
+expected `painting_in_rig.png` and the `painting_in_rig.sha256` recorded of it are held
+to the decoded pixels, not the PNG's file bytes, which move with the runtime's zlib
+(issue #1740); the emitted field stays the file's own sha256.
 
 ### Contour band weights (issue #1578)
 

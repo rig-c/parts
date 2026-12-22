@@ -31,6 +31,7 @@ import {
   SEAM_PX_LEVEL,
 } from '../../src/check.ts';
 import { cropToSpineY } from '../../src/coords.ts';
+import { decodePngBytes, encodePngBytes } from '../../src/raster/index.ts';
 import { failLine as printedFailLine } from '../../src/errors.ts';
 import { GUIDE_DOC, ledgerRows } from '../../src/guide.ts';
 import { edgeLength } from '../../src/instruments.ts';
@@ -43,6 +44,7 @@ import { runCoincideMutants } from '../../tools/check_coincide.ts';
 import { rowTableFaults, checkRowTypeInventory } from '../../tools/check_row_reference.ts';
 import { CORE_LOOP_SEAM_SERIES_PATH, runCheckRowSchemaChecks, runCheckRowGuardChecks } from '../../tools/check_row_scope.ts';
 import { compareExpected, firstKeyOutOfOrder, keyOrderDigest, machineClass, MACHINE_CLASS_FILE, machineClassLine, recordedKeyOrder } from '../../tools/expected_form.ts';
+import { builtPartsOverPixels } from '../../tools/png_identity.ts';
 import { noLeadInBuildSeamFault } from '../../tools/regenerate_examples.ts';
 import { runMotionSeamDocumentationCases } from '../../tools/fixtures/motion_seam_controls.ts';
 import { readDocument } from '../../tools/fixtures/read_document.ts';
@@ -736,6 +738,25 @@ function expectedFormCases(text: ReadonlyArray<readonly [string, string]>, say: 
   say('EXP04_SAME_VALUES_IN_OTHER_BYTES_ARE_NOT_THE_BUILD', okBytes,
     JSON.stringify({ indentLinux: indentLinux.faults, indentMac: indentMac.faults, partsRespaced: partsRespaced.faults, otherWriter: otherWriter.faults }),
     'issue #1439 review: with no value difference the bytes are compared with the build\'s, on every platform; with machine-class differences only, the serializer must first reproduce the built bytes');
+
+  // Issue #1740: demo's tracked painting against itself with one channel of one pixel a level off, as a file and through parts.json.
+  const paintingFile = 'examples/demo/expected/painting_in_rig.png';
+  const paintingBytes = new Uint8Array(readFileSync(join(ROOT, paintingFile)));
+  const offRaster = decodePngBytes(paintingBytes, paintingFile);
+  const reencoded = encodePngBytes(offRaster);
+  offRaster.data[0] ^= 1;
+  const offBytes = encodePngBytes(offRaster);
+  const recorded = (JSON.parse(partsBody) as { painting_in_rig: { sha256: string } }).painting_in_rig.sha256;
+  const boundTo = (painting: Uint8Array): string => partsBody.replace(recorded, createHash('sha256').update(painting).digest('hex'));
+  const againstParts = (painting: Uint8Array): string[] => compareExpected(plantFile, partsBody,
+    builtPartsOverPixels({ json: partsBody, painting: paintingBytes }, { json: boundTo(painting), painting }), 'linux', true).faults;
+  const samePng = compareExpected(paintingFile, paintingBytes, reencoded, 'linux', false).faults, offPng = compareExpected(paintingFile, paintingBytes, offBytes, 'linux', false).faults;
+  const sameParts = againstParts(reencoded), offParts = againstParts(offBytes);
+  say('EXP05_AN_EXPECTED_PAINTING_AND_ITS_RECORDED_HASH_ARE_HELD_TO_THE_PIXELS',
+    samePng.length === 0 && sameParts.length === 0 && offPng.length === 1 && offPng[0].includes('pixels differ') &&
+      offParts.length === 1 && offParts[0].includes('painting_in_rig.sha256: expected'),
+    JSON.stringify({ reencodedSameBytes: Buffer.from(reencoded).equals(Buffer.from(paintingBytes)), samePng, sameParts, offPng, offParts }),
+    'issue #1740: the running zlib\'s own encoding of the expected pixels is no difference, and one changed pixel is named in the PNG and in parts.json');
 
   const trackedExampleLoopSeams = text.filter(([f]) => f.startsWith('examples/') && f.includes('loop-seam'));
   const seamCheckDir = temp('exp1699-seam');

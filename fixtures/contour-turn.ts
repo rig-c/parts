@@ -10,7 +10,9 @@
  *
  * origin: Stage A at 3ec9d89649a8e55b374840989eb452f61646792f, Bun 1.4.4,
  * rigc 3.7.0 / spine-core 4.3.13 on Linux. The no-turn and lattice hashes
- * below seal the emitted rig, motion and six PNGs, not visual correctness.
+ * below seal the emitted rig and motion bytes and the six PNGs' pixel identities
+ * (tools/png_identity.ts, issue #1740), not visual correctness. `images` replaces
+ * Stage A's file-hash manifest 609a4e31...; Bun 1.4.5 gives both over one build.
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -35,7 +37,7 @@ export const CONTOUR_TURN_STAGE_A_HASHES = {
     rig: 'e5ca1bc0d37d77f2c347dde0c3aec3b1d584cfd8bff5666f6d39609ac19582f1',
     motion: 'b18dd0fbfa80f988ca1c60bb202588464206d344d311d25ad7aa070151366704',
   },
-  images: '609a4e318985b31421e87f074ee9d500b8dae93968fbfe452872415f3dabb26d',
+  images: '1a691a3273942934ca480cd600ed67606f5c1a0a3f1c1f1b44e5b5cd8f190f35',
 } as const;
 
 export interface ContourTurnFixture {

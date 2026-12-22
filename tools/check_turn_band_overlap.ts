@@ -7,6 +7,9 @@ import { computeWorldTransforms, toWorld } from '../src/coords.ts';
 import { extendDepthSilhouette, sampleDepthFloat } from '../src/depthsheets.ts';
 import { PartsError, type Problem } from '../src/errors.ts';
 import { levelToDepthZ } from '../src/turn.ts';
+import { encodePngBytes } from '../src/raster/png.ts';
+import type { Raster } from '../src/raster/index.ts';
+import { recordedPixelIdentity } from './png_identity.ts';
 import { turnKeyFlips } from './measure_turn_flips.ts';
 
 type Say = (name: string, ok: boolean, detail: string) => void;
@@ -133,11 +136,14 @@ export function runTurnBandOverlapChecks(say: Say): void {
   runBandCoverChecks(say);
 }
 
-function buildCover(opts?: Parameters<typeof bandCoverTurnFixture>[0], mutate?: (raw: Record<string, unknown>) => void): { b?: RigOutput; problems: readonly Problem[] } {
+/** `sheets` are the fixture's own rasters by file or part name: the build's images are padded copies of them. */
+interface CoverBuild { b?: RigOutput; problems: readonly Problem[]; sheets: ReadonlyMap<string, Raster> }
+
+function buildCover(opts?: Parameters<typeof bandCoverTurnFixture>[0], mutate?: (raw: Record<string, unknown>) => void): CoverBuild {
   const f = bandCoverTurnFixture(opts);
   mutate?.(f.config);
-  try { return { b: buildRig(parseConfig(f.config), f.parts, f.images), problems: [] }; }
-  catch (e) { if (e instanceof PartsError) return { problems: e.problems }; throw e; }
+  try { return { b: buildRig(parseConfig(f.config), f.parts, f.images), problems: [], sheets: f.images }; }
+  catch (e) { if (e instanceof PartsError) return { problems: e.problems, sheets: f.images }; throw e; }
 }
 
 function runBandCoverChecks(say: Say): void {
@@ -268,7 +274,7 @@ function runBandCoverChecks(say: Say): void {
     `outside=${outProb?.detail ?? 'none'} | semi=${semiProb?.detail ?? 'none'}`,
   );
 
-  runBandCoverBindingChecks(say, covered.b, uncovered.b);
+  runBandCoverBindingChecks(say, covered, uncovered);
 }
 
 function collarChain(raw: Record<string, unknown>): void {
@@ -285,16 +291,35 @@ function collarChain(raw: Record<string, unknown>): void {
   });
 }
 
-function runBandCoverBindingChecks(say: Say, covered?: RigOutput, uncovered?: RigOutput): void {
+function runBandCoverBindingChecks(say: Say, covered: CoverBuild, uncovered: CoverBuild): void {
   const stopCollar = (raw: Record<string, unknown>) => {
     collarChain(raw);
     raw.stops = [{ chain: 'collar', against: 'head', at: [4, 0], inward: -30, outward: 30 }];
   };
-  const sha = (b?: RigOutput): string => {
+  // A depth source's recorded file hash reads as the pixel identity of the sheet it was taken of (#1740);
+  // the build itself, sources[].sha256 included, is not touched.
+  const sheetPixels = ({ b, sheets }: CoverBuild) => b?.depthReferences?.map(r => {
+    const sheet = sheets.get(r.depth.image);
+    if (sheet === undefined) return r;
+    return { ...r, depth: { ...r.depth, sources: r.depth.sources.map(s => ({ ...s, sha256: recordedPixelIdentity(s.sha256, encodePngBytes(sheet), r.depth.image) })) } };
+  });
+  const sha = (built: CoverBuild): string => {
+    const { b } = built;
     if (b === undefined) return 'refused';
     const { deformSliderCombinations: _combinations, ...invariants } = b.rig.invariants ?? {};
     const rig = { ...b.rig, invariants: Object.keys(invariants).length > 0 ? invariants : undefined };
-    return createHash('sha256').update(JSON.stringify({ ...b, rig })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ ...b, rig, depthReferences: sheetPixels(built) })).digest('hex');
+  };
+  // The same build taken from a first depth sheet one level off at one pixel, its file hash recorded as the fixture records it.
+  const onePixelOff = (built: CoverBuild): CoverBuild => {
+    const [first, ...rest] = built.b?.depthReferences ?? [];
+    const sheet = first === undefined ? undefined : built.sheets.get(first.depth.image);
+    if (built.b === undefined || sheet === undefined) return built; // nothing to move: the two digests agree and the control fails
+    const off = { ...sheet, data: new Uint8ClampedArray(sheet.data) };
+    off.data[0] ^= 1;
+    const sha256 = createHash('sha256').update(encodePngBytes(off)).digest('hex');
+    return { ...built, sheets: new Map(built.sheets).set(first.depth.image, off),
+      b: { ...built.b, depthReferences: [{ ...first, depth: { ...first.depth, sources: first.depth.sources.map(s => ({ ...s, sha256 })) } }, ...rest] } };
   };
   const coverRefusal = (result: ReturnType<typeof buildCover>, code: string, index: number, ...detail: string[]) => {
     const [problem] = result.problems;
@@ -308,28 +333,30 @@ function runBandCoverBindingChecks(say: Say, covered?: RigOutput, uncovered?: Ri
     coverRefusal(stoppedCover, 'CONFIG_TURN_BAND_COVER', 0, 'region "collar"', 'cover "face"', 'stopped link "collar0"', '"collar0_d"'),
     stoppedCover.problems.map(p => p.detail).join(' | ') || 'built');
 
-  // Pre-#1559 buildRig hashes, projected without #1581's winding declaration.
+  // Pre-#1559 buildRig hashes, projected without #1581's winding declaration and with #1740's sheet pixels.
   const stoppedAbsent = buildCover({ regionBone: 'collar0' }, raw => {
     stopCollar(raw);
     useLinearCollar(raw);
   });
-  const stoppedSha = sha(stoppedAbsent.b);
+  const stoppedSha = sha(stoppedAbsent), stoppedOff = sha(onePixelOff(stoppedAbsent));
   const att = stoppedAbsent.b?.rig.skins.default.topwear.topwear;
   const drawn = att !== undefined && 'type' in att && att.weights.some(row => row.some(w => w.bone === 'collar0_d' && w.weight > 0));
   say('BV16_STOPPED_BAND_WITHOUT_COVER_KEEPS_BUILD_BYTES',
-    drawn && stoppedSha === 'de8a697815569131f9e43335562bc4c42aa9ed68c580ac6923d5eb67c6a7142a',
-    `positive collar0_d influence=${drawn}; projected build sha256=${stoppedSha}`);
+    drawn && stoppedSha === 'a28a39b2f3a1b9b1b556e22d2c6c1dbeaea5dfad9fdd3427cce670e36f9cbb6e' && stoppedOff !== stoppedSha,
+    `positive collar0_d influence=${drawn}; projected build sha256=${stoppedSha}; one sheet pixel off ${stoppedOff}`);
 
   const chainCover = buildCover({ cover: 'face', regionBone: 'collar0' }, raw => {
     collarChain(raw);
     useLinearCollar(raw);
   });
-  const chainSha = sha(chainCover.b), coveredSha = sha(covered), uncoveredSha = sha(uncovered);
+  const unstopped = [chainCover, covered, uncovered];
+  const [chainSha, coveredSha, uncoveredSha] = unstopped.map(sha), offShas = unstopped.map(built => sha(onePixelOff(built)));
   say('BV17_UNSTOPPED_BANDS_KEEP_BUILD_BYTES',
-    chainSha === '257486a84c1a7e31f7014fc6c623aed72567b572cf29a183276d126ab9d115af'
-      && coveredSha === 'a7211212d83a03ed6e024e6ddf12f084c1a323f8af4668ae7ba58e3a3df38634'
-      && uncoveredSha === 'daf0e125f47831fd59f389fb31b2572ea58798f09d4ab4678bb5bb515e0be09b',
-    `projected build sha256 chain=${chainSha}, covered=${coveredSha}, absent=${uncoveredSha}`);
+    chainSha === 'b488bd6f859a4acb7601eab0b0c6f2dd7512de1d5d736f3c5b8e024c8ddbdb6d'
+      && coveredSha === '36e8aedb7af7b8dc670239204757add77dcf4b93ad87542c266c200d75caed07'
+      && uncoveredSha === 'aae247d8c44d07cd3c9b464888c771d35f56e11da35360129df6ed41b0a2f3f6'
+      && offShas.every((off, i) => off !== [chainSha, coveredSha, uncoveredSha][i]),
+    `projected build sha256 chain=${chainSha}, covered=${coveredSha}, absent=${uncoveredSha}; one sheet pixel off ${offShas.join(', ')}`);
 
   const outside = buildCover({ cover: 'face' }, raw => {
     // The active collar shares its bone and cover with the second region.

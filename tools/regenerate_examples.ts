@@ -17,7 +17,9 @@
  * machine classes (#1439: the same tree hashes its posed setup to another value on
  * macOS than on Linux), and the files hold the Linux values. `build.model_sha256`
  * was measured equal on both and is compared exactly everywhere.
- * `--check` writes nothing: it builds and compares whole files, byte for byte. On
+ * `--check` writes nothing: it builds and compares whole files, byte for byte, but
+ * for painting_in_rig.png and the hash parts.json records of it: those two are held
+ * to the decoded pixels, since the PNG's bytes move with the runtime's zlib (#1740). On
  * Linux every difference fails; on another platform a difference in one of those
  * fields is printed as `differs by machine class: held to Linux` and does not.
  * CI runs `--check` on Linux in the expected-files job. Each public build
@@ -33,7 +35,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { flattenRig, rigJsonText, type RigSpec } from '../src/rig.ts';
-import { readParts } from '../src/parts.ts';
+import { PAINTING_IN_RIG_FILE, readParts } from '../src/parts.ts';
 import { BUILD_RUN_FILE, COMPOSE_RUN_FILE } from '../src/runstamp.ts';
 import { SCENE_SPEC } from '../src/scene.ts';
 import { checkExampleInputs, pinnedExamplesCommit } from '../scripts/example_inputs.ts';
@@ -41,6 +43,7 @@ import { VALIDATION_VARIANTS, validationBuild, validationHead } from '../fixture
 import { validationCheckText } from '../fixtures/regenerate_validation.ts';
 import type { ValidationVariant } from '../fixtures/validation.ts';
 import { compareExpected, machineClassLine, MACHINE_CLASS_FILE, recordedKeyOrder, show } from './expected_form.ts';
+import { builtPartsOverPixels } from './png_identity.ts';
 import { runPublicDepthReplacementChecks } from './check_depthmaps.ts';
 import { runPublicReplacePartsChecks } from './check_replace_parts.ts';
 
@@ -229,7 +232,10 @@ function main(): number {
         if (want !== got) faults.push(`EXPECTED_IS_THE_BUILD: ${rel} — check.json key order sha256: expected ${show(want)}, built ${show(got)}`);
         continue;
       }
-      const r = compareExpected(rel, new Uint8Array(readFileSync(path)), data, process.platform, sidecar ? false : (spec?.json ?? false), spec?.serialize);
+      const paintingAt = join(ROOT, target.dir, PAINTING_IN_RIG_FILE), painting = out.get(PAINTING_IN_RIG_FILE);
+      const held = name === 'parts.json' && painting instanceof Uint8Array && existsSync(paintingAt)
+        ? builtPartsOverPixels({ json: text(path), painting: readFileSync(paintingAt) }, { json: data as string, painting }) : data;
+      const r = compareExpected(rel, new Uint8Array(readFileSync(path)), held, process.platform, sidecar ? false : (spec?.json ?? false), spec?.serialize);
       faults.push(...r.faults); machine.push(...r.machine);
     }
     for (const line of [...machine, ...faults]) console.log(line);
