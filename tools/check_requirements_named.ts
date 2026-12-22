@@ -15,6 +15,7 @@ import { readParts, serializeParts } from '../src/parts.ts';
 import { newRaster } from '../src/raster/types.ts';
 import { decodePngBytes, encodePngBytes } from '../src/raster/png.ts';
 import { readLayerTag } from '../src/tags.ts';
+import { pngPixelIdentity } from './png_identity.ts';
 
 type Say = (name: string, pass: boolean, detail: string) => void;
 
@@ -337,7 +338,8 @@ export function runRequirementsNamedChecks(dir: string, say: Say): void {
       emitNoTol.out.includes(`FAIL  ${outNoTol.text}`) && !existsSync(emitNoTol.masksDir),
     `no-file exit ${emitNoFile.status} (matches --out=${emitNoFile.out.includes(`FAIL  ${outNoFile.text}`)}, dir absent=${!existsSync(emitNoFile.masksDir)}); no-tolerance exit ${emitNoTol.status} (matches --out=${emitNoTol.out.includes(`FAIL  ${outNoTol.text}`)}, dir absent=${!existsSync(emitNoTol.masksDir)})`);
 
-  // EFM05: a config with no region take writes the exact main bytes on the #1230 cut fixture, and a flag-only requirements file beside it moves no byte.
+  // EFM05: a config with no region take writes main's mask, pixel for pixel, on the #1230 cut fixture, and a flag-only requirements file beside it moves no byte.
+  // The frozen side is a pixel identity (#1740): it replaces main's file hash bf5c61dc..., and Bun 1.4.5 gives both over one mask.
   const noRegionHome = join(fillHome, 'no-region-1230');
   mkdirSync(noRegionHome, { recursive: true });
   const W = 64, H = 64;
@@ -389,10 +391,15 @@ export function runRequirementsNamedChecks(dir: string, say: Say): void {
   const noRegionMasksFlag = join(noRegionHome, 'masks-flag');
   const noRegionRunPlain = spawnSync('bun', [cliPath, 'assemble', '--source', noRegionSource, '--full', noRegionFull, '--config', noRegionCfgPath, '--emit-fill-masks', noRegionMasksPlain], { encoding: 'utf8' });
   const noRegionRunFlag = spawnSync('bun', [cliPath, 'assemble', '--source', noRegionSource, '--full', noRegionFull, '--config', noRegionCfgPath, '--requirements', fillReqsPath, '--emit-fill-masks', noRegionMasksFlag], { encoding: 'utf8' });
-  const expectedMainSashSha = 'bf5c61dcd07516f89cb850e66418d6dae4545f2e39ede207dce54e1a2508a310';
-  const sashPlainSha = existsSync(join(noRegionMasksPlain, 'sash.png')) ? sha(readFileSync(join(noRegionMasksPlain, 'sash.png'))) : 'absent';
-  say('EFM05_NO_REGION_TAKE_EMIT_FILL_MASKS_IS_BYTE_IDENTICAL_TO_MAIN',
+  const expectedMainSash = '7062e232425b2f5f47a739e385de25e9226358dcd3d43e99712254e145fb9c3b';
+  const sashAt = join(noRegionMasksPlain, 'sash.png');
+  const sashBytes = existsSync(sashAt) ? readFileSync(sashAt) : null;
+  const sashPlain = sashBytes === null ? 'absent' : pngPixelIdentity(sashBytes, 'sash.png');
+  const sashOff = sashBytes === null ? null : decodePngBytes(sashBytes, 'sash.png');
+  if (sashOff !== null) sashOff.data[0] ^= 1;
+  const sashOffPixels = sashOff === null ? 'absent' : pngPixelIdentity(encodePngBytes(sashOff), 'sash.png one pixel off');
+  say('EFM05_NO_REGION_TAKE_EMIT_FILL_MASKS_IS_PIXEL_IDENTICAL_TO_MAIN',
     noRegionRunPlain.status === 0 && noRegionRunFlag.status === 0 &&
-      sashPlainSha === expectedMainSashSha && tree(noRegionMasksPlain) === tree(noRegionMasksFlag),
-    `plain exit ${noRegionRunPlain.status}, sash.png sha256=${sashPlainSha} (want ${expectedMainSashSha}); flag-only exit ${noRegionRunFlag.status}, identical=${tree(noRegionMasksPlain) === tree(noRegionMasksFlag)}`);
+      sashPlain === expectedMainSash && sashOffPixels !== expectedMainSash && tree(noRegionMasksPlain) === tree(noRegionMasksFlag),
+    `plain exit ${noRegionRunPlain.status}, sash.png pixels=${sashPlain} (want ${expectedMainSash}; one pixel off ${sashOffPixels}); flag-only exit ${noRegionRunFlag.status}, identical=${tree(noRegionMasksPlain) === tree(noRegionMasksFlag)}`);
 }

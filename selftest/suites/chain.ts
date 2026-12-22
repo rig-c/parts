@@ -6,6 +6,7 @@ import { COINCIDE_LINE, type SupportReport } from '../../src/coincide.ts';
 import { measureBoundaryColour } from '../../src/boundarycolour.ts';
 import { counter, section } from '../support.ts';
 import { firstKeyOutOfOrder, keyOrderDigest, machineClass } from '../../tools/expected_form.ts';
+import { builtPartsOverPixels } from '../../tools/png_identity.ts';
 import { argvPathFromOut } from '../../src/runstamp.ts';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -25,8 +26,8 @@ import { CONTROL_SUFFIX, IDLE_FPS, type MotionSpec } from '../../src/motion.ts';
 import { loadClothConfig, parseConfig, type SkeletonSections } from '../../src/config.ts';
 import { cropToSpineY } from '../../src/coords.ts';
 import { PartsError, type Problem } from '../../src/errors.ts';
-import { type PartRecord, type PartsFile, readParts } from '../../src/parts.ts';
-import { readPng } from '../../src/raster/index.ts';
+import { PAINTING_IN_RIG_FILE, type PartRecord, type PartsFile, readParts } from '../../src/parts.ts';
+import { encodePngBytes, readPng } from '../../src/raster/index.ts';
 import { configRoles } from '../../src/structure.ts';
 import { checkProposal, expand, lint, PartSet, type Proposal, propose, proposeWithBasis, serializeProposal, DEFAULT_GRID_RULE, type GridRule } from '../../src/propose.ts';
 import { basisFile, basisLine, checkBasis, coverageLines } from '../../src/diagnostics.ts';
@@ -194,6 +195,17 @@ function chainTolerance(file: string, expected?: unknown): (path: string) => Tol
     };
   }
   return () => null;
+}
+
+/**
+ * The built parts.json against its expected one, field by field. `painting_in_rig.sha256` is held to the pixels of
+ * the painting each manifest names (issue #1740): the two files' hashes part on a runtime's zlib alone. `plant`
+ * stands in for the built manifest and painting, for CH07.
+ */
+function partsDiffs(exp: string, out: string, plant?: { json: string; painting: Uint8Array }): { over: string[]; within: string[] } {
+  const side = (dir: string) => ({ json: readFileSync(join(dir, 'parts.json'), 'utf8'), painting: new Uint8Array(readFileSync(join(dir, PAINTING_IN_RIG_FILE))) });
+  const expected = side(exp);
+  return jsonDiffs(JSON.parse(expected.json), JSON.parse(builtPartsOverPixels(expected, plant ?? side(out))), chainTolerance('parts.json'));
 }
 
 /** parts.json's records are named by part in a diff, not by index alone. */
@@ -758,7 +770,7 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
       if (key === 'gesture') {
         say(`CH30_THE_GESTURE_CONFIG_BUILDS_GREEN[${key}]`, (readJsonAt(join(out, 'check', 'check.json')) as { PASS?: boolean }).PASS === true, `gated cached producer ${build.seconds.toFixed(3)} s`, 'the drawn gesture variant is produced by the real CLI');
         const waveFiles = ['parts.json', 'rig.json', 'motion.json', 'mesh_report.json', 'sets.json'].map(f =>
-          [f, jsonDiffs(readJsonAt(join(exp, f)), readJsonAt(f === 'parts.json' ? join(out, f) : join(out, 'rig', f)), chainTolerance(f))] as const);
+          [f, f === 'parts.json' ? partsDiffs(exp, out) : jsonDiffs(readJsonAt(join(exp, f)), readJsonAt(join(out, 'rig', f)), chainTolerance(f))] as const);
         say(`CH31_THE_GESTURE_BUILD_IS_ITS_EXPECTED_AS_PARSED_VALUES[${key}]`,
           readParts(join(out, 'parts.json')).painting_in_rig !== undefined && waveFiles.every(([, d]) => d.over.length === 0),
           waveFiles.map(([f, d]) => `${f}: ${summarise(d)}`).join(' | '), 'original synthetic set, held to explicit tracked expectations');
@@ -776,7 +788,7 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
         'a real auto-surface refusal leaves every output byte unchanged; a whitespace defect is detected and restored on a private copy');
 
       const expParts = readParts(join(exp, 'parts.json'));
-      const parts = jsonDiffs(readJsonAt(join(exp, 'parts.json')), readJsonAt(join(out, 'parts.json')), chainTolerance('parts.json'));
+      const parts = partsDiffs(exp, out);
       const named = { over: parts.over.map((l) => namedPartsPath(expParts, l)), within: parts.within.map((l) => namedPartsPath(expParts, l)) };
       say(
         `CH02_PARTS_JSON_IS_THE_EXPECTED_FIELD_BY_FIELD[${key}]`,
@@ -1125,6 +1137,13 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
       const partsBuilt = readJsonAt(join(out, 'parts.json')) as { parts: Array<{ seam_override_px: number }> };
       partsBuilt.parts[0].seam_override_px += 2;
       const partsPlant = jsonDiffs(readJsonAt(join(exp, 'parts.json')), partsBuilt, chainTolerance('parts.json'));
+      // Issue #1740: the built painting with one channel of one pixel a level off, bound by its own file hash as assemble binds it.
+      const offPainting = readPng(join(out, PAINTING_IN_RIG_FILE));
+      offPainting.data[0] ^= 1;
+      const offBytes = encodePngBytes(offPainting);
+      const offParts = readJsonAt(join(out, 'parts.json')) as { painting_in_rig: { sha256: string } };
+      offParts.painting_in_rig.sha256 = createHash('sha256').update(offBytes).digest('hex');
+      const pixelPlant = partsDiffs(exp, out, { json: JSON.stringify(offParts), painting: offBytes });
       const checkBuilt = readJsonAt(join(out, 'check', 'check.json')) as { seam_mean: number; BREATH_VISIBLE: { torso_heat_mean: number }; STILL_REGIONS_DARK: { face: { max_rig_px: number; tolerance_rig_px: number } } };
       checkBuilt.seam_mean += 0.01;
       checkBuilt.BREATH_VISIBLE.torso_heat_mean += 0.001;
@@ -1140,6 +1159,7 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
         weightPath !== '' &&
           rigPlant.over.some((l) => l.startsWith(`${weightPath}:`)) &&
           partsPlant.over.some((l) => l.startsWith('parts[0].seam_override_px:')) &&
+          pixelPlant.over.length === 1 && pixelPlant.over[0].startsWith('painting_in_rig.sha256:') &&
           checkPlant.over.some((l) => l.startsWith('seam_mean:')) &&
           checkPlant.over.some((l) => l.startsWith('BREATH_VISIBLE.torso_heat_mean:')) &&
           checkPlant.over.some((l) => l.startsWith('STILL_REGIONS_DARK.face.max_rig_px:')) &&
@@ -1149,7 +1169,7 @@ export function runChainSuite(_corpus: string | null = null, pre = false): numbe
           gatePlant.includes('padding') &&
           insideTol.over.length === 0 &&
           insideTol.within.length === 1,
-        `on ${planted.key}: a weight +0.01 -> ${rigPlant.over[0] ?? 'not named'}; seam_override_px +2 -> ${partsPlant.over.find((l) => l.startsWith('parts[0]')) ?? 'not named'}; seam_mean +0.01 -> ${checkPlant.over.find((l) => l.startsWith('seam_mean')) ?? 'not named'}; a judgement figure +0.001 -> ${checkPlant.over.find((l) => l.startsWith('BREATH_VISIBLE.')) ?? 'not named'}; the face's still displacement + twice its tolerance -> ${checkPlant.over.find((l) => l.startsWith('STILL_REGIONS_DARK.')) ?? 'not named'}, half its tolerance -> forgiven (${stillInside.within.join('') || 'not reported'}); padding +1 in the pack line -> ${gatePlant ?? 'not named'}; a ±1 seam override -> forgiven (${insideTol.within.join('') || 'not reported'})`,
+        `on ${planted.key}: a weight +0.01 -> ${rigPlant.over[0] ?? 'not named'}; seam_override_px +2 -> ${partsPlant.over.find((l) => l.startsWith('parts[0]')) ?? 'not named'}; one painting pixel a level off -> ${pixelPlant.over[0] ?? 'not named'}; seam_mean +0.01 -> ${checkPlant.over.find((l) => l.startsWith('seam_mean')) ?? 'not named'}; a judgement figure +0.001 -> ${checkPlant.over.find((l) => l.startsWith('BREATH_VISIBLE.')) ?? 'not named'}; the face's still displacement + twice its tolerance -> ${checkPlant.over.find((l) => l.startsWith('STILL_REGIONS_DARK.')) ?? 'not named'}, half its tolerance -> forgiven (${stillInside.within.join('') || 'not reported'}); padding +1 in the pack line -> ${gatePlant ?? 'not named'}; a ±1 seam override -> forgiven (${insideTol.within.join('') || 'not reported'})`,
         'a comparator that forgave everything would print the same green; each tolerance is shown to stop exactly where it says it stops',
       );
     }

@@ -5,6 +5,7 @@
  * file system, no process.
  */
 import { createHash } from 'node:crypto';
+import { pngPixelIdentity } from './png_identity.ts';
 
 /** The sidecar beside every expected check.json. */
 export const MACHINE_CLASS_FILE = 'machine-class.txt';
@@ -119,7 +120,8 @@ function sameValueFaults(file: string, expected: string, built: string, ba: unkn
 
 /**
  * One expected file against its build. `faults` fail the check; `machine` are
- * machine-class differences, reported and not failed off Linux.
+ * machine-class differences, reported and not failed off Linux. A PNG is held to
+ * the build's pixels, not to its file bytes (issue #1740).
  */
 export function compareExpected(file: string, expected: string | Uint8Array, built: string | Uint8Array, platform: string,
   json: boolean, serialize?: (value: unknown) => string): { faults: string[]; machine: string[] } {
@@ -132,6 +134,10 @@ export function compareExpected(file: string, expected: string | Uint8Array, bui
       const i = a.findIndex((l, n) => l !== b[n]);
       const at = i < 0 ? a.length : i;
       return { faults: [`EXPECTED_IS_THE_BUILD: ${file} — line ${at + 1}: expected ${show(a[at])}, built ${show(b[at])}`], machine: [] };
+    }
+    if (file.endsWith('.png')) {
+      const a = pngPixelIdentity(eb, `${file} (expected)`), b = pngPixelIdentity(bb, `${file} (built)`);
+      return { faults: a === b ? [] : [`EXPECTED_IS_THE_BUILD: ${file} — pixels differ: identity ${a} expected, ${b} built`], machine: [] };
     }
     return { faults: [`EXPECTED_IS_THE_BUILD: ${file} — bytes differ: ${eb.length} B expected, ${bb.length} B built`], machine: [] };
   }
