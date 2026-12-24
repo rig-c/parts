@@ -1,5 +1,5 @@
 /** A type-derived census catches newly introduced string/file fields before fixtures omit them. */
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { join } from 'node:path';
 
 // Every string-bearing leaf is classified, including identity/provenance strings.

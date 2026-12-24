@@ -14,7 +14,7 @@ import fs, {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { ALIASES, AliasTarballError, compareTarballs, MANIFEST as ALIAS_MANIFEST, packAlias, packInto, renamed } from '../../scripts/alias_tarball.ts';
 import { confirmAlias, DEFAULT_ALIAS_WAIT_MINUTES, EXIT_ALIAS_WAIT, EXIT_NOT_SERVED } from '../../scripts/install_smoke.ts';
 import { runReadmePolicyChecks } from '../../scripts/readme_policy.ts';
@@ -294,7 +294,7 @@ function treeFiles(): string[] {
   return out;
 }
 
-const TEXT_FILE = /\.(ts|js|cjs|mjs|json|md|yml|yaml|lock|txt|sh|svg)$|(^|\/)(\.gitignore|LICENSE)$|^\.gitattributes$|^\.githooks\/pre-commit$/;
+const TEXT_FILE = /\.(ts|js|cjs|mjs|json|md|yml|yaml|toml|lock|txt|sh|svg)$|(^|\/)(\.gitignore|LICENSE)$|^\.gitattributes$|^\.bun-version$|^\.githooks\/pre-commit$/;
 const SELFTEST_SOURCE_FILE = /^(?:selftest\.ts|selftest\/.*\.ts)$/;
 /** The binary files the tree may carry: fixture PNGs and PSDs, and the examples' contact sheets and reference renders. */
 const IMAGE_FILE = /\.(png|psd|jpg|webp|gif)$/;
@@ -1046,7 +1046,7 @@ function runTreeSuite(_corpus: string | null = null, pre = false): number {
     `${sources.length} file(s) in src/ and cli.ts with ${loose.length} \`any\`${loose.length > 0 ? ` at ${loose.join(', ')}` : ''}; selftest.ts outside a bracket: ${rootAnyCount}` +
       (moduleAny.length > 0 ? `; selftest/ outside a bracket: ${moduleAny.length} at ${moduleAny.join(', ')}` : '') +
       `; a planted \`as any\` is found (${plantAny.length}) and a bracket covers only what it brackets`,
-    'eslint enforces the rule; this is the half it cannot state — that any exemption in selftest.ts is exactly as wide as its brackets',
+    'bun lint enforces the rule; this is the half it cannot state — that any exemption in selftest.ts is exactly as wide as its brackets',
   );
 
   const hangul = scanText(text, (t) => (HANGUL.test(t) ? 'holds Hangul' : null));

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { VALIDATION_VARIANTS } from '../fixtures/validation_cache.ts';
 import { launchWorker, RunTally, tallyFaults } from '../selftest.ts';
 
@@ -53,7 +53,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'package.json', tier: 'full', suites: ['ALL'], why: 'package manifest (version, files, exports, bin, dependencies)' },
   { pattern: 'bun.lock', tier: 'full', suites: ['ALL'], why: 'dependency lockfile' },
   { pattern: 'tsconfig.json', tier: 'full', suites: ['ALL'], why: 'TypeScript compiler configuration' },
-  { pattern: 'eslint.config.js', tier: 'full', suites: ['ALL'], why: 'ESLint rule configuration' },
+  { pattern: 'bunfig.toml', tier: 'full', suites: ['ALL'], why: 'lint rules, and the Bun configuration every bun run in the repository reads' },
   { pattern: 'fixtures/validation.ts', tier: 'full', suites: ['ALL'], why: 'shared validation sample builder used across shards' },
   { pattern: 'fixtures/validation_cache.ts', tier: 'full', suites: ['ALL'], why: 'shared validation cache producer used across shards' },
   { pattern: 'fixtures/validation_contract.ts', tier: 'full', suites: ['ALL'], why: 'shared validation contract assertions' },
@@ -62,6 +62,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   // 2. Root files, documentation, skills, assets, workflows, examples, scripts
   { pattern: '.githooks/**', suites: ['tree'], why: 'tracked git pre-commit hook classified by TY00 and scanned by tree' },
+  { pattern: '.bun-version', suites: ['tree'], why: 'the Bun the lint step and the pre-commit hook need; classified by TY00' },
+  { pattern: 'scripts/bun.sh', suites: ['tree'], why: 'finds that Bun for lint, which both tiers run; scanned by tree' },
   { pattern: '.gitignore', suites: ['tree'], why: 'read by TY00 ignorePatterns()' },
   { pattern: 'CLAUDE.md', suites: ['tree'], why: 'scanned by TY00–TY04, TY11–TY12, TY39, TY1327' },
   { pattern: 'AGENTS.md', suites: ['tree'], why: 'symlink to CLAUDE.md scanned by tree' },
