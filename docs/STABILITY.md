@@ -2287,7 +2287,8 @@ issue). CI and the release run the Bun that `packageManager` in `package.json` p
 because PNG bytes depend on the runtime's zlib: Bun 1.5.0 compresses the same pixels
 to different bytes than 1.4.5, and the expected files and several selftest controls
 hold PNG hashes. The packed-install and build-control jobs ask for `latest` and keep
-running the newest Bun. What this package relies on in rig-c, every import
+running the newest Bun. The lint step alone runs the Bun `.bun-version` names, because
+`bun lint` starts with 1.5. What this package relies on in rig-c, every import
 read off `src/` and `cli.ts`:
 
 - the named entries its `exports` map carries (from `@rig-c/core` 3.0.0 `./*.ts` deep

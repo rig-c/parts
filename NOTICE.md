@@ -163,8 +163,9 @@ function's comment says which call it stands in for and what was measured.
 | ↳ [`pako`](https://www.npmjs.com/package/pako) | MIT AND Zlib | ag-psd's deflate |
 | ↳ [`base64-js`](https://www.npmjs.com/package/base64-js) | MIT | ag-psd's base64 |
 
-Development only, not installed with the package: `typescript` (Apache-2.0),
-`eslint` (MIT), `typescript-eslint` (MIT), `@types/bun` (MIT), and
+Development only, not installed with the package: `typescript` and
+`typescript-api`, the same package at an earlier version (Apache-2.0),
+`@types/bun` (MIT), and
 [`@esotericsoftware/spine-core`](https://www.npmjs.com/package/@esotericsoftware/spine-core)
 (Spine Runtimes License; section 2), pinned to the version rig-c develops
 against (`TY10`): the round trip in the selftest and CI, the selftest's posing

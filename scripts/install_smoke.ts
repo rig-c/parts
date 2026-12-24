@@ -433,6 +433,8 @@ const SECTIONS_TSCONFIG = {
     noEmit: true,
     strict: true,
     skipLibCheck: true,
+    // TypeScript 7 loads only the `@types` packages named here.
+    types: ['bun'],
   },
   files: [SECTIONS_TYPECHECK_FILE],
 };

@@ -27,7 +27,7 @@ as written.
 
 ```bash
 bun run typecheck    # tsc --noEmit, strict
-bun run lint         # one rule: @typescript-eslint/no-explicit-any, as an error
+bun run lint         # bun lint, three rules (bunfig.toml): no explicit any, no unused names, no duplicate imports
 bun run selftest:pre # always-include cross-cutting set; one worker
 # Add a lane's targeted suites without replacing the always-include set:
 bun run selftest:pre -- --only rig,propose
@@ -120,10 +120,14 @@ so a run that passes has watched the check fail four times.
 
 ## Development commands
 
+`bun run lint` and the pre-commit hook need the Bun `.bun-version` names, or newer. Everything else runs the Bun
+that `packageManager` in `package.json` pins ([why they differ](docs/STABILITY.md#rig-c)). To keep the pinned one
+on `PATH`, put the newer one at `~/.bun-versions/<version>/bin/bun`: `scripts/bun.sh` looks there too.
+
 ```sh
 bun install
 bun run typecheck        # tsc --noEmit, strict
-bun run lint             # one rule: no explicit any
+bun run lint             # bun lint: no explicit any, no unused names, no duplicate imports
 bun run fetch-examples   # the public examples' paintings and layers, into examples/*/inputs (needs a network); each file held to its blob id at the pinned commit, a stale one replaced by name
 bun run selftest         # every gate's controls; with the examples fetched, build on each of them against its expected/
 bun run selftest -- --summary-json summary.json  # also write rig-selftest-summary/1 (per-suite PASS/FAIL/SKIP counts, holes, partial flag and exit)

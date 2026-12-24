@@ -1,5 +1,5 @@
 /** Derive the consumer table from calls in the actual row producers. */
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { CHECK_ROW_PATHS } from '../src/checkrow.ts';
