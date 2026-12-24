@@ -201,20 +201,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      # `bun lint` needs the Bun `.bun-version` names; every other step runs the one
-      # `packageManager` pins (#1739). setup-bun writes both to ~/.bun/bin/bun, so lint
-      # goes first and the second setup replaces it. `no-cache` because the action saves
-      # that path after the job, when it holds the other version.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-      - run: bun run lint
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - name: Check README scope and planted failures
         run: bun run check:readme
       - run: bun run typecheck
+      - run: bun run lint
       - name: Check receipted matte against a fake ComfyUI
         if: needs.tree-verdict.outputs.run-standalone-tools == 'true'
         run: bun tools/check_matte.ts

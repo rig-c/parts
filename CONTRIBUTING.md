@@ -120,9 +120,9 @@ so a run that passes has watched the check fail four times.
 
 ## Development commands
 
-`bun run lint` and the pre-commit hook need the Bun `.bun-version` names, or newer. Everything else runs the Bun
-that `packageManager` in `package.json` pins ([why they differ](docs/STABILITY.md#rig-c)). To keep the pinned one
-on `PATH`, put the newer one at `~/.bun-versions/<version>/bin/bun`: `scripts/bun.sh` looks there too.
+CI runs the Bun that `packageManager` in `package.json` pins, and `.bun-version` names the same one
+([why it is pinned](docs/STABILITY.md#rig-c)). `bun run lint` and the pre-commit hook need Bun 1.5 or later. To keep an
+older one on `PATH`, put the pinned one at `~/.bun-versions/<version>/bin/bun`: `scripts/bun.sh` looks there too.
 
 ```sh
 bun install
