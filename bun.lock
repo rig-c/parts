@@ -5,7 +5,7 @@
     "": {
       "name": "@rig-c/parts",
       "dependencies": {
-        "@rig-c/core": "3.13.0",
+        "@rig-c/core": "3.14.0",
         "ag-psd": "^31.0.2",
       },
       "devDependencies": {
@@ -19,7 +19,7 @@
   "packages": {
     "@esotericsoftware/spine-core": ["@esotericsoftware/spine-core@4.3.13", "", {}, "sha512-iGs/40qOWSQYicABebDzFSwFOS1Nsm0dCCS8sGqbpVuThRKdLYeI1cVJpmATSpEmtcetEABTmh97NoBnt7XLDw=="],
 
-    "@rig-c/core": ["@rig-c/core@3.13.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-zQ1JdHYKhQtDveGnR44dR8tseBBcpSB0FS5aOvU4359CUogp0GoVzepMKsMq9nAng8E64Dxd3jIC5lld584tDA=="],
+    "@rig-c/core": ["@rig-c/core@3.14.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-L4K8cOjFLDnaCk0CXGxhw7Vgx97ltrlhlvv7HvZ+RGQJJFpwh/J4Lov26w0+8u5XPR/sA0NVOkaxnWzo7MURPg=="],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 

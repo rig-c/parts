@@ -199,7 +199,7 @@ function chainTolerance(file: string, expected?: unknown): (path: string) => Tol
 
 /**
  * The built parts.json against its expected one, field by field. `painting_in_rig.sha256` is held to the pixels of
- * the painting each manifest names (issue #1740): the two files' hashes part on a runtime's zlib alone. `plant`
+ * the painting each manifest names (issue #1740): the two files' hashes part on the deflate alone. `plant`
  * stands in for the built manifest and painting, for CH07.
  */
 function partsDiffs(exp: string, out: string, plant?: { json: string; painting: Uint8Array }): { over: string[]; within: string[] } {

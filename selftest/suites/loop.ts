@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { PNG_SIGNATURE, pngChunk } from '@rig-c/core/plate';
 import type { writeCheckRig as originalWriteCheckRig } from '../../fixtures/checkrig.ts';
 import { type AnimFrame, chunkTypes, encodeApng, encodeIndexedApng } from '../../src/apng.ts';
 import { loopCheckLine, loopStage } from '../../src/build.ts';
@@ -86,6 +88,18 @@ function decodeApng(bytes: Uint8Array): { frames: DecodedFrame[]; numFrames: num
     at += 12 + len;
   }
   return { frames, numFrames, plays };
+}
+
+/** The same APNG with each frame's data repacked by the runtime's zlib at level 0: other bytes, the same pixels (LP13's plant). */
+function redeflated(bytes: Uint8Array): Uint8Array {
+  const out: Uint8Array[] = [PNG_SIGNATURE];
+  for (let at = 8; at < bytes.length; at += 12 + be32(bytes, at)) {
+    const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    const body = bytes.subarray(at + 8, at + 8 + be32(bytes, at));
+    const head = type === 'IDAT' ? 0 : type === 'fdAT' ? 4 : body.length;
+    out.push(pngChunk(type, head === body.length ? body : Buffer.concat([body.subarray(0, head), deflateSync(inflateSync(body.subarray(head)), { level: 0 })])));
+  }
+  return new Uint8Array(Buffer.concat(out));
 }
 
 /** A minimal GIF LZW decoder, written independently of `src/gif.ts`'s encoder. */
@@ -583,6 +597,30 @@ function runLoopSuite(
       manyDistinct === 300 && qr.faults.length === 0 && qr.frames.length === 2 && q.stats.overFrames === 1 && qr.entries <= 256 && q.stats.entries === qr.entries && q.stats.all.max > 0 && qErr.max === q.stats.all.max && qErr.mean.toFixed(6) === q.stats.all.mean.toFixed(6) && qr.bitDepth === 8,
       `${manyDistinct} distinct colours -> ${qr.entries} entries (${q.stats.entries} stated), ${qr.bitDepth}-bit, ${qr.frames.length} frame(s), ${q.stats.overFrames} OVER; stated max ${q.stats.all.max}, mean ${q.stats.all.mean.toFixed(6)}; decoded max ${qErr.max}, mean ${qErr.mean.toFixed(6)}; faults [${qr.faults.join('; ')}]`,
       'a palette of 256 entries cannot hold 300 colours, so an error of 0 here would be a figure the encoder did not measure; the frame that moves one pixel exercises the OVER path on a lossy palette',
+    );
+
+    // Recorded from the encoder on `node:zlib` under Bun 1.4.5; the same encoder under Bun 1.5.0 wrote 308 bytes, e638ae01....
+    const pinnedSha = 'cad1cd4971bebf0db44621a8829f4d7eef6aff7600668f9fc6c3b2116de73a86';
+    const pinVerdict = (b: Uint8Array): { ok: boolean; line: string } => {
+      const sha = createHash('sha256').update(b).digest('hex');
+      return { ok: b.length === 274 && sha === pinnedSha, line: `${b.length} bytes, sha256 ${sha}` };
+    };
+    const pinned = encodeApng(
+      [
+        { image: many, ticks: 1 },
+        { image: moved, ticks: 1 },
+      ],
+      12,
+    ).bytes;
+    const planted = redeflated(pinned);
+    const pinnedFrames = decodeApng(pinned).frames, plantedFrames = decodeApng(planted).frames;
+    const samePixels = pinnedFrames.length === 2 && plantedFrames.length === 2 && pinnedFrames.every((f, i) => Buffer.from(f.image.data).equals(Buffer.from(plantedFrames[i].image.data)));
+    const asWritten = pinVerdict(pinned), stored = pinVerdict(planted);
+    say(
+      'LP13_THE_LOSSLESS_APNGS_BYTES_ARE_THE_ONES_THE_CARRIED_DEFLATE_WRITES_ON_ANY_RUNTIME',
+      asWritten.ok && samePixels && !stored.ok,
+      `encoder: ${asWritten.line} -> ${asWritten.ok ? 'accepted' : 'refused'}; planted, the same frames stored by the runtime's zlib (pixels ${samePixels ? 'equal' : 'DIFFER'}): ${stored.line} -> ${stored.ok ? 'accepted' : 'refused'}; 274 and ${pinnedSha} required`,
+      "issue #1747: frame data deflated by the runtime's own zlib changes with a Bun release while every pixel stays the same",
     );
 
     const edge = newRaster(8, 4);

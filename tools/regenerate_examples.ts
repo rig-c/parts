@@ -19,8 +19,8 @@
  * was measured equal on both and is compared exactly everywhere.
  * `--check` writes nothing: it builds and compares whole files, byte for byte, but
  * for painting_in_rig.png and the hash parts.json records of it: those two are held
- * to the decoded pixels, since the PNG's bytes move with the runtime's zlib (#1740). On
- * Linux every difference fails; on another platform a difference in one of those
+ * to the decoded pixels, since the PNG's bytes move with the deflate that packed them
+ * (#1740). On Linux every difference fails; on another platform a difference in one of those
  * fields is printed as `differs by machine class: held to Linux` and does not.
  * CI runs `--check` on Linux in the expected-files job. Each public build
  * also has to compose at its own stage size (issue #1500). Fetched-art builds

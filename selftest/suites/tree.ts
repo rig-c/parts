@@ -756,7 +756,7 @@ function expectedFormCases(text: ReadonlyArray<readonly [string, string]>, say: 
     samePng.length === 0 && sameParts.length === 0 && offPng.length === 1 && offPng[0].includes('pixels differ') &&
       offParts.length === 1 && offParts[0].includes('painting_in_rig.sha256: expected'),
     JSON.stringify({ reencodedSameBytes: Buffer.from(reencoded).equals(Buffer.from(paintingBytes)), samePng, sameParts, offPng, offParts }),
-    'issue #1740: the running zlib\'s own encoding of the expected pixels is no difference, and one changed pixel is named in the PNG and in parts.json');
+    'issue #1740: the package\'s own encoding of the expected pixels is no difference, and one changed pixel is named in the PNG and in parts.json');
 
   const trackedExampleLoopSeams = text.filter(([f]) => f.startsWith('examples/') && f.includes('loop-seam'));
   const seamCheckDir = temp('exp1699-seam');

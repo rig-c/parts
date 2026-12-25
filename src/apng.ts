@@ -2,11 +2,11 @@
  * Animated PNG (APNG) encoder — `acTL` / `fcTL` / `fdAT` over 8-bit RGBA
  * frames, the form GitHub renders in a README.
  *
- * Pure: bytes in, bytes out, no clock, no file system. The only thing it leans
- * on is `node:zlib` for DEFLATE, which is also all rig-c's own PNG codec
- * (`@rig-c/core/plate`) leans on; the chunk framing and CRC are that
- * codec's `pngChunk`, so there is one PNG chunk writer in the dependency tree,
- * not two.
+ * Bytes in, bytes out, no clock. DEFLATE is `deflate9` from rig-c's own PNG
+ * codec (`@rig-c/core/plate`), which core carries and loads from its package
+ * once, so a file's bytes do not depend on the runtime's zlib (issue #1747);
+ * the chunk framing and CRC are that codec's `pngChunk`, so there is one PNG
+ * chunk writer in the dependency tree, not two.
  *
  * What the encoder does, all of it lossless:
  *
@@ -33,8 +33,7 @@
  * ⚠️ Animated WebP is out of scope: it needs a VP8 (lossy) or VP8L (lossless)
  * bitstream encoder, and none ships here.
  */
-import { deflateSync } from 'node:zlib';
-import { PNG_SIGNATURE, pngChunk } from '@rig-c/core/plate';
+import { deflate9, PNG_SIGNATURE, pngChunk } from '@rig-c/core/plate';
 import { histogram, mapToPalette, medianCut, type PaletteError, paletteError, type Rgba } from './palette.ts';
 import type { Raster } from './raster/types.ts';
 
@@ -125,7 +124,7 @@ export function deflateScanlines(stride: number, height: number, bpp: number, ro
     raw[y * (stride + 1)] = bestType;
     raw.set(best, y * (stride + 1) + 1);
   }
-  return new Uint8Array(deflateSync(raw, { level: 9 }));
+  return deflate9(raw);
 }
 
 /** Filtered, deflated scanlines of an RGBA window — the lossless APNG's IDAT / fdAT payload. */

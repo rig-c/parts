@@ -2277,18 +2277,19 @@ in the package.
 
 ## rig-c
 
-`dependencies` takes `@rig-c/core` `3.13.0` exactly. Core supplies the idle
+`dependencies` takes `@rig-c/core` `3.14.0` exactly. Core supplies the idle
 render's `--loop-seam-bar` and `--loop-seam-cap` support, `render --frames-at`
 frame selection for the keyed loop check, and the `poseSlider` reading used for
 independent dial samples. Bun 1.4 or later is the declared floor (`engines.bun`
 `>=1.4.0`; a release older than the pinned one, which is every 1.4, is not tested in
 CI, and is handled when reported as an issue). CI and the release run the Bun that
 `packageManager` in `package.json` pins, so a new Bun release reaches them only when
-the pin moves. PNG bytes depend on the runtime's zlib: Bun 1.5.0 compresses the same
-pixels to different bytes than 1.4.5, and the expected files and selftest controls
-hold the decoded pixels instead (issue #1740). The packed-install and build-control
-jobs ask for `latest` and keep running the newest Bun. `.bun-version` names the pinned
-version too, for `scripts/bun.sh`, which finds a Bun that has `bun lint` (1.5 or
+the pin moves. PNG and APNG bytes do not depend on the runtime: core writes them with a
+deflate it carries, whose output is what Bun 1.4.0 to 1.4.5 wrote (issue #1747). Releases
+up to 2.81.1 used the runtime's zlib, so on Bun 1.5.0 they wrote other bytes for the same
+pixels. The expected files and selftest controls hold the decoded pixels (issue #1740).
+The packed-install and build-control jobs ask for `latest` and keep running the newest
+Bun. `.bun-version` names the pinned version too, for `scripts/bun.sh`, which finds a Bun that has `bun lint` (1.5 or
 later); move both together. What this package relies on in rig-c, every import read
 off `src/` and `cli.ts`:
 
@@ -2411,8 +2412,8 @@ against. The public examples' `expected/` files are this package's own snapshots
 `tools/regenerate_examples.ts` writes them on Linux, and CI rebuilds the fetched
 examples and compares the files whole with its `--check` (issue #1439). In both, an
 expected `painting_in_rig.png` and the `painting_in_rig.sha256` recorded of it are held
-to the decoded pixels, not the PNG's file bytes, which move with the runtime's zlib
-(issue #1740); the emitted field stays the file's own sha256.
+to the decoded pixels, not the PNG's file bytes, which move with the deflate that
+packed them (issue #1740); the emitted field stays the file's own sha256.
 
 ### Contour band weights (issue #1578)
 
