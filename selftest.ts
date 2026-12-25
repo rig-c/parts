@@ -198,6 +198,7 @@ import { IDLE_FPS } from './src/motion.ts';
 import { ANIMATIONS_FROM_SPEC, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, type Cut, type Limb, loadConfig, type Patch, type PlanEntry, parseConfig } from './src/config.ts';
 import { blocks } from './fixtures/contour.ts';
 import { type AlphaMask } from '@rig-c/core/mesh';
+import { deflate9 } from '@rig-c/core/plate';
 import { syntheticPolicy } from './fixtures/automesh.ts';
 import { withPolicyMotion } from './fixtures/automotion.ts';
 import { type AutoMotionCase } from './src/automotion.ts';
@@ -585,6 +586,8 @@ function canonicalCheckPath(
 /** Issue #640: test data for the complete check worker comes only from its generated temp directories. */
 function startCheckReadScope(): CheckReadScope {
   if (checkReadScope !== null) throw new Error('CHECK_TEMP_INPUTS: a check read scope is already active');
+  // Issue #1747: core reads its deflate.wasm on the first PNG a process writes. That is code, not test data, so it loads before the guard.
+  deflate9(new Uint8Array(1));
   const original = { ...fs }, promises = { ...fsPromises }, originalFile = Bun.file;
   const canonical = (p: string): string => canonicalCheckPath(p, original);
   const scope: CheckReadScope = { roots: new Set(), denied: [], reads: 0, active: () => checkReadScope === scope,
