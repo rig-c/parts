@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateSync } from 'node:zlib';
+import { crc32 } from 'node:zlib';
+import { deflate9 } from '@rig-c/core/plate';
 import { readSourceMask, sha256 } from '../src/plate.ts';
 import { prepareSeeThroughInput } from '../src/seethrough-transform.ts';
 import { OPAQUE_ALPHA_ABOVE } from '../src/layers.ts';
@@ -43,7 +44,7 @@ function encodeRgb24Png(r: Raster): Uint8Array {
     Buffer.concat([
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       chunk('IHDR', ihdr),
-      chunk('IDAT', deflateSync(raw, { level: 9 })),
+      chunk('IDAT', deflate9(raw)),
       chunk('IEND', new Uint8Array(0)),
     ]),
   );

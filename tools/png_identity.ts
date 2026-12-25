@@ -1,9 +1,10 @@
 /**
  * What a frozen PNG is held to: its decoded pixels, not its file bytes (issue #1740).
  *
- * A PNG's bytes are the pixels as one deflate implementation packed them. Bun 1.5.0
- * packs the same scanlines into other bytes than Bun 1.4.5 (#1739), so a frozen file
- * hash fails on a runtime release with no pixel moved. The decoder is the package's
+ * A PNG's bytes are the pixels as one deflate implementation packed them. Bun 1.5.0's
+ * zlib packs the same scanlines into other bytes than Bun 1.4.5's (#1739), so a frozen
+ * file hash fails on a change of deflate with no pixel moved. The writers use the deflate
+ * core carries (#1747); a file from another writer need not. The decoder is the package's
  * one PNG reader, `src/raster/png.ts`. Emitted `sha256` fields stay file hashes;
  * only a comparison against a frozen value reads through here.
  */

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
@@ -583,6 +584,23 @@ function runLoopSuite(
       manyDistinct === 300 && qr.faults.length === 0 && qr.frames.length === 2 && q.stats.overFrames === 1 && qr.entries <= 256 && q.stats.entries === qr.entries && q.stats.all.max > 0 && qErr.max === q.stats.all.max && qErr.mean.toFixed(6) === q.stats.all.mean.toFixed(6) && qr.bitDepth === 8,
       `${manyDistinct} distinct colours -> ${qr.entries} entries (${q.stats.entries} stated), ${qr.bitDepth}-bit, ${qr.frames.length} frame(s), ${q.stats.overFrames} OVER; stated max ${q.stats.all.max}, mean ${q.stats.all.mean.toFixed(6)}; decoded max ${qErr.max}, mean ${qErr.mean.toFixed(6)}; faults [${qr.faults.join('; ')}]`,
       'a palette of 256 entries cannot hold 300 colours, so an error of 0 here would be a figure the encoder did not measure; the frame that moves one pixel exercises the OVER path on a lossy palette',
+    );
+
+    // Recorded from the encoder on `node:zlib` under Bun 1.4.5; the same encoder under Bun 1.5.0 wrote 308 bytes, e638ae01....
+    const pinnedSha = 'cad1cd4971bebf0db44621a8829f4d7eef6aff7600668f9fc6c3b2116de73a86';
+    const pinned = encodeApng(
+      [
+        { image: many, ticks: 1 },
+        { image: moved, ticks: 1 },
+      ],
+      12,
+    ).bytes;
+    const losslessSha = createHash('sha256').update(pinned).digest('hex');
+    say(
+      'LP13_THE_LOSSLESS_APNGS_BYTES_ARE_THE_ONES_THE_CARRIED_DEFLATE_WRITES_ON_ANY_RUNTIME',
+      pinned.length === 274 && losslessSha === pinnedSha,
+      `${pinned.length} bytes, sha256 ${losslessSha}; 274 and ${pinnedSha} required`,
+      "issue #1747: frame data deflated by the runtime's own zlib changes with a Bun release while every pixel stays the same",
     );
 
     const edge = newRaster(8, 4);
