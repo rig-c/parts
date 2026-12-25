@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.81.2 (2026-12-26)
+
+PNG and APNG file bytes no longer depend on the Bun version that runs the package. On Bun 1.4.0 to 1.4.5 every PNG and APNG keeps its bytes. On Bun 1.5.0 those files get other bytes than 2.81.1 wrote there, with the same pixels.
+
+**Read before upgrading:**
+
+* **The `@rig-c/core` pin moves from 3.13.0 to 3.14.0, which carries its own deflate.** Bun 1.5.0 compresses differently from Bun 1.4.x, and 2.81.1 used the runtime's zlib. Every PNG and APNG now has the bytes Bun 1.4.0 to 1.4.5 wrote, on any runtime. Over 208 files, this version on Bun 1.5.0 and the 2.81.1 encoder on Bun 1.4.5 agree on every byte; the 2.81.1 encoder on Bun 1.5.0 agreed on none, and the decoded pixels are equal in all 208. ([#1747](https://github.com/rig-c/parts/issues/1747), [rig-c/core#1860](https://github.com/rig-c/core/issues/1860))
+* **A record of PNG or APNG file hashes taken with 2.81.1 or earlier on Bun 1.5.0 must be taken again once.** One taken on Bun 1.4.x still matches. This includes any field that holds the sha256 of a PNG this package wrote, such as `painting_in_rig.sha256` in `parts.json`.
+* **Steps that write a PNG again and compare it with a recorded hash refuse records made on Bun 1.5.0 by 2.81.1 or earlier.** The pixels are the same, and each record has to be made again once. Records made on Bun 1.4.x pass on Bun 1.5.0 too now.
+  * `assemble` and `build` with `assemble.edited_parts` refuse with `ASSEMBLE_EDITED_PART_BASELINE`. Assemble with an empty `receipts` list, then record each edit again with `edited-part`. The edited PNGs themselves can stay.
+  * A cut's `under.plate` receipt is refused with `ASSEMBLE_UNDER_PLATE_MASK`. Run `assemble --emit-fill-masks` and `comfy plate --mode occluder` again.
+  * `comfy plate --mask-from seethrough:` refuses a run made from an `st_input_full.png` of that kind with `PLATE_MASK_PAINTING`. Run `inputs` and See-through again.
+  * `comfy plate --mask-from matte:` refuses the matte of a painting that had to be fitted to the model's square with `MATTE_GRID`. Run `comfy matte` again.
+  * After `depth-prepare` is run again, a map receipt (`<map>.binding.json`) bound to the earlier prepared PNG is refused with `DEPTH_MAP_BINDING`. Infer the map from the new prepared PNG and run `depth-bind`. A prepared directory that is not written again stays valid.
+  * `writePaintingReference` refuses to replace an existing `painting_in_rig.png` of that kind with `PARTS_PAINTING_REFERENCE_OUTPUT`. Move the old image and declaration away and call it again.
+* **`compose --verify-motion-seams` refuses a `motion-seams/` bundle written by an earlier release, on any Bun.** The report records the Core version, and the verifier requires the installed one (`COMPOSE_MOTION_SEAMS_BINDING`). Run `compose` with `--motion-seams` again.
+* **A process reads `src/deflate.wasm` from the `@rig-c/core` package when it writes its first PNG or APNG.** A program that imports this package and guards or sandboxes file reads must allow that read, or write one PNG before the guard starts. A bundler must place the file beside the bundle.
+* **Writing a PNG costs more CPU.** Core's notes give about 4.4 times the CPU of Bun 1.5.0's own call for the deflate step alone.
+* **The pin also brings Core 3.13.1.** The refusal of `rigc render --set` and `--sets` now ends by naming where attachment sets are applied; it still exits 2 and writes nothing. The experimental `@rig-c/core/runtime`, which this package does not import, skips work on some frames and is faster there.
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.81.2`.** No tracked expected file is a run receipt, so none changes for the version.
+
 ## 2.81.1 (2026-12-12)
 
 Three fixes for refusals the documented authoring loop ran into. Configurations that never hit those refusals build byte-identical output.
