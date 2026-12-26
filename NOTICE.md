@@ -90,6 +90,19 @@ rig-parts also imports rig-c's own modules directly, by deep path: its PNG codec
 (`tools/plate.ts`, `src/png.ts`), its 5x7 label font (`tools/font5x7.ts`) and
 its coordinate conversion (`src/transform.ts`). Those are rig-c's MIT code.
 
+Since rig-c 3.14.0 that PNG codec compresses with a deflate the rig-c package
+carries, and rig-parts writes every PNG and APNG through it (`deflate9`):
+`src/deflate.wasm` in `@rig-c/core`, which is
+[zlib-ng](https://github.com/zlib-ng/zlib-ng) 2.3.3 compiled to WebAssembly
+(zlib licence), linked with the exit stub of
+[wasi-libc](https://github.com/WebAssembly/wasi-libc), which comes from
+[musl](https://musl.libc.org) (MIT). An install of rig-parts brings that file
+in as part of `@rig-c/core`; **rig-parts does not vendor, modify or
+redistribute it**. rig-c's
+[NOTICE.md](https://github.com/rig-c/core/blob/main/NOTICE.md) (*The deflate
+PNG files are written with*) names the exact commit and carries both licence
+texts.
+
 ## 3. Checkpoints
 
 Generating the painting is an **optional** adapter (`rig-parts comfy paint`).
@@ -159,6 +172,7 @@ function's comment says which call it stands in for and what was measured.
 | Package | Licence | Why |
 | --- | --- | --- |
 | [`@rig-c/core`](https://www.npmjs.com/package/@rig-c/core) | MIT | compile, gate, render and check; its PNG codec, font and coordinate conversion |
+| ↳ zlib-ng 2.3.3, as `src/deflate.wasm` | Zlib, with a musl stub under MIT | the deflate rig-c writes PNG files with; section 2 |
 | [`ag-psd`](https://www.npmjs.com/package/ag-psd) | MIT | reading an upstream See-through `.psd` |
 | ↳ [`pako`](https://www.npmjs.com/package/pako) | MIT AND Zlib | ag-psd's deflate |
 | ↳ [`base64-js`](https://www.npmjs.com/package/base64-js) | MIT | ag-psd's base64 |
