@@ -321,11 +321,18 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
   { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-gates.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-rig.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-lines.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-loop.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/apng.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'APNG encoder owned by loop suite' },
   { pattern: 'src/gif.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'GIF encoder owned by loop suite' },
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
 
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-input.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-character.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-transform.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-placement.ts', suites: ['scene', 'tree'], why: 'named scene placement query entry' },
   { pattern: 'src/compose-seams.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
   { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },

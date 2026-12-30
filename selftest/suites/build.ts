@@ -1392,6 +1392,22 @@ export function runBuildSuite({
       "issue #224's follow-up: rigc's render resets physics at frame 0, so a rig with physics does not end its idle where it starts; the lead-in plays the idle on and keeps the last period. On an idle with nothing to settle the last period is the first, so the flag must change nothing there, and an idle the repeat would have to invent a value for is refused by name",
     );
 
+    // Empty tracks isolate the clock from the key endpoint checks.
+    const clock = (duration: number, periods: number) => repeatIdle({ animations: { idle: { duration, tracks: [] } } }, periods);
+    const twice = clock(1, 1).animations as Record<string, { duration: number }>;
+    const badDurations = [NaN, Infinity, -Infinity, 0, -1, Number.MAX_VALUE];
+    const badCounts = [NaN, Infinity, -Infinity, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
+    const rejectedClock = (duration: number, periods: number, object: string): boolean =>
+      refusals(() => clock(duration, periods))?.problems.some(p => p.code === 'LOOP_LEAD_IN_IDLE' && p.object === object) === true;
+    const missedDurations = badDurations.filter(d => !rejectedClock(d, 1, 'motion.json animations.idle.duration'));
+    const missedCounts = badCounts.filter(n => !rejectedClock(1, n, '--lead-in'));
+    say(
+      'BU1774_LEAD_IN_REQUIRES_A_FINITE_REPEATED_DURATION',
+      twice[LEAD_IN_ANIMATION].duration === 2 && missedDurations.length === 0 && missedCounts.length === 0,
+      `two copies of 1 s give ${twice[LEAD_IN_ANIMATION].duration} s, missed durations [${missedDurations}], missed counts [${missedCounts}]`,
+      'a nonfinite repeated duration serializes as null in motion.json, and an unrepresentable count cannot index each copy',
+    );
+
     // Issue #1699 controls:
     // 1. Non-lead-in builds omit loop-seam/ and stay byte-identical; planted unsolicited loop-seam/ or byte drift fails.
     const plainLoopAgainOut = join(dir, 'out-plain-loop-again');
