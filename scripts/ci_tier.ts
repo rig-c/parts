@@ -97,6 +97,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   // 3. cli.ts, the selftest entry, and extracted selftest modules
   { pattern: 'cli.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'CLI dispatcher and flags tested by cli and TY13/TY15/TY16/TY40 in tree; depth-map conversion exercised by depth-maps' },
+  { pattern: 'src/cli-help.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
   { pattern: CASE_GROUP_PATHS.cli, suites: ['cli'], why: 'CLI suite body and case-group replay order' },
   { pattern: CASE_GROUP_PATHS.check, suites: ['check'], why: 'check suite body and case-group replay order' },
@@ -304,6 +305,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/autoreplay.ts', suites: ['auto-motion', 'tree'], why: 'auto-motion replay cache owned by auto-motion' },
   { pattern: 'src/motion.ts', suites: ['rig', 'auto-motion', 'structure', 'scene', 'waist', 'chain-inherit', 'front-slot', 'tree'], why: 'motion track generator' },
   { pattern: 'src/turn.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: '2.5D turn deformation compiler' },
+  { pattern: 'src/turn-model.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Turn defaults, grid, pivots and depth fractions' },
+  { pattern: 'src/{turn-face,turn-setup}.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Face surface deformation fields and timelines' },
   { pattern: 'src/turnband.ts', suites: ['rig', 'build', 'tree'], why: 'coupled turn-band deformation and report' },
   { pattern: 'src/turncoverage.ts', suites: ['rig', 'build', 'tree'], why: 'turn surface coverage owned by rig and build' },
   { pattern: 'src/turnfield.ts', suites: ['rig', 'build', 'tree'], why: 'turn displacement field owned by rig and build' },
