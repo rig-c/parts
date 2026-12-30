@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { turnLine } from '../../src/build.ts';
 import { parseConfig } from '../../src/config.ts';
 import {
-  applyFaceSurfaceDeform, cylinderYawDx, DEFAULT_HEAD_TURN_PARTS, evalYawFaceSurface, FACE_RATED_BAND,
+  buildDepth25DTurn, type Depth25DTurnOptions, applyFaceSurfaceDeform, cylinderYawDx, DEFAULT_HEAD_TURN_PARTS, evalYawFaceSurface, FACE_RATED_BAND,
   headTurnFraction, headTurnPivot, TURN_BONE, TURN_RIDER_APART, turnFractions, turnRiderDepth,
   type TurnSpec, turnSurfaceRadius,
 } from '../../src/turn.ts';
@@ -198,6 +198,35 @@ export function runTurnRigCases(
     | 'buildRig' | 'codes' | 'constraintRender' | 'POSE_BAR' | 'readJsonFile' | 'refusals' | 'temp'
   >,
 ): void {
+  // Direct producer calls have no config or parts reader in front of them.
+  const pixel = newRaster(1, 1);
+  pixel.data.set([120, 120, 120, 255]);
+  const face = { name: 'face', x: 0, y: 0, w: 1, h: 1, depth: { image: 'd', near: 'white' as const, zScale: 40, sources: [] } };
+  const options: Depth25DTurnOptions = {
+    turn: { roles: { face: 'surface' } }, parts: [face], images: new Map([['face', pixel], ['d', pixel]]),
+    regions: { face: 'head' }, stills: {}, boneLandmarks: new Map(), hasAlternateFaceSet: false,
+  };
+  const compile = (patch: Partial<Depth25DTurnOptions>) => refusals(() => buildDepth25DTurn(
+    { bones: [{ name: 'head', x: 0, y: 0 }], slots: [{ name: 'face', bone: 'head', attachment: 'face' }] },
+    { animations: {} }, { ...options, ...patch },
+  ));
+  const good = compile({});
+  const sparse = [face];
+  sparse.length = 2;
+  const plants: [string, Partial<Depth25DTurnOptions>, string, string][] = [
+    ['INHERITED', { turn: Object.create(options.turn) }, 'CONFIG_FIELD_TYPE', 'config.turn'],
+    ['ARRAY', { turn: [] as unknown as TurnSpec }, 'CONFIG_FIELD_TYPE', 'config.turn'],
+    ['ANGLE', { turn: { ...options.turn, band: { yaw: Infinity } } }, 'CONFIG_FIELD_TYPE', 'config.turn.band.yaw'],
+    ['SCALE', { parts: [{ ...face, depth: { ...face.depth, zScale: NaN } }] }, 'PARTS_FIELD_PRESENT', 'parts[0].depth.zScale'],
+    ['POSITION', { parts: [{ ...face, x: Infinity }] }, 'PARTS_FIELD_PRESENT', 'parts[0].x'],
+    ['HOLE', { parts: sparse }, 'PARTS_FIELD_PRESENT', 'parts[1]'],
+    ['DUPLICATE', { parts: [face, face] }, 'PARTS_NAME_UNIQUE', 'parts[1]'],
+  ];
+  for (const [label, patch, code, field] of plants) {
+    const error = compile(patch);
+    say(`RG1811_TURN_${label}`, good === null && error?.problems.some(p => p.code === code && p.object.endsWith(field)) === true,
+      `valid ${codes(good)}, ${field} -> ${codes(error)}`, 'one opaque pixel and one head attachment, changing one producer input');
+  }
   const dir = temp('turn-rig');
   try {
     const physics = { type: 'physics', name: 'hem1_phys', bone: 'hem1', rotate: 1, inertia: 0.5, strength: 100, damping: 0.85, mass: 1, mix: 1 };

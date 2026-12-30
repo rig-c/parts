@@ -37,6 +37,36 @@ function runWrapperSuite(
     const dir = fresh('wrapper');
     writeWrapperFixture(dir);
     const set = readWrapperLayers(dir);
+    {
+      const nested = join(fresh('wrapper-input'), 'nested');
+      writeWrapperFixture(nested);
+      const manifestFile = join(nested, 'layers.json');
+      const original = readFileSync(manifestFile, 'utf8');
+      const manifest = JSON.parse(original) as { width?: number; layers: { filename: string }[] };
+      const normal = readWrapperLayers(nested);
+      manifest.layers[0].filename = '../outside.png';
+      writeFileSync(join(nested, '..', 'outside.png'), encodePngBytes(layerRaster(WRAPPER_LAYERS[0])));
+      writeFileSync(manifestFile, JSON.stringify(manifest));
+      const escape = refusals(() => readWrapperLayers(nested));
+      const missingWidth = JSON.parse(original) as { width?: number };
+      delete missingWidth.width;
+      writeFileSync(manifestFile, JSON.stringify(missingWidth));
+      const prior = Object.getOwnPropertyDescriptor(Object.prototype, 'width');
+      let inherited: PartsError | null;
+      try {
+        Object.defineProperty(Object.prototype, 'width', { configurable: true, writable: true, value: normal.canvas.w });
+        inherited = refusals(() => readWrapperLayers(nested));
+      } finally {
+        if (prior) Object.defineProperty(Object.prototype, 'width', prior);
+        else Reflect.deleteProperty(Object.prototype, 'width');
+      }
+      say('LW1811_WRAPPER_OWNS_WIDTH_AND_CONTAINS_FILENAME',
+        normal.layers.length === WRAPPER_LAYERS.length &&
+          escape?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith('field "filename"')) === true &&
+          inherited?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith('field "width"')) === true,
+        `valid ${normal.layers.length}, parent file ${codes(escape)}, inherited width ${codes(inherited)}`,
+        'same pixels outside the wrapper and same width on the prototype cannot supply manifest fields');
+    }
     const order = set.layers.map((l) => l.name).join(' < ');
     const opaque = set.layers.map((l) => `${l.name}=${l.opaquePx}`).join(', ');
     const counts = WRAPPER_LAYERS.every((f) => set.layers.find((l) => l.name === f.name)?.opaquePx === f.painted);
