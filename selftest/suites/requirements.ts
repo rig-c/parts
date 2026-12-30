@@ -907,6 +907,27 @@ export function runRequirementsSuite(
     const mfRig = JSON.parse(readFileSync(join(meshRig, 'rig.json'), 'utf8')) as Record<string, unknown>;
     const mfMotionRaw = JSON.parse(readFileSync(join(meshRig, 'motion.json'), 'utf8')) as Record<string, unknown>;
     const mfMotion = { ...mfMotionRaw, animations: { ...(mfMotionRaw.animations as Record<string, unknown>), sway: { duration: 1, tracks: [] } } };
+    const inherited = readRequirements(file('inherited', {
+      ...npBase, fps: 30,
+      requirements: [{ name: 'turn', kind: 'range', bone: 'root', animation: '__proto__', lo_degrees: -90, hi_degrees: 90 }],
+      may_fold: [{ slot: 'back', animation: 'constructor', why: 'intentional' }],
+    }));
+    const resolveNames = (animations: Record<string, unknown>) =>
+      refusals(() => resolveRequirements(inherited, mfRig, { animations }, 'root'));
+    const declared = { ['__proto__']: { duration: 1 }, constructor: { duration: 1 } };
+    const missingNames = resolveNames({});
+    const declaredNames = resolveNames(declared);
+    const corruptFold = resolveNames({ ...declared, constructor: null });
+    say(
+      'RQ1803_ANIMATION_REFERENCES_REQUIRE_OWN_MOTION_RECORDS',
+      declaredNames === null && missingNames?.problems.length === 2 &&
+        missingNames.problems.every(p => p.code === 'REQUIREMENTS_RESOLVES') &&
+        missingNames.problems[0].detail.includes('"__proto__"') && missingNames.problems[1].detail.includes('"constructor"') &&
+        corruptFold?.problems.length === 1 && corruptFold.problems[0].code === 'REQUIREMENTS_RESOLVES' &&
+        corruptFold.problems[0].object.includes('may_fold'),
+      `declared ${codes(declaredNames)}, inherited ${codes(missingNames)}, null fold ${codes(corruptFold)}`,
+      'A motion lookup must find an animation object declared in the file, including when the name also belongs to Object.prototype.',
+    );
     const mfOk = refusals(() => resolveRequirements(readRequirements(file('mf-resolves', { ...npBase, may_fold: [{ slot: 'back', animation: 'sway', why: 'w' }] })), mfRig, mfMotion, 'root'));
     const mfOff = refusals(() =>
       resolveRequirements(

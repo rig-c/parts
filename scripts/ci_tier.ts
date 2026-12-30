@@ -332,6 +332,10 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   { pattern: 'src/remesh-api.ts', suites: ['remesh', 'tree'], why: 'public Bun remesh API subpath (TY41 in tree, remesh suite)' },
   { pattern: 'src/remesh.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
+  { pattern: 'src/remesh-tree.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
+  { pattern: 'src/remesh-splice.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
+  { pattern: 'src/remesh-checks.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
+  { pattern: 'src/remesh-requests.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
   { pattern: 'src/remeshdelta.ts', suites: ['remesh', 'retune', 'tree'], why: 'remesh geometry delta helper' },
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
@@ -388,6 +392,10 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/setupbackdrop.ts', suites: ['setup-painting', 'tree'], why: 'setup backdrop exclusion owned by setup-painting' },
   { pattern: 'src/setupfiguremask.ts', suites: ['setup-painting', 'tree'], why: 'setup figure mask builder owned by setup-painting' },
   { pattern: 'src/requirements.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
+  { pattern: 'src/requirements-schema.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
+  { pattern: 'src/requirements-poses.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
+  { pattern: 'src/requirements-measurements.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
+  { pattern: 'src/requirements-seams.ts', suites: ['requirements', 'behind-seams', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'assemble', 'tree'], why: 'requirements loader owned by requirements and bar suites' },
   { pattern: 'src/cutmaterial.ts', suites: ['requirements', 'parts', 'depth-maps', 'tree'], why: 'cut material checks and the manifest-bound source refusal in depth-apply' },
   { pattern: 'src/cutmaterialio.ts', suites: ['requirements', 'parts', 'depth-maps', 'tree'], why: 'cut material I/O and the bound-sidecar depth-apply refusal control' },
   { pattern: 'src/coincide.ts', suites: ['tree', 'build', 'check'], why: 'COINCIDE check owned by tree (runCoincideMutants), build, check' },

@@ -19,13 +19,13 @@ import type { PartsFile } from '../../src/parts.ts';
 import type { Raster } from '../../src/raster/index.ts';
 import type { ApplyMeshEditActInput } from '../../src/remesh-api.ts';
 import {
-  type Built, checkHeldProblems, type CheckSide, deltaFrames, encodeMeshEditPayload, INPUT_CHECK_FILE,
+  type Built, checkHeldProblems, type CheckSide, deltaFrames, deltaRow, encodeMeshEditPayload, firstDifference, INPUT_CHECK_FILE,
   INPUT_CHECK_SPEC, inputCheckBinding, inputCheckBoundProblems, inputCheckOf, inputCheckText,
-  meshEditPayloadSha256, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
-  type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetProblems,
+  meshEditPayloadSha256, modelAttachmentHash, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
+  type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetAttachment, targetProblems,
 } from '../../src/remesh.ts';
 import { retuneStage } from '../../src/retune.ts';
-import { PAD, rigJsonText, type RigSpec } from '../../src/rig.ts';
+import { type MeshAttachment, PAD, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { runRemeshGateCopyChecks } from '../../tools/check_revision_chain.ts';
 import type { RemeshSuiteDependencies } from '../../selftest.ts';
 
@@ -295,6 +295,36 @@ function runRemeshCases(
         [linked7, deform7, noMesh7].every((s) => !existsSync(s.out)),
       `linked: ${codes(linked7.e)}; deform: ${codes(deform7.e)}; no such part: ${codes(noMesh7.e)}; a deform on another part: ${otherDeform.length} problem(s); a region: ${region7.map(problemLine).join('')}`,
       'rig-c/review #41\'s addendum: a linked mesh or a deform timeline is indexed into the vertex list the remesh replaces, so the request is refused rather than producing a partial revision; the same timeline on another part is no closure of this one',
+    );
+
+    const namedMesh = { type: 'mesh' };
+    const namedSlots = { constructor: { constructor: namedMesh } };
+    const namedRig = { skins: { default: namedSlots } };
+    const absentConfig = targetProblems(namedRig, {}, {}, 'constructor');
+    const declaredConfig = targetProblems(namedRig, {}, { constructor: {} }, 'constructor');
+    const modelHash = (attachments: object) =>
+      modelAttachmentHash(JSON.stringify({ skins: [{ name: 'default', attachments }] }), 'constructor');
+    const emptySlot = { constructor: {} };
+    say(
+      'RM1803_RESOLVE_ONLY_DECLARED_MESH_AND_ATTACHMENT_NAMES',
+      absentConfig.length === 1 && absentConfig[0].code === 'REMESH_TARGET_MESH' &&
+        absentConfig[0].object === 'config meshes.constructor' && declaredConfig.length === 0 &&
+        targetAttachment(namedRig, 'constructor') === namedMesh &&
+        targetAttachment({ skins: { default: emptySlot } }, 'constructor') === undefined &&
+        modelHash(emptySlot) === null && modelHash(namedSlots) === createHash('sha256').update(JSON.stringify(namedMesh)).digest('hex'),
+      `absent config ${absentConfig.map(problemLine).join()}, declared ${declaredConfig.length}`,
+      'Only a declared attachment supplies a model hash. An inherited config entry cannot authorize a remesh.',
+    );
+    const extras = { ['__proto__']: {}, constructor: 'kept', mode: 'old' };
+    const revisedRow = deltaRow(extras, JSON.parse(strip(input)) as MeshAttachment);
+    say(
+      'RM1804_PRESERVE_JSON_KEYS_THAT_ALSO_NAME_PROTOTYPE_PROPERTIES',
+      firstDifference(extras, { constructor: 'kept', mode: 'old' })?.includes('absent') === true &&
+        firstDifference(extras, JSON.parse(JSON.stringify(extras))) === null &&
+        Object.hasOwn(revisedRow, '__proto__') && revisedRow['__proto__'] === extras['__proto__'] &&
+        Object.entries(revisedRow).find(([key]) => key === 'constructor')?.[1] === 'kept' && revisedRow.mode === 'delta',
+      JSON.stringify(revisedRow),
+      'A report row keeps its own extension fields when the delta replaces mesh counts and mode.',
     );
 
     // RM08 — the input, the out and the request, each refused before anything is built.
