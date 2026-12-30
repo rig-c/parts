@@ -234,6 +234,16 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
     writeProposeFixture(dir);
     const P = readPartSet(dir);
     const prop = propose(P);
+    const { bones: inheritedBones, ...ownSections } = prop;
+    const inheritedProposal = Object.assign(Object.create({ bones: inheritedBones }) as Proposal, ownSections);
+    const absent = refusals(() => checkProposal(P, inheritedProposal));
+    const nonfinite = refusals(() => serializeProposal({ ...prop, motion: { ...prop.motion, duration: Infinity } }));
+    say('PR1791_CHECK_AND_WRITE_REQUIRE_SERIALIZABLE_PROPOSAL_FIELDS',
+      refusals(() => checkProposal(P, prop)) === null && JSON.parse(serializeProposal(prop)).motion.duration === prop.motion.duration &&
+      absent?.problems.some(p => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'proposal.bones') === true &&
+      nonfinite?.problems.some(p => p.code === 'CONFIG_FIELD_TYPE' && p.object.includes('duration')) === true,
+      `inherited bones ${codes(absent)}, infinite duration ${codes(nonfinite)}`,
+      'JSON drops inherited sections and turns non-finite numbers into null');
     say('PR767_A_FIXTURE_WITHOUT_A_CHEST_TORSO_NEEDS_NO_BUST_DECLARATION',
       P.byTag('topwear').length === 0 && serializeProposal(prop) === serializeProposal(propose(P, undefined, null, DEFAULT_GRID_RULE, null, true, { noBust: 'historical fixture: no bust landmarks recorded' })), 'no chest-holding topwear; ordinary proposal and explicit omission agree',
       'the declaration is required only for a chest carrier');
