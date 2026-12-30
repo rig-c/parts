@@ -41,27 +41,21 @@
  * no child process. rig-c runs as a process, but the process is injected
  * as a {@link RigcRunner}, exactly as `src/check.ts` takes it.
  */
-import { changedAssemblyFields, effectiveAssemblyRules, projectAssemblyConfig, readProjectedAssemblyConfig, type AssemblyLimb, type AssemblyRules } from './assembly-reading.ts';
+import { changedAssemblyFields, effectiveAssemblyRules, projectAssemblyConfig, readProjectedAssemblyConfig, type AssemblyLimb, refuseStaleAssembly, type AssemblyRules } from './assembly-reading.ts';
 import { editedPartFrontColourLines, readEditedParts } from './editedparts.ts';
 import { SOURCE_COVER_FILE, sourceCoverReport, type SourceCoverSet } from './sourcecover.ts';
 import { ownershipLines, provenanceLines, STAGE_MAP_FILE } from './provenance.ts';
-import { withoutCheckRows } from './checkrow.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
 import { EDGE_RESIDUAL_FILE, edgeResidualLines } from './edgeresidual.ts';
 import { SUPPORT_DOMAINS_FILE, writeSupportDomains } from './supportdomains.ts';
-import { COINCIDE_LINE, SETUP_SEAM_TRANSMISSION_LINE, setupSeamTransmissionLine, supportLines } from './coincide.ts';
 import { type PaintingAllocationReading, type PaintingAllocationEvent, EDGE_CONTRAST, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
-import { SETUP_PAINTING_LINE, setupPaintingLines } from './setuppainting.ts';
-import { boundaryColourLines } from './boundarycolour.ts';
-import { SOURCE_EXPOSURE_LINE, sourceExposureLines } from './sourceexposure.ts';
-import { behindSeamLines } from './behindseams.ts';
 import { writeMaterialSources } from './cutmaterialio.ts';
-import { CUT_MATERIAL_LINE, CUT_MATERIAL_SOURCES, materialLines } from './cutmaterial.ts';
-import { ART_JOINT_LINE, artJointLines } from './artjoints.ts';
+import { CUT_MATERIAL_SOURCES, materialLines } from './cutmaterial.ts';
 import { applyTakenLayers } from './takelayers.ts';
 import { applyTakenRegions } from './takeregion.ts';
 import { bindOccluderPlates, occluderStageWarnings, readOccluderInputs } from './occluderstage.ts';
 import { PLATE_RECEIPT_FILE, type PlateReceipt, verifyPlateReceipt } from './plate.ts';
+import { readSourceDepth } from './depthsheets.ts';
 import { orderedBaseAnchor } from './baseanchor.ts';
 import { alternateLayerSources, alternateLayerIslands, alternateLayerOthers } from './alternatelayers.ts';
 import { setFocusProblems } from './setfocus.ts';
@@ -70,32 +64,39 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { makeOutDir } from './outputpaths.ts';
 import { assemble, type AssembleResult, boxOf, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, type OtherLimbs, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, type SeamRule, sourceInRig, projectedStageFields, stageFields, uncoveredLine, underBox } from './assemble.ts';
-import { physicsLines } from './physicscontrib.ts';
-import { besideIdleLine, checkSummaryLine, type ComposedCharacterInput, inputFileRecord, type InputFileRecord, figureOpeningLines, type LoopSeamRequest, motionSeamRequiredLine, FOLD_LINE, LEVEL_LINE, LIMB_LINE, sliderStretchLine, STRESS_LINE, SWEEP_LINE, environmentLine, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, JUDGEMENT_LINES, packedBuildLabel, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, type PackShape, type PageEdges, rigcIdentity, REPORTED_LINES, type RigcRunner, runCheck, SEAM_MEAN_BAR, seamPairText, seamRigPxText, SOURCE_LINE, SEAM_PX_BAR, SEAM_PX_LEVEL, SEAM_PX_LEVEL_HIGH, WIND_BAND_LINE, windBandLines } from './check.ts';
-import { type BoneEntry, type Cut, type Extend, loadConfigWithBytes, loadEarlyConfig, type Patch, type PlanEntry } from './config.ts';
+import { allocationClause, type Reducer, stageBClause, unboundedClause } from './automesh.ts';
+import { residualClause } from './autoenvelope.ts';
+import { type AutoMotionCase, motionClause } from './automotion.ts';
+import { finalVerdict, type MultiIntervalRow, readingText, type ReplayRow, roleReadings, rolesProblem, splitSchedule } from './autoreplay.ts';
+import { inputFileRecord, type InputFileRecord, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, type PackShape, type PageEdges, rigcRanClause, type RigcRunner } from './check.ts';
+import { type BoneEntry, type Cut, type Extend, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig, type Patch, type PlanEntry } from './config.ts';
 import { failLine, foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { editedConfigImages, editedRunImages, missingReceipts, readEditorReceipts } from './editreceipt.ts';
 import { untracedPartSources } from './partsource.ts';
+import { withAnimations } from './motion.ts';
 import { type PaletteError } from './palette.ts';
 import { PartVisibility } from './partvisibility.ts';
 import { readRunVisibility } from './visibility.ts';
 import { type LayerSet, OPAQUE_ALPHA_ABOVE, readLayers, type WrapperReadings } from './layers.ts';
 import { placeBoneEntriesForSkeleton, poseBoneEntriesForDrawn, REGISTER_OFFSET_BAR, REGISTER_SCALE_BAR, registeredWithinBar, registerSkeleton, SKELETON_LIMB_BONES, skeletonDrawnLength, skeletonLimbJoints } from './limbs.ts';
-import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, readPartsManifest, type RecompositeRecord, type SingleRunPad, tagOf, writeParts } from './parts.ts';
+import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, type SingleRunPad, tagOf, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
+import { verifyReplacementRecord } from './replaceparts.ts';
 import { type Mask, newMask, type Raster } from './raster/types.ts';
-import { pinholesRequired, readRequirements, summaryText } from './requirements.ts';
-import { DEFAULT_IDLE_KEYS, type IdleKeys } from './rig.ts';
+import { pinholesRequired, readRequirements } from './requirements.ts';
+import { buildRig, DEFAULT_IDLE_KEYS, type IdleKeys, rebindRigMotion, type RigCommand, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
 import { KEYPOINT_NAMES, type KeypointName, type PosePoints } from './skeleton.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
+import { BODY_TURN_ANIM } from './turn.ts';
 import { pyRound } from './round.ts';
-import { RIGC_MODEL_DOCUMENT } from './build-gates.ts';
-import { type RigStageInput, rigStage } from './build-rig.ts';
-import { packLines, judgementLine, foldsLines, levelLines, limbCheckLines, sweepCheckLines, motionSeamLines, clothLines, requirementText, checkWrote } from './build-lines.ts';
-import { leadInFrames, loopCheckLine, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, runLoopStage } from './build-loop.ts';
+import { LAYOUT_FILE, layoutCompanion, refreshLimbLayout } from './limblayout.ts';
+import { type GateRun, gateThroughRigc, ctlRemedies, contourBodyTurnRemedies, type MotionGateRun, motionGates, withMotion, replaySearch, RIGC_MODEL_DOCUMENT, modelAt } from './build-gates.ts';
+import { checkStage } from './build-check.ts';
+import { strayClause, packLines, faceAxisLine, turnLine } from './build-lines.ts';
+import { leadInFrames, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, runLoopStage } from './build-loop.ts';
 
 export { type GateRun, REFERENCE_BUILD_ARGS, REFERENCE_BUILD_LABEL, gateThroughRigc, ctlRemedies, RIG_CONTOUR_BODY_TURN_WINDING, contourBodyTurnRemedies, type MotionGateRun, stimulusTexts, motionGates, withMotion, type ReplaySearchRun, replaySearch, RIGC_MODEL_DOCUMENT } from './build-gates.ts';
-export { type RigStageInput, type RigInputs, readRigInputs, rigOutputTexts, rigStage } from './build-rig.ts';
+export { type CheckStageInput, checkStage } from './build-check.ts';
 export { strayClause, packLines, faceAxisLine, turnLine, judgementLine, foldsLines, levelLines, limbCheckLines, sweepCheckLines, motionSeamLines, clothLines, requirementText, checkWrote } from './build-lines.ts';
 export { type LoopFormat, type LoopResult, LEAD_IN_ANIMATION, type LoopWindow, repeatIdle, leadInFrames, loopCheckLine, loopJumpLine, loopStage } from './build-loop.ts';
 
@@ -1397,206 +1398,272 @@ export function driftShare(refused: number, core: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// check
+// rig
 // ---------------------------------------------------------------------------
 
-export interface CheckStageInput {
+export interface RigStageInput {
   assemblyRules?: AssemblyRules;
-  /** The directory holding rig.json and motion.json. */
-  rig: string;
-  /**
-   * The directory holding parts.json and parts/ (`--parts`). Absent, it is the
-   * rig directory, where a missing parts.json is measured without (issue #77);
-   * named, a missing one is refused.
-   */
-  parts?: string;
+  config: string;
+  /** The directory holding parts.json and parts/<name>.png. */
+  parts: string;
   out: string;
-  /** The painting `--source` names (issue #77): adds the setup pose against it. */
-  source?: string;
-  /** Internal build painting for the report only; does not enable source gates. */
-  supportSource?: string;
-  /** Transient source observation passed by assembly, never a public output. */
-  supportFigure?: Mask;
-  /** The packed build's `--page-edges`; {@link DEFAULT_PAGE_EDGES} when absent. */
+  /** Where the idle's keys on mesh-driving bones go; `ctl` when absent. See `IDLE_KEYS` in `src/rig.ts`. */
+  idleKeys?: IdleKeys;
+  /** The gate build's `--page-edges`; {@link DEFAULT_PAGE_EDGES} when absent. The pack is scratch here; the gate is what it is for. */
   pageEdges?: PageEdges;
-  /** The packed build's `--pack-shape`; {@link DEFAULT_PACK_SHAPE} when absent. */
+  /** The gate build's `--pack-shape`; {@link DEFAULT_PACK_SHAPE} when absent. */
   packShape?: PackShape;
-  /** The packed build's `--page-size`; rigc's default when absent (issue #1273). */
+  /** The gate build's `--page-size`; rigc's default when absent (issue #1273). */
   pageSize?: number;
-  /** The scene's declared requirements (`--requirements`, issue #93); absent, nothing is read, written or printed for them. */
-  requirements?: string;
-  /** The path `check.json`'s `requirements.file` records (issue #556): `config.requirements` as declared when build read it from the config; absent, `requirements` as given. */
-  requirementsAs?: string;
-  /** The config `build` read (issue #607), recorded as `check.json`'s `config`; absent, no key is written, as `check` alone writes none. */
-  config?: InputFileRecord;
+  /** The command running the stage, which {@link ctlRemedies} names beside the flag; `rig` when absent. It moves no byte written. */
+  command?: RigCommand;
   /**
-   * `check --seam-pairs` (issue #202): split the seam's counted pixels by pair
-   * and draw each pair's picture even when the bar passes. A failing seam is
-   * always split; absent and passing, nothing is written or printed for it.
+   * How `buildRig` runs each automatic part's reduction (`src/automesh.ts`);
+   * `runReduction` when absent. A caller that already ran the reduction on the
+   * same input hands `reuseReductions` over it (`tools/auto_matrix.ts`), so the
+   * same `reduceMesh` call is not run twice (issue #135). It moves no byte
+   * written: the same input is the same result.
    */
-  seamPairs?: boolean;
-  /** `check --keep-stills` (issue #209): leave the setup-pose still and its `frames.json` under {@link STILL_DIR}. */
-  keepStills?: boolean;
-  /** Skip the extra extremes renders and remove stale extremes outputs (issue #829). */
-  noExtremes?: boolean;
-  /** Use the stock idle render as scratch for compose preview. */
-  previewIdle?: boolean;
-  /** Declared RGBA loop seam bar and warm-up cap for the shipped idle render (issue #1590). */
-  loopSeam?: LoopSeamRequest;
-  /** `check --set <name>` (issue #454): measure one declared alternate set's setup-pose seam and recomposite figures. */
-  set?: string;
-  /** `check --all-sets` (issue #454): measure every declared alternate set's setup-pose seam and recomposite figures. */
-  allSets?: boolean;
-  /**
-   * `check --environment <file>` (issue #538): a `rigc-environment/1` schedule every render a bar or a warning reads
-   * with the physics on is posed under; absent, no render argument and no byte of `check.json` moves.
-   */
-  environment?: string;
-  /**
-   * `check --wind-band <spec.json>` (issue #590): a `rig-parts-wind-band/1` steady-wind sweep specification;
-   * absent, no sweep runs and no byte of `check.json` moves.
-   */
-  windBand?: string;
-  /** Bound character manifests when checking a composed rig (issue #1679). */
-  characters?: readonly ComposedCharacterInput[];
+  reduce?: Reducer;
 }
 
 /**
- * Run the check and print its report. Returns the report; `figures.PASS` says
- * whether every bar was met, and each one that was not is printed as a FAIL
- * line here. Throws a PartsError when the check could not measure at all.
+ * Author the rig, gate it through rigc in `scratch`, and write `out` only when
+ * the gate is green — and, for every automatic mesh, only when its motion gate
+ * accepted it (issue #126 item 3; {@link motionGates}).
  */
-export function checkStage(input: CheckStageInput, rigc: RigcRunner, bin: string, log: Log): CheckReport {
+/** What the rig stage reads before it builds anything: the config with its `animations_from` table, parts.json, and each part's PNG (and each alternate set's) that exists. */
+export interface RigInputs {
+  cfg: ReturnType<typeof loadConfigAndAnimations>['config'];
+  from: ReturnType<typeof loadConfigAndAnimations>['animations'];
+  parts: ReturnType<typeof readParts>;
+  images: Map<string, Raster>;
+}
+
+/**
+ * The rig stage's inputs, read as {@link rigStage} reads them: `rigStage` and `mesh-stats` (issue #566,
+ * `src/meshstats.ts`) both start here, so the two read the same config, the same parts and the same images, and a
+ * PNG that is missing is left out of the map for `buildRig` to refuse by name (`RIG_PNG_PRESENT`).
+ */
+export function readRigInputs(config: string, partsDir: string, assemblyRules?: AssemblyRules): RigInputs {
+  const { config: cfg, animations: from } = loadConfigAndAnimations(config);
+  const parts = readParts(join(partsDir, 'parts.json'));
+  verifyReplacementRecord(partsDir, parts);
+  refuseStaleAssembly(config, parts, cfg, assemblyRules);
+  const images = new Map<string, Raster>();
+  const depthProblems: Problem[] = [];
+  for (const p of parts.parts) {
+    const png = join(partsDir, partImageReference(p).path);
+    if (existsSync(png)) images.set(p.name, readPng(png));
+    if (p.depth !== undefined && images.has(p.name)) { try { images.set(p.depth.image, readSourceDepth(join(partsDir, depthImageReference(p.depth).path), images.get(p.name) as Raster, null).pixels); } catch (error) { if (error instanceof PartsError) depthProblems.push(...error.problems); else throw error; } }
+  }
+  for (const alt of parts.alternates ?? []) {
+    for (const p of alt.records) {
+      const attName = `${alt.name}_${p.name}`;
+      const png = join(partsDir, partImageReference(p, alt.name).path);
+      if (existsSync(png)) images.set(attName, readPng(png));
+      if (p.depth !== undefined && images.has(attName)) { try { images.set(p.depth.image, readSourceDepth(join(partsDir, depthImageReference(p.depth).path), images.get(attName) as Raster, null).pixels); } catch (error) { if (error instanceof PartsError) depthProblems.push(...error.problems); else throw error; } }
+    }
+  }
+  refuseIfAny(depthProblems);
+  return { cfg, from, parts, images };
+}
+
+/** Final candidate serialization shared by initial and settled motion replay. */
+export function rigOutputTexts(r: RigOutput, animations: Parameters<typeof withAnimations>[1]): Array<[string, string]> {
+    const mergedMotion = withAnimations(r.motion, animations);
+    if (r.layout !== undefined) r.layout = refreshLimbLayout(r.layout, r.rig);
+    return [
+      ['rig.json', rigJsonText(r.rig)],
+      ['motion.json', rigJsonText(mergedMotion)],
+      ['mesh_report.json', rigJsonText(r.meshReport)],
+      ...(r.depthReferences === undefined ? [] : [['depth_sheets.json', rigJsonText({ spec: 'rig-parts-depth-sheets/1', parts: r.depthReferences })] as [string, string]]),
+      ...(r.sets === undefined ? [] : [[SETS_FILE, rigJsonText(r.sets)] as [string, string]]),
+    ];
+}
+
+export function rigStage(input: RigStageInput, rigc: RigcRunner, scratch: string, log: Log): RigOutput {
   const pageSize = parsePageSize(input.pageSize);
-  const v = rigc(['--version']);
-  log(`rig-parts check: ${input.rig} -> ${input.out}`);
-  const versionLines = v.out.trim().split('\n');
-  const entryLine = versionLines.find((l) => l.startsWith('entry:'));
-  log(`  ${rigcIdentity(bin, v)}${entryLine === undefined ? '' : `; ${entryLine}`}`);
+  const { cfg, from, parts, images } = readRigInputs(input.config, input.parts, input.assemblyRules);
+  const first = buildRig(cfg, parts, images, undefined, input.idleKeys ?? DEFAULT_IDLE_KEYS, input.reduce);
+  const textsOf = (r: RigOutput): Array<[string, string]> => rigOutputTexts(r, from === null ? null : from.table);
+  const firstTexts = textsOf(first);
+  // The gate runs before the lines are printed, and its lines print where they always did: an automatic part's motion
+  // gate compares the model document of this very build, the one written (issue #126 item 3). mesh_report.json is staged
+  // as buildRig wrote it; rigc reads only rig.json, motion.json and images/.
+  const pngs = first.images.map(([file, img]) => [file, encodePngBytes(img)] as const);
   const mode: PackMode = { pageEdges: input.pageEdges ?? DEFAULT_PAGE_EDGES, packShape: input.packShape ?? DEFAULT_PACK_SHAPE, ...(pageSize === undefined ? {} : { pageSize }) };
-  const r = runCheck(
-    input.rig, input.out, rigc, input.parts, mode, input.source, input.requirements, input.seamPairs === true,
-    input.keepStills === true, input.set, input.allSets === true, input.environment, input.requirementsAs, input.config,
-    input.windBand, input.noExtremes === true, input.supportSource, input.supportFigure, input.assemblyRules, input.loopSeam, input.previewIdle,
-    input.characters,
+  let firstModel: string | null = null;
+  const firstGate = gateThroughRigc(pngs, firstTexts, rigc, scratch, mode, first.autoMotion.length === 0 ? undefined : (dir) => (firstModel = modelAt(dir)));
+  const firstRed = firstGate.filter((g) => g.status !== 0);
+  const firstMotion = firstRed.length > 0 ? [] : motionGates(first, pngs, firstTexts, firstModel, rigc, scratch);
+  // The acceptance loop (src/autoreplay.ts): a part whose full result the motion gate refused, and only such a part, is
+  // searched for a replayed step. Where no part is, nothing below runs and the stage is the one it always was.
+  const searches = firstMotion
+    .filter((r) => r.report !== null && r.problems.some((p) => p.code === 'AUTO_MESH_MOTION'))
+    .map((r) => replaySearch(first, first.autoMotion.find((c) => c.part === r.part) as AutoMotionCase, r, pngs, firstTexts, rigc, scratch));
+  const searched = new Set(searches.map((s) => s.part));
+  const chosen = searches.flatMap((s) => (s.chosen === null ? [] : [{ part: s.part, ...s.chosen }]));
+  const settled = searches.length > 0 && chosen.length === searches.length && firstMotion.every((r) => searched.has(r.part) || r.problems.length === 0);
+  // Every part's search chose a step: the rig with those steps in place goes through the gate again, as written, and
+  // each automatic part through the motion gate again — a chosen one on the whole idle with its grid frames as selection.
+  let rig = first;
+  let texts = firstTexts;
+  let gate = firstGate;
+  let motion: MotionGateRun[] = firstMotion.map((r) => (searched.has(r.part) ? { ...r, problems: searches.find((s) => s.part === r.part)?.problems ?? r.problems } : r));
+  let finalGate: GateRun[] | null = null;
+  let finalMotion: MotionGateRun[] = [];
+  const replays = new Map<string, ReplayRow | MultiIntervalRow>();
+  if (settled) {
+    const swapped = JSON.parse(rigJsonText(first.rig)) as RigSpec;
+    for (const k of chosen) swapped.skins.default[k.part] = { ...swapped.skins.default[k.part], [k.part]: k.candidate.attachment };
+    rig = { ...first, rig: swapped, meshReport: first.meshReport.map((m) => chosen.find((k) => k.part === m.part)?.candidate.row ?? m) };
+    // The staged contour rows survive an automatic-mesh replacement. Rebind
+    // only when the first gate actually received adjusted shared-band keys.
+    if (first.meshReport.some(row => row.coupled_turn_bands?.some(band => band.outcome === 'adjusted'))) {
+      rebindRigMotion(rig);
+    }
+    texts = textsOf(rig);
+    let model: string | null = null;
+    finalGate = gateThroughRigc(pngs, texts, rigc, scratch, mode, (dir) => (model = modelAt(dir)));
+    gate = finalGate;
+    finalMotion = gate.some((g) => g.status !== 0) ? [] : motionGates(rig, pngs, texts, model, rigc, scratch, new Map(chosen.map((k) => [k.part, splitSchedule(k.grid)])));
+    motion = finalMotion.map((r) => {
+      const k = chosen.find((x) => x.part === r.part);
+      if (k === undefined || r.report === null) return r;
+      const roles = roleReadings(r.report);
+      replays.set(r.part, { ...k.row, selection: roles.selection, held_out: roles.held_out });
+      // issue #148: a multi-interval choice holds its roles — no probe read a frame the final comparison holds out.
+      const c = rig.autoMotion.find((x) => x.part === r.part) as AutoMotionCase;
+      const leaked = k.probeFrames === undefined ? null : rolesProblem(c.object, k.row.chosen_step, k.probeFrames, r.report);
+      if (leaked !== null) return { ...r, problems: [leaked] };
+      if (!r.problems.some((p) => p.code === 'AUTO_MESH_MOTION')) return r;
+      const held = finalVerdict(c.object, k.row.chosen_step, k.row.accepted_steps, r.report);
+      return { ...r, problems: held === null ? [] : [held] };
+    });
+  }
+  const red = gate.filter((g) => g.status !== 0);
+  log(`rig-parts rig: ${cfg.key}, rig ${parts.rig_size[0]}x${parts.rig_size[1]}, ${parts.parts.length} part(s)`);
+  let vertices = 0;
+  for (const m of rig.meshReport) {
+    vertices += m.vertices;
+    const head = `  mesh ${m.part.padEnd(12)} v=${String(m.vertices).padStart(4)} t=${String(m.triangles).padStart(4)} hull=${String(m.hull).padStart(3)} `;
+    const infl = `bones=${m.bones.length} infl max ${m.max_influences} mean ${m.mean_influences.toFixed(2)} cover ${m.art_coverage.toFixed(5)}`;
+    if ('mode' in m && m.mode === 'auto') {
+      const s = m.source.counts;
+      const r = m.result.counts;
+      const t = m.termination;
+      const tried = t.reason === 'no-further-valid-reduction' || t.reason === 'budget-exhausted' || t.reason === 'replayed-to-accepted-step' ? ` after ${t.candidatesTried} candidate(s)` : '';
+      const worst = m.worst_residual === null ? 'none declared' : `${m.worst_residual.code}${m.worst_residual.region === null ? '' : `[${m.worst_residual.region}]`} ${m.worst_residual.value} ${m.worst_residual.bound?.op} ${m.worst_residual.bound?.value}`;
+      const from = s === null ? 'unread' : `${s.boundaryVertices}+${s.interiorVertices}`;
+      const run = motion.find((x) => x.part === m.part);
+      const moved = run === undefined ? 'motion not compared (the gate is red)' : run.report !== null ? motionClause(run.report) : `motion not compared (${run.notCompared ?? 'refused'})`;
+      const rp = replays.get(m.part);
+      const replayed =
+        rp === undefined || run?.report === null || run === undefined
+          ? ''
+          : `; replayed to accepted step ${rp.chosen_step} of ${rp.accepted_steps} after ${rp.replays} replay(s); selection ${readingText(rp.selection, roleReadings(run.report).bound)}; held out ${readingText(rp.held_out, roleReadings(run.report).bound)}`;
+      log(`${head}auto ${from} -> ${r.boundaryVertices}+${r.interiorVertices} (hull+interior) bindings ${r.bindings} ${infl} ${t.reason}${tried}; worst ${worst}${unboundedClause(m.residuals, m.settings.targets.artFit)}${allocationClause(m.residuals)}${stageBClause(m.settings, m.result)}${residualClause(m.skinning_residual)}${strayClause(m.stray_cleared)}; ${moved}${replayed}`);
+    } else if ('mode' in m && m.mode === 'explicit') {
+      log(`${head}explicit ${infl} image sha256 ${m.image_sha256} region sha256 ${m.region_sha256}`);
+    } else if ('mode' in m && m.mode === 'influence') {
+      // issue #378: rig-c's segments lattice and pull, the figures its own build prints for the generator (AUTHORING §3.4.7).
+      const i = m.influence;
+      const l = m.lattice;
+      log(`${head}influence cell=${i.cell} radius=${i.radius} ${i.shape} ${i.across ? 'across entries' : 'within the nearest entry'} max ${i.max} ${infl}`);
+      log(`        reach      farthest vertex ${m.reach.farthest}px from its nearest link "${m.reach.nearest}" at (${m.reach.at.join(', ')}), radius ${i.radius}px: ${m.reach.capped} of ${m.vertices} vertices had more links in reach than max (widest ${m.reach.widest})`);
+      log(`        lattice    cell ${i.cell}px, ${l.cols}x${l.rows} cells, ${l.artCells} with art, ${l.keptCells} kept${l.islands > 1 ? ` (${l.islands} island(s) joined into one outline)` : ''}`);
+    } else if ('mode' in m) {
+      const c = m.contour;
+      const stray = c.strayIslands === 0 ? '' : ` left out ${c.strayIslands} island(s), ${c.strayPixels} px`;
+      const regions = m.regions.map((rg) => ` region ${rg.name}->${rg.bone} reaches ${rg.reached} (${rg.whole} whole)`).join('');
+      log(`${head}contour tol=${m.params.tolerance} margin=${m.params.margin} spacing=${m.params.spacing}${m.params.maxEdge === undefined ? '' : ` maxEdge=${m.params.maxEdge} (outline +${c.outlineCut ?? 0})`} ${infl} overshoot ${c.overshoot} min angle ${c.smallestAngle.value}${stray}${regions}`);
+    } else {
+      // issue #303: only beside a declared stray, so a lattice line without one reads as it always did.
+      const stray = m.stray_cleared === undefined ? '' : ` stray ${m.stray} left out ${m.stray_cleared.islands} island(s), ${m.stray_cleared.pixels} of ${m.stray_cleared.art_pixels} art px`;
+      log(`${head}grid=${m.grid} ${infl} loop passes ${rig.loopPasses[m.part]}${stray}`);
+    }
+    for (const band of m.coupled_turn_bands ?? []) {
+      const target = `${band.slot ?? m.part}/${band.attachment ?? m.part}`;
+      log(`  RIG_TURN_COUPLED_BAND: "${target}" region "${band.region}" ${band.outcome}, ${band.vertices_adjusted} adjusted vertices, largest share change ${band.largest_share_change}`);
+      for (const tuple of band.triggering_tuples) log(`    mesh triggering tuple: ${tuple.map(({ slider, value }) => `${slider}=${value}`).join(', ')}`);
+    }
+  }
+  const regions = rig.rig.slots.length - rig.meshReport.length;
+  const tracks = rig.motion.animations.idle.tracks;
+  const keys = tracks.reduce((n, t) => n + t.keys.length, 0);
+  log(
+    `  bones ${rig.rig.bones.length} (${rig.controls.length} control) slots ${rig.rig.slots.length} meshes ${rig.meshReport.length} regions ${regions} vertices ${vertices}; idle ${rig.motion.animations.idle.duration} s, ${tracks.length} track(s), ${keys} key(s)`,
   );
-  if (r.figures.environment !== undefined) log(`  ${environmentLine(r.figures.environment)}`);
-  log(`  gate rig-play (rigc ${packedBuildLabel(mode)}), verbatim:`);
-  for (const l of r.gateHtml) log(l);
-  for (const l of packLines(r)) log(`  ${l}`);
-  for (const line of r.extremes ?? []) log(`  ${line}`);
-  const fig = r.figures;
-  const seam = fig.loop_seam;
-  if (seam?.status === 'met') {
-    const reading = `warm-up ${seam.warmup}/${seam.cap}, ${seam.pixelsAbove} px over ${seam.bar.channelDelta} (<= ${seam.bar.pixelsAbove}), ` +
-      `${seam.differingPixels} differing px, max RGBA delta ${seam.maxChannelDelta}`;
-    log(fig.bar_outcomes.loop.status === 'PASS'
-      ? `  loop: PASS — physics-on idle, ${reading}`
-      : `  loop: FAIL — physics-on bar met, keyed RGB max |d| ${fig.loop_max_diff} (0 required), ${reading}`);
-  } else if (r.idle === null) log(`  loop: SKIP — ${fig.skipped?.loop ?? ''}`);
-  else log(`  ${loopCheckLine(r.idle, fig.loop_max_diff, fig.loop_physics?.length ?? 0)}`);
-  if (r.loopPhysics !== null) log(`  ${r.loopPhysics}`);
-  const beside = besideIdleLine(r.besideIdle, fig[LEVEL_LINE] !== undefined, (fig[FOLD_LINE]?.physics_off_skipped?.length ?? 0) > 0);
-  if (beside !== null) log(`  ${beside}`);
-  if (r.seamViewport === null || fig.seam_mean === null) log(`  seam: SKIP — ${fig.skipped?.seam ?? ''}`);
-  else {
-    log(
-      `  seam${fig.seam_border === undefined ? '' : ` (config.scene: ${fig.seam_border.frame_px_left_out} frame px on the painting's border rows and columns left out, ${fig.seam_border.px_over_40_left_out} of them over ${SEAM_PX_LEVEL})`}: setup pose at ${r.seamViewport.pixelWidth}x${r.seamViewport.pixelHeight}, scale ${(fig.seam_frame_scale ?? r.seamViewport.scale).toFixed(4)}: mean |d| ${fig.seam_mean} (<= ${SEAM_MEAN_BAR.toFixed(1)}), ` +
-        `${fig.seam_px_over_40} px over ${SEAM_PX_LEVEL}, ${fig.seam_frame_scale === null || fig.seam_px_over_40 === null ? '' : seamRigPxText(fig.seam_px_over_40, fig.seam_frame_scale)} rig px (the count / s²; <= ${SEAM_PX_BAR}), ${fig.seam_px_over_80} px over ${SEAM_PX_LEVEL_HIGH} (reported)`,
-    );
-    if (fig.seam_scope !== undefined) log(`  seam scope: ${fig.seam_scope.mode}, denominator ${fig.seam_scope.denominator_px} source cells; union ${fig.seam_scope.domain?.viewport.pixelWidth}x${fig.seam_scope.domain?.viewport.pixelHeight}, numerator ${fig.seam_scope.domain?.numerator}; auto-frame raw mean ${fig.seam_scope.auto_frame_raw.mean}, ${fig.seam_scope.auto_frame_raw.px_over_40} px over ${SEAM_PX_LEVEL} at scale ${fig.seam_scope.auto_frame_raw.frame_scale} (diagnostic only)`);
-    const pairs = fig.seam_pairs ?? [];
-    pairs.forEach((row, i) => log(`  seam pair ${i + 1} of ${pairs.length}: ${seamPairText(row)}`));
-    if (fig.sets !== undefined) {
-      for (const [setName, setFig] of Object.entries(fig.sets)) {
-        log(
-          `  seam (${setName})${setFig.seam_border === undefined ? '' : ` (config.scene: ${setFig.seam_border.frame_px_left_out} frame px on the painting's border rows and columns left out, ${setFig.seam_border.px_over_40_left_out} of them over ${SEAM_PX_LEVEL})`}: setup pose at ${setFig.render_px}, scale ${setFig.seam_frame_scale.toFixed(4)}: mean |d| ${setFig.seam_mean} (<= ${SEAM_MEAN_BAR.toFixed(1)}), ` +
-            `${setFig.seam_px_over_40} px over ${SEAM_PX_LEVEL}, ${seamRigPxText(setFig.seam_px_over_40, setFig.seam_frame_scale)} rig px (the count / s²; <= ${SEAM_PX_BAR}), ${setFig.seam_px_over_80} px over ${SEAM_PX_LEVEL_HIGH} (reported)`,
-        );
-        if (setFig.seam_scope !== undefined) {
-          const scope = setFig.seam_scope;
-          log(`  seam scope (${setName}): ${scope.mode}, denominator ${scope.denominator_px} base source cells; union ${scope.domain?.viewport.pixelWidth}x${scope.domain?.viewport.pixelHeight}, numerator ${scope.domain?.numerator}; whole canonical ${scope.whole.px_over_40} px over ${SEAM_PX_LEVEL}, mean ${scope.whole.mean}; auto-frame raw ${scope.auto_frame_raw.px_over_40} at scale ${scope.auto_frame_raw.frame_scale} (diagnostic only); effects ${JSON.stringify(scope.effects)}, changes ${JSON.stringify(withoutCheckRows(scope.changes))}${scope.unavailable === undefined ? '' : `; ${JSON.stringify(scope.unavailable)}`}`);
-          for (const pair of scope.pairs ?? []) log(`  seam inheritance (${setName}): ${JSON.stringify(pair.parts)}, whole ${pair.whole_px_over_40}, affected ${pair.affected_px_over_40}, inherited from base ${pair.inherited_px_over_40} px over ${SEAM_PX_LEVEL}`);
-        }
-        const setPairs = setFig.seam_pairs ?? [];
-        setPairs.forEach((row, i) => log(`  seam pair (${setName}) ${i + 1} of ${setPairs.length}: ${seamPairText(row)}`));
+  const importedClipNames = from === null ? [] : Object.keys(from.table);
+  if (from !== null) log(`  animations beside the idle, from ${from.file} as written: ${importedClipNames.join(', ') || 'none'}`);
+  log(faceAxisLine(rig.faceAxis));
+  if (rig.turn !== null) log(turnLine(rig.turn));
+  for (const w of rig.turnWarnings ?? []) log(`  WARN  ${w.code}: ${w.object} — ${w.detail}`);
+  log(
+    rig.idleKeys === 'ctl'
+      ? `  idle keys ctl: ${rig.meshKeyed.length} mesh-driving bone(s) keyed by the idle, each keyed through a same-origin <bone>_ctl parent`
+      : `  idle keys direct: ${rig.meshKeyed.length} mesh-driving bone(s) keyed in place, ${rig.rig.invariants === undefined ? 'so no invariants.idleDrivesMeshes is declared (it would switch nothing off)' : 'invariants.idleDrivesMeshes declared'}`,
+  );
+  for (const g of firstGate) {
+    log(`  rigc ${g.label}: exit ${g.status}`);
+    for (const l of g.lines) log(`    ${l.trim()}`);
+  }
+  for (const r of firstMotion) {
+    if (r.candidate !== undefined) {
+      log(`  rigc ${r.candidate.label}, candidate "${r.part}" with its declared stimulus: exit ${r.candidate.status}`);
+      for (const l of r.candidate.lines) log(`    ${l.trim()}`);
+    }
+    if (r.reference === null) continue;
+    log(`  rigc ${r.reference.label}, reference "${r.part}" (its unreduced source mesh): exit ${r.reference.status}`);
+    for (const l of r.reference.lines) log(`    ${l.trim()}`);
+  }
+  for (const s of searches) for (const l of s.lines) log(`  ${l}`);
+  if (finalGate !== null) {
+    for (const g of finalGate) {
+      log(`  rigc ${g.label}, the rig with its replayed step(s): exit ${g.status}`);
+      for (const l of g.lines) log(`    ${l.trim()}`);
+    }
+    for (const r of finalMotion) {
+      if (r.candidate !== undefined) {
+        log(`  rigc ${r.candidate.label}, candidate "${r.part}" with its declared stimulus and replayed step(s): exit ${r.candidate.status}`);
+        for (const l of r.candidate.lines) log(`    ${l.trim()}`);
       }
+      if (r.reference === null) continue;
+      log(`  rigc ${r.reference.label}, reference "${r.part}" against the rig with its replayed step(s): exit ${r.reference.status}`);
+      for (const l of r.reference.lines) log(`    ${l.trim()}`);
     }
   }
-  for (const name of JUDGEMENT_LINES) log(`  ${judgementLine(name, fig[name])}`);
-  for (const row of fig.slider_stretch?.rows ?? []) log(sliderStretchLine(row, true));
-  const noPartsMap = new Map((r.noPartsBars ?? []).map(b => [b.bar, b.reason]));
-  const folds = fig[FOLD_LINE];
-  if (folds !== undefined) for (const l of foldsLines(folds)) log(`  ${l}`);
-  const level = fig[LEVEL_LINE];
-  if (level !== undefined) for (const [i, l] of levelLines(level).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  else if (noPartsMap.has(LEVEL_LINE)) log(`  ${LEVEL_LINE}: SKIP — ${noPartsMap.get(LEVEL_LINE)}`);
-  const stress = fig[STRESS_LINE];
-  if (stress !== undefined) log(`  ${judgementLine(STRESS_LINE, stress)}`);
-  else if (noPartsMap.has(STRESS_LINE)) log(`  ${STRESS_LINE}: SKIP — ${noPartsMap.get(STRESS_LINE)}`);
-  const limbs = fig[LIMB_LINE];
-  if (limbs !== undefined) for (const [i, l] of limbCheckLines(limbs).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  else if (noPartsMap.has(LIMB_LINE)) log(`  ${LIMB_LINE}: SKIP — ${noPartsMap.get(LIMB_LINE)}`);
-  const sweep = fig[SWEEP_LINE];
-  if (sweep !== undefined) for (const [i, l] of sweepCheckLines(sweep, r.sweepSteps).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  else if (noPartsMap.has(SWEEP_LINE)) log(`  ${SWEEP_LINE}: SKIP — ${noPartsMap.get(SWEEP_LINE)}`);
-  for (const [i, l] of motionSeamLines(r.motionSeam).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  if (r.motionSeam.required !== undefined) log(`  ${motionSeamRequiredLine(r.motionSeam.required)}`);
-  if ((r.characterReports?.length ?? 0) > 1) {
-    for (const cr of r.characterReports!) {
-      const cf = cr.figures;
-      log(`  character "${cr.id}" (offset [${cr.offset.join(', ')}], scale ${cr.scale}):`);
-      if (cr.seamViewport !== null && cf.seam_mean !== null) {
-        log(`    seam (${cr.id}): setup pose at ${cr.seamViewport.pixelWidth}x${cr.seamViewport.pixelHeight}, scale ${(cf.seam_frame_scale ?? cr.seamViewport.scale).toFixed(4)}: mean |d| ${cf.seam_mean} (<= ${SEAM_MEAN_BAR.toFixed(1)}), ${cf.seam_px_over_40} px over ${SEAM_PX_LEVEL}, ${cf.seam_frame_scale === null || cf.seam_px_over_40 === null ? '' : seamRigPxText(cf.seam_px_over_40, cf.seam_frame_scale)} rig px (<= ${SEAM_PX_BAR}), ${cf.seam_px_over_80} px over ${SEAM_PX_LEVEL_HIGH} (reported)`);
-      }
-      for (const name of ['BREATH_VISIBLE', 'BLINK_NO_HOLE', 'TIP_OVER_ROOT', 'STILL_REGIONS_DARK'] as const) {
-        log(`    ${judgementLine(`${name} (${cr.id})`, cf[name])}`);
-      }
-      if (cf[LEVEL_LINE] !== undefined) log(`    ${LEVEL_LINE} (${cr.id}): ${cf[LEVEL_LINE].status}`);
-      if (cf[STRESS_LINE] !== undefined) log(`    ${judgementLine(`${STRESS_LINE} (${cr.id})`, cf[STRESS_LINE])}`);
-      if (cf[LIMB_LINE] !== undefined) log(`    ${LIMB_LINE} (${cr.id}): ${cf[LIMB_LINE].status} — ${cf[LIMB_LINE].parts.length} limb part(s)`);
-      if (cf[SWEEP_LINE] !== undefined) log(`    ${SWEEP_LINE} (${cr.id}): ${cf[SWEEP_LINE].status} — ${cf[SWEEP_LINE].joints.length} joint(s)`);
-      for (const l of motionSeamLines(cr.motionSeam)) log(`    (${cr.id}) ${l}`);
-      log(`    ${judgementLine(`RECOMPOSITE_HOLES (${cr.id})`, cf.RECOMPOSITE_HOLES)}`);
-    }
+  if (red.length > 0) {
+    const problems: Problem[] = red.map((g) => ({
+      code: 'RIG_RIGC_GREEN',
+      object: `rigc ${g.label}`,
+      detail: `exited ${g.status}${g.lines.length > 0 ? `: ${g.lines.map((l) => l.trim()).join(' | ')}` : ', and it printed nothing'}${rigcRanClause(g)}; ${[...ctlRemedies(g.lines, rig.controls, input.command ?? 'rig'), ...(from?.table[BODY_TURN_ANIM] === undefined ? contourBodyTurnRemedies(g.lines, cfg, rig) : [])].map((s) => `${s}; `).join('')}exit 0 is required before anything is written, and nothing was`,
+    }));
+    throw new PartsError(problems);
   }
-  for (const [i, l] of figureOpeningLines(r.figureOpenings).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  for (const [i, l] of clothLines(r.cloth).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  if (r.physics !== undefined) for (const [i, l] of physicsLines(r.physics).entries()) log(`  ${i === 0 ? '' : '  '}${l}`);
-  for (const name of REPORTED_LINES) log(`  ${judgementLine(name, fig[name])}`);
-  if (fig.sets !== undefined) {
-    for (const [setName, setFig] of Object.entries(fig.sets)) {
-      log(`  ${judgementLine(`RECOMPOSITE_HOLES (${setName})`, setFig.RECOMPOSITE_HOLES)}`);
-    }
+  // Emit only after green: a part the motion gate did not accept refuses the stage, every part's problem named at once.
+  refuseIfAny(motion.flatMap((r) => r.problems));
+  if (motion.length > 0) {
+    const rows = withMotion(rig.meshReport, motion, rig.autoMotion, replays);
+    rig.meshReport.splice(0, rig.meshReport.length, ...rows);
+    texts[2] = ['mesh_report.json', rigJsonText(rig.meshReport)];
   }
-  const vsSource = fig[SOURCE_LINE];
-  if (vsSource !== undefined) log(`  ${judgementLine(SOURCE_LINE, vsSource)}`);
-  const windBand = fig[WIND_BAND_LINE];
-  if (windBand !== undefined) for (const l of windBandLines(windBand)) log(`  ${l}`);
-  const cutMaterial = fig[CUT_MATERIAL_LINE];
-  if (cutMaterial !== undefined) for (const line of materialLines(cutMaterial)) log(`  ${line}`);
-  const artJoints = fig[ART_JOINT_LINE];
-  if (artJoints !== undefined) for (const line of artJointLines(artJoints)) log(`  ${line}`);
-  const partSupport = fig[COINCIDE_LINE];
-  if (partSupport !== undefined) for (const line of supportLines(partSupport)) log(`  ${line}`);
-  const seamTransmission = fig[SETUP_SEAM_TRANSMISSION_LINE];
-  if (seamTransmission !== undefined) log(setupSeamTransmissionLine(seamTransmission));
-  const setupPainting = fig[SETUP_PAINTING_LINE];
-  if (setupPainting !== undefined) for (const line of setupPaintingLines(setupPainting)) log(`  ${line}`);
-  for (const line of boundaryColourLines(r.boundaryColour)) log(`  ${line}`);
-  for (const line of behindSeamLines(r.behindSeams)) log(`  ${line}`);
-  const sourceExposure = fig[SOURCE_EXPOSURE_LINE];
-  if (sourceExposure !== undefined) for (const line of sourceExposureLines(sourceExposure)) log(`  ${line}`);
-  if (r.requirements !== null) {
-    for (const [name, line] of Object.entries(r.requirements.lines)) log(`  ${requirementText(name, line)}`);
-    log(`  ${summaryText(r.requirements.summary)}`);
+  const layout = rig.layout === undefined ? undefined : layoutCompanion(rig.layout, rig.rig, texts[0][1], texts.find(([n]) => n === SETS_FILE)?.[1]);
+  // This stage owns the companion. A red run reaches neither cleanup nor emit.
+  if (layout === undefined) rmSync(join(input.out, LAYOUT_FILE), { force: true });
+  mkdirSync(join(input.out, 'images'), { recursive: true });
+  for (const [file, img] of rig.images) writePng(join(input.out, 'images', file), img);
+  for (const [file, text] of texts) writeFileSync(join(input.out, file), text);
+  if (layout !== undefined) writeFileSync(join(input.out, LAYOUT_FILE), rigJsonText(layout));
+  if (importedClipNames.length > 0 || Object.keys(rig.motion.animations).some(name => name !== 'idle')) {
+    log('  Side clips have not been measured for texture stretch. Run rig-parts check --clip-stretch <scene.json> to measure them.');
   }
-  log(`  gate: rig-play ${fig.gate_spine_html_green ? 'green' : 'RED'} (${fig.rigc_entry.entry}${fig.rigc_entry.spine_core === null ? ', rigc\'s own validator' : `, the spine-core ${fig.rigc_entry.spine_core} round trip`})`);
-  const wrote = checkWrote(r, input.out, input.previewIdle);
-  log(`  wrote ${[...wrote.written.map((w) => join(input.out, w)), ...wrote.dirs.map((d) => `${join(input.out, d)}/`)].join(', ')}`);
-  for (const p of r.problems) log(failLine(p));
-  log(checkSummaryLine(r));
-  return r;
+  if (rig.rig.constraints?.some(constraint => constraint.type === 'slider') === true) {
+    log('  Slider dial ranges have not been measured for texture stretch. Run rig-parts check on this rig or rig-parts check --clip-stretch <scene.json>.');
+  }
+  log(`rig-parts rig: wrote ${join(input.out, 'rig.json')}, motion.json, mesh_report.json and ${rig.images.length} image(s) under ${join(input.out, 'images')}`);
+  return rig;
 }
 
 // ---------------------------------------------------------------------------
