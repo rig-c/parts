@@ -7,9 +7,13 @@ import { alphaComposite } from './raster/composite.ts';
 import { cropToSpineY, toBoneLocal } from './coords.ts';
 import { isRecord, setupWorld } from './check-motion.ts';
 
-type ReferenceDependencies = Pick<typeof import('./rig.ts'), 'ARM_SPLIT_MIGRATION' | 'poseRigBonesForDrawn'>
-  & Pick<typeof import('./parts.ts'), 'FRONT_SUFFIX' | 'partImageReference'>
-  & Pick<typeof import('./instruments.ts'), 'heatField'>;
+type ReferenceDependencies = {
+  ARM_SPLIT_MIGRATION: typeof import('./rig.ts').ARM_SPLIT_MIGRATION;
+  FRONT_SUFFIX: typeof import('./parts.ts').FRONT_SUFFIX;
+  poseRigBonesForDrawn: typeof import('./rig.ts').poseRigBonesForDrawn;
+  partImageReference: typeof import('./parts.ts').partImageReference;
+  heatField: typeof import('./instruments.ts').heatField;
+};
 
 /** Bind cyclic stage dependencies only when the caller starts a reading. */
 export function bindReference({ ARM_SPLIT_MIGRATION, FRONT_SUFFIX, heatField, partImageReference, poseRigBonesForDrawn }: ReferenceDependencies) {

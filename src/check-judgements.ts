@@ -28,7 +28,13 @@ import { readFileSync } from 'node:fs';
 import { readPng } from './raster/png.ts';
 import { sig4 } from './check-wind.ts';
 
-type JudgementsDependencies = Pick<typeof import('./instruments.ts'), 'FACE_FEATURE_TAGS' | 'FACE_TAGS' | 'FEET_TAGS' | 'SWING_TAGS' | 'TORSO_TAGS' | 'blinkFigures' | 'boxLabel' | 'breathHeat' | 'chainFigures' | 'chainToward' | 'crossingOf' | 'frameBox' | 'halfTravels' | 'heatField' | 'partWorldBox' | 'partsTagged' | 'regionHeat' | 'setupToFrame' | 'stillReading' | 'stillTolerance' | 'sweptBox' | 'tipRootBands' | 'topmostIndex'>
+type JudgementsDependencies = {
+  FACE_FEATURE_TAGS: typeof import('./instruments.ts').FACE_FEATURE_TAGS;
+  FACE_TAGS: typeof import('./instruments.ts').FACE_TAGS;
+  FEET_TAGS: typeof import('./instruments.ts').FEET_TAGS;
+  SWING_TAGS: typeof import('./instruments.ts').SWING_TAGS;
+  TORSO_TAGS: typeof import('./instruments.ts').TORSO_TAGS;
+} & Pick<typeof import('./instruments.ts'), 'blinkFigures' | 'boxLabel' | 'breathHeat' | 'chainFigures' | 'chainToward' | 'crossingOf' | 'frameBox' | 'halfTravels' | 'heatField' | 'partWorldBox' | 'partsTagged' | 'regionHeat' | 'setupToFrame' | 'stillReading' | 'stillTolerance' | 'sweptBox' | 'tipRootBands' | 'topmostIndex'>
   & Pick<typeof import('./check.ts'), 'chainsCarrying' | 'officialRenderer'>
   & Pick<typeof import('./parts.ts'), 'partImageReference'>
   & Pick<typeof import('./requirements.ts'), 'placedArt'>

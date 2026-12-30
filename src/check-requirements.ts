@@ -12,7 +12,9 @@ import { diagnosticSegment, diagnosticSiblings } from './outputpaths.ts';
 import { join, resolve } from 'node:path';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 
-type RequirementsDependencies = Pick<typeof import('./check.ts'), 'REQUIREMENTS_DIR' | 'edgeBonesText'>
+type RequirementsDependencies = {
+  REQUIREMENTS_DIR: typeof import('./check.ts').REQUIREMENTS_DIR;
+} & Pick<typeof import('./check.ts'), 'edgeBonesText'>
   & Pick<typeof import('./requirements.ts'), 'aimLine' | 'contactLine' | 'declareConsumerDriven' | 'followLine' | 'forceMix' | 'mutedLine' | 'mutedOnly' | 'placeTargets' | 'rangeLine' | 'requirementAnimations' | 'requirementProblem' | 'requirementsSummary' | 'rigFacts' | 'seamLine' | 'stretchRequirementLine'>;
 
 /** Bind cyclic stage dependencies only when the caller starts a reading. */

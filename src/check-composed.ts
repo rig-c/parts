@@ -49,10 +49,14 @@ import { diagnosticSegment } from './outputpaths.ts';
 import { readPng, writePng } from './raster/png.ts';
 
 type CharacterJudgements = Pick<ReturnType<typeof import('./check-judgements.ts').bindJudgements>, 'blinkLine' | 'breathLine' | 'tipLine'>;
-type ComposedDependencies = CharacterJudgements
-  & Pick<typeof import('./instruments.ts'), 'EYE_TAGS' | 'blinkTracks' | 'eyeBones' | 'partsTagged'>
-  & Pick<typeof import('./config.ts'), 'ROOT_BONE'>
-  & Pick<typeof import('./check.ts'), 'basePlacements' | 'checkBarOutcomes' | 'flatComposite' | 'holesLine' | 'levelFeet' | 'motionSeamSelection' | 'officialRenderer' | 'seamStateBounds' | 'sourceFigures' | 'sourceLine' | 'stillLine' | 'stressLine' | 'stressPlan'>
+type ComposedDependencies = CharacterJudgements & {
+  EYE_TAGS: typeof import('./instruments.ts').EYE_TAGS;
+  ROOT_BONE: typeof import('./config.ts').ROOT_BONE;
+} & Pick<typeof import('./instruments.ts'), 'blinkTracks' | 'eyeBones' | 'partsTagged'>
+  & Pick<typeof import('./check.ts'),
+    | 'basePlacements' | 'checkBarOutcomes' | 'flatComposite' | 'holesLine' | 'levelFeet'
+    | 'motionSeamSelection' | 'officialRenderer' | 'seamStateBounds' | 'sourceFigures'
+    | 'sourceLine' | 'stillLine' | 'stressLine' | 'stressPlan'>
   & Pick<typeof import('./parts.ts'), 'partImageReference'>
   & Pick<typeof import('./requirements.ts'), 'placedArt'>
   & Pick<typeof import('./assemble.ts'), 'sourceInRig'>;
