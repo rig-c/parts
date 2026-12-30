@@ -130,16 +130,16 @@
  * Coordinates are rig pixels, y down, origin top-left — the parts' own space.
  */
 import { ART_ALPHA, dustOf, isDust } from './mesh.ts';
-import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, type ContourBustSpec, type ContourSpec, explicitWeightRows, type Limb, type MeshSpec, type PartBinding, parseConfig, type Point, regionBone, type RegionSpec, type Segment, type SkeletonSections, turnRidersByBone } from './config.ts';
+import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, type ContourBustSpec, type ContourSpec, explicitWeightRows, type Limb, type MeshSpec, parseConfig, type Point, regionBone, type RegionSpec, type Segment, type SkeletonSections, type PartBinding, turnRidersByBone } from './config.ts';
+import { OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { type LayerSet, OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { PAINTING_RUN, type PartRecord, type PartsFile, partImageReference, readParts } from './parts.ts';
 import { connectedComponents } from './raster/components.ts';
 import { dilate } from './raster/morph.ts';
 import { readPng } from './raster/png.ts';
-import { alphaAbove, type Mask, newMask, newRaster, type Raster } from './raster/types.ts';
+import { alphaAbove, type Mask, newMask, type Raster } from './raster/types.ts';
 import { npMean, pyFixed, pyRepr } from './pyfmt.ts';
 import { type RigJoints } from './keypoints.ts';
 import { draftMotionSeams } from './motionseams.ts';
@@ -148,7 +148,6 @@ import { pyRound as roundTo } from './round.ts';
 import { type KeypointName } from './skeleton.ts';
 import { configRoles } from './structure.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
-import { TURN_BONE, TURN_CARRIER_TAG, TURN_PLACES, TURN_RIDER_OFFSET, TURN_RIDER_TAGS, turnFractions, turnNearest, turnPivot, turnRiderDepth, type TurnSpec } from './turn.ts';
 import { bonePlaces, jointLine, limbPolyline, nearestLimb, offLineFigure, segmentOf } from './limbs.ts';
 import { branchSqueezes, chainSqueezes } from './squeeze.ts';
 import { INFLUENCE_RADIUS_CELLS, RECIPE_BACK_HAIR_CHAINS, RECIPE_LENGTH_RATIO, type ClothRecipe, type ClothRecipes, type ClothTarget, CLOTH_TARGETS, draftTrees, isSleeveCloth, type SleeveClothTarget, type TreeChain, type TreeInput } from './cloth.ts';
@@ -165,7 +164,11 @@ import { type BasisJoint, type BoneBasis, type FrameBasis, type FrameKey, type P
 import type { Proposal, ProposedBlink, ProposedChainTrack, ProposedSingleTrack } from './propose-output.ts';
 import { breathTrack, IDLE_SECONDS, REFERENCE_IDLE_SECONDS } from './propose-idle.ts';
 import { gridNote } from './propose-report.ts';
+import { reconstructLimbSources } from './propose-parts.ts';
+import { draftTurnFromRuns, type TurnRuns } from './propose-turn.ts';
+import type { TurnSpec } from './turn-model.ts';
 
+export { type TurnRuns, TURN_RUN_APART, TURN_DEPTH_CAVEAT, withTurn } from './propose-turn.ts';
 export * from './propose-bust.ts';
 
 export { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, GRID_RULES, DEFAULT_GRID_RULE, FIGURE_GRID_DIVISOR, FIGURE_GRID_IDLE_PX, figureGrid, partGrid, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TOPWEAR_HANGS_FACE_HEIGHTS, CLASPED_MAX_OF_SHOULDERS, CLASPED_AXIS_OF_SHOULDERS, TORSO_TAGS, type Strand, PENDANT_NARROW, PENDANT_MIN_ROWS, STRAND_ASPECT, STRAND_SHARE, STRAND_LINK_AT, STRAND_AMPS, hangingStrands, type FacelessRatios, FACELESS_RATIOS, FACELESS_HAIR_TAGS, type FaceBox, faceBoxOf } from './propose-measure.ts';
@@ -278,13 +281,6 @@ export function proposalAsConfig(P: PartSet, p: { readonly [K in (typeof PROPOSA
   return parseConfig({ key: 'proposal', assemble: proposalAssemble(P), ...sections });
 }
 
-// ---------------------------------------------------------------------------
-// the turn control (issue #251)
-// ---------------------------------------------------------------------------
-
-/** The See-through runs `propose --full/--head` reads depths from, by run. */
-export type TurnRuns = Partial<Record<'full' | 'head', LayerSet>>;
-
 /**
  * Draft `turn` (issue #251, `src/turn.ts`) from the parts and the See-through
  * runs they came from: each carrier's depth is its layer's `depth_median` —
@@ -321,152 +317,8 @@ export type TurnRuns = Partial<Record<'full' | 'head', LayerSet>>;
  * span away.
  */
 export function draftTurn(P: PartSet, runs: TurnRuns, binds?: PartBinding): { turn: (TurnSpec & { pivot: number; depths: Record<string, number> }) | null; notes: string[] } {
-  P = P.beforeLimbs();
-  const problems: Problem[] = [];
-  const read: Array<{ part: string; run: 'full' | 'head'; tag: string; base: string | null; own: number; area: number; order: number; piece: boolean }> = [];
-  const patches: string[] = [];
-  const unread = new Map<string, string[]>();
-  const depthless: Array<{ part: string; from: string; set: LayerSet }> = [];
-  P.recs.forEach((r, order) => {
-    const [run, tag] = splitFrom(r.from);
-    if (run === PAINTING_RUN) {
-      patches.push(r.name);
-      return;
-    }
-    const set = run === 'full' || run === 'head' ? runs[run] : undefined;
-    if (set === undefined) {
-      unread.set(run, [...(unread.get(run) ?? []), r.name]);
-      return;
-    }
-    const layer = set.layers.find((l) => l.name === tag);
-    if (layer === undefined) {
-      problems.push({ code: 'PROPOSE_TURN_LAYER_PRESENT', object: `part "${r.name}" (${r.from})`, detail: `came from the ${run} run's "${tag}" layer, and ${set.source} holds no layer of that name; the run its parts were assembled from is required` });
-      return;
-    }
-    if (layer.depth === null) {
-      depthless.push({ part: r.name, from: r.from, set });
-      return;
-    }
-    read.push({ part: r.name, run: run as 'full' | 'head', tag, base: 'base' in layer.tag ? layer.tag.base : null, own: layer.depth, area: r.opaque_px, order, piece: r.cut_from !== undefined });
-  });
-  for (const [run, names] of unread) {
-    problems.push({ code: 'PROPOSE_TURN_RUN_GIVEN', object: `the ${run} run`, detail: `part(s) ${names.map((n) => `"${n}"`).join(', ')} came from it and its layers were not given; --${run} <dir | layers.json> is required to read their depth` });
-  }
-  // Issue #359: runs that carry no depth at all (a PSD, or an export of one) are skipped by name, never passed and never
-  // given an invented depth; a run where some parts' layers carry one and others do not is refused part by part.
-  if (problems.length === 0 && read.length === 0 && depthless.length > 0) {
-    const sources = [...new Set(depthless.map((d) => d.set.source))];
-    return { turn: null, notes: [`turn: SKIP — ${sources.join(', ')} carr${sources.length === 1 ? 'ies' : 'y'} no depth_median (${[...new Set(depthless.map((d) => (d.set.form === 'psd' ? 'a PSD carries none' : 'null on every layer')))].join('; ')}), so no turn control is drafted from ${depthless.length} part(s); the turn orders parts by See-through's per-layer depth, and none was measured — a config.turn written by hand sets one`] };
-  }
-  for (const d of depthless) {
-    problems.push({ code: 'PROPOSE_TURN_DEPTH_PRESENT', object: `part "${d.part}" (${d.from})`, detail: `its layer in ${d.set.source} carries no depth_median (a ${d.set.form} input) while other parts' layers carry one; the turn orders parts by See-through's per-layer depth, so a run that carries one for every part — or for none, which skips the turn — is required` });
-  }
-  refuseIfAny(problems);
-  const notes: string[] = [];
-  if (patches.length > 0) {
-    notes.push(`turn: painting patch(es) ${patches.map((n) => `"${n}"`).join(', ')} carry no See-through depth and are not carried — each moves only as its bone does, as the pivot depth does; a value in config.turn.depths carries one`);
-  }
-  // Issue #271: the riders take the face's depth; everything else is its own carrier.
-  // An author-made layer (issue #256) has no tag, so it is neither a rider nor the carrier: it carries itself at its own depth.
-  const isRider = (x: { base: string | null }): boolean => x.base !== null && TURN_RIDER_TAGS.includes(x.base);
-  const faces = read.filter((x) => x.base === TURN_CARRIER_TAG && !x.piece);
-  const face = faces.length === 1 ? faces[0] : null;
-  const riders = read.filter(isRider);
-  if (riders.length > 0 && face === null) {
-    notes.push(
-      `turn: rider(s) ${riders.map((x) => `"${x.part}"`).join(', ')} keep their own See-through depth_median: ${faces.length === 0 ? `no part comes from a "${TURN_CARRIER_TAG}" layer` : `${faces.length} parts (${faces.map((x) => `"${x.part}"`).join(', ')}) come from a "${TURN_CARRIER_TAG}" layer, and which one carries them cannot be read off the parts`} — a value in config.turn.depths sets one`,
-    );
-  }
-  const tagRider = (x: { base: string | null }): boolean => face !== null && isRider(x);
-  const tagRows = read.map((x) => {
-    if (!tagRider(x) || face === null) return { ...x, depth: x.own, source: `own, ${x.run}:${x.tag}`, host: null as string | null };
-    const above = x.order > face.order;
-    return { ...x, depth: turnRiderDepth(face.own, above), source: `"${face.part}" ${above ? '-' : '+'} ${TURN_RIDER_OFFSET}, drawn ${above ? 'above' : 'under'} it; own ${x.run}:${x.tag} ${x.own}`, host: null as string | null };
-  });
-  // Issue #535: the riders by bone, read after the tag rule over the parts it left their own carriers.
-  const byBone = binds === undefined ? null : turnRidersByBone(binds, tagRows.filter((x) => !tagRider(x)).map((x) => ({ part: x.part, area: x.area })));
-  const rowOf = new Map(tagRows.map((x) => [x.part, x]));
-  const rows = tagRows.map((x) => {
-    const ride = byBone?.riders.get(x.part);
-    if (ride === undefined) return x;
-    const h = rowOf.get(ride.host) as (typeof tagRows)[number];
-    const above = x.order > h.order;
-    notes.push(
-      `turn: "${x.part}" rides "${ride.host}" by bone — every ownable bone it binds (${ride.bones.join(', ')}) is hosted by "${ride.host}", the carried part binding it with the most opaque px — so it is drafted at "${ride.host}"'s depth ${h.depth} ${above ? '-' : '+'} ${TURN_RIDER_OFFSET}, drawn ${above ? 'above' : 'under'} it; own ${x.run}:${x.tag} ${x.own} (issue #535)`,
-    );
-    return { ...x, depth: turnRiderDepth(h.depth, above), source: `"${ride.host}" by bone ${above ? '-' : '+'} ${TURN_RIDER_OFFSET}, drawn ${above ? 'above' : 'under'} it; own ${x.run}:${x.tag} ${x.own}`, host: ride.host };
-  });
-  for (const sp of byBone?.split ?? []) {
-    notes.push(`turn: "${sp.part}" binds ownable bones hosted by ${sp.hosts.map((h) => `"${h}"`).join(' and ')}, so it rides none of them by bone and keeps its own See-through depth_median — a value in config.turn.depths sets one (issue #535)`);
-  }
-  const pivot = turnPivot(rows);
-  const depths = Object.create(null) as Record<string, number>;
-  for (const r of rows) depths[r.part] = r.depth;
-  const nearest = turnNearest(depths);
-  if (pivot === null || nearest === null) {
-    notes.push('turn: no part carries a See-through depth with any opaque pixel, so no turn control is drafted');
-    return { turn: null, notes };
-  }
-  if (!(pivot > nearest.depth)) {
-    notes.push(`turn: every carried part lies at depth ${nearest.depth}, so none is nearer than the pivot and no turn control is drafted`);
-    return { turn: null, notes };
-  }
-  const turn = { pivot, depths };
-  const fr = turnFractions(turn, rows.map((r) => r.part));
-  notes.push(
-    `turn: control "${TURN_BONE}" under root, keyed by nothing — its x is the dial. Pivot depth ${pivot}: the mean of the ${rows.length} carried parts' depths weighted by opaque_px, the one depth at which the painted pixels' centroid does not slide (correct it in turn.pivot). ` +
-      `Each part travels (pivot - depth) / (pivot - ${nearest.depth}) of the control's x, "${nearest.part}" (nearest) all of it: ${fr.map((f) => `${f.part} ${f.fraction} (depth ${f.depth})`).join(', ')}`,
-  );
-  notes.push(`turn: where each depth came from — ${rows.map((r) => `${r.part} ${r.depth} (${r.source})`).join('; ')}`);
-  // Issue #271: a carrier the other run places elsewhere is named; the run read stays the part's own.
-  const span = pivot - nearest.depth;
-  for (const r of rows) {
-    if ((isRider(r) && face !== null) || r.host !== null) continue;
-    const other = r.run === 'full' ? 'head' : 'full';
-    const there = runs[other]?.layers.find((l) => l.name === r.tag);
-    if (there === undefined || there.depth === null || there.opaquePx === 0 || !(there.depth < 1)) continue;
-    if (Math.abs(there.depth - r.own) > TURN_RUN_APART * span) {
-      notes.push(`turn: "${r.part}" reads ${r.own} in the ${r.run} run and ${there.depth} in the ${other} run, more than ${TURN_RUN_APART * 100} % of the span ${roundTo(span, TURN_PLACES)} apart; the ${r.run} run it was assembled from is read`);
-    }
-  }
-  notes.push(...TURN_DEPTH_CAVEAT);
-  return { turn, notes };
+  return draftTurnFromRuns(P, runs, binds, PAINTING_RUN, turnRidersByBone);
 }
-
-/**
- * The share of the span (`pivot − nearest`) past which a carrier's two runs
- * are said to disagree: issue #271's judgment line, set before it was measured
- * (from #251's record). It only writes a note; the run read does not change.
- */
-export const TURN_RUN_APART = 0.1;
-
-/** The notes beside every drafted turn (issues #251, #271): what a See-through depth is, where it misleads, and that the two runs' axes are not reconciled. */
-export const TURN_DEPTH_CAVEAT: readonly string[] = [
-  "turn: depth is the See-through layer's median, a carrier's read from the run its part was assembled from and a rider's (eye group, nose, mouth) taken from the face; a seated or forward-reaching limb can read further back than it is (trailer legwear 0.770 sits behind the pivot)",
-  "turn: the two runs' depth axes are not reconciled — a linear map cannot reconcile them, since the runs order the shared layers differently (parts#271)",
-];
-
-/** The proposal with `turn` written after `motion` and `notes` extended; the proposal itself when `turn` is null. */
-export function withTurn(p: Proposal, draft: { turn: (TurnSpec & { pivot: number; depths: Record<string, number> }) | null; notes: string[] }): Proposal {
-  // Issue #349: a part a limb takes is not made; each of its limb parts carries its depth instead.
-  let turn = draft.turn;
-  if (turn !== null && p.limbs !== undefined) {
-    const depths: Record<string, number> = {};
-    const into = new Map<string, string[]>();
-    for (const l of Object.values(p.limbs)) for (const sg of l.segments) into.set(sg.from, [...(into.get(sg.from) ?? []), sg.part]);
-    for (const [part, d] of Object.entries(turn.depths)) {
-      const parts = into.get(part);
-      if (parts === undefined) depths[part] = d;
-      else for (const q of parts) depths[q] = d;
-    }
-    turn = { ...turn, pivot: turn.pivot, depths };
-  }
-  return { bones: p.bones, meshes: p.meshes, regions: p.regions, ...(p.limbs === undefined ? {} : { limbs: p.limbs }), ...(p.motion_seams === undefined ? {} : { motion_seams: p.motion_seams }), motion: p.motion, ...(p.constraints === undefined ? {} : { constraints: p.constraints }), ...(turn === null ? {} : { turn }), proposed_rig_scale: p.proposed_rig_scale, notes: [...p.notes, ...draft.notes] };
-}
-
-// ---------------------------------------------------------------------------
-// the parts, as masks
-// ---------------------------------------------------------------------------
 
 /** The assembled parts: `parts.json` plus `parts/<name>.png` beside it, every part as a full-canvas mask. */
 export class PartSet {
@@ -565,113 +417,7 @@ export class PartSet {
       this.preLimbs = this;
       return this;
     }
-    const segsByOf = new Map<string, PartRecord[]>();
-    const segByLimb = new Map<string, PartRecord>();
-    for (const r of this.recs) {
-      if (r.limb === undefined) continue;
-      segsByOf.set(r.limb.of, [...(segsByOf.get(r.limb.of) ?? []), r]);
-      segByLimb.set(`${r.limb.name}:${r.limb.segment}`, r);
-    }
-    const buildOf = (ofName: string): { rec: PartRecord; raster: Raster } => {
-      const segs = segsByOf.get(ofName) as PartRecord[];
-      const union = new Uint8Array(this.W * this.H);
-      for (const s of segs) {
-        const m = this.alpha(s);
-        const l = s.limb as NonNullable<PartRecord['limb']>;
-        const up = l.segment > 0 ? segByLimb.get(`${l.name}:${l.segment - 1}`) : undefined;
-        const dropUpperCap = up !== undefined && up.limb?.of !== ofName && (l.cap?.upper_px ?? 0) > 0 && (l.cap?.layer_px ?? 0) === 0 ? this.alpha(up) : null;
-        const box = l.cap?.box;
-        for (let y = s.y; y < s.y + s.h; y++) {
-          for (let x = s.x; x < s.x + s.w; x++) {
-            const p = y * this.W + x;
-            if (!m.data[p]) continue;
-            if (dropUpperCap !== null && box !== undefined && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3] && dropUpperCap.data[p]) continue;
-            union[p] = 1;
-          }
-        }
-      }
-      let x0 = this.W;
-      let y0 = this.H;
-      let x1 = -1;
-      let y1 = -1;
-      let opaquePx = 0;
-      for (let y = 0; y < this.H; y++) {
-        for (let x = 0; x < this.W; x++) {
-          if (!union[y * this.W + x]) continue;
-          if (x < x0) x0 = x;
-          if (x > x1) x1 = x;
-          if (y < y0) y0 = y;
-          if (y > y1) y1 = y;
-          opaquePx++;
-        }
-      }
-      const first = segs[0];
-      if (x1 < x0) {
-        x0 = first.x;
-        y0 = first.y;
-        x1 = first.x + first.w - 1;
-        y1 = first.y + first.h - 1;
-      }
-      const w = x1 - x0 + 1;
-      const h = y1 - y0 + 1;
-      const raster = newRaster(w, h);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          if (union[(y0 + y) * this.W + x0 + x]) raster.data[(y * w + x) * 4 + 3] = 255;
-        }
-      }
-      const sum = (f: (r: PartRecord) => number): number => segs.reduce((acc, r) => acc + f(r), 0);
-      const hasVis = segs.every((r) => r.visible_px !== undefined && r.occluded_px !== undefined);
-      const rec: PartRecord = {
-        name: ofName,
-        from: first.from,
-        ...(first.cut_from === undefined ? {} : { cut_from: first.cut_from }),
-        x: x0,
-        y: y0,
-        w,
-        h,
-        opaque_px: opaquePx,
-        ...(hasVis ? { visible_px: sum((r) => r.visible_px as number), occluded_px: sum((r) => r.occluded_px as number) } : {}),
-        projected_core_px: sum((r) => r.projected_core_px),
-        source_px_taken: sum((r) => r.source_px_taken),
-        ...(segs.some((r) => r.visible_not_projected_px !== undefined) ? { visible_not_projected_px: sum((r) => r.visible_not_projected_px ?? 0) } : {}),
-        refused_drift_px: sum((r) => r.refused_drift_px),
-        merged_px: sum((r) => r.merged_px),
-        seam_override_px: sum((r) => r.seam_override_px),
-      };
-      return { rec, raster };
-    };
-    const recs: PartRecord[] = [];
-    const images = new Map<string, Raster>();
-    const emittedOf = new Set<string>();
-    for (const r of this.recs) {
-      if (r.limb === undefined) {
-        recs.push(r);
-        const im = this.images.get(r.name);
-        if (im !== undefined) images.set(r.name, im);
-        continue;
-      }
-      const seg0 = segByLimb.get(`${r.limb.name}:0`) as PartRecord;
-      const rootOf = (seg0.limb as NonNullable<PartRecord['limb']>).of;
-      if (emittedOf.has(rootOf)) continue;
-      const groupLimbs = new Set(
-        this.recs.filter((q) => q.limb !== undefined && q.limb.segment === 0 && q.limb.of === rootOf).map((q) => (q.limb as NonNullable<PartRecord['limb']>).name),
-      );
-      const minSegByOf = new Map<string, number>();
-      for (const q of this.recs) {
-        if (q.limb === undefined || !groupLimbs.has(q.limb.name)) continue;
-        const prev = minSegByOf.get(q.limb.of);
-        if (prev === undefined || q.limb.segment < prev) minSegByOf.set(q.limb.of, q.limb.segment);
-      }
-      const orderedOfs = [...minSegByOf.entries()].sort((a, b) => a[1] - b[1]).map(([n]) => n);
-      for (const ofName of orderedOfs) {
-        if (emittedOf.has(ofName)) continue;
-        emittedOf.add(ofName);
-        const built = buildOf(ofName);
-        recs.push(built.rec);
-        images.set(ofName, built.raster);
-      }
-    }
+    const { recs, images } = reconstructLimbSources(this);
     this.preLimbs = new PartSet({ rig_size: [this.W, this.H], scale_rig_per_source: this.rigScale, ghost_px: {}, parts: recs }, images);
     return this.preLimbs;
   }

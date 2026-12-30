@@ -295,6 +295,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/diffdrafts.ts', suites: ['assemble', 'tree'], why: 'draft-to-draft assemble diff owned by assemble' },
 
   { pattern: 'src/propose.ts', suites: ['propose', 'propose-corpus', 'rig', 'config-write', 'arm-split-upgrade', 'plausibility', 'tree'], why: 'propose stage owned by propose, propose-corpus, rig (neck mode), config-write, arm-split-upgrade' },
+  { pattern: 'src/propose-parts.ts', suites: ['propose', 'propose-corpus', 'rig', 'config-write', 'arm-split-upgrade', 'plausibility', 'tree'], why: 'propose stage owned by propose, propose-corpus, rig (neck mode), config-write, arm-split-upgrade' },
+  { pattern: 'src/propose-turn.ts', suites: ['propose', 'propose-corpus', 'rig', 'config-write', 'arm-split-upgrade', 'plausibility', 'tree'], why: 'propose stage owned by propose, propose-corpus, rig (neck mode), config-write, arm-split-upgrade' },
   { pattern: 'src/propose-*.ts', suites: ['propose', 'propose-corpus', 'rig', 'config-write', 'arm-split-upgrade', 'plausibility', 'tree'], why: 'propose stage owned by propose, propose-corpus, rig (neck mode), config-write, arm-split-upgrade' },
   { pattern: 'src/bustlandmarks.ts', suites: ['propose', 'config', 'config-write', 'tree'], why: 'bust-landmarks owned by propose, config, config-write' },
   { pattern: 'src/headbox.ts', suites: ['propose', 'propose-corpus', 'inputs', 'inputs-examples', 'tree'], why: 'head crop box detection' },
@@ -373,6 +375,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
 
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-names.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-camera-audit.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-input.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-character.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-transform.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
