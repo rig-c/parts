@@ -13,6 +13,7 @@ import { writePng } from '../../src/raster/png.ts';
 import { runPartsCheckChecks } from '../../fixtures/parts_check_checks.ts';
 import { runSourceCoverChecks } from '../../fixtures/source_cover_checks.ts';
 import { runHiddenExtentChecks } from '../../fixtures/hidden_extent.ts';
+import { partBoxes, figureHeight } from '../../tools/density_survey.ts';
 import { runOccluderConfigChecks, runOccluderCopyChecks } from '../../tools/check_occluders.ts';
 import { runCropEdgeChecks } from '../../fixtures/crop_edge_checks.ts';
 import { runDiffComponentChecks } from '../../tools/check_diffcomponents.ts';
@@ -554,6 +555,17 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
   const { say, bad } = counter();
   const dir = temp('assemble');
   try {
+    const boxFile = join(dir, 'density-box.json');
+    const boxText = (height: string): string => `{"parts":[{"name":"x","x":0,"y":0,"w":1,"h":${height}}]}`;
+    writeFileSync(boxFile, boxText('2'));
+    const height = figureHeight(partBoxes(boxFile)).height;
+    writeFileSync(boxFile, boxText('1e999'));
+    let refusal = '';
+    try { partBoxes(boxFile); } catch (error) { refusal = error instanceof Error ? error.message : String(error); }
+    rmSync(boxFile);
+    say('AS1795_DENSITY_BOX_REQUIRES_FINITE_HEIGHT',
+      height === 2 && refusal === 'DENSITY_FINITE_NUMBER: h is Infinity; a finite number is required',
+      JSON.stringify({ height, refusal }), 'A two-pixel box and a JSON exponent overflowing the height field.');
     runAssemblyProjectionControls(say);
     runWrapperPngStampChecks(join(dir, 'wrapper-png-stamp'), say);
     runAssemblyConfigControls(join(dir, 'assembly-config'), say, dependencies);

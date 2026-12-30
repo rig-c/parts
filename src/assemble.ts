@@ -102,49 +102,27 @@
 
 import { projectAssemblyConfig, type AssemblyLimb, type AssemblySource, type AssemblyView } from './assembly-reading.ts';
 import { sourceCoverRun, type SourceCoverReading } from './sourcecover.ts';
-import {
-  replaceEditedParts,
-  type EditedPartContext,
-  type EditedPartFrontColourReading,
-  type VerifiedEditedPart,
-} from './editedparts.ts';
+import { replaceEditedParts, type EditedPartContext } from './editedparts.ts';
 import { paintingReceivers, rawPaintingOwner, type PaintingOwner } from './paintingowner.ts';
 import { hiddenExtentProblems, type HiddenExtentDeclaration, type HiddenExtentSource } from './hiddenextent.ts';
-import { edgePairResiduals, type EdgeResidualReport } from './edgeresidual.ts';
-import type { SupportDomain } from './coincide.ts';
-import type { SeamRule } from './seamrule.ts';
-import type { Ground, ProjectRule } from './projectrule.ts';
-import { paintingEdges, type PaintingAllocationReading, type PaintingAllocationEvent, type PaintingEdgeSkips } from './paintingedges.ts';
+import { edgePairResiduals } from './edgeresidual.ts';
+import { type SupportDomain } from './coincide.ts';
+import { type Ground } from './projectrule.ts';
+import { paintingEdges, type PaintingAllocationReading } from './paintingedges.ts';
 import { materialSource, type MaterialSource, materialRows, polygonMaterialEdges, type MaterialRow, type PlacedArt } from './cutmaterial.ts';
 import { unionTakenSources } from './takesource.ts';
 import { authoredUnitDepths, type AuthoredUnitDepth } from './authoredunit.ts';
 import { paintingExtensionMasks, paintingExtensionProblems, type PaintingExtension } from './paintingextension.ts';
-import { applyEdgeSplits, edgeSplitLines, edgeSplitProblems, type EdgeSplit, type EdgeSplitReading } from './edgesplit.ts';
-import {
-  AUTOMATIC_WRITERS as AW,
-  compactValueBaseline,
-  pixelProvenance,
-  rgbaEqual,
-  type ValueBaseline,
-  type StageMap,
-} from './provenance.ts';
-import type { PartVisibility } from './partvisibility.ts';
+import { applyEdgeSplits, edgeSplitLines, edgeSplitProblems, type EdgeSplit } from './edgesplit.ts';
+import { AUTOMATIC_WRITERS as AW, compactValueBaseline, pixelProvenance, rgbaEqual, type ValueBaseline, type StageMap } from './provenance.ts';
 import { encodeSourceStateMap, sourceStateMapImage } from './sourcestates.ts';
-import { bindDepthRun, registerDepthRun, transportPartDepth, type DepthConfig, type RegisteredDepth } from './depthsheets.ts';
-import {
-  COPIED_ALPHA_ABOVE,
-  OCCLUDER_EMPTY,
-  occluderDrawCycleProblems,
-  type OccluderDeclaration,
-  occluderUnheldWarning,
-  orderPlanForOccluders,
-} from './occluders.ts';
+import { bindDepthRun, registerDepthRun, transportPartDepth, type RegisteredDepth } from './depthsheets.ts';
+import { COPIED_ALPHA_ABOVE, OCCLUDER_EMPTY, type OccluderDeclaration, occluderUnheldWarning } from './occluders.ts';
 import {
   type ArmSplit,
   type BoneEntry,
   type ControlSkeleton,
   controlSkeletonOf,
-  type CropEdge,
   type Cut,
   type EarlyConfig,
   type Extend,
@@ -158,18 +136,8 @@ import {
   type TurnSpec,
 } from './config.ts';
 import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
-import {
-  CORE_ALPHA,
-  figuresPhrase,
-  implausibleRules,
-  type LayerFigures,
-  layerFigures,
-  type LayerSet,
-  NEAR_WHITE_MIN,
-  OPAQUE_ALPHA_ABOVE,
-  ruleSummary,
-} from './layers.ts';
-import type { MotionSeamDeclaration } from './motionseams.ts';
+import { CORE_ALPHA, layerFigures, type LayerSet, NEAR_WHITE_MIN, OPAQUE_ALPHA_ABOVE } from './layers.ts';
+import { type MotionSeamDeclaration } from './motionseams.ts';
 import {
   type LimbRecord,
   FIGURE_MASK_FILE,
@@ -177,31 +145,17 @@ import {
   type OccluderGuardRecord,
   PAINTING_RUN,
   type PartRecord,
-  type PartsFile,
   type SceneRecord,
 } from './parts.ts';
 import { growMask } from './plate.ts';
 import { crop, dilate, gaussianKernelSize, type Mask, newMask, newRaster, type Raster, resize } from './raster/index.ts';
 import { warpSupport } from './raster/warp.ts';
-import { ARM_MERGED_SPLIT_TAGS, AUTHOR_NO_ROLE, readAuthorTag } from './tags.ts';
 import { DRIFT_LIMIT, FEATHER_SIGMA, FRONT_ALPHA, PROPOSE_MIN_PX, ERROR_LIMIT, COVERED_ALPHA } from './assemble-pixels.ts';
+import { singleRunHeadBox, padSingleRun, singleRunPadRecord, checkGeometry } from './assemble-geometry.ts';
 import {
-  type Geometry,
-  SINGLE_RUN_FACE_TAGS,
-  singleRunHeadBox,
-  padSingleRun,
-  singleRunPadRecord,
-  type Frame,
-  checkGeometry,
-} from './assemble-geometry.ts';
-import {
-  type OtherLimbs,
-  type SetExclusion,
   type ExcludedCount,
-  type IslandCount,
   ISLAND_FLOOR_SHARE,
   keepJointIslands,
-  type SplitCount,
   assignCapOwnership,
   type Built,
   CAP_FROM_UPPER,
@@ -213,19 +167,15 @@ import {
   runLayers,
   applyArmSplit,
   armSplitPlan,
-  splitMergedArmRunsWithNotes,
   splitMergedArmRuns,
   mergedArmSplitPlan,
   runMap,
   layerToRig,
   occluderCoreMask,
   layerToRigSplit,
-  fullLayerToHead,
   prepareHeadFace,
   sourceInRig,
   visibilityCrop,
-  PROPOSE_ALIAS,
-  aliasOf,
 } from './assemble-layers.ts';
 import {
   type ProjectionStats,
@@ -233,7 +183,6 @@ import {
   planRanks,
   frontOf,
   projectSource,
-  cropBounds,
   mergeCropEntries,
   type MergeTrace,
   visibilityCounts,
@@ -249,7 +198,6 @@ import {
   seamOverride,
 } from './assemble-seam.ts';
 import {
-  type RecompositeFigures,
   recomposite,
   coveredMask,
   errorMask,
@@ -257,27 +205,52 @@ import {
   sceneFigure,
   figureImage,
   recompositeErrorMap,
-  type HoleKinds,
   holeKinds,
   type FigureMaskReading,
   measureFigureMask,
   recompositeRecord,
 } from './assemble-recomposite.ts';
-import {
-  cropClippedLines,
-  type DriftBodies,
-  driftBodies,
-  BODY_KERNEL,
-  bodyMinPx,
-  type UncoveredLayer,
-  bodyBox,
-  uncoveredLayers,
-  planCoverage,
-  type UncoveredErrorLayer,
-  uncoveredErrorLayers,
-} from './assemble-bodies.ts';
+import { cropClippedLines, type DriftBodies, driftBodies, bodyMinPx, uncoveredErrorLayers } from './assemble-bodies.ts';
 import { type DrawSlot, drawOrder, pixelsInPolygon, type CutCount, underBox, cutFillMask, fillUnder, cutBand } from './assemble-cuts.ts';
-import { type LimbCount, limbOrder, limbBands, cutLimbs, type HiddenArt, boxOf } from './assemble-limbs.ts';
+import { limbOrder, limbBands, cutLimbs, boxOf } from './assemble-limbs.ts';
+import {
+  type AssembleInput,
+  type DriftYieldReading,
+  type SoftOcclusionReading,
+  type AssembleResult,
+  type PaintingEdgeReading,
+} from './assemble-readings.ts';
+import { hiddenArtByPart, checkPlanAgainstRuns, checkSingleRun, regionTakeTargets, retainRegionNeighbours } from './assemble-runs.ts';
+export {
+  type AssembleInput,
+  type DriftYieldReading,
+  type SoftOcclusionReading,
+  softOcclusionLine,
+  type AssembleResult,
+  type PaintingEdgeReading,
+} from './assemble-readings.ts';
+export {
+  type HiddenArtUse,
+  hiddenArtByPart,
+  hiddenLines,
+  checkPlanAgainstRuns,
+  checkSingleRun,
+  regionTakeTargets,
+  retainRegionNeighbours,
+} from './assemble-runs.ts';
+export {
+  uncoveredNote,
+  PROPOSE_HEAD_TAGS,
+  fullPlanBand,
+  type PlanProposal,
+  type HeadGarmentOverlap,
+  headGarmentOverlaps,
+  HEAD_GARMENT_WARNING,
+  headGarmentWarning,
+  proposePlan,
+  proposeSinglePlan,
+  UNPLANNED_PX,
+} from './assemble-plan.ts';
 
 export {
   type PlanSlot,
@@ -450,130 +423,6 @@ export { DEFAULT_SEAM_RULE, SEAM_RULES, type SeamRule } from './seamrule.ts';
 
 export { DEFAULT_GROUND, DEFAULT_PROJECT_RULE, GROUNDS, type Ground, PROJECT_RULES, type ProjectRule } from './projectrule.ts';
 
-export interface AssembleInput {
-  visibility?: PartVisibility;
-  /** Verified whole-file base-part edits, placed after all normal raster passes. */
-  editedParts?: readonly VerifiedEditedPart[];
-  /** Observe allocation decisions after guarding and restoration. */
-  allocationEvent?: (event: PaintingAllocationEvent) => void;
-  /** Counterfactual before seeded takes, with whole-layer takes already applied. */
-  regionTake?: { full: LayerSet; head: LayerSet; targets: string[] };
-  /** Turn context for the exact part/carrier declarations, never an exemption flag. */
-  turn?: TurnSpec;
-  regions?: Record<string, RegionSpec>;
-  meshes?: Record<string, MeshSpec>;
-  motion?: AssemblyView['motion'];
-  depth?: DepthConfig;
-  /** Config-relative user sheet paths; caller supplies its actual base. */
-  depthBase?: string;
-  /** The painting. Legacy RGB stages ignore alpha; explicit paintingExtension requires opaque source alpha. */
-  source: Raster;
-  full: LayerSet;
-  head: LayerSet;
-  resolution: number;
-  headBox: [number, number, number, number];
-  rigScale: number;
-  plan: PlanEntry[];
-  extend: Extend[];
-  /** `assemble.patches`: extra parts cut from the painting, placed per their `draw` (`placePatches`). */
-  patches: Patch[];
-  /** `assemble.cuts`: plan parts' pixels taken into new parts by polygon (`cutPart`), placed per their `draw`. */
-  cuts: Cut[];
-  motion_seams?: MotionSeamDeclaration[];
-  /** Internal alternate selection: piece layer by cut output; polygon subtraction and under stay on from. */
-  cutLayers?: ReadonlyMap<string, string>;
-  /**
-   * `cuts[i].under`'s image, decoded by the caller (the stage reads no file),
-   * at the cut's index: null for a cut without `under`. Absent = every cut
-   * without one. A cut that names `under` with no image here is refused
-   * (`ASSEMBLE_UNDER_PRESENT`), never assembled as if it named none.
-   */
-  under?: ReadonlyArray<Raster | null>;
-  seamRule: SeamRule;
-  projectRule: ProjectRule;
-  /** `config.assemble.ground` (issue #996), read by `paintingEdges` under `visible` only; absent, `plain`. */
-  ground?: Ground;
-  /** Verified requirements figure support on the rig grid, for busy visible restoration. */
-  declaredFigure?: Mask;
-  /** `config.scene` (issue #242): the painting is a scene, so the recomposite is read inside the figure ({@link sceneFigure}). Absent or false: nothing changes. */
-  scene?: boolean;
-  /** `config.limbs` (issue #349): the parts cut at their joints ({@link LimbCount}). Absent or empty: nothing changes. */
-  limbs?: Record<string, AssemblyLimb>;
-  /** Alternate sources with different layers retain the original joint cut bounds. */
-  limbSourceGroups?: ReadonlyMap<string, string>;
-  /** `config.bones`, read for the limbs' joints; required with `limbs`. */
-  bones?: BoneEntry[];
-  /** Already normalized alternate endpoints; applied after bones have been posed. */
-  boneTips?: Record<string, [number, number]>;
-  /** Each segment's `cap` image, decoded by the caller, keyed `<limb>/<segment index>`; a segment naming a cap with none here is refused (`ASSEMBLE_LIMB_CAP_PRESENT`). */
-  caps?: ReadonlyMap<string, Raster>;
-  /** One run (issue #359): `head` is `full`, `headBox` {@link singleRunHeadBox}, and {@link checkSingleRun} holds the plan to it. Absent: two runs. */
-  single?: boolean;
-  /** `seethrough.arm_split` (issue #439): separates overlapping arms on the full run into `handwear-r` and `handwear-l` in the declared order. */
-  armSplit?: ArmSplit;
-  /** `generation.control.skeleton` (issue #490): the pose keypoints on the `latent` canvas, read for merged arm layers (`splitMergedArmRuns`). */
-  keySkeleton?: ControlSkeleton;
-  /** `assemble.head_face_underfill` (issue #492): composite `full:face` under `head:face` on the head canvas to fill transparent bare-skin holes. */
-  headFaceUnderfill?: boolean;
-  /** `assemble.yield_refused`, default false; transfer of refused cores/rims, finishing nearby accepted projection RGB. */
-  yieldRefused?: boolean | readonly string[];
-  /** Report-only last-writer sidecar, default off. */
-  stageMap?: boolean;
-  /** Plan parts whose own samples survive source re-take beneath soft front cover. */
-  keepUnderOccluders?: readonly string[];
-  /** Original selected material must cover its enclosed holes beneath this source pair. */
-  requireHiddenExtent?: readonly HiddenExtentDeclaration[];
-  /** Base painting only; named final parts, explicit band and path bound (#848). */
-  paintingExtension?: readonly PaintingExtension[];
-  /** Painting-edge splits between plan parts before projection (#1231). */
-  edgeSplits?: readonly EdgeSplit[];
-  /**
-   * Issue #587: rig pixels taken out of named parts once the cuts and the limbs are made, before the fringe pass and
-   * every figure a part's record holds — each entry clears `part`'s pixels (alpha, colour and region) where `mask` is
-   * 1 (except owned source/cap art protected by issue #637). {@link AssembleResult.excluded} counts the ones
-   * above `OPAQUE_ALPHA_ABOVE` it took, in entry order (a pixel
-   * an earlier entry cleared is not counted again). The set build passes {@link setExclusions}. An entry naming a part
-   * this run did not make clears nothing and counts 0. Absent or empty: nothing changes. Issue #603: the part's
-   * `merged_px` and, on a limb segment's part, its `cap` record are counted after it, so they add up to the PNG written
-   * ({@link CapRecord} `excluded_px`).
-   */
-  exclude?: readonly SetExclusion[];
-  /**
-   * Issue #603: `"after"` (the default, the only one the stages pass) counts `merged_px` and a limb segment's `cap`
-   * record after `exclude`; `"before"` leaves them as counted before it, the rule before #603, which counted pixels the
-   * exclusion took out of the PNG — kept for the selftest's control that shows the counts go red under it.
-   */
-  exclusionCounts?: 'after' | 'before';
-  /**
-   * Issue #588: the parts a limb takes on which a subset set names one limb side ({@link setIslandSources}). On each
-   * that holds more than one island, every limb segment part cut from it keeps the island its joints fall on and
-   * loses the rest ({@link AssembleResult.islands}), once the limbs are cut and before `exclude`. Absent or empty:
-   * nothing changes.
-   */
-  limbIslands?: readonly string[];
-  /**
-   * Issue #608: the share of a layer's largest island under which `limbIslands` reads an island as a speck. Absent:
-   * {@link ISLAND_FLOOR_SHARE}. Kept for the selftest's mutant, which passes 0 to read every island as a candidate,
-   * the rule before #608; no config field and no command reaches it.
-   */
-  islandFloor?: number;
-  /**
-   * Issue #609: the config's limbs a subset set does not carry that take one of `limbIslands` — the other leg of a
-   * two-leg layer — with what the set says of their place. On a `limbIslands` part of one island, every limb segment
-   * part cut from it keeps the pixels nearer its own limb's segment line than the other limb's ({@link OtherLimbs}),
-   * once the limbs are cut and in place of the island rule, which needs two islands. Absent: nothing changes.
-   */
-  otherLimbs?: OtherLimbs;
-  /** Issue #637: preserve owned source/cap art under covers after limb assignment. Base builds omit it. */
-  limbUnderCover?: boolean;
-  /** Issue #637: `source` is the pre-fix test mutant that skips source-transparent cap ownership; stages use target. */
-  capOwnership?: 'target' | 'source';
-  /** Issue #791: pairs of parts a turn moves relative to each other, whose fringe and seam colour stay untouched. */
-  turnMovingPair?: ((a: string, b: string) => boolean) | null;
-  /** Issue #1246: declared occluders with their decoded source-grid RGBA images. */
-  occluders?: ReadonlyArray<{ declaration: OccluderDeclaration; image: Raster }>;
-}
-
 /** The figure mask's file name, beside the recomposite (issue #242): `recomposite_rig.png` -> `figure_rig.png`. */
 export { FIGURE_MASK_FILE } from './parts.ts';
 
@@ -666,281 +515,6 @@ export function cutPatch(patch: Patch, srcr: Raster, silhouette: Mask | null): {
   };
   return { record, image: crop(r, x0, y0, record.w, record.h) };
 }
-
-// ---------------------------------------------------------------------------
-// the stage
-// ---------------------------------------------------------------------------
-
-/** Opt-in ownership accounting, separate from source projection and authored provenance. */
-export interface DriftYieldReading {
-  part: string;
-  from: string;
-  refusedCandidates: number;
-  yielded: number;
-  /** Non-core pixels on an original 8-connected part body seeded by a yielded core. Included in yielded. */
-  yieldedRim: number;
-  /** Yielded refusals also accepted by projection closing; removed from the written projected count. */
-  yieldedTaken: number;
-  /** Accepted own-core samples finished to painting RGB near a yielded core (#841); alpha is unchanged. */
-  finishedProjection?: number;
-  /** Original refused pixels explicitly kept from their own layer (#825). */
-  preserved?: number;
-  skipped: { merge: number; ring: number; notOpaque: number; noMatchingBehind: number };
-  /** Informational only: no fixed global-holder eligibility guard is used. */
-  originalGlobalHolderWouldSkip: number;
-  originalHolders: Array<{ part: string | null; px: number }>;
-  finalHolders: Array<{ part: string | null; px: number }>;
-}
-
-export interface SoftOcclusionReading {
-  part: string;
-  /** Config accepts original plan names, not derived cut/limb output names. */
-  sourcePart?: string;
-  from: string;
-  changed: number;
-  kept: number;
-  front: Array<{ part: string; px: number }>;
-}
-
-/** Informational source/layer disagreement under actual soft front cover; no gate. */
-export function softOcclusionLine(r: SoftOcclusionReading): string {
-  return `drift: "${r.part}" source re-take changed ${r.changed} own-layer px of ${r.from} under soft front cover (${r.front.map(q => `"${q.part}" ${q.px} px`).join(', ')}; alpha > 0 and < ${CORE_ALPHA}); ${r.kept > 0 ? `kept ${r.kept} original own-layer px (assemble.keep_under_occluders)` : `inspect its own amodal layer and motion extremes; to retain those samples ${r.sourcePart === undefined ? `resolve ${r.from} to its original assemble.plan part before setting assemble.keep_under_occluders` : `set assemble.keep_under_occluders: ["${r.sourcePart}"]`}`}; informational, not a drift-refusal or uncovered-hole gate`;
-}
-
-export interface AssembleResult {
-  /** Direct projection-input cover; separate from final output visibility. */
-  sourceCover: SourceCoverReading;
-  /** Compressed per-pixel classification, present only when requested. */
-  stageMap?: StageMap;
-  /** The already-resampled opaque painting used by this assembly. */
-  paintingInRig: Raster;
-  /** Report-only residual candidates, present after the visible edge pass. */
-  edgeResiduals?: EdgeResidualReport;
-  /** Report-only source re-take under actual soft front support (#825). */
-  softOcclusion?: SoftOcclusionReading[];
-  /** Informational only; never serialized into parts.json. */
-  cropClipped?: string[];
-  /** Report-only front-part painting colour carried by an edited part (#1290). */
-  editedPartFrontColours?: EditedPartFrontColourReading[];
-  parts: PartsFile;
-  /** In plan order, each cropped to its record's box. */
-  images: PlacedPart[];
-  recomposite: Raster;
-  /** `recompositeErrorMap`: uncovered error pixels red, covered ones blue, the painting dimmed grey. */
-  errorMap: Raster;
-  /** Under `config.scene` (issue #242), the figure the recomposite was read inside ({@link figureImage}); null otherwise. */
-  figure: Raster | null;
-  /** Under `config.scene` (issue #1297), the figure mask's soft rim and outside-all-parts counts; absent otherwise. */
-  figureMask?: FigureMaskReading;
-  figures: RecompositeFigures;
-  /** What each `assemble.cuts` entry took, counted when it was made (`cutLines`); empty without cuts. */
-  cuts: CutCount[];
-  /** Console-only source-edge support (#888); never serialized into parts.json. */
-  cutMaterial: MaterialRow[];
-  materialSources: MaterialSource[];
-  /** Independent authored masks frozen before any art-dependent partition. */
-  supportDomains: SupportDomain[];
-  /** Transient native source observation reused by build, never serialized. */
-  supportFigure?: Mask;
-  /** What each `config.limbs` limb cut, per part it took and per joint (`limbLines`); empty without limbs (issue #349). */
-  limbs: LimbCount[];
-  /** The full-run layers the plan does not take from the full run whose uncovered error holds a body (`uncoveredErrorLayers`); empty otherwise. */
-  uncovered: UncoveredErrorLayer[];
-  /** The partition of uncovered error pixels into no-layer and on-a-layer components (`holeKinds`, issue #351). */
-  holeKinds: HoleKinds;
-  /** The parts whose `DRIFT_LIMIT` refusals hold a body another part holds in the draw order (`driftBodies`), in draw order; empty otherwise. */
-  drift: DriftBodies[];
-  /** Present only under the opt-in; includes skipped original-source populations and actual holders. */
-  yieldReadings?: DriftYieldReading[];
-  /** Every hidden-art layer of the runs read (issue #359) and what read it (`hiddenLines`); empty when the runs hold none. */
-  hidden: HiddenArtUse[];
-  seamRule: SeamRule;
-  projectRule: ProjectRule;
-  /** Issue #953: what `paintingEdges` resolved, under `projectRule: 'visible'` only. */
-  paintingEdges?: PaintingEdgeReading;
-  /** Issue #996: {@link groundRingShare} of the painting in the rig, read by the ground WARN. */
-  groundShare: number;
-  depthReadings?: Array<{ from: string; reading: import('./depthsheets.ts').DepthReading }>;
-  /** Visible registered samples clamped within <1 source pixel of a crop. */
-  depthClamps?: Array<{ part: string; samples: number }>;
-  /** Issue #492: head-canvas pixels filled by `config.assemble.head_face_underfill: true` when > 0. */
-  headFaceUnderfillPx?: number;
-  /** Issue #587: what each `exclude` entry took, in entry order; empty without one. */
-  excluded: ExcludedCount[];
-  /** Issue #588: what each limb segment part cut from a `limbIslands` part of more than one island kept; empty otherwise. */
-  islands: IslandCount[];
-  /** Issue #609: what each limb segment part cut from a `limbIslands` part of one island that `otherLimbs` take kept; empty otherwise. */
-  splits: SplitCount[];
-  /** Issue #637: source-transparent cap pixels assigned before preservation, in either source-art door. */
-  capSplits: SplitCount[];
-  /** Issue #1231: what each `edge_splits` entry moved before projection; empty without one. */
-  edgeSplits: EdgeSplitReading[];
-  /** Issue #1246: `ASSEMBLE_OCCLUDER_UNHELD` WARN lines when `part` is omitted and occluder px are unheld at rest. */
-  occluderUnheldWarnings?: string[];
-  /** Issue #1230: each cut's derived fill mask on the painting's grid (`source.width x source.height`), in cut order; present when `cuts` is non-empty. */
-  cutFillMasks?: Array<{ into: string; from: string; mask: Raster }>;
-}
-
-/** Issue #953: the edge pixels `paintingEdges` resolved, the part pixels it changed, and the edge pixels it left, by reason. */
-export interface PaintingEdgeReading {
-  allocation: PaintingAllocationReading;
-  resolved: number;
-  unseparated: number;
-  changed: number;
-  skipped: PaintingEdgeSkips;
-}
-
-/** A hidden-art layer of a run (issue #359) and what read it: `cuts[i].under`, or a limb segment's cap; none is said. */
-export interface HiddenArtUse {
-  /** `<run>:<layer>:hidden`. */
-  layer: string;
-  readBy: string[];
-}
-
-/**
- * The hidden art each part may read (issue #359, `HIDDEN_SUFFIX` in
- * `src/tags.ts`), by part name: a plan part takes the hidden-art layer of
- * the layer its row takes, from the same run, and a cut's piece takes its
- * base's. The layer is placed and warped into the rig exactly as its run's
- * drawn layers are (`placeLayer`, `layerToRig`) — no ghost clean-up, because
- * it is the artist's own art, not See-through's.
- */
-export function hiddenArtByPart(plan: readonly PlanEntry[], cuts: readonly Cut[], sets: { full: LayerSet; head: LayerSet }, frame: Frame, resolution: number, visibility?: PartVisibility): Map<string, HiddenArt> {
-  const out = new Map<string, HiddenArt>();
-  const warped = new Map<string, HiddenArt>();
-  for (const [name, run, tag] of plan) {
-    const h = sets[run].hidden.find((x) => x.of === tag);
-    if (h === undefined) continue;
-    const key = `${run}:${h.name}`;
-    let art = warped.get(key);
-    if (art === undefined) {
-      art = { layer: key, raster: layerToRig(placeLayer(h, resolution, visibility), frame, run, visibility) };
-      warped.set(key, art);
-    }
-    out.set(name, art);
-  }
-  for (const q of cuts) {
-    const art = out.get(q.from);
-    if (art !== undefined) out.set(q.into, art);
-  }
-  return out;
-}
-
-/**
- * One line per hidden-art layer (issue #359), in the runs' order:
- * `  hidden art: full:topwear:hidden -> cuts[0].under (part "tail")`, or,
- * read by nothing, the two places that would read it. No line when the runs
- * hold none, so an input without one prints what it printed before.
- */
-export function hiddenLines(uses: readonly HiddenArtUse[]): string[] {
-  return uses.map((u) =>
-    u.readBy.length > 0
-      ? `  hidden art: ${u.layer} -> ${u.readBy.join(', ')}`
-      : `  hidden art: ${u.layer} -> read by nothing: no cut takes a piece of its layer's part and no limb segment below a joint takes that part, so it fills no under and no cap`,
-  );
-}
-
-function tagsOf(set: LayerSet): Set<string> {
-  return new Set(set.layers.map((l) => l.name));
-}
-
-/**
- * Refuse, by name, every plan and extend entry whose tag its run does not
- * hold. Collected before any pixel work.
- */
-export function checkPlanAgainstRuns(plan: PlanEntry[], extend: Extend[], full: LayerSet, head: LayerSet): void {
-  const tags = { full: tagsOf(full), head: tagsOf(head) };
-  const problems: Problem[] = [];
-  const known = (run: Run): string => [...tags[run]].sort().join(', ');
-  plan.forEach(([name, run, tag], i) => {
-    if (!tags[run].has(tag)) {
-      problems.push({
-        code: 'ASSEMBLE_PLAN_TAG_IN_RUN',
-        object: `config.assemble.plan[${i}] (part "${name}")`,
-        detail: `takes ${run}:${tag}; the ${run} run has no layer "${tag}" — it holds ${known(run)}`,
-      });
-    }
-  });
-  extend.forEach((e, i) => {
-    if (!tags[e.run].has(e.tag)) {
-      problems.push({
-        code: 'ASSEMBLE_EXTEND_TAG_IN_RUN',
-        object: `config.assemble.extend_below_crop[${i}] (part "${e.part}")`,
-        detail: `takes ${e.run}:${e.tag}; the ${e.run} run has no layer "${e.tag}" — it holds ${known(e.run)}`,
-      });
-    }
-  });
-  refuseIfAny(problems);
-}
-
-/**
- * What a single run (issue #359, no `--head`) is held to, every refusal at
- * once:
- *
- * - `ASSEMBLE_SINGLE_RUN_FACE`: the run holds no layer with an opaque pixel
- *   for one of {@link SINGLE_RUN_FACE_TAGS} — the parts the head run exists
- *   to separate. One problem per tag missing.
- * - `ASSEMBLE_SINGLE_RUN_PLAN`: a plan row takes the head run, or an
- *   `extend_below_crop` entry continues a part below a head crop. There is
- *   no head run and no crop; every row takes `full`.
- *
- * `plan` and `extend` are null for `--propose-plan`, which writes them.
- */
-export function checkSingleRun(full: LayerSet, plan: readonly PlanEntry[] | null, extend: readonly Extend[] | null): void {
-  const problems: Problem[] = [];
-  for (const tag of SINGLE_RUN_FACE_TAGS) {
-    const l = full.layers.find((x) => x.name === tag);
-    if (l === undefined || l.opaquePx === 0) {
-      problems.push({
-        code: 'ASSEMBLE_SINGLE_RUN_FACE',
-        object: `the full run (${full.source})`,
-        detail: `${l === undefined ? `holds no layer "${tag}"` : `holds a layer "${tag}" with no opaque pixel (alpha above ${OPAQUE_ALPHA_ABOVE})`}; with no --head, one run must hold the face parts — ${SINGLE_RUN_FACE_TAGS.join(', ')}, each painted — or a head run (--head) is required`,
-      });
-    }
-  }
-  (plan ?? []).forEach(([name, run], i) => {
-    if (run === 'head') problems.push({ code: 'ASSEMBLE_SINGLE_RUN_PLAN', object: `config.assemble.plan[${i}] (part "${name}")`, detail: 'takes the head run, and with no --head there is none; "full" is required — the one run holds every layer' });
-  });
-  (extend ?? []).forEach((e, i) => {
-    problems.push({ code: 'ASSEMBLE_SINGLE_RUN_PLAN', object: `config.assemble.extend_below_crop[${i}] (part "${e.part}")`, detail: 'continues a part below the head crop, and with no --head there is no crop; no extend_below_crop entry is required — remove it' });
-  });
-  refuseIfAny(problems);
-}
-
-/** All output pieces that consume a taken source, including cut-to-limb paths.
- * Painting patches have no source-part edge in the supported Patch schema. */
-export function regionTakeTargets(names: readonly string[], cuts: readonly Cut[], limbs: Readonly<Record<string, AssemblyLimb>> = {}): ReadonlySet<string> {
-  const targets = new Set(names);
-  const edges = cuts.map(c => ({ from: c.from, into: c.into }));
-  for (const limb of Object.values(limbs)) for (const [index, segment] of limb.segments.entries()) {
-    edges.push({ from: segment.from, into: segment.part });
-    // A lower cap can copy the upper segment's source art.
-    if (index > 0) edges.push({ from: limb.segments[index - 1].from, into: segment.part });
-    if (segment.hybrid !== undefined) edges.push({ from: segment.from, into: segment.hybrid.part });
-  }
-  // Set iteration visits newly added descendants and terminates on cycles.
-  for (const source of targets) for (const edge of edges) if (edge.from === source) targets.add(edge.into);
-  return targets;
-}
-
-/** Retain neighbour pixels and their matching records after every coupled edit. */
-export function retainRegionNeighbours(placed: PlacedPart[], before: readonly PlacedPart[], targets: ReadonlySet<string>): void {
-  const originals = new Map(before.map(p => [p.record.name, p]));
-  for (let i = 0; i < placed.length; i++) {
-    if (targets.has(placed[i].record.name)) continue;
-    const original = originals.get(placed[i].record.name);
-    if (original === undefined) throw new PartsError([{
-      code: 'ASSEMBLE_REGION_TAKE_CONTAINMENT', object: `part "${placed[i].record.name}"`,
-      detail: 'has no pre-take counterpart; unchanged neighbour pixels and their measurements are required',
-    }]);
-    placed[i] = original;
-  }
-  if (before.some(p => !targets.has(p.record.name) && !placed.some(q => q.record.name === p.record.name))) throw new PartsError([{
-    code: 'ASSEMBLE_REGION_TAKE_CONTAINMENT', object: 'config.assemble.take',
-    detail: 'removed a non-target part; unchanged neighbour pixels and their measurements are required',
-  }]);
-}
-
 /**
  * Run the stage in memory. Everything that can be refused is refused before
  * this returns; nothing here writes a file, so a caller that writes only
@@ -2543,493 +2117,6 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
 }
 
 export { edgeSplitLines };
-
-/**
- * The proposer's note for an uncovered layer: the layer, its pixel count and
- * largest body, the rule that skipped it, and the continuations — the plan is
- * not changed, because which one fits (the full run's resolution for the whole
- * part, or a second part behind it) is the author's to choose.
- */
-export function uncoveredNote(u: UncoveredLayer, plan: readonly PlanEntry[], minPx: number): string {
-  const total = u.bodies.reduce((a, b) => a + b.px, 0);
-  const big = u.bodies[0];
-  const held =
-    u.bodies.length > 1 ? `${u.bodies.length} bodies of ${total} rig px, the largest ${big.px} px at ${bodyBox(big)},` : `a body of ${big.px} rig px at ${bodyBox(big)}`;
-  const entry = plan.find((e) => e[2] === u.tag);
-  const fix =
-    entry === undefined
-      ? `take it as a part: ["${aliasOf(u.tag)}", "full", "${u.tag}"]`
-      : `take ${entry[0]} from the full run (["${entry[0]}", "full", "${u.tag}"]), or add the full-run layer as a second part drawn just behind ${entry[0]}`;
-  return `${u.tag}: the full run's layer holds ${held} that no planned part covers (a body: at least ${fmt0(minPx)} rig px past a ${BODY_KERNEL}x${BODY_KERNEL} opening); ${u.rule} -> ${fix}`;
-}
-
-// ---------------------------------------------------------------------------
-// --propose-plan
-// ---------------------------------------------------------------------------
-
-/**
- * The tags the reference proposes from the HEAD run. Its own set, kept
- * verbatim — it is not `src/tags.ts`'s head group: it adds the hair and the
- * neck, and it holds only the split forms of the eye, brow and ear tags, and
- * neither `eyewear` nor `nose`. So an unsplit `eyebrow`, or `eyewear`, is
- * proposed from the full run.
- */
-export const PROPOSE_HEAD_TAGS: readonly string[] = [
-  'back hair',
-  'front hair',
-  'face',
-  'ears-r',
-  'ears-l',
-  'headwear',
-  'earwear',
-  'mouth',
-  'neck',
-  'eyewhite-r',
-  'eyewhite-l',
-  'irides-r',
-  'irides-l',
-  'eyelash-r',
-  'eyelash-l',
-  'eyebrow-r',
-  'eyebrow-l',
-];
-
-/** #869: two-run full rows are body rows or head fallbacks, regardless of part spelling.
- * Within one band the run's depth order survives; the bands encode the proposer's roles.
- */
-export function fullPlanBand(tag: string): number {
-  if (tag === 'back hair') return 0;
-  if (!PROPOSE_HEAD_TAGS.includes(tag)) return 1;
-  if (tag === 'headwear' || tag === 'earwear') return 2;
-  if (tag === 'face') return 3;
-  if (tag === 'front hair') return 5;
-  return 4;
-}
-
-/** #863: prefer suitable head layers; only unusable head candidates may fall back for these tags. */
-const HEAD_FALLBACK_TAGS: readonly string[] = ['back hair', 'face', 'front hair'];
-
-export interface PlanProposal {
-  plan: PlanEntry[];
-  extend_below_crop: Extend[];
-  notes: string[];
-}
-
-/** Python's `%.0f`: round half to even on the binary value. */
-function fmt0(v: number): string {
-  const f = Math.floor(v);
-  const d = v - f;
-  const r = d > 0.5 ? f + 1 : d < 0.5 ? f : f % 2 === 0 ? f : f + 1;
-  return String(r);
-}
-
-/**
- * A default `assemble.plan` and `extend_below_crop` from the two runs, with
- * notes on every choice that was not the default.
- *
- * ⚖️ Invariant (`assemble_parts.py` `propose_plan`): a tag is proposable when
- * it is not `nose` and holds at least `PROPOSE_MIN_PX` run pixels of alpha
- * above 8 after ghost clean-up. Head tags (`PROPOSE_HEAD_TAGS`) come from the
- * head run, the rest from the full run. Order, back to front: `back hair`;
- * the body layers in the full run's draw order, with `neck` placed just before
- * the first of topwear, bottomwear or neckwear; then the remaining head layers
- * in the head run's draw order. Missing, below-floor or guard-refused head
- * `back hair`, `face` and `front hair` use a full-run candidate only if it
- * passes the same floor and plausibility guards (#863); back hair stays
- * behind the body, face before head details, front hair in front of the face.
- * A suitable head candidate is retained. Every fallback names the two rig
- * areas and the reason. A `headwear`/`earwear` the head run drops or
- * shrinks (its rig-pixel area below 0.8 of the full run's) is taken from the
- * full run instead, drawn after the body and before the face — noted. `front hair` and
- * `back hair` taken from the head run are extended below the crop from the
- * full run when the full run's layer reaches more than 8 rig pixels below the
- * crop line. A lone `handwear` layer is named `sleeves`.
- *
- * ⚖️ This port's, not the reference's: a layer that crosses a plausibility
- * rule (`implausibleRules` in `src/layers.ts` — mostly translucent, a pale
- * background-coloured haze, or out of proportion with the rest of its run's
- * figure) is neither proposed, nor taken as the head-run fallback, nor extended
- * below the crop, and a note names the layer, its three figures and every rule
- * it crossed with the bar. Those notes come last. [observed] No layer of a
- * public example crosses a rule.
- *
- * ⚖️ This port's too (issue #233): the proposer measures what its own plan
- * leaves uncovered before it prints it. Every plan entry's layer is warped
- * into the rig and every extend entry's `belowCrop` selection added
- * (`planCoverage`); a full-run layer no entry takes from the full run whose
- * uncovered pixels hold a body (`uncoveredLayers`, `bodyMinPx`) gets a note
- * after the reference's, naming the body, the rule that skipped it
- * (`skippedBy`) and the two continuations (`uncoveredNote`). The plan is not
- * changed. [observed] reference-sample's proposal is the reference's byte for
- * byte; demo's, reference-demo's and scarf's each gain one note, on the hair
- * their configs had already corrected by hand.
- *
- * ⚖️ This port's too (issue #256): an author-made layer (`author:<label>`,
- * `src/tags.ts`) is proposed from the run that holds it, at its place in that
- * run's draw order, as the part named by its label, under the same floor and
- * plausibility rules as any layer — its draw position is then the plan's,
- * where the author moves it. A note per such part says it has no tag and so
- * no role. One both runs hold is proposed once, from the full run, and a note
- * says how to take the head run's too. No public example holds one, so no
- * proposal of theirs moves.
- *
- * ⚖️ This port's too (issue #308): every tag a layer of either run holds that
- * no plan row or extend entry takes is named once, with why, run by run
- * (`unplannedNotes`), after the uncovered bodies and before the plausibility
- * drops. The plan is not changed. [observed] On the four public examples the
- * plan, the extend entries and every earlier note are byte for byte as
- * before; each gains one such note per tag left out (demo 6, scarf 9,
- * reference-demo 7, reference-sample 9).
- */
-/** Source alpha intersection, not an art classifier. One opaque texel can carry a second contour. */
-export interface HeadGarmentOverlap { part: string; layer: string; px: number; box: [number, number, number, number] }
-
-/** #812: register full garments onto the declared crop; count only planned source pairs. */
-export function headGarmentOverlaps(full: LayerSet, head: LayerSet, g: Geometry, plan: readonly PlanEntry[]): HeadGarmentOverlap[] {
-  if (g.single === true) return [];
-  const frame = checkGeometry(g, { full, head });
-  const garments = plan.filter(([, run, tag]) => run === 'full' && ['topwear', 'neckwear', 'collar'].includes(tag));
-  const out: HeadGarmentOverlap[] = [];
-  for (const [part, run, tag] of plan) {
-    if (run !== 'head') continue;
-    const layer = head.layers.find(l => l.name === tag);
-    if (layer === undefined) continue;
-    const a = placeLayer(layer, g.resolution);
-    for (const [, , name] of garments) {
-      const garment = full.layers.find(l => l.name === name);
-      if (garment === undefined) continue;
-      const b = fullLayerToHead(placeLayer(garment, g.resolution), frame, g.resolution);
-      let px = 0, left = g.resolution, top = g.resolution, right = 0, bottom = 0;
-      for (let y = 0; y < g.resolution; y++) for (let x = 0; x < g.resolution; x++) {
-        const k = (y * g.resolution + x) * 4 + 3;
-        if (a.data[k] < CORE_ALPHA || b.data[k] < CORE_ALPHA) continue;
-        px++; left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
-      }
-      if (px > 0) out.push({ part, layer: name, px, box: [left, top, right, bottom] });
-    }
-  }
-  return out;
-}
-
-export const HEAD_GARMENT_WARNING = 'PLAN_HEAD_GARMENT_OVERLAP';
-
-export function headGarmentWarning(w: HeadGarmentOverlap): string {
-  return `WARN  ${HEAD_GARMENT_WARNING}: part "${w.part}" (head run) overlaps full-run layer "${w.layer}" — ${w.px} opaque crop px (alpha >= ${CORE_ALPHA}), box [${w.box.join(', ')}] (right/bottom exclusive, head-canvas px); take this part from the full run, then inspect the source and rebuild (AUTHORING: A neck that moves on its own)`;
-}
-
-export function proposePlan(full0: LayerSet, head0: LayerSet, g: Geometry, minPx = PROPOSE_MIN_PX): PlanProposal {
-  const frame = checkGeometry(g, { full: full0, head: head0 });
-  if (g.occluderDeclarations !== undefined && g.occluderDeclarations.length > 0) {
-    refuseIfAny(occluderDrawCycleProblems(g.occluderDeclarations));
-  }
-  // Issue #366: one run's file, padded to the resolution square as the stage pads it.
-  const fullPadded = g.single === true ? padSingleRun(full0, frame, g.resolution) : full0;
-  // Issue #439: when seethrough.arm_split is declared, split the full run's overlapping handwear into handwear-r and handwear-l.
-  const fullArmSplit = g.armSplit === undefined ? fullPadded : applyArmSplit(fullPadded, g.resolution, g.armSplit);
-  // Issue #490: when generation.control.skeleton is present, split merged arm layers (or refuse when sleeve and drape share one colour).
-  const mergedSplit = g.keySkeleton === undefined ? { set: fullArmSplit, notes: [] as string[] } : splitMergedArmRunsWithNotes(fullArmSplit, g.resolution, frame, g.sourceW, g.sourceH, g.keySkeleton);
-  const full = mergedSplit.set;
-  const fullLayers = runLayers(full, g.resolution);
-  const fullFigures = layerFigures(full);
-  // A hollow head face must not block a usable full-run candidate before selection (#863).
-  // Preserve every other preparation refusal, and preserve this one when the full candidate fails.
-  let headFaceRefusal: Problem | null = null;
-  let headFacePrep = { head: g.single === true ? full : head0, underfillPx: 0, underfillNote: null as string | null };
-  if (g.single !== true) {
-    try {
-      headFacePrep = prepareHeadFace(full, head0, frame, g.resolution, g.headFaceUnderfill === true, minPx);
-    } catch (err) {
-      const face = fullLayers.find(l => l.tag === 'face');
-      const f = fullFigures.find(l => l.name === 'face');
-      if (!(err instanceof PartsError) || err.problems.length !== 1 || err.problems[0].code !== 'SEETHROUGH_HEAD_RUN_HOLLOW' ||
-          face === undefined || face.opaqueRunPx < minPx || f === undefined || implausibleRules(f).length > 0) throw err;
-      headFaceRefusal = err.problems[0];
-    }
-  }
-  const head = headFacePrep.head;
-  const runs = { full: fullLayers, head: runLayers(head, g.resolution) };
-  const find = (run: Run, tag: string): RunLayer | undefined => runs[run].find((l) => l.tag === tag);
-  const figures: Record<Run, LayerFigures[]> = { full: fullFigures, head: layerFigures(head) };
-  const dropNotes: string[] = [];
-  const noted = new Set<string>();
-  /** The plausibility rules `run:tag` crosses; the first time a consulted layer crosses any, a note says so. */
-  const implausible = (run: Run, tag: string, what: string): boolean => {
-    const f = figures[run].find((x) => x.name === tag);
-    const rules = f === undefined ? [] : implausibleRules(f);
-    if (f === undefined || rules.length === 0) return false;
-    if (!noted.has(`${run}:${tag}`)) {
-      noted.add(`${run}:${tag}`);
-      dropNotes.push(`${tag}: ${run} run layer ${figuresPhrase(f)} -> ${what} by ${rules.map((r) => `${r} (${ruleSummary(r)})`).join(', ')}`);
-    }
-    return true;
-  };
-  const ok = (run: Run, tag: string): boolean => {
-    const l = find(run, tag);
-    const floor = ARM_MERGED_SPLIT_TAGS.some((p) => tag === `${p}-r` || tag === `${p}-l`) ? 1 : minPx;
-    return tag !== 'nose' && !(run === 'head' && tag === 'face' && headFaceRefusal !== null) &&
-      l !== undefined && l.opaqueRunPx >= floor && !implausible(run, tag, 'not proposed');
-  };
-  const body = runs.full.filter((l) => fullPlanBand(l.tag) === 1 && ok('full', l.tag)).map((l) => l.tag);
-  // Issue #256: an author-made layer is proposed from the run that holds it, at its place in that run's draw order,
-  // like any layer; one both runs hold is proposed once, from the full run when the full run's is proposed, and the note says so.
-  const authorBoth = runs.head.filter((l) => readAuthorTag(l.tag) !== null && body.includes(l.tag)).map((l) => l.tag);
-  const heads = runs.head.filter((l) => (PROPOSE_HEAD_TAGS.includes(l.tag) || (readAuthorTag(l.tag) !== null && !authorBoth.includes(l.tag))) && ok('head', l.tag)).map((l) => l.tag);
-  const fallback = new Set(HEAD_FALLBACK_TAGS.filter(t => !ok('head', t) && ok('full', t)));
-  // Full-run back hair stays behind the body; face precedes head details, front hair follows the face.
-  if (fallback.has('back hair')) heads.unshift('back hair');
-  if (fallback.has('face')) heads.unshift('face');
-  if (fallback.has('front hair')) heads.push('front hair');
-  const headRun = (t: string): Run => fallback.has(t) ? 'full' : 'head';
-  const hw = body.filter((t) => t.startsWith('handwear'));
-  const plan: PlanEntry[] = [];
-  const drop = (t: string): void => {
-    const i = heads.indexOf(t);
-    if (i >= 0) heads.splice(i, 1);
-  };
-  if (heads.includes('back hair')) {
-    plan.push([PROPOSE_ALIAS['back hair'], headRun('back hair'), 'back hair']);
-    drop('back hair');
-  }
-  let neckDone = !heads.includes('neck');
-  for (const t of body) {
-    if (!neckDone && (t === 'topwear' || t === 'bottomwear' || t === 'neckwear')) {
-      plan.push(['neck', 'head', 'neck']);
-      drop('neck');
-      neckDone = true;
-    }
-    plan.push([t.startsWith('handwear') && hw.length === 1 ? 'sleeves' : aliasOf(t), 'full', t]);
-  }
-  const notes: string[] = [...mergedSplit.notes, ...(headFacePrep.underfillNote === null ? [] : [headFacePrep.underfillNote])];
-  const headArea = (frame.headK * frame.S) ** 2;
-  const fullArea = (frame.fullK * frame.S) ** 2;
-  for (const t of HEAD_FALLBACK_TAGS) {
-    if (!fallback.has(t)) continue;
-    const hl = find('head', t);
-    const hp = (hl?.opaqueRunPx ?? 0) * headArea;
-    const fp = (find('full', t)?.opaqueRunPx ?? 0) * fullArea;
-    const f = figures.head.find(l => l.name === t);
-    const reason = t === 'face' && headFaceRefusal !== null
-      ? `${headFaceRefusal.code}: ${headFaceRefusal.detail}`
-      : hl === undefined ? 'missing layer'
-      : hl.opaqueRunPx < minPx ? `${hl.opaqueRunPx} run px below ${minPx} (PROPOSE_MIN_PX)`
-      : (f === undefined ? [] : implausibleRules(f)).join(', ');
-    const draw = t === 'back hair' ? 'behind the body and face' : t === 'face' ? 'before head details and front hair' : 'in front of the face';
-    notes.push(`${t}: head run ${fmt0(hp)} rig px (${reason}); full run ${fmt0(fp)} rig px -> full-run layer, drawn ${draw}`);
-  }
-  // Keep the full run's order inside the accessory band, including mixed donors.
-  for (const { tag: t } of runs.full.filter(l => fullPlanBand(l.tag) === 2)) {
-    const hl = find('head', t);
-    const fl = find('full', t);
-    const hp = hl !== undefined ? hl.opaqueRunPx * headArea : 0;
-    const fp = fl !== undefined ? fl.opaqueRunPx * fullArea : 0;
-    if (ok('full', t) && hp < 0.8 * fp) {
-      drop(t);
-      plan.push([PROPOSE_ALIAS[t], 'full', t]);
-      notes.push(`${t}: head run ${fmt0(hp)} rig px < 0.8 x full run ${fmt0(fp)} -> full-run layer, drawn behind the face`);
-    }
-  }
-  for (const t of heads) plan.push([aliasOf(t), headRun(t), t]);
-  for (const split of g.occluderSplitParts ?? []) {
-    const row = plan.find(([, run, tag]) => run === split.run && tag === split.tag);
-    if (row === undefined) {
-      notes.push(`assemble.take occluder split "${split.part}" (${split.run}:${split.tag}) matched no proposed row`);
-    } else if (row[0] !== split.part) {
-      if (plan.some((r) => r !== row && r[0] === split.part)) {
-        notes.push(`assemble.take occluder split "${split.part}" (${split.run}:${split.tag}): the name is already a proposed row, so the row stays "${row[0]}"`);
-      } else {
-        notes.push(`${split.tag}: proposed as "${split.part}", the part its occluder-split take declares`);
-        row[0] = split.part;
-      }
-    }
-  }
-  const occluderTakenTags: Record<string, string> = { ...g.occluderTakenTags };
-  for (const l of [...full0.layers, ...head0.layers]) {
-    if (l.takenLayers !== undefined && l.takenLayers.length > 0) occluderTakenTags[l.name] = l.name;
-  }
-  notes.push(...orderPlanForOccluders(plan, g.occluderDeclarations, Object.keys(occluderTakenTags).length > 0 ? occluderTakenTags : undefined));
-  for (const [part, run, tag] of plan) {
-    if (readAuthorTag(tag) !== null) notes.push(`${tag}: ${AUTHOR_NO_ROLE}; proposed as "${part}" from the ${run} run, at its place in that run's draw order`);
-  }
-  for (const tag of authorBoth) {
-    notes.push(`${tag}: the head run holds a layer of this name too, and the proposer drafts one part per author-made layer, from the full run; to take the head run's as well, add ["<a part name>", "head", "${tag}"] to the plan`);
-  }
-  const extend: Extend[] = [];
-  /** A hair tag the proposer did not continue below the crop: how far its full-run layer reaches, rig px (null: no opaque row). */
-  const reaches = new Map<string, number | null>();
-  for (const t of ['front hair', 'back hair']) {
-    const fl = find('full', t);
-    if (fl === undefined || !plan.some((p) => p[1] === 'head' && p[2] === t)) continue;
-    if (implausible('full', t, 'not extended below the crop')) continue;
-    let last = -1;
-    const n = g.resolution;
-    for (let y = 0; y < n; y++) {
-      for (let x = 0; x < n; x++) {
-        if (fl.canvas.data[(y * n + x) * 4 + 3] > OPAQUE_ALPHA_ABOVE) {
-          last = y;
-          break;
-        }
-      }
-    }
-    // The run row maps to the rig as the warp maps it: k * row, less the top pad in rig px.
-    const reach = (last + 1) * frame.fullK * frame.S - frame.fullPadTop * frame.S;
-    if (last >= 0 && reach > frame.headBottom + 8) extend.push({ part: PROPOSE_ALIAS[t], run: 'full', tag: t });
-    else reaches.set(t, last < 0 ? null : reach);
-  }
-  // What the plan leaves uncovered (issue #233): a full-run layer whose body no planned part covers is named, never dropped in silence.
-  const rigs = new Map<string, Raster>();
-  const rigOf = (run: Run, tag: string): Raster => {
-    const key = `${run}:${tag}`;
-    let r = rigs.get(key);
-    if (r === undefined) {
-      r = layerToRig((find(run, tag) as RunLayer).canvas, frame, run);
-      rigs.set(key, r);
-    }
-    return r;
-  };
-  // Explicit edges use the actual crop rectangle, never the legacy inset line.
-  const box = cropBounds(frame);
-  const edgeReaches = new Map<string, Record<CropEdge, number>>();
-  for (const [name, run, tag] of plan) {
-    if (run !== 'head' || !['front hair', 'back hair'].includes(tag) || find('full', tag) === undefined || noted.has(`full:${tag}`)) continue;
-    const extra = rigOf('full', tag);
-    const reach: Record<CropEdge, number> = { left: 0, right: 0, top: 0, bottom: 0 };
-    for (let y = 0; y < extra.height; y++) for (let x = 0; x < extra.width; x++) {
-      if (extra.data[(y * extra.width + x) * 4 + 3] < 128) continue;
-      reach.left = Math.max(reach.left, box[0] - (x + 0.5));
-      reach.right = Math.max(reach.right, x + 0.5 - box[2]);
-      reach.top = Math.max(reach.top, box[1] - (y + 0.5));
-      reach.bottom = Math.max(reach.bottom, y + 0.5 - box[3]);
-    }
-    edgeReaches.set(tag, reach);
-    const edges = (['left', 'right', 'top'] as const).filter(edge => reach[edge] > 8);
-    // Legacy bottom entries retain their inset line, seeding, rim and order.
-    // Side/top continuation is additive; it never replaces that entry.
-    if (edges.length > 0) extend.push({ part: name, run: 'full', tag, edges });
-  }
-  const covered = planCoverage(plan, extend, rigOf, frame.headBottom, box);
-  const minBody = bodyMinPx(frame, minPx);
-  const why = (tag: string): string => {
-    const edge = edgeReaches.get(tag);
-    if (edge !== undefined && (edge.left > 8 || edge.right > 8 || edge.top > 8)) return `the proposer continues ${tag} beyond each crop edge only when its full-run alpha >= 128 reaches more than 8 rig px beyond it; reaches ${Object.entries(edge).map(([name, px]) => `${name} ${px} rig px`).join(', ')}`;
-    if (!reaches.has(tag)) return 'the proposer continues only front hair and back hair below the head crop';
-    const r = reaches.get(tag);
-    return `the proposer continues ${tag} only when its full-run layer reaches more than 8 rig px below the crop line, rig row ${frame.headBottom}; it reaches ${r === null || r === undefined ? 'no row' : `rig row ${fmt0(r)}`}`;
-  };
-  const left =
-    covered.length === 0
-      ? []
-      : uncoveredLayers(
-          runs.full.filter((l) => l.opaqueRunPx > 0).map((l) => ({ tag: l.tag, rig: rigOf('full', l.tag) })),
-          covered,
-          plan,
-          extend,
-          figures.full,
-          (tag) => rigOf('head', tag),
-          frame.headBottom,
-          minBody,
-          why,
-        );
-  const bodyNotes = left.map((u) => uncoveredNote(u, plan, minBody));
-  const unplanned = unplannedNotes(runs, plan, extend, noted, figures, minPx, (run, tag) => (find(run, tag)?.opaqueRunPx ?? 0) * (run === 'head' ? headArea : fullArea), new Set(left.map((u) => u.tag)));
-  // The reference's notes, then the uncovered bodies, then the layers in no row (issue #308), then the plausibility drops — a drop note is last, as it was.
-  return { plan, extend_below_crop: extend, notes: [...notes, ...bodyNotes, ...unplanned, ...dropNotes, ...headGarmentOverlaps(full, head, g, plan).map(headGarmentWarning)] };
-}
-
-/**
- * `--propose-plan` over one run (issue #359): the run is held to
- * {@link checkSingleRun}, proposed as both runs (`proposePlan(full, full)`,
- * whose two maps are one when `g` is {@link singleRunHeadBox}'s), and every
- * row the proposer drafts from the head run is written from the full run —
- * there is no other. No row is dropped and none moves: the plan is the
- * proposer's, in its order. The first note says so, because the notes after
- * it still speak of a head run, meaning this same file.
- */
-export function proposeSinglePlan(full: LayerSet, g: Geometry, minPx = PROPOSE_MIN_PX): PlanProposal {
-  checkSingleRun(full, null, null);
-  const p = proposePlan(full, full, { ...g, single: true }, minPx);
-  const plan = p.plan.map(([name, , tag]): PlanEntry => [name, 'full', tag]);
-  return {
-    plan,
-    extend_below_crop: p.extend_below_crop,
-    // The proposer's note offering a head-run row for an author-made layer both runs hold is about two runs; with one it offers a row the stage refuses.
-    notes: [`one run: no --head, so ${full.source} is read as both runs; every row is written from the full run, and "the head run" in a note below is this same file`, ...p.notes.filter((n) => !n.includes(': the head run holds a layer of this name too'))],
-  };
-}
-
-/** What every `--propose-plan` note on a layer in no row says its pixel figures are. */
-export const UNPLANNED_PX = 'px: run pixels of alpha above 8 after ghost clean-up';
-
-/**
- * One note per tag that a layer of either run holds and no plan row or
- * extend entry takes (issue #308), in the full run's draw order and then the
- * head run's, saying for each run why: it holds no such layer; the proposer
- * takes the tag from the other run only (`PROPOSE_HEAD_TAGS`); its layer is
- * empty, its opaque count below the floor (`PROPOSE_MIN_PX`); it crosses a
- * plausibility rule (that layer's own note, which follows, names its figures);
- * or, for a full-run `headwear` or `earwear`, the head run's was not below 0.8
- * of it in rig px. A tag every holding run of which a plausibility note
- * already names gets no second note. `nose`, which the proposer never plans
- * (the reference's rule), gets a note of its own: the counts, and the row that
- * lets `propose` read the head's pitch, the only reading in this package made
- * off a part tagged `nose` (`headFrameNotes`, `src/propose.ts`). The plan is
- * not changed.
- */
-function unplannedNotes(
-  runs: Record<Run, RunLayer[]>,
-  plan: readonly PlanEntry[],
-  extend: readonly Extend[],
-  noted: ReadonlySet<string>,
-  figures: Record<Run, LayerFigures[]>,
-  minPx: number,
-  rigPx: (run: Run, tag: string) => number,
-  bodies: ReadonlySet<string>,
-): string[] {
-  const inRow = new Set<string>([...plan.map((p) => p[2]), ...extend.map((e) => e.tag)]);
-  const find = (run: Run, tag: string): RunLayer | undefined => runs[run].find((l) => l.tag === tag);
-  const floor = minPx === PROPOSE_MIN_PX ? `the proposer's floor of ${minPx} (PROPOSE_MIN_PX, src/assemble.ts)` : `the floor of ${minPx} this proposal was given`;
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const { tag } of [...runs.full, ...runs.head]) {
-    if (seen.has(tag) || inRow.has(tag)) continue;
-    seen.add(tag);
-    const held = (['full', 'head'] as const).filter((r) => find(r, tag) !== undefined);
-    const body = bodies.has(tag) ? "; the full run's layer holds a body no planned part covers, named in its note above" : '';
-    if (tag === 'nose') {
-      const counts = (['full', 'head'] as const).map((r) => `${r} run ${find(r, tag)?.opaqueRunPx ?? 'no layer'}${find(r, tag) === undefined ? '' : ' px'}`).join(', ');
-      const best = (['head', 'full'] as const).reduce((a, b) => ((find(b, tag)?.opaqueRunPx ?? 0) > (find(a, tag)?.opaqueRunPx ?? 0) ? b : a));
-      const most = find(best, tag)?.opaqueRunPx ?? 0;
-      const after = plan.some((p) => p[2] === 'face') ? ` after the row that takes "face"` : '';
-      const how =
-        most === 0
-          ? 'neither run\'s layer holds a pixel, so there is no nose part to add'
-          : `propose reads the head's pitch (where the nose sits between the eye midpoint and the mouth) only off a part tagged nose, and without one prints "not read: no part tagged nose"; to have it read, add ["nose", "${best}", "nose"] to assemble.plan${after} (the ${best} run's layer holds the more of it) and run assemble and propose again`;
-      out.push(`nose: in no plan row — the proposer never plans nose (the reference implementation's rule, which this port keeps); ${counts} (${UNPLANNED_PX}); ${how}${body}`);
-      continue;
-    }
-    if (held.every((r) => noted.has(`${r}:${tag}`))) continue;
-    const reason = (run: Run): string => {
-      const l = find(run, tag);
-      if (l === undefined) return `${run} run: no layer`;
-      const px = `${run} run: ${l.opaqueRunPx} px`;
-      const headTag = PROPOSE_HEAD_TAGS.includes(tag);
-      const fallback = tag === 'headwear' || tag === 'earwear' || HEAD_FALLBACK_TAGS.includes(tag);
-      if (run === 'full' && headTag && !fallback) return `${px}, but the proposer takes ${tag} from the head run only (PROPOSE_HEAD_TAGS, src/assemble.ts)`;
-      if (run === 'head' && !headTag && readAuthorTag(tag) === null) return `${px}, but the proposer takes ${tag} from the full run only (it is not one of PROPOSE_HEAD_TAGS, src/assemble.ts)`;
-      if (l.opaqueRunPx < minPx) return `${px}, empty: below ${floor}`;
-      if (noted.has(`${run}:${tag}`)) {
-        const f = figures[run].find((x) => x.name === tag) as LayerFigures;
-        return `${px}, crosses ${implausibleRules(f).join(', ')} (named with its figures in the note below)`;
-      }
-      if (run === 'full' && HEAD_FALLBACK_TAGS.includes(tag)) return `${px}, but the proposer retains a suitable head-run layer; full-run fallback requires a missing, below-floor or guard-refused head layer`;
-      if (run === 'full' && fallback) {
-        return `${px}, but the proposer takes ${tag} from the full run only when the head run's is below 0.8 of it in rig px (head run ${fmt0(rigPx('head', tag))}, full run ${fmt0(rigPx('full', tag))})`;
-      }
-      throw new Error(`unplannedNotes: no rule left ${run}:${tag} out of the plan, yet no row takes it`);
-    };
-    out.push(`${tag}: in no plan row — ${(['full', 'head'] as const).map(reason).join('; ')} (${UNPLANNED_PX})${body}`);
-  }
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // what the stage reads from a config
