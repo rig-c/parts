@@ -202,19 +202,19 @@ export function parseScene(source: SceneSource): SceneFile {
     }
   };
   const sceneKeys = ['spec', 'canvas', 'plate', 'plates', 'characters', 'order', 'animations'];
-  if ('repeats' in o) sceneKeys.push('repeats');
+  if (Object.hasOwn(o, 'repeats')) sceneKeys.push('repeats');
   known(fields, 'scene', sceneKeys);
-  if (o.spec !== SCENE_SPEC) fail('SCENE_SPEC', 'scene.spec', `is ${show(o.spec)}; "${SCENE_SPEC}" is required`);
+  if (!Object.hasOwn(o, 'spec') || o.spec !== SCENE_SPEC) fail('SCENE_SPEC', 'scene.spec', `is ${show(o.spec)}; "${SCENE_SPEC}" is required`);
 
   // canvas
   let canvas = { width: 0, height: 0 };
-  if (!('canvas' in o)) fail('SCENE_FIELD_PRESENT', 'scene.canvas', 'is absent and required; {"width": W, "height": H}, the shared stage in canvas px');
+  if (!Object.hasOwn(o, 'canvas')) fail('SCENE_FIELD_PRESENT', 'scene.canvas', 'is absent and required; {"width": W, "height": H}, the shared stage in canvas px');
   else if (!isRecord(o.canvas)) fail('SCENE_FIELD_TYPE', 'scene.canvas', `is ${show(o.canvas)}; {"width": W, "height": H} is required`);
   else {
     known(o.canvas, 'scene.canvas', ['width', 'height']);
     for (const k of ['width', 'height'] as const) {
       const v = o.canvas[k];
-      if (!(k in o.canvas)) fail('SCENE_FIELD_PRESENT', `scene.canvas.${k}`, 'is absent and required; a positive integer of canvas px');
+      if (!Object.hasOwn(o.canvas, k)) fail('SCENE_FIELD_PRESENT', `scene.canvas.${k}`, 'is absent and required; a positive integer of canvas px');
       else if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) fail('SCENE_FIELD_TYPE', `scene.canvas.${k}`, `is ${show(v)}; a positive integer of canvas px is required`);
       else canvas = { ...canvas, [k]: v };
     }
@@ -222,29 +222,29 @@ export function parseScene(source: SceneSource): SceneFile {
 
   // plate
   let plate: ScenePlate | null = null;
-  if ('plate' in o) {
+  if (Object.hasOwn(o, 'plate')) {
     const p = o.plate;
     if (!isRecord(p)) fail('SCENE_FIELD_TYPE', 'scene.plate', `is ${show(p)}; {"image": "<png>", "provenance": ${PROVENANCES.map((x) => `"${x}"`).join(' | ')}} is required when the key is present`);
     else {
       known(p, 'scene.plate', ['image', 'provenance', 'note', 'editor_receipts']);
-      if ('editor_receipts' in p) {
+      if (Object.hasOwn(p, 'editor_receipts')) {
         problems.push(...editorReceiptProblems(p.editor_receipts, 'scene.plate.editor_receipts').map((problem) => ({ ...problem, code: 'SCENE_EDITOR_RECEIPT' })));
       }
       const image = p.image;
       const prov = p.provenance;
-      if (!('image' in p)) fail('SCENE_FIELD_PRESENT', 'scene.plate.image', 'is absent and required; the plate PNG, relative to the scene file');
+      if (!Object.hasOwn(p, 'image')) fail('SCENE_FIELD_PRESENT', 'scene.plate.image', 'is absent and required; the plate PNG, relative to the scene file');
       else if (typeof image !== 'string' || image === '') fail('SCENE_FIELD_TYPE', 'scene.plate.image', `is ${show(image)}; a path is required`);
-      if (!('provenance' in p)) fail('SCENE_FIELD_PRESENT', 'scene.plate.provenance', `is absent and required; one of ${PROVENANCES.join(', ')} — what the plate's pixels are, which the author states and nothing judges`);
+      if (!Object.hasOwn(p, 'provenance')) fail('SCENE_FIELD_PRESENT', 'scene.plate.provenance', `is absent and required; one of ${PROVENANCES.join(', ')} — what the plate's pixels are, which the author states and nothing judges`);
       else if (typeof prov !== 'string' || !(PROVENANCES as readonly string[]).includes(prov)) fail('SCENE_PLATE_PROVENANCE', 'scene.plate.provenance', `is ${show(prov)}; one of ${PROVENANCES.join(', ')} is required`);
       if (typeof image === 'string' && image !== '' && typeof prov === 'string' && (PROVENANCES as readonly string[]).includes(prov)) {
-        plate = { image, imagePath: resolve(base, image), provenance: prov as Provenance, ...('editor_receipts' in p ? { editor_receipts: p.editor_receipts as EditorReceipts } : {}), note: typeof p.note === 'string' ? p.note : null };
+        plate = { image, imagePath: resolve(base, image), provenance: prov as Provenance, ...(Object.hasOwn(p, 'editor_receipts') ? { editor_receipts: p.editor_receipts as EditorReceipts } : {}), note: Object.hasOwn(p, 'note') && typeof p.note === 'string' ? p.note : null };
       }
     }
   }
 
   // Named layers are opt-in; keep the legacy plate reader and its bytes intact.
   const plates: NamedScenePlate[] = [];
-  if ('plates' in o) {
+  if (Object.hasOwn(o, 'plates')) {
     if (!Array.isArray(o.plates)) fail('SCENE_FIELD_TYPE', 'scene.plates', `is ${show(o.plates)}; a list of named plates is required`);
     else {
       const seen = new Map<string, number>();
@@ -253,7 +253,7 @@ export function parseScene(source: SceneSource): SceneFile {
         if (!isRecord(p)) { fail('SCENE_FIELD_TYPE', where, `is ${show(p)}; {name, image, provenance, at} is required`); return; }
         known(p, where, ['name', 'image', 'provenance', 'at', 'opaque_backdrop', 'editor_receipts', 'note']);
         for (const key of ['name', 'image', 'provenance']) {
-          if (!(key in p)) fail('SCENE_FIELD_PRESENT', `${where}.${key}`, 'is absent and required');
+          if (!Object.hasOwn(p, key)) fail('SCENE_FIELD_PRESENT', `${where}.${key}`, 'is absent and required');
           else if (typeof p[key] !== 'string' || p[key] === '') fail('SCENE_FIELD_TYPE', `${where}.${key}`, `is ${show(p[key])}; a nonempty string is required`);
         }
         if (typeof p.name === 'string' && p.name !== '') {
@@ -265,12 +265,12 @@ export function parseScene(source: SceneSource): SceneFile {
         const at = p.at;
         const placed = Array.isArray(at) && at.length === 2 && at.every(v => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v));
         if (!placed) fail('SCENE_PLATE_AT', `${where}.at`, `is ${show(at)}; [x, y], two finite integers locating the image top-left in canvas pixels (y down), is required; negative and outside coordinates are allowed`);
-        if ('opaque_backdrop' in p && typeof p.opaque_backdrop !== 'boolean') fail('SCENE_FIELD_TYPE', `${where}.opaque_backdrop`, `is ${show(p.opaque_backdrop)}; a boolean is required`);
-        if ('editor_receipts' in p) problems.push(...editorReceiptProblems(p.editor_receipts, `${where}.editor_receipts`).map(problem => ({ ...problem, code: 'SCENE_EDITOR_RECEIPT' })));
+        if (Object.hasOwn(p, 'opaque_backdrop') && typeof p.opaque_backdrop !== 'boolean') fail('SCENE_FIELD_TYPE', `${where}.opaque_backdrop`, `is ${show(p.opaque_backdrop)}; a boolean is required`);
+        if (Object.hasOwn(p, 'editor_receipts')) problems.push(...editorReceiptProblems(p.editor_receipts, `${where}.editor_receipts`).map(problem => ({ ...problem, code: 'SCENE_EDITOR_RECEIPT' })));
         if (typeof p.name === 'string' && p.name !== '' && typeof p.image === 'string' && p.image !== '' && (PROVENANCES as readonly unknown[]).includes(p.provenance) && placed) {
-          plates.push({ name: p.name, image: p.image, imagePath: resolve(base, p.image), provenance: p.provenance as Provenance, at: at as [number, number], note: typeof p.note === 'string' ? p.note : null,
-            ...('opaque_backdrop' in p ? { opaque_backdrop: p.opaque_backdrop as boolean } : {}),
-            ...('editor_receipts' in p ? { editor_receipts: p.editor_receipts as EditorReceipts } : {}) });
+          plates.push({ name: p.name, image: p.image, imagePath: resolve(base, p.image), provenance: p.provenance as Provenance, at: at as [number, number], note: Object.hasOwn(p, 'note') && typeof p.note === 'string' ? p.note : null,
+            ...(Object.hasOwn(p, 'opaque_backdrop') ? { opaque_backdrop: p.opaque_backdrop as boolean } : {}),
+            ...(Object.hasOwn(p, 'editor_receipts') ? { editor_receipts: p.editor_receipts as EditorReceipts } : {}) });
         }
       });
     }
@@ -278,7 +278,7 @@ export function parseScene(source: SceneSource): SceneFile {
 
   // characters
   const characters: SceneCharacter[] = [];
-  if (!('characters' in o)) fail('SCENE_FIELD_PRESENT', 'scene.characters', 'is absent and required; a list of {"id", "build", "offset"}, at least one');
+  if (!Object.hasOwn(o, 'characters')) fail('SCENE_FIELD_PRESENT', 'scene.characters', 'is absent and required; a list of {"id", "build", "offset"}, at least one');
   else if (!Array.isArray(o.characters) || o.characters.length === 0) fail('SCENE_FIELD_TYPE', 'scene.characters', `is ${show(o.characters)}; a list of at least one {"id", "build", "offset"} is required`);
   else {
     const seen = new Map<string, number>();
@@ -289,19 +289,19 @@ export function parseScene(source: SceneSource): SceneFile {
         return;
       }
       const keys = ['id', 'build', 'offset', 'scale', 'accept', 'canvas_clip'];
-      if ('placement_pivot' in c) keys.push('placement_pivot'); // Keep the default unknown-key diagnostic byte-stable.
-      if ('idle_repeats' in c) keys.push('idle_repeats');
-      if ('with_idle' in c) keys.push('with_idle');
+      if (Object.hasOwn(c, 'placement_pivot')) keys.push('placement_pivot'); // Keep the default unknown-key diagnostic byte-stable.
+      if (Object.hasOwn(c, 'idle_repeats')) keys.push('idle_repeats');
+      if (Object.hasOwn(c, 'with_idle')) keys.push('with_idle');
       known(c, where, keys);
       let ok = true;
       for (const k of ['id', 'build', 'offset']) {
-        if (!(k in c)) {
+        if (!Object.hasOwn(c, k)) {
           fail('SCENE_FIELD_PRESENT', `${where}.${k}`, `is absent and required${k === 'offset' ? '; [x, y], the translation from the build\'s rig px to canvas px — (0, 0) is written, never assumed' : ''}`);
           ok = false;
         }
       }
       const id = c.id;
-      if ('id' in c && typeof id !== 'string') {
+      if (Object.hasOwn(c, 'id') && typeof id !== 'string') {
         fail('SCENE_FIELD_TYPE', `${where}.id`, `is ${show(id)}; a string is required`);
         ok = false;
       } else if (typeof id === 'string') {
@@ -316,35 +316,35 @@ export function parseScene(source: SceneSource): SceneFile {
           ok = false;
         } else seen.set(id, i);
       }
-      if ('build' in c && (typeof c.build !== 'string' || c.build === '')) {
+      if (Object.hasOwn(c, 'build') && (typeof c.build !== 'string' || c.build === '')) {
         fail('SCENE_FIELD_TYPE', `${where}.build`, `is ${show(c.build)}; the directory a green \`rig-parts build\` wrote (its --out), relative to the scene file, is required`);
         ok = false;
       }
       const off = c.offset;
-      if ('offset' in c && !(Array.isArray(off) && off.length === 2 && off.every((v) => typeof v === 'number' && Number.isFinite(v)))) {
+      if (Object.hasOwn(c, 'offset') && !(Array.isArray(off) && off.length === 2 && off.every((v) => typeof v === 'number' && Number.isFinite(v)))) {
         fail('SCENE_FIELD_TYPE', `${where}.offset`, `is ${show(off)}; [x, y], two finite numbers of canvas px, is required`);
         ok = false;
       }
       const sc = c.scale;
-      if ('scale' in c && !(typeof sc === 'number' && Number.isFinite(sc) && sc > 0)) {
+      if (Object.hasOwn(c, 'scale') && !(typeof sc === 'number' && Number.isFinite(sc) && sc > 0)) {
         fail('SCENE_FIELD_TYPE', `${where}.scale`, `is ${show(sc)}; a positive finite number is required — the character's size on the canvas about its stage's top-left corner, 1 drawing it as built (the default when the key is absent)`);
         ok = false;
       }
-      if ('canvas_clip' in c && c.canvas_clip !== true) {
+      if (Object.hasOwn(c, 'canvas_clip') && c.canvas_clip !== true) {
         fail('SCENE_FIELD_TYPE', `${where}.canvas_clip`, `is ${show(c.canvas_clip)}; literal true is required when the key is present — omit it to require containment on the canvas`);
         ok = false;
       }
-      if ('placement_pivot' in c && c.placement_pivot !== true) {
+      if (Object.hasOwn(c, 'placement_pivot') && c.placement_pivot !== true) {
         fail('SCENE_FIELD_TYPE', `${where}.placement_pivot`, `is ${show(c.placement_pivot)}. Literal true is required when the key is present`);
         ok = false;
       }
-      const repeats = c.idle_repeats;
-      if ('idle_repeats' in c && !(typeof repeats === 'number' && Number.isSafeInteger(repeats) && repeats >= 2)) {
+      const repeats = Object.hasOwn(c, 'idle_repeats') ? c.idle_repeats : undefined;
+      if (Object.hasOwn(c, 'idle_repeats') && !(typeof repeats === 'number' && Number.isSafeInteger(repeats) && repeats >= 2)) {
         fail('SCENE_REPEAT_COUNT', `${where}.idle_repeats`, `is ${show(repeats)}. Declare a safe integer of 2 or more, or omit the field to use one source period`);
         ok = false;
       }
       let withIdle: SceneCharacter['with_idle'];
-      if ('with_idle' in c) {
+      if (Object.hasOwn(c, 'with_idle')) {
         if (!isRecord(c.with_idle)) {
           fail('SCENE_FIELD_TYPE', `${where}.with_idle`, `is ${show(c.with_idle)}. An object mapping physics-only clip names to repeat counts or false is required`);
           ok = false;
@@ -361,7 +361,7 @@ export function parseScene(source: SceneSource): SceneFile {
         }
       }
       const acc = c.accept;
-      if ('accept' in c) {
+      if (Object.hasOwn(c, 'accept')) {
         if (!(Array.isArray(acc) && acc.every((v) => typeof v === 'string'))) {
           fail('SCENE_FIELD_TYPE', `${where}.accept`, `is ${show(acc)}; a list of bar names is required — the bars this character's own check may fail and still be composed, one of ${ACCEPTABLE_BARS.join(', ')} each`);
           ok = false;
@@ -376,10 +376,10 @@ export function parseScene(source: SceneSource): SceneFile {
         build: c.build as string,
         buildDir: resolve(base, c.build as string),
         offset: [(off as number[])[0], (off as number[])[1]],
-        scale: 'scale' in c ? (sc as number) : 1,
-        accept: 'accept' in c ? [...(acc as string[])] : [],
-        ...(c.canvas_clip === true ? { canvas_clip: true } : {}),
-        ...(c.placement_pivot === true ? { placement_pivot: true } : {}),
+        scale: Object.hasOwn(c, 'scale') ? (sc as number) : 1,
+        accept: Object.hasOwn(c, 'accept') ? [...(acc as string[])] : [],
+        ...(Object.hasOwn(c, 'canvas_clip') && c.canvas_clip === true ? { canvas_clip: true } : {}),
+        ...(Object.hasOwn(c, 'placement_pivot') && c.placement_pivot === true ? { placement_pivot: true } : {}),
         ...(typeof repeats === 'number' ? { idle_repeats: repeats } : {}),
         ...(withIdle === undefined ? {} : { with_idle: withIdle }),
       });
@@ -388,7 +388,7 @@ export function parseScene(source: SceneSource): SceneFile {
 
   // order
   const order: string[] = [];
-  if (!('order' in o)) fail('SCENE_FIELD_PRESENT', 'scene.order', 'is absent and required; the declared draw order, back to front: character ids and "<id>:<slot>" entries, every slot once — nothing infers it');
+  if (!Object.hasOwn(o, 'order')) fail('SCENE_FIELD_PRESENT', 'scene.order', 'is absent and required; the declared draw order, back to front: character ids and "<id>:<slot>" entries, every slot once — nothing infers it');
   else if (!Array.isArray(o.order)) fail('SCENE_FIELD_TYPE', 'scene.order', `is ${show(o.order)}; a list of strings is required`);
   else {
     o.order.forEach((e, i) => {
@@ -397,7 +397,7 @@ export function parseScene(source: SceneSource): SceneFile {
     });
   }
   let animations: SceneAnimations | undefined;
-  if ('animations' in o) {
+  if (Object.hasOwn(o, 'animations')) {
     try { animations = readSceneAnimations(o.animations, at); }
     catch (err) {
       if (!(err instanceof PartsError)) throw err;
@@ -405,7 +405,7 @@ export function parseScene(source: SceneSource): SceneFile {
     }
   }
   let camera: SceneCamera | undefined;
-  if ('camera' in o) {
+  if (Object.hasOwn(o, 'camera')) {
     try { camera = readSceneCamera(rawCamera); }
     catch (err) {
       if (!(err instanceof PartsError)) throw err;
@@ -413,7 +413,7 @@ export function parseScene(source: SceneSource): SceneFile {
     }
   }
   let repeats: SceneFile['repeats'];
-  if ('repeats' in o) {
+  if (Object.hasOwn(o, 'repeats')) {
     if (!isRecord(o.repeats)) fail('SCENE_FIELD_TYPE', 'scene.repeats', `is ${show(o.repeats)}. An object mapping take names to repeat counts is required`);
     else {
       const entries: Array<[string, number]> = [];
@@ -424,12 +424,12 @@ export function parseScene(source: SceneSource): SceneFile {
       repeats = Object.fromEntries(entries);
     }
   }
-  if (!(isRecord(o.animations) && Object.hasOwn(o.animations, 'idle'))) {
+  if (!(Object.hasOwn(o, 'animations') && isRecord(o.animations) && Object.hasOwn(o.animations, 'idle'))) {
     for (const c of characters) if (c.idle_repeats !== undefined) {
       fail('SCENE_REPEAT_IDLE_REQUIRED', 'scene.animations.idle', `is absent for character ${show(c.id)} with idle_repeats ${c.idle_repeats}. Declare the scene idle and its duration`);
     }
   }
   refuseIfAny(problems);
-  return { path: at, sha256, canvas, plate, ...('plates' in o ? { plates } : {}), ...(animations === undefined ? {} : { animations }),
+  return { path: at, sha256, canvas, plate, ...(Object.hasOwn(o, 'plates') ? { plates } : {}), ...(animations === undefined ? {} : { animations }),
     ...(repeats === undefined ? {} : { repeats }), ...(camera === undefined ? {} : { camera }), characters, order };
 }

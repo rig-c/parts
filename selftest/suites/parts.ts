@@ -10,6 +10,7 @@ import { PAINTING_REFERENCE_FILE, PAINTING_REFERENCE_SCHEMA, parsePaintingRefere
 import { type PartRecord, type PartsFile, type readFrom as originalReadFrom, readParts, type RecompositeRecord, serializeParts, tagOf, writeParts } from '../../src/parts.ts';
 import type { readPartSet as originalReadPartSet } from '../../src/propose.ts';
 import { decodePngBytes, encodePngBytes, newRaster } from '../../src/raster/index.ts';
+import { loadScene, SCENE_SPEC } from '../../src/scene-input.ts';
 import { tilesFrom } from '../../src/sheet.ts';
 import { readTag } from '../../src/tags.ts';
 import { runPartsFileReferenceChecks } from '../../tools/parts_file_references.ts';
@@ -51,6 +52,33 @@ function runPartsSuite(
       `write, read, write gives ${first === second ? 'identical' : 'DIFFERENT'} files of ${first.length} bytes; ghost_px keys are written sorted`,
       'the record is the measurement; if it cannot be read back byte for byte it cannot be compared between runs',
     );
+
+    // JSON has no inherited declarations. Run each reader synchronously and
+    // restore the prototype before reporting either outcome.
+    const scene = { spec: SCENE_SPEC, canvas: { width: 32, height: 24 }, characters: [{ id: 'actor', build: 'out', offset: [0, 0] }], order: ['actor'] };
+    const checkInherited = (name: string, reader: (path: string) => unknown, valid: Record<string, unknown>, key: string, code: string, suffix: string): void => {
+      const probe = join(dir, name + '.json');
+      writeFileSync(probe, JSON.stringify(valid));
+      const own = refusals(() => reader(probe));
+      const { [key]: value, ...missing } = valid;
+      writeFileSync(probe, JSON.stringify(missing));
+      const absent = refusals(() => reader(probe));
+      const previous = Object.getOwnPropertyDescriptor(Object.prototype, key);
+      let inherited: PartsError | null;
+      try {
+        Object.defineProperty(Object.prototype, key, { value, configurable: true, writable: true });
+        inherited = refusals(() => reader(probe));
+      } finally {
+        if (previous) Object.defineProperty(Object.prototype, key, previous);
+        else Reflect.deleteProperty(Object.prototype, key);
+      }
+      const named = (err: PartsError | null) => err?.problems.some(p => p.code === code && p.object.endsWith(suffix));
+      say(name, own === null && !!named(absent) && !!named(inherited),
+        `own: ${codes(own)}, absent: ${codes(absent)}, inherited: ${codes(inherited)}`,
+        'issue #1801: a required field must come from the file itself');
+    };
+    checkInherited('PT1801_PARTS_OWN_GHOST', readParts, { ...file }, 'ghost_px', 'PARTS_FIELD_PRESENT', 'field "ghost_px"');
+    checkInherited('PT1801_SCENE_OWN_CANVAS', loadScene, scene, 'canvas', 'SCENE_FIELD_PRESENT', 'scene.canvas');
 
     // Issue #1270: a source-bound additive declaration keeps the legacy bytes.
     const referenceFixture = (name: string): PaintingReferenceInput => {

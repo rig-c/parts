@@ -109,8 +109,8 @@ import partsPackage from '../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { documentPageLookup, readModel, type ModelPageRegion } from '@rig-c/core/core';
-import { CandidateAtlasError, CandidatePairError, CoreInputError, loadCandidate, PoserChoiceError, projector, renderFrame, SpineRuntimeError, throughPoser, type Piece, type Quad, type Viewport } from '@rig-c/core/render-shared';
+import { documentPageLookup, readModel } from '@rig-c/core/core';
+import { CandidateAtlasError, CandidatePairError, CoreInputError, loadCandidate, PoserChoiceError, projector, renderFrame, SpineRuntimeError, throughPoser, type Piece, type Viewport } from '@rig-c/core/render-shared';
 import { type RigStop } from '@rig-c/core/rig';
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
 import { barsSummary, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, type RigcRunner } from './check.ts';
@@ -120,19 +120,19 @@ import { cropToSpineY } from './coords.ts';
 import { failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { physicsOnlyClips } from './physics-clips.ts';
 import { missingReceipts, readEditorReceipts } from './editreceipt.ts';
-import { edgeLength } from './length.ts';
 import { type MotionSpec } from './motion.ts';
 import { decodePngBytes } from './raster/png.ts';
-import { type Raster } from './raster/types.ts';
 import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun } from './runstamp.ts';
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
 import { pyRound } from './round.ts';
-import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type ResolvedSceneCameraTrack, type SceneAnimations, type SceneCameraSample, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
+import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type SceneAnimations, type SceneCameraSample, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
 import { repeatSceneKeys, type SceneRepeatSeam } from './scenerepeat.ts';
 import { SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, type Provenance, prefixed, imageName, plateImageName, type SceneFile, acceptProblems, loadScene, PLACEMENT_BONE, isRecord, show, type SceneSource, readSceneSource, parseScene } from './scene-input.ts';
 import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, type SceneAnimation, type SceneDeform, animationsOf } from './scene-character.ts';
 import { rootShift, scaleProblems, scaledConstraint, scaledStop, sceneStage, describePlacement, calculatePlacement, scaledTrack, scaledBy, sliderInputIsLength } from './scene-transform.ts';
+import { type CameraBox, type CameraFrameReport, type SceneCameraReport, cameraViewport, cameraPoint, cameraCorners, backdropQuad, cameraEdgeOverruns, nonopaqueSourceTexel } from './scene-camera.ts';
+import { WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, type WithIdleDurationData, compareRepeatDurations, searchIdleRepeats, idleRepeatAdvice } from './scene-idle.ts';
 
 export { SCENE_SPEC, SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, PROVENANCES, type Provenance, prefixed, imageName, type SceneCharacter, type ScenePlate, type NamedScenePlate, plateImageName, type SceneFile, idProblem, acceptProblems, loadScene } from './scene-input.ts';
 export { type ForwardedCharacterExceptions, type CharacterBuild, checkBarsFailed, readCharacterBuild } from './scene-character.ts';
@@ -142,202 +142,6 @@ export { UNSCALED_PHYSICS_TRACK_PROPERTIES, FORCE_PHYSICS_TRACK_PROPERTIES };
 
 /** Every path `compose` writes under `--out`, relative — and so every path it clears first. */
 export const COMPOSE_OWNS: readonly string[] = ['rig', 'check', SCENE_REPORT_FILE, COMPOSE_RUN_FILE, COMPOSE_REFUSAL_FILE, COMPOSE_SEAMS_DIR];
-
-/** Maximum copies of each source searched for a diagnostic hint. Acceptance compares the declared counts directly. */
-const WITH_IDLE_DIAGNOSTIC_COPY_LIMIT = 10_000;
-
-type IdleRepeatSearchResult = { found: { idle_repeats: number; with_idle: number } } | { none: 'limit' | 'non_finite' };
-
-interface WithIdleDurationData {
-  idle_period: number;
-  clip_period: number;
-  search: { limit: typeof WITH_IDLE_DIAGNOSTIC_COPY_LIMIT; result: IdleRepeatSearchResult };
-}
-
-function compareRepeatDurations(left: number, right: number): -1 | 0 | 1 {
-  return left === right ? 0 : left < right ? -1 : 1;
-}
-
-function searchIdleRepeats(idlePeriod: number, clipPeriod: number): IdleRepeatSearchResult {
-  if (!(Number.isFinite(idlePeriod) && idlePeriod > 0 && Number.isFinite(clipPeriod) && clipPeriod > 0)) return { none: 'non_finite' };
-  let idleCount = 1;
-  let clipCount = 1;
-  while (idleCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT && clipCount <= WITH_IDLE_DIAGNOSTIC_COPY_LIMIT) {
-    const idleDuration = idleCount * idlePeriod;
-    const clipDuration = clipCount * clipPeriod;
-    if (!Number.isFinite(idleDuration) || !Number.isFinite(clipDuration)) return { none: 'non_finite' };
-    // Only the smaller product can catch the other, so the first match has the least idle count and then clip count.
-    const order = compareRepeatDurations(idleDuration, clipDuration);
-    if (order === 0) return { found: { idle_repeats: idleCount, with_idle: clipCount } };
-    if (order < 0) idleCount++;
-    else clipCount++;
-  }
-  return { none: 'limit' };
-}
-
-function idleRepeatAdvice(name: string, data: WithIdleDurationData, scenePeriodMatchesIdle: boolean): string {
-  const { idle_period: idlePeriod, clip_period: clipPeriod, search } = data;
-  if ('found' in search.result) {
-    const { idle_repeats: idleCount, with_idle: clipCount } = search.result.found;
-    const idleDuration = idleCount * idlePeriod;
-    const clipField = `with_idle.${name}: ${clipCount}`;
-    const unknownScenePeriod = "Cannot name a scene.repeats count because the scene's own period is not declared.";
-    if (idleCount === 1) {
-      const sceneAdvice = scenePeriodMatchesIdle
-        ? `Omit scene.repeats.idle and keep scene.animations.idle.duration: ${idleDuration} (camera terminal key ${idleDuration} s).`
-        : unknownScenePeriod;
-      return `Omit idle_repeats and write ${clipField} (${idleDuration} s). ${sceneAdvice}`;
-    }
-    if (scenePeriodMatchesIdle) {
-      return `Write idle_repeats: ${idleCount}, ${clipField}, scene.repeats.idle: ${idleCount}, and scene.animations.idle.duration: ${idleDuration} ` +
-        `(composed camera terminal key ${idleDuration} s, authored terminal key stays at ${idlePeriod} s).`;
-    }
-    return `Write idle_repeats: ${idleCount} and ${clipField} (${idleDuration} s). ${unknownScenePeriod}`;
-  }
-  const limit = String(search.limit).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `No pair within ${limit} copies of each for source idle ${idlePeriod} s and source clip ${clipPeriod} s. ` +
-    'Retime the clip at its source in motion.animations_from, change the source idle\'s motion.duration, or declare false.';
-}
-
-type CameraPoint = [number, number];
-type CameraBox = [number, number, number, number];
-
-interface CameraFrameReport {
-  frame: number;
-  compiled_time: number;
-  authored_time: number;
-  pan: CameraPoint;
-  zoom: number;
-  /** View and posed backdrop corners in scene pixels, x right and y down. */
-  view: CameraBox;
-  backdrop_quad: CameraPoint[];
-  figures: Array<{ id: string; bounds: CameraBox | null; clipped_bounds: CameraBox | null; canvas_clipped: boolean; clip_slots: string[] }>;
-}
-
-interface SceneCameraReport {
-  backdrop: string;
-  model_sha256: string;
-  fps: number;
-  coverage: { status: 'PASS'; max_edge_overrun_px: 0; nonopaque_source_texels: 0; nonopaque_output_pixels: 0 };
-  tracks: Record<string, { keys: ResolvedSceneCameraTrack['keys']; duration: number; compiled_duration: number; loop: boolean; frames: CameraFrameReport[] }>;
-}
-
-function cameraViewport(stage: RigSpec['skeleton'], { pan, zoom }: { pan: readonly [number, number]; zoom: number }): Viewport | null {
-  const { width, height } = stage;
-  const cx = stage.x + width / 2 + pan[0];
-  const cy = stage.y + cropToSpineY(height / 2 + pan[1], height);
-  const halfWidth = width / zoom / 2;
-  const halfHeight = height / zoom / 2;
-  const minX = cx - halfWidth, maxX = cx + halfWidth;
-  const minY = cy - halfHeight, maxY = cy + halfHeight;
-  const outputWidth = (maxX - minX) * zoom, outputHeight = (maxY - minY) * zoom;
-  if (![minX, maxX, minY, maxY, zoom, outputWidth, outputHeight].every(Number.isFinite) || zoom <= 0 || outputWidth <= 0 || outputHeight <= 0) return null;
-  return { minX, minY, maxX, maxY, scale: zoom, width, height };
-}
-
-function cameraPoint(x: number, y: number, stage: RigSpec['skeleton']): CameraPoint {
-  return [x - stage.x, cropToSpineY(y - stage.y, stage.height)];
-}
-
-function cameraCorners(view: Viewport): CameraPoint[] {
-  const { minX, minY, maxX, maxY } = view;
-  return [[minX, minY], [minX, maxY], [maxX, maxY], [maxX, minY]];
-}
-
-function backdropQuad(piece: Quad, region: ModelPageRegion): { corners: CameraPoint[]; determinant: number } | null {
-  if (piece.world.length !== 8 || !piece.world.every(Number.isFinite)) return null;
-  const [blx, bly, tlx, tly, trx, topRightY, brx, bry] = piece.world;
-  const posed: CameraPoint[] = [[blx, bly], [tlx, tly], [trx, topRightY], [brx, bry]];
-  // The poser gives the packed quad, whose vertices retain the art's order
-  // even when the packing turns it on the page. Extend a trimmed quad into
-  // its authored image space so transparent trim is tested as alpha.
-  const { offsetX, offsetY, width, height, originalWidth, originalHeight } = region;
-  const corners = offsetX === 0 && offsetY === 0 && width === originalWidth && height === originalHeight ? posed :
-    ([[0, 0], [0, originalHeight], [originalWidth, originalHeight], [originalWidth, 0]] as CameraPoint[])
-      .map(([x, y]): CameraPoint => {
-        const u = (x - offsetX) / width, v = (y - offsetY) / height;
-        return [blx + u * (brx - blx) + v * (tlx - blx), bly + u * (bry - bly) + v * (tly - bly)];
-      });
-  const [bottomLeft, topLeft, , bottomRight] = corners;
-  const determinant = (bottomRight[0] - bottomLeft[0]) * (topLeft[1] - bottomLeft[1])
-    - (bottomRight[1] - bottomLeft[1]) * (topLeft[0] - bottomLeft[0]);
-  if (!Number.isFinite(determinant) || determinant === 0 || !corners.flat().every(Number.isFinite)) return null;
-  return { corners, determinant };
-}
-
-function cameraEdgeOverruns(view: CameraPoint[], corners: CameraPoint[], determinant: number): Array<{ side: string; overrun: number }> {
-  // The viewport and Core's posed corners arrive by different double-precision
-  // calculations. Cancel the rounding of flush coordinates before measuring
-  // distance. Packed opacity still uses the unmodified viewport and geometry.
-  const precision = 4 * Number.EPSILON * Math.max(1, ...[...view, ...corners].flat().map(Math.abs));
-  return ['left', 'top', 'right', 'bottom'].map((side, i) => {
-    const [x, y] = corners[i];
-    const [nextX, nextY] = corners[(i + 1) % corners.length];
-    const dx = nextX - x, dy = nextY - y;
-    // The region order is bottom-left, top-left, top-right, bottom-right in
-    // art space. The determinant keeps the outside sign under reflections.
-    const distances = view.map(([vx, vy]) => dx * (vy - y) - dy * (vx - x));
-    const overrun = Math.max(0, ...distances.map(d => Math.sign(determinant) * d)) / edgeLength(dx, dy);
-    return { side, overrun: overrun <= precision ? 0 : overrun };
-  });
-}
-
-/** Test the loose art's nonzero bilinear support against the entire inverse view. */
-function nonopaqueSourceTexel(art: Raster, view: Viewport, window: CameraPoint[], quad: CameraPoint[], det: number): { x: number; y: number; alpha: number } | null {
-  const [bottomLeft, topLeft, , bottomRight] = quad;
-  const [ox, oy] = bottomLeft;
-  const [ax, ay] = [bottomRight[0] - ox, bottomRight[1] - oy];
-  const [bx, by] = [topLeft[0] - ox, topLeft[1] - oy];
-  const artWindow = window.map(([x, y]) => {
-    const dx = x - ox, dy = y - oy;
-    return [(dx * by - dy * bx) / det * art.width, cropToSpineY((ax * dy - ay * dx) / det * art.height, art.height)];
-  });
-  const x0 = Math.min(...artWindow.map(p => p[0])), x1 = Math.max(...artWindow.map(p => p[0]));
-  const y0 = Math.min(...artWindow.map(p => p[1])), y1 = Math.max(...artWindow.map(p => p[1]));
-  // A texel center contributes at distances strictly below one texel. A
-  // clamped image-edge tap obeys the same bound on this in-image view.
-  // Test the four separating axes in art and world coordinates so rotated
-  // views do not count defects in empty corners of the bounding box.
-  const radiusX = Math.abs(ax / art.width) + Math.abs(bx / art.height);
-  const radiusY = Math.abs(ay / art.width) + Math.abs(by / art.height);
-  for (let y = Math.max(0, Math.floor(y0 - 1)); y < Math.min(art.height, Math.ceil(y1 + 1)); y++) {
-    for (let x = Math.max(0, Math.floor(x0 - 1)); x < Math.min(art.width, Math.ceil(x1 + 1)); x++) {
-      const alpha = art.data[(y * art.width + x) * 4 + 3];
-      if (alpha === 255 || x + 1.5 <= x0 || x - 0.5 >= x1 || y + 1.5 <= y0 || y - 0.5 >= y1) continue;
-      const s = (x + 0.5) / art.width;
-      const t = cropToSpineY(y + 0.5, art.height) / art.height;
-      const wx = ox + s * ax + t * bx, wy = oy + s * ay + t * by;
-      if (wx + radiusX > view.minX && wx - radiusX < view.maxX && wy + radiusY > view.minY && wy - radiusY < view.maxY) return { x, y, alpha };
-    }
-  }
-  return null;
-}
-
-function cameraFigureBounds(pieces: readonly Piece[], view: Viewport, ids: readonly string[], owners: ReadonlyMap<string, string>, object: string): CameraFrameReport['figures'] {
-  const project = projector(view);
-  const figures: CameraFrameReport['figures'] = ids.map(id => ({ id, bounds: null, clipped_bounds: null, canvas_clipped: false, clip_slots: [] }));
-  const byId = new Map(figures.map(row => [row.id, row]));
-  for (const piece of pieces) {
-    const id = owners.get(piece.slot);
-    const row = id === undefined ? undefined : byId.get(id);
-    if (row === undefined) continue;
-    if (piece.kind === 'mesh' && piece.source !== undefined) row.clip_slots.push(piece.slot);
-    for (let i = 0; i < piece.world.length; i += 2) {
-      const [x, y] = project(piece.world[i], piece.world[i + 1]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) cameraProblem('SCENE_CAMERA_TRACK', object,
-        `figure slot ${show(piece.slot)} projects to [${x}, ${y}]; finite output coordinates are required`);
-      const b = row.bounds;
-      row.bounds = b === null ? [x, y, x, y] : [Math.min(x, b[0]), Math.min(y, b[1]), Math.max(x, b[2]), Math.max(y, b[3])];
-    }
-  }
-  for (const row of figures) if (row.bounds !== null) {
-    const [x0, y0, x1, y1] = row.bounds;
-    row.canvas_clipped = x0 < 0 || y0 < 0 || x1 > view.width || y1 > view.height;
-    const clipped: CameraBox = [Math.max(0, x0), Math.max(0, y0), Math.min(view.width, x1), Math.min(view.height, y1)];
-    if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) row.clipped_bounds = clipped;
-  }
-  return figures;
-}
 
 /** One character's row of `scene.json`. */
 export interface SceneCharacterReport {
@@ -424,6 +228,32 @@ interface CameraEvidence {
 
 const CAMERA_MODEL = 'skeleton.model.json';
 const CAMERA_DRAW = { subset: undefined, unclipped: false, texture: false, regionInfo: true };
+
+function cameraFigureBounds(pieces: readonly Piece[], view: Viewport, ids: readonly string[], owners: ReadonlyMap<string, string>, object: string): CameraFrameReport['figures'] {
+  const project = projector(view);
+  const figures: CameraFrameReport['figures'] = ids.map(id => ({ id, bounds: null, clipped_bounds: null, canvas_clipped: false, clip_slots: [] }));
+  const byId = new Map(figures.map(row => [row.id, row]));
+  for (const piece of pieces) {
+    const id = owners.get(piece.slot);
+    const row = id === undefined ? undefined : byId.get(id);
+    if (row === undefined) continue;
+    if (piece.kind === 'mesh' && piece.source !== undefined) row.clip_slots.push(piece.slot);
+    for (let i = 0; i < piece.world.length; i += 2) {
+      const [x, y] = project(piece.world[i], piece.world[i + 1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) cameraProblem('SCENE_CAMERA_TRACK', object,
+        `figure slot ${show(piece.slot)} projects to [${x}, ${y}]; finite output coordinates are required`);
+      const b = row.bounds;
+      row.bounds = b === null ? [x, y, x, y] : [Math.min(x, b[0]), Math.min(y, b[1]), Math.max(x, b[2]), Math.max(y, b[3])];
+    }
+  }
+  for (const row of figures) if (row.bounds !== null) {
+    const [x0, y0, x1, y1] = row.bounds;
+    row.canvas_clipped = x0 < 0 || y0 < 0 || x1 > view.width || y1 > view.height;
+    const clipped: CameraBox = [Math.max(0, x0), Math.max(0, y0), Math.min(view.width, x1), Math.min(view.height, y1)];
+    if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) row.clipped_bounds = clipped;
+  }
+  return figures;
+}
 
 function cameraProblem(code: string, object: string, detail: string): never {
   throw new PartsError([{ code, object, detail }]);
