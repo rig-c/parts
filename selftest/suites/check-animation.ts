@@ -7,7 +7,7 @@ import { foldsLines, rigStage } from '../../src/build.ts';
 import { CLOTH_PARTS, CLOTH_RIG } from '../../fixtures/cloth.ts';
 import { ACCEPTABLE_BARS, BARS, barsNotMet, drawingTurn, findRigc, FOLD_GROUPS_SHOWN, FOLD_LINE,
   FOLD_TRIANGLES_SHOWN, foldBonesText, type FoldsLine, foldsLine, LEVEL_BAR_DEGREES, LEVEL_LINE,
-  packageRigc, readFoldSets, RIGC_GEOMETRY_VERSION, rigcRunnerAt, runCheck, STRESS_LINE, STRESS_RIGID,
+  packageRigc, preflightCheckPaths, gateGreen, readFoldSets, RIGC_GEOMETRY_VERSION, rigcRunnerAt, runCheck, STRESS_LINE, STRESS_RIGID,
   STRESS_TURNS,
 } from '../../src/check.ts';
 import { type Problem } from '../../src/errors.ts';
@@ -27,6 +27,29 @@ import { summaryMatchesBarOutcomes } from './check-shared.ts';
  * refusal it causes is held to naming its path and version; the suites' own rigc is held to this package's.
  */
 function runRigcIdentityCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const valid = refusals(() => preflightCheckPaths(['idle', 'turn'], ['front'], null));
+  const pathCases: Array<[string, string[], string[], boolean, string]> = [
+    ['EMPTY', [''], [], false, 'is empty'],
+    ['DUPLICATE', ['idle', 'idle'], [], false, 'sibling scope "extremes"'],
+    ['RETAINED', ['Idle', 'idle'], [], true, 'sibling scope "retained render sets"'],
+    ['ALTERNATE', [], ['Side', 'side'], false, 'sibling scope "alternate set folders"'],
+    ['LENGTH', [], ['a'.repeat(256)], false, 'encodes to 256 characters'],
+  ];
+  for (const [name, animations, sets, noExtremes, detail] of pathCases) {
+    const error = refusals(() => preflightCheckPaths(animations, sets, null, noExtremes));
+    const problem = error?.problems[0];
+    say(`CK1775_PATH_${name}`, valid === null && error?.problems.length === 1 &&
+      problem?.code === 'DIAGNOSTIC_PATH_SEGMENT' && problem.detail.includes(detail),
+      JSON.stringify({ valid: valid?.problems ?? [], planted: error?.problems ?? [] }),
+      'Distinct animation and alternate names pass. Each invalid sibling scope must refuse before rendering.');
+  }
+  const green = '  ..    49 assertions: 14 measured (14 passed, 0 failed)';
+  const red = '  ..    49 assertions: 14 measured (13 passed, 1 failed)';
+  const mixed = [[green, red], [red, green], [green, '  ..    49 assertions: truncated']];
+  const readings = mixed.map(lines => gateGreen(0, lines));
+  say('CK1775_ALL_GATE_SUMMARIES_REQUIRED', gateGreen(0, [green, green]) && readings.every(value => !value),
+    JSON.stringify(readings), 'Every gate summary must parse and be green, including the first and the last.');
+
   const dir = temp('rigc-identity');
   try {
     const AXES = 'rigc compile error: "invariants" has a key this compiler does not read: "axes"';

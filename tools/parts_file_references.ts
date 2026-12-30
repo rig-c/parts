@@ -397,6 +397,7 @@ console.log(JSON.stringify(outcomes));
     'module:build.ts': [...baseParts, ...stageParts],
     'module:depthsheets.ts': [...own(fixture, ['face-depth', 'side-depth']), ...own(stageFixture, ['face-depth', 'robe-depth'])],
     'module:check.ts': [...baseParts, ...checkPaths],
+    'module:check-judgements.ts': own(checkFixture, ['skirt', 'face']),
     'module:check-pixels.ts': [...baseParts, ...checkPaths],
     'module:diffcomponents.ts': [...basePart, join(fixture, 'painting_in_rig.png'), join(fixture, 'figure_rig.png')],
     'module:meshdraft.ts': stageParts,
@@ -422,9 +423,9 @@ console.log(JSON.stringify(outcomes));
   site('check.seams', 'src/check.ts', 'return placedArt(rec.x, rec.y, readPng(', ['upper', 'lower']);
   site('check.cutMaterial', 'src/check.ts', 'const cutMaterial = reqFile?', ['lower'], 'src/cutmaterial.ts');
   site('check.sweep', 'src/check.ts', 'const r = readPng(join(dirname(inp.partsDir)', ['upper', 'lower']);
-  site('check.tips', 'src/check.ts', 'const art = placedArt(p.x, p.y, readPng(', ['skirt']);
-  site('check.stills.topmost', 'src/check.ts', 'const top = topmostIndex(', ['upper', 'lower', 'face', 'skirt'], 'src/instruments.ts');
-  site('check.stills.art', 'src/check.ts', 'a = placedArt(p.x, p.y, readPng(', ['face']);
+  site('check.tips', 'src/check-judgements.ts', 'const art = placedArt(p.x, p.y, readPng(', ['skirt']);
+  site('check.stills.topmost', 'src/check-judgements.ts', 'const top = topmostIndex(', ['upper', 'lower', 'face', 'skirt'], 'src/instruments.ts');
+  site('check.stills.art', 'src/check-judgements.ts', 'a = placedArt(p.x, p.y, readPng(', ['face']);
   const isGreen = (observation: Observation): boolean => observation.uncovered.length === 0 && Object.keys(observation.missing).length === 0 && observation.errors.length === 0 && observation.unaccounted.length === 0;
 
   const observe = (source: string, roots = [fixture, stageFixture, checkFixture], expectedPaths = allPaths): Observation => {
@@ -531,7 +532,10 @@ console.log(JSON.stringify(outcomes));
     ['STILLS_TOPMOST', 'const top = topmostIndex(inp.parts, (i) => readPng(join(dirname(inp.partsDir), partImageReference(inp.parts.parts[i]).path)));', "const top = topmostIndex(inp.parts, (i) => readPng(join(dirname(inp.partsDir), 'parts', 'stale.png')));"],
     ['STILLS_ART', 'a = placedArt(p.x, p.y, readPng(join(dirname(inp.partsDir), partImageReference(p).path)));', "a = placedArt(p.x, p.y, readPng(join(dirname(inp.partsDir), 'parts', 'stale.png')));"],
   ];
-  for (const [label, target, replacement] of checkPlants) plantSite(label, 'src/check.ts', target, replacement, '');
+  for (const [label, target, replacement] of checkPlants) {
+    const file = label === 'TIPS' || label.startsWith('STILLS_') ? 'src/check-judgements.ts' : 'src/check.ts';
+    plantSite(label, file, target, replacement, '');
+  }
   plantSite('BOUNDARY_COLOUR', 'src/boundarycolour.ts', 'join(input.partsDir, basename(partImageReference(rec).path))', "join(input.partsDir, 'stale.png')", 'module:boundarycolour.ts');
   plantSite('COINCIDE', 'src/coincideio.ts', 'join(input.partsDir, basename(partImageReference(part).path))', "join(input.partsDir, 'stale.png')", 'module:coincideio.ts');
   plantSite('SUPPORT_WRITE', 'src/supportdomains.ts', 'join(partsDir, basename(partImageReference(p).path))', "join(partsDir, 'stale.png')", 'writeSupportDomains');
