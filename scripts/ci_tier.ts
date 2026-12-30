@@ -232,6 +232,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/assembly-reading.ts', suites: ['assemble', 'config', 'depth-maps', 'hybrid-limb', 'take-layers', 'tree'], why: 'assembly config digest binding' },
 
   { pattern: 'src/assemble.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-limbs.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-cuts.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-pixels.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-geometry.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-ownership.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
@@ -297,6 +299,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/meshdraft.ts', suites: ['mesh-draft', 'influence', 'auto-motion', 'readme-loop', 'arm-split-upgrade', 'editor-receipts', 'depth-maps', 'tree'], why: 'mesh-draft stage' },
   { pattern: 'src/meshstats.ts', suites: ['mesh-stats', 'config', 'tree'], why: 'mesh-stats triangle counter owned by mesh-stats' },
   { pattern: 'src/contour.ts', suites: ['contour', 'contour-wiring', 'auto-mesh', 'winding', 'mesh-draft', 'behind-seams', 'tree'], why: 'contour extraction and triangulation' },
+  { pattern: 'src/contour-triangulation.ts', suites: ['contour', 'contour-wiring', 'auto-mesh', 'winding', 'mesh-draft', 'behind-seams', 'tree'], why: 'contour extraction and triangulation' },
+  { pattern: 'src/contour-sampling.ts', suites: ['contour', 'contour-wiring', 'auto-mesh', 'winding', 'mesh-draft', 'behind-seams', 'tree'], why: 'contour extraction and triangulation' },
   { pattern: 'src/automesh.ts', suites: ['auto-mesh', 'auto-mesh-examples', 'auto-motion', 'build-cost', 'winding', 'contour-wiring', 'tree'], why: 'automatic mesh reduction owned by auto-mesh, auto-mesh-examples, auto-motion, build-cost, winding' },
   { pattern: 'src/autoenvelope.ts', suites: ['auto-mesh', 'auto-motion', 'raster-resize', 'contour-wiring', 'retune', 'tree'], why: 'skinning envelope solver' },
   { pattern: 'src/automotion.ts', suites: ['auto-motion', 'auto-mesh', 'build-cost', 'tree'], why: 'automatic motion residual evaluation' },
