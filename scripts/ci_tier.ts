@@ -210,6 +210,12 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/runstamp.ts', suites: ['rig', 'assemble', 'scene', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'rig-run/1 stamp and rig-run/2 record writer/reader tested by check_run_clock.ts, rig, assemble, scene, build' },
 
   { pattern: 'src/config.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config loader owned by config, TY14 in tree, and relocation in depth-maps' },
+  { pattern: 'src/config-check.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config check dependency of the loader' },
+  { pattern: 'src/config-model.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config model dependency of the loader' },
+  { pattern: 'src/config-binding.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config binding dependency of the loader' },
+  { pattern: 'src/config-constraints.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config constraints dependency of the loader' },
+  { pattern: 'src/config-turn.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config turn dependency of the loader' },
+  { pattern: 'src/config-json.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config json dependency of the loader' },
   { pattern: 'src/configrelocation.ts', suites: ['config', 'depth-maps', 'mesh-draft', 'editor-receipts', 'tree'], why: 'config relocation helper' },
   { pattern: 'src/configwrite.ts', suites: ['config-write', 'arm-split-upgrade', 'propose', 'tree'], why: 'config writer owned by config-write and arm-split-upgrade' },
   { pattern: 'src/cloth-targets.json', suites: ['tree', 'propose'], why: 'cloth targets JSON owned by check_cloth_targets in tree' },
