@@ -264,6 +264,16 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
       dense.apex_r[0] === 0 && sparse?.problems.length === 2 &&
       sparse.problems.every((p, i) => p.code === 'PROPOSE_BUST_INPUT' && p.object === ['landmarks.apex_r', 'landmarks.cleavage'][i]),
       JSON.stringify(sparse?.problems), 'zero is finite, but a hole at either index is a missing coordinate');
+    const inherited = [
+      Object.assign(Object.create({ apex_r: [0, 2] }), { apex_l: [3, 4] }),
+      Object.assign(Object.create({ cleavage: [1, 3] }), dense),
+      { ...dense, apex_l: Object.setPrototypeOf([, 4], { 0: 3 }) },
+    ].map(raw => refusals(() => readBustLandmarks(raw)));
+    say('PR1787_BUST_POINTS_REQUIRE_OWN_FIELDS',
+      dense.apex_l[0] === 3 && inherited.every((error, i) => error?.problems.length === 1 &&
+        error.problems[0].code === 'PROPOSE_BUST_INPUT' &&
+        error.problems[0].object === ['landmarks.apex_r', 'landmarks.cleavage', 'landmarks.apex_l'][i]),
+      JSON.stringify(inherited), 'a prototype cannot supply a landmark or fill a missing coordinate');
     say('PR754_BUST_INPUT_REFUSES_BLANK_CONFLICTING_AND_MALFORMED_DECLARATIONS',
       refusals(() => propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, { noBust: '  ' }))?.problems.some(p => p.code === 'PROPOSE_BUST_INPUT') === true &&
       refusals(() => readBustLandmarks({ apex_r: [1, 2], apex_l: [3, NaN] }))?.problems.some(p => p.code === 'PROPOSE_BUST_INPUT') === true &&

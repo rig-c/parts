@@ -134,7 +134,6 @@ import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type Confi
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { GRID } from './contour.ts';
 import { headAxes } from './headframe.ts';
 import { type LayerSet, OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { PAINTING_RUN, type PartRecord, type PartsFile, partImageReference, readParts } from './parts.ts';
@@ -160,8 +159,11 @@ import { TEXTURE_STRETCH_CEILING } from './check.ts';
 import { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, DEFAULT_GRID_RULE, FIGURE_GRID_DIVISOR, FIGURE_GRID_IDLE_PX, figureGrid, partGrid, splitFrom, pySlice, colsAny, rowsAny, sideOf, bandX, or, center, rnd, isOn, union, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TOPWEAR_HANGS_FACE_HEIGHTS, skirtInsideNote, TORSO_TAGS, figureExtent, torsoRows, shoulderOf, waistOf, claspedOf, TAG_REGION, type Strand, PENDANT_MIN_ROWS, STRAND_LINK_AT, STRAND_AMPS, pendantRows, hangingStrands, strandNote, faceBoxOf, SIDES } from './propose-measure.ts';
 import { trunkLineOf, along, artExtent, WRIST_ON_PART_PX, FOOT_INHERIT, artDistance, armsFromJoints, anklesOffArt, meshSegmentsOf, legsFromJoints, figureLayerOf, fmtAt, usedAs, jointNotes } from './propose-joints.ts';
 import { headRollOf, FRINGE_STEP_PX, columnRuns, boxEntry, headFrameNotes, lashStills } from './propose-head.ts';
-import { type SqueezeLintFinding, type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintFinding, type LintBasis, type LintResult, type BoneCoverage, lintGeometry } from './propose-lint.ts';
-import { type ExpandedBone } from './propose-landmarks.ts';
+import { type SqueezeLintFinding, type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintFinding, type LintBasis, type LintResult, lintGeometry } from './propose-lint.ts';
+import { type BustDraft, bustCleavage, readBustLandmarks } from './propose-bust.ts';
+import { lintCoverageWith } from './propose-coverage.ts';
+
+export * from './propose-bust.ts';
 
 export { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, GRID_RULES, DEFAULT_GRID_RULE, FIGURE_GRID_DIVISOR, FIGURE_GRID_IDLE_PX, figureGrid, partGrid, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TOPWEAR_HANGS_FACE_HEIGHTS, CLASPED_MAX_OF_SHOULDERS, CLASPED_AXIS_OF_SHOULDERS, TORSO_TAGS, type Strand, PENDANT_NARROW, PENDANT_MIN_ROWS, STRAND_ASPECT, STRAND_SHARE, STRAND_LINK_AT, STRAND_AMPS, hangingStrands, type FacelessRatios, FACELESS_RATIOS, FACELESS_HAIR_TAGS, type FaceBox, faceBoxOf } from './propose-measure.ts';
 export { WRIST_ON_PART_PX, FOOT_INHERIT } from './propose-joints.ts';
@@ -892,60 +894,6 @@ export function readPartSet(dir: string): PartSet {
   }
   refuseIfAny(problems);
   return new PartSet(file, images);
-}
-
-/** Declared bust landmarks in rig pixels, or an explicit omission reason. */
-export interface BustDraft {
-  landmarks?: { apex_r: Point; apex_l: Point; cleavage?: Point };
-  noBust?: string;
-  /** Where a cleavage the caller derived came from (issue #1436), said in the torso's note in place of "declared". */
-  cleavageFrom?: string;
-}
-
-/**
- * The cleavage a landmarks file without one gets: the crossing of the apex segment and the neck-to-hip midline,
- * on the 1/256-px contour grid. #475's clearance identity requires it on the apex segment, between the two apices;
- * a midline that crosses it nowhere inside is refused by name. The proposer calls it with its drafted neck and hip;
- * the chest-only write (issue #1436) with the config's own.
- */
-export function bustCleavage(apex_r: Point, apex_l: Point, neckAt: Point, hip: Point): Point {
-  const apexDeltaX = apex_l[0] - apex_r[0];
-  const apexDeltaY = apex_l[1] - apex_r[1];
-  const midlineDeltaX = hip[0] - neckAt[0];
-  const midlineDeltaY = hip[1] - neckAt[1];
-  const cross = apexDeltaX * midlineDeltaY - apexDeltaY * midlineDeltaX;
-  const share = ((neckAt[0] - apex_r[0]) * midlineDeltaY - (neckAt[1] - apex_r[1]) * midlineDeltaX) / cross;
-  if (!Number.isFinite(share) || share <= 0 || share >= 1) {
-    throw new PartsError([{
-      code: 'PROPOSE_BUST_INPUT', object: 'landmarks.cleavage',
-      detail: `the neck-to-hip midline ${fmtAt(neckAt)} -> ${fmtAt(hip)} has no unique crossing inside apex_r ${fmtAt(apex_r)} -> apex_l ${fmtAt(apex_l)}. Declare cleavage explicitly or place the apices on opposite sides of the torso midline`,
-    }]);
-  }
-  // Derived coordinates use the same fixed-point grid the contour config reader requires.
-  return [
-    pyRound((apex_r[0] + share * apexDeltaX) * GRID) / GRID,
-    pyRound((apex_r[1] + share * apexDeltaY) * GRID) / GRID,
-  ];
-}
-
-/** Read only the declared landmark fields. Geometry is checked by checkProposal's config reader. */
-export function readBustLandmarks(raw: unknown): NonNullable<BustDraft['landmarks']> {
-  const problems: Problem[] = [];
-  const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-    ? raw as Record<string, unknown>
-    : {};
-  for (const key of Object.keys(record)) {
-    if (!['apex_r', 'apex_l', 'cleavage'].includes(key)) problems.push({ code: 'PROPOSE_BUST_INPUT', object: `landmarks.${key}`, detail: 'is unknown. Give apex_r, apex_l and optional cleavage in rig pixels' });
-  }
-  for (const key of ['apex_r', 'apex_l', 'cleavage']) {
-    if (key === 'cleavage' && record[key] === undefined) continue;
-    const value = record[key];
-    if (!Array.isArray(value) || value.length !== 2 || !Number.isFinite(value[0]) || !Number.isFinite(value[1])) {
-      problems.push({ code: 'PROPOSE_BUST_INPUT', object: `landmarks.${key}`, detail: `is ${JSON.stringify(value) ?? 'absent'}. A finite [x, y] point in rig pixels is required` });
-    }
-  }
-  refuseIfAny(problems);
-  return record as NonNullable<BustDraft['landmarks']>;
 }
 
 /**
@@ -3470,135 +3418,10 @@ export function lint(
   for (const f of sq.findings) findings.push({ kind: 'squeeze', ...f });
   const squeezeUnread = sq.unread;
   const branchSq = branchSqueezes({ bones: spec.bones, meshes: spec.meshes, constraints: spec.constraints }, partImages);
-  const coverage = lintCoverage(spec, byName, read, findings, unknownMeshes, basis);
+  const coverage = lintCoverageWith(configRoles, explicitWeightRows, regionBone, spec, byName, read, findings, unknownMeshes, basis);
   return basis === undefined
     ? { findings, unknownMeshes, lockUnread, missingTorsoBones, squeezeUnread, branchSqueezes: branchSq, coverage }
     : { findings, unknownMeshes, lockUnread, missingTorsoBones, squeezeUnread, branchSqueezes: branchSq, basis, coverage };
-}
-
-/** The bones a finding names: the off-art link; hip and chest for a relation between them; a chain's last link for its tip. */
-function findingBones(f: LintFinding, bones: readonly BoneEntry[]): string[] {
-  switch (f.kind) {
-    case 'off-art':
-    case 'off-lock':
-      return [f.bone];
-    case 'limb-joint-off-art':
-      return [f.link];
-    case 'influence-radius':
-    case 'chain-left-behind':
-      return [];
-    case 'hip-not-below-chest':
-    case 'hip-not-past-chest':
-      return ['hip', 'chest'];
-    case 'hip-too-high':
-    case 'hip-nearer-neck':
-      return ['hip'];
-    case 'chest-not-between':
-      return ['chest'];
-    case 'squeeze':
-      return [...new Set(f.vertices.map((v) => v.weights[0]?.bone).filter((n): n is string => n !== undefined))];
-    case 'near-empty-hand':
-    case 'overlapping-arms':
-    case 'crossed-limbs':
-    case 'stop-touch-above-root':
-      return [];
-    case 'back-hair-masses': {
-      const out = new Set<string>();
-      for (const o of f.outside) {
-        if (!o.point.endsWith(' tip')) out.add(o.point);
-        else {
-          const chain = o.point.slice(0, -' tip'.length);
-          const e = bones.find((b) => 'chain' in b && b.chain === chain);
-          if (e !== undefined && 'chain' in e) out.add(`${chain}${e.points.length - 1}`);
-        }
-      }
-      if (out.size === 0) for (const t of f.trunks) out.add(`${t}0`);
-      return [...out];
-    }
-    case 'chain-not-advancing': {
-      if (!f.point.endsWith(' tip')) return [f.point];
-      const chain = f.point.slice(0, -' tip'.length);
-      const e = bones.find((b) => 'chain' in b && b.chain === chain);
-      return e !== undefined && 'chain' in e ? [`${chain}${e.points.length - 1}`] : [];
-    }
-  }
-}
-
-/**
- * Per bone: the checks that read it (recorded in `lint` as each check ran),
- * the LINT lines naming it, and — for a bone no check read — why, from what
- * names it in the spec. The off-art check reads only the links of a chain a
- * string segment names, so a single bone named as a segment (it has no
- * links) and an explicit `[bone, from, to]` segment (a line, not an origin)
- * are not read, and a region or a still piece binds its bone rigidly with
- * nothing to read. A control or a target binds nothing, so may sit off the
- * art by design: its role is the reason, never a finding.
- */
-function lintCoverage(
-  spec: { bones: readonly BoneEntry[]; meshes: Readonly<Record<string, MeshSpec>>; regions?: Readonly<Record<string, RegionSpec>>; motion?: SkeletonSections['motion']; constraints?: readonly ConfigConstraint[] },
-  byName: ReadonlyMap<string, ExpandedBone>,
-  read: ReadonlyMap<string, string[]>,
-  findings: readonly LintFinding[],
-  unknownMeshes: readonly string[],
-  basis: LintBasis | undefined,
-): BoneCoverage[] {
-  const roles =
-    spec.regions !== undefined && spec.motion !== undefined ? configRoles({ bones: [...spec.bones], meshes: { ...spec.meshes }, regions: { ...spec.regions }, motion: spec.motion, constraints: spec.constraints }) : null;
-  const chains = new Map<string, number>();
-  for (const e of spec.bones) if ('chain' in e) chains.set(e.chain, e.points.length);
-  const linked = (n: string): string | null => {
-    for (const [c, k] of chains) if (n.startsWith(c) && /^[0-9]+$/.test(n.slice(c.length)) && Number(n.slice(c.length)) < k) return c;
-    return null;
-  };
-  const named = new Map<string, number>();
-  for (const f of findings) for (const b of findingBones(f, spec.bones)) named.set(b, (named.get(b) ?? 0) + 1);
-  const out: BoneCoverage[] = [];
-  for (const bone of byName.keys()) {
-    const r = read.get(bone) ?? [];
-    const role = roles === null ? null : (roles.get(bone) ?? null);
-    const why: string[] = [];
-    if (r.length === 0) {
-      const chain = linked(bone);
-      if (role === null) why.push('its role is not read: the spec handed to lint carries no regions and motion');
-      else if (role.role !== 'deforms') {
-        const byDesign = role.role === 'control' || role.role === 'target' ? `, and a ${role.role} may sit off the art by design` : '';
-        why.push(`its role is ${role.role} (${role.why}): it binds nothing, so there is no art to hold it to${byDesign}`);
-      }
-      // What names it, grouped by kind: one reason per kind, every place named.
-      const explicit: string[] = [];
-      const single: string[] = [];
-      const partless: string[] = [];
-      for (const [mname, m] of Object.entries(spec.meshes)) {
-        if ('explicit' in m) {
-          if (explicitWeightRows(m).some(row => row.some(w => w.bone === bone))) why.push(`bound by meshes.${mname}.explicit.weights: the segment-origin checks do not read an accepted payload`);
-          continue;
-        }
-        m.segments.forEach((sp, i) => {
-          const at = `meshes.${mname}.segments[${i}]`;
-          if (typeof sp !== 'string') {
-            if (sp[0] === bone) explicit.push(at);
-          } else if (sp === bone && chain === null) single.push(at);
-          else if (chain !== null && sp === chain && unknownMeshes.includes(mname)) partless.push(`${at} (mesh ${JSON.stringify(mname)})`);
-        });
-      }
-      const regions = Object.entries(spec.regions ?? {}).filter(([, b]) => regionBone(b) === bone).map(([part]) => `regions.${part}`);
-      const stills = Object.entries(spec.motion?.blink?.still ?? {}).filter(([, st]) => st.bone === bone).map(([part]) => `motion.blink.still.${part}`);
-      const s = (list: readonly string[], one: string, many: string): string => (list.length === 1 ? one : many);
-      if (single.length > 0) why.push(`named as a single bone by ${single.join(', ')}: a single bone has no links, and the off-art check reads only the links <segment><digits> of a chain`);
-      if (explicit.length > 0) {
-        why.push(`bound by the explicit [bone, from, to] ${s(explicit, 'segment', 'segments')} ${explicit.join(', ')}: a segment is a line, not an origin, and the off-art check reads origins`);
-      }
-      if (partless.length > 0) why.push(`its chain is named by ${partless.join(', ')}, which ${s(partless, 'names', 'name')} no part in parts.json`);
-      if (regions.length > 0) why.push(`bound rigidly by ${regions.join(', ')}: no check reads a region's bone`);
-      if (stills.length > 0) why.push(`bound rigidly by ${stills.join(', ')}: no check reads a still piece's bone`);
-      if (bone === 'chest' && !byName.has('hip')) why.push('the torso checks read chest beside a single bone "hip", which the bones do not hold');
-      const c = basis?.chains.find((x) => x.chain === chain && x.line === null);
-      if (c !== undefined) why.push(`lint chain ${c.chain}: not read against the joints (${c.why})`);
-      if (why.length === 0) why.push('no mesh segment names it as a chain link of a mesh with a part, and no torso check reads it');
-    }
-    out.push({ bone, role, read: [...r], lint: named.get(bone) ?? 0, why });
-  }
-  return out;
 }
 
 /**
