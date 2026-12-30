@@ -37,6 +37,44 @@ function runWrapperSuite(
     const dir = fresh('wrapper');
     writeWrapperFixture(dir);
     const set = readWrapperLayers(dir);
+    {
+      const nested = join(fresh('wrapper-input'), 'nested');
+      writeWrapperFixture(nested);
+      const manifestFile = join(nested, 'layers.json');
+      const original = readFileSync(manifestFile, 'utf8');
+      const manifest = JSON.parse(original) as { width?: number; layers: { filename: string }[] };
+      const normal = readWrapperLayers(nested);
+      const missingWidth = JSON.parse(original) as { width?: number };
+      delete missingWidth.width;
+      writeFileSync(manifestFile, JSON.stringify(missingWidth));
+      const priorWidth = Object.getOwnPropertyDescriptor(Object.prototype, 'width');
+      let inheritedWidth: PartsError | null;
+      try {
+        Object.defineProperty(Object.prototype, 'width', { configurable: true, writable: true, value: normal.canvas.w });
+        inheritedWidth = refusals(() => readWrapperLayers(nested));
+      } finally {
+        if (priorWidth) Object.defineProperty(Object.prototype, 'width', priorWidth);
+        else Reflect.deleteProperty(Object.prototype, 'width');
+      }
+      const missingFilename = JSON.parse(original) as { layers: { filename?: string }[] };
+      delete missingFilename.layers[0].filename;
+      writeFileSync(manifestFile, JSON.stringify(missingFilename));
+      const priorFilename = Object.getOwnPropertyDescriptor(Object.prototype, 'filename');
+      let inheritedFilename: PartsError | null;
+      try {
+        Object.defineProperty(Object.prototype, 'filename', { configurable: true, writable: true, value: manifest.layers[0].filename });
+        inheritedFilename = refusals(() => readWrapperLayers(nested));
+      } finally {
+        if (priorFilename) Object.defineProperty(Object.prototype, 'filename', priorFilename);
+        else Reflect.deleteProperty(Object.prototype, 'filename');
+      }
+      say('LW1811_WRAPPER_OWNS_WIDTH_AND_FILENAME',
+        normal.layers.length === WRAPPER_LAYERS.length &&
+          inheritedWidth?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith('field "width"')) === true &&
+          inheritedFilename?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith('field "filename"')) === true,
+        `valid ${normal.layers.length}, inherited width ${codes(inheritedWidth)}, inherited filename ${codes(inheritedFilename)}`,
+        'same width or filename on Object.prototype cannot supply missing manifest fields');
+    }
     const order = set.layers.map((l) => l.name).join(' < ');
     const opaque = set.layers.map((l) => `${l.name}=${l.opaquePx}`).join(', ');
     const counts = WRAPPER_LAYERS.every((f) => set.layers.find((l) => l.name === f.name)?.opaquePx === f.painted);

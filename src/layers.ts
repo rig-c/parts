@@ -1,4 +1,3 @@
-import type { TakenLayerSource } from './takesource.ts';
 /**
  * The input contract: one See-through decomposition as a `LayerSet`.
  *
@@ -39,143 +38,12 @@ import { basename, dirname, join } from 'node:path';
 import { initializeCanvas, type Layer as PsdLayer, readPsd, writePsd } from 'ag-psd';
 import { type Problem, refuseIfAny } from './errors.ts';
 import { decodePngBytes, encodePngBytes } from './raster/png.ts';
-import type { Mask, Raster } from './raster/types.ts';
+import type { Raster } from './raster/types.ts';
 import { BODY_TAGS, HEAD_TAGS, HIDDEN_NAME_RULE, type LayerTagReading, layerTagRequirement, readHiddenTag, readLayerTag, SPLIT_TAGS } from './tags.ts';
+import { type HiddenLayer, type Layer, type LayerSet, OPAQUE_ALPHA_ABOVE } from './layers-model.ts';
 
-/** Alpha strictly above this counts as painted. The reference uses the same cut for its ghost clean-up and its sheets. */
-export const OPAQUE_ALPHA_ABOVE = 8;
-/** Alpha at or above this is "opaque" for ownership, projection cores and the seam override. `>= 250`, not `== 255`: See-through leaves alpha-254 speckle. */
-export const CORE_ALPHA = 250;
-/**
- * A pixel whose min channel is above this is "near-white". The assemble stage's
- * rim and seam guard apply it to the painting (`src/assemble.ts` re-exports it
- * from here); `layerFigures` applies the same test to a layer's own colour, so
- * "background-coloured" means one thing in this repository.
- */
-export const NEAR_WHITE_MIN = 235;
-
-export interface Layer {
-  /** Exact seeded component in the original run canvas; internal, never serialized. */
-  regionSelection?: Mask;
-  /** Unmerged base and donor layers for an occluder-split take, placed separately on the rig grid; internal, never serialized. */
-  occluderSplit?: { occluder: number; base: Layer; donor: Layer; merged: Raster };
-  /** Verified donor identities retained through generated splits. */
-  takenLayers?: TakenLayerSource[];
-  /** As the input names it: a v3 tag, possibly with a `-r`/`-l` side, or an author-made layer's `author:<label>`. */
-  name: string;
-  tag: LayerTagReading;
-  /** The file the pixels came from, or null for a PSD layer. */
-  file: string | null;
-  /** The layer's own pixels, `(right-left)x(bottom-top)`, straight alpha. */
-  pixels: Raster;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  /** See-through's `depth_median` (larger = further back), or null where the input carries none. */
-  depth: number | null;
-  /** Optional scalar source; ordering remains the separate depth_median. */
-  depthSheet?: SourceDepthSheet;
-  /** An unbound legacy hint; reading art must not touch its file. */
-  depthHint?: DeferredDepthSource;
-  /** 0 is drawn first (furthest back). */
-  drawOrder: number;
-  /** Pixels with alpha above `OPAQUE_ALPHA_ABOVE`. */
-  opaquePx: number;
-}
-
-/**
- * A hidden-art layer (issue #359, `HIDDEN_SUFFIX` in `src/tags.ts`): the art
- * of the layer `of` where something covers it. Never drawn and never a part,
- * so it carries no tag reading, no depth and no draw order.
- */
-export interface HiddenLayer {
-  /** Legacy hint, retained but never interpreted while depth is inactive. */
-  depthHint?: DeferredDepthSource;
-  /** `<of>:hidden`. */
-  name: string;
-  /** The drawn layer of the same input it belongs to. */
-  of: string;
-  /** The file the pixels came from, or null for a PSD layer. */
-  file: string | null;
-  pixels: Raster;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  opaquePx: number;
-}
-
-export interface LayerSet {
-  form: 'wrapper' | 'psd';
-  /** The manifest or PSD that was read. */
-  source: string;
-  canvas: { w: number; h: number };
-  /** In draw order, back to front. */
-  layers: Layer[];
-  /** The hidden-art layers (issue #359), in the order the input lists them; empty when it holds none. */
-  hidden: HiddenLayer[];
-}
-
-/** Bounds in input-canvas pixels, with exclusive right/bottom boundaries. */
-export interface OpaqueBox {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-function alphaBox(layer: Pick<Layer, 'pixels' | 'left' | 'top'>, includes: (alpha: number) => boolean): OpaqueBox | null {
-  const p = layer.pixels;
-  let left = p.width;
-  let top = p.height;
-  let right = 0;
-  let bottom = 0;
-  for (let y = 0; y < p.height; y++) {
-    for (let x = 0; x < p.width; x++) {
-      if (!includes(p.data[(y * p.width + x) * 4 + 3])) continue;
-      left = Math.min(left, x);
-      top = Math.min(top, y);
-      right = Math.max(right, x + 1);
-      bottom = Math.max(bottom, y + 1);
-    }
-  }
-  return right === 0 ? null : { left: layer.left + left, top: layer.top + top, right: layer.left + right, bottom: layer.top + bottom };
-}
-
-/** Original alpha above the legacy painted-pixel cut (>8), before cleanup or resampling. */
-export function layerOpaqueBox(layer: Pick<Layer, 'pixels' | 'left' | 'top'>): OpaqueBox | null {
-  return alphaBox(layer, alpha => alpha > OPAQUE_ALPHA_ABOVE);
-}
-
-/** Original alpha at or above CORE_ALPHA; not an owned, eroded or resampled projection core. */
-export function layerCoreBox(layer: Pick<Layer, 'pixels' | 'left' | 'top'>): OpaqueBox | null {
-  return alphaBox(layer, alpha => alpha >= CORE_ALPHA);
-}
-
-function bodyBox(set: LayerSet, readBox: (layer: Layer) => OpaqueBox | null): OpaqueBox | null {
-  let union: OpaqueBox | null = null;
-  for (const layer of set.layers) {
-    if (layer.tag.group !== 'body') continue;
-    const box = readBox(layer);
-    if (box === null) continue;
-    union = union === null ? box : {
-      left: Math.min(union.left, box.left), top: Math.min(union.top, box.top),
-      right: Math.max(union.right, box.right), bottom: Math.max(union.bottom, box.bottom),
-    };
-  }
-  return union;
-}
-
-/** Source >8 union of the reader's existing drawn body group, not an anatomical silhouette. */
-export function bodyOpaqueBox(set: LayerSet): OpaqueBox | null {
-  return bodyBox(set, layerOpaqueBox);
-}
-
-/** Source >=CORE_ALPHA union of the same body group; no ownership, erosion or cleanup. */
-export function bodyCoreBox(set: LayerSet): OpaqueBox | null {
-  return bodyBox(set, layerCoreBox);
-}
+export * from './layers-model.ts';
+export * from './layers-plausibility.ts';
 
 function opaque(r: Raster): number {
   let n = 0;
@@ -232,11 +100,11 @@ function checkExportSource(value: unknown, manifestPath: string, problems: Probl
   const invalid = (key: keyof LayerExportSource): void => {
     refuse(`source.${key}`, `${Object.hasOwn(source, key) ? `is ${describe(source[key])}` : 'is absent'}; required: ${fields[key]}`);
   };
-  if (typeof source.path !== 'string' || source.path.length === 0) invalid('path');
-  if (typeof source.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.sha256)) invalid('sha256');
-  if (typeof source.format !== 'string' || !(EXPORT_SOURCE_FORMATS as readonly string[]).includes(source.format)) invalid('format');
-  if (typeof source.parts_version !== 'string' || source.parts_version.length === 0) invalid('parts_version');
-  if (source.command !== EXPORT_COMMAND) invalid('command');
+  if (!Object.hasOwn(source, 'path') || typeof source.path !== 'string' || source.path.length === 0) invalid('path');
+  if (!Object.hasOwn(source, 'sha256') || typeof source.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.sha256)) invalid('sha256');
+  if (!Object.hasOwn(source, 'format') || typeof source.format !== 'string' || !(EXPORT_SOURCE_FORMATS as readonly string[]).includes(source.format)) invalid('format');
+  if (!Object.hasOwn(source, 'parts_version') || typeof source.parts_version !== 'string' || source.parts_version.length === 0) invalid('parts_version');
+  if (!Object.hasOwn(source, 'command') || source.command !== EXPORT_COMMAND) invalid('command');
 }
 
 export interface WrapperManifestReading {
@@ -320,21 +188,21 @@ export function readWrapperLayers(
     }
   }
   for (const key of MANIFEST_REQUIRED) {
-    if (!(key in m)) refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "${key}"`, 'is absent and required');
+    if (!Object.hasOwn(m, key)) refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "${key}"`, 'is absent and required');
   }
   const width = m.width;
   const height = m.height;
-  if ('width' in m && (!isInt(width) || width < 1)) {
+  if (Object.hasOwn(m, 'width') && (!isInt(width) || width < 1)) {
     refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "width"`, `is ${describe(width)}; a positive integer is required`);
   }
-  if ('height' in m && (!isInt(height) || height < 1)) {
+  if (Object.hasOwn(m, 'height') && (!isInt(height) || height < 1)) {
     refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "height"`, `is ${describe(height)}; a positive integer is required`);
   }
-  if ('layers' in m && !Array.isArray(m.layers)) {
+  if (Object.hasOwn(m, 'layers') && !Array.isArray(m.layers)) {
     refuse('LAYERS_FIELD_PRESENT', `${manifestPath} field "layers"`, `is ${describe(m.layers)}; an array is required`);
   }
   const malformedManifest = problems.length > 0;
-  if ('source' in m) {
+  if (Object.hasOwn(m, 'source')) {
     const firstProblem = problems.length;
     checkExportSource(m.source, manifestPath, problems);
     if (readings !== undefined && problems.length === firstProblem && (m.source as LayerExportSource).format === 'psd') {
@@ -374,7 +242,7 @@ export function readWrapperLayers(
       }
     }
     for (const key of LAYER_REQUIRED) {
-      if (!(key in e)) {
+      if (!Object.hasOwn(e, key)) {
         refuse('LAYERS_FIELD_PRESENT', `${label} field "${key}"`, 'is absent and required');
         ok = false;
       }
@@ -410,6 +278,7 @@ export function readWrapperLayers(
       refuse('LAYERS_FIELD_PRESENT', `layer "${name}" field "filename"`, `is ${describe(e.filename)}; a file name is required`);
       ok = false;
     }
+    // Escaping or non-canonical wrapper PNG paths are refused at receipt binding as ASSEMBLE_WRAPPER_PNG_PATH (src/runstamp.ts, issue #1669).
     if (!ok || (tag === null && hiddenOf === null)) return;
     const left = e.left as number;
     const top = e.top as number;
@@ -451,7 +320,7 @@ export function readWrapperLayers(
       );
       return;
     }
-    const depthHint: DeferredDepthSource | undefined = !('depth_filename' in e) ? undefined : {
+    const depthHint: DeferredDepthSource | undefined = !Object.hasOwn(e, 'depth_filename') ? undefined : {
       filename: e.depth_filename,
       base: dir,
       ...(recordDecode === undefined ? {} : { recordDecode }),
@@ -824,169 +693,6 @@ export function templatePsdBytes(w: number, h: number): Uint8Array {
   const doc = { width: w, height: h, children: templateLayerNames().map((name) => ({ name })) };
   return new Uint8Array(writePsd(doc, { noBackground: true }));
 }
-
-// ---------------------------------------------------------------------------
-// plausibility: three figures per layer, and the rules `--propose-plan` drops by
-// ---------------------------------------------------------------------------
-
-/**
- * An opaque pixel (alpha above `OPAQUE_ALPHA_ABOVE`) whose alpha is below this
- * is "translucent". 128 is the tree's half-covered cut (`FRONT_ALPHA`,
- * `COVERED_ALPHA` in `src/assemble.ts`).
- */
-export const TRANSLUCENT_ALPHA_BELOW = 128;
-/**
- * `PLAN_LAYER_TRANSLUCENT` and `PLAN_LAYER_BACKGROUND` judge only a layer at
- * least this large against the rest of its run's figure. [observed] Every
- * example layer of 150 px or more that is above 25 % translucent is a small
- * feature — a lash, a brow, a mouth, a nose, an ear, an iris, an eye white, an
- * earring (27 of the 116 layers of the two examples' four runs) — and the
- * largest of them is 0.011x the rest of its figure (a lash of the sample's head
- * run). An antialiased stroke is mostly rim, so its translucency says nothing
- * about plausibility; 23 of the 116 layers are judged.
- */
-export const PLAUSIBLE_JUDGED_AREA_RATIO = 0.05;
-/** [observed] Above this translucent share a judged layer is dropped. The most translucent judged example layer is 17.8 % (the sample's full-run front hair). */
-export const PLAUSIBLE_TRANSLUCENT_MAX = 0.5;
-/**
- * [observed] Above this background share, with a translucent share above
- * `PLAUSIBLE_BACKGROUND_TRANSLUCENT_MIN`, a judged layer is dropped. The most
- * background-coloured judged example layer is 21.9 % (the demo's head-run
- * topwear, a white dress). The second condition is what keeps an opaque white
- * garment: its colour is the page's, its alpha is not the haze's.
- */
-export const PLAUSIBLE_BACKGROUND_MAX = 0.5;
-/** [observed] Of the judged example layers more than 10 % background-coloured, the most translucent is 5.6 % (the demo's full-run handwear-r). */
-export const PLAUSIBLE_BACKGROUND_TRANSLUCENT_MIN = 0.25;
-/** [observed] Above this area ratio any layer is dropped. The largest example layer is 1.681x the rest of its figure (the demo's head-run back hair, which fills the crop). */
-export const PLAUSIBLE_AREA_RATIO_MAX = 4;
-
-export type PlausibilityRule = 'PLAN_LAYER_TRANSLUCENT' | 'PLAN_LAYER_BACKGROUND' | 'PLAN_LAYER_OVERSIZED';
-
-export interface LayerFigures {
-  name: string;
-  /** Pixels with alpha above `OPAQUE_ALPHA_ABOVE` — the table's `opaque_px`. */
-  opaquePx: number;
-  /** Opaque pixels with alpha below `TRANSLUCENT_ALPHA_BELOW`. */
-  translucentPx: number;
-  /** Opaque pixels whose own colour (straight alpha) has a min channel above `NEAR_WHITE_MIN`. */
-  backgroundPx: number;
-  /** Opaque pixels of the union of every OTHER layer of the set, on the canvas. */
-  restPx: number;
-  /** `translucentPx / opaquePx`, or null for a layer with no opaque pixel. */
-  translucent: number | null;
-  /** `backgroundPx / opaquePx`, or null for a layer with no opaque pixel. */
-  background: number | null;
-  /** `opaquePx / restPx`, or null when no other layer has an opaque pixel. */
-  areaRatio: number | null;
-}
-
-/**
- * The three plausibility figures of every layer of a set, in the set's order.
- *
- * ⚖️ Invariant: every figure is a ratio of pixel counts over the layer as read
- * (no ghost clean-up), over its opaque pixels (alpha above 8) — never over
- * alpha above 0, because See-through leaves a haze of alpha 1..8 over whole
- * canvases (the demo's full-run face: 99.1 % of its alpha-above-0 pixels are
- * below 128, 4.2 % of its opaque ones). The area ratio is taken against the
- * REST of the figure, the other layers' union: over the whole union a layer
- * could never exceed 1, and "twice the figure" could not be said.
- */
-export function layerFigures(set: LayerSet): LayerFigures[] {
-  const W = set.canvas.w;
-  const H = set.canvas.h;
-  // Cover counts saturate at 2: "this layer only" versus "some other layer too" is all the rest needs.
-  const cover = new Uint8Array(W * H);
-  for (const l of set.layers) {
-    const p = l.pixels;
-    for (let y = 0; y < p.height; y++) {
-      for (let x = 0; x < p.width; x++) {
-        if (p.data[(y * p.width + x) * 4 + 3] <= OPAQUE_ALPHA_ABOVE) continue;
-        const c = (l.top + y) * W + l.left + x;
-        if (cover[c] < 2) cover[c]++;
-      }
-    }
-  }
-  let union = 0;
-  for (let i = 0; i < W * H; i++) if (cover[i] > 0) union++;
-  return set.layers.map((l) => {
-    const p = l.pixels;
-    let opaquePx = 0;
-    let translucentPx = 0;
-    let backgroundPx = 0;
-    let alone = 0;
-    for (let y = 0; y < p.height; y++) {
-      for (let x = 0; x < p.width; x++) {
-        const i = (y * p.width + x) * 4;
-        const a = p.data[i + 3];
-        if (a <= OPAQUE_ALPHA_ABOVE) continue;
-        opaquePx++;
-        if (a < TRANSLUCENT_ALPHA_BELOW) translucentPx++;
-        if (Math.min(p.data[i], p.data[i + 1], p.data[i + 2]) > NEAR_WHITE_MIN) backgroundPx++;
-        if (cover[(l.top + y) * W + l.left + x] === 1) alone++;
-      }
-    }
-    const restPx = union - alone;
-    return {
-      name: l.name,
-      opaquePx,
-      translucentPx,
-      backgroundPx,
-      restPx,
-      translucent: opaquePx > 0 ? translucentPx / opaquePx : null,
-      background: opaquePx > 0 ? backgroundPx / opaquePx : null,
-      areaRatio: restPx > 0 ? opaquePx / restPx : null,
-    };
-  });
-}
-
-/**
- * The rules a layer crosses, in a fixed order. A layer with no opaque pixel
- * crosses none (the plan's pixel floor already leaves it out).
- *
- * - `PLAN_LAYER_TRANSLUCENT`: judged, and translucent share above `PLAUSIBLE_TRANSLUCENT_MAX`.
- * - `PLAN_LAYER_BACKGROUND`: judged, background share above `PLAUSIBLE_BACKGROUND_MAX`
- *   and translucent share above `PLAUSIBLE_BACKGROUND_TRANSLUCENT_MIN` — a pale haze.
- * - `PLAN_LAYER_OVERSIZED`: area ratio above `PLAUSIBLE_AREA_RATIO_MAX`.
- *
- * "Judged" is an area ratio of at least `PLAUSIBLE_JUDGED_AREA_RATIO`, or no
- * ratio at all (a layer alone in its set is the whole figure, not a stroke).
- */
-export function implausibleRules(f: LayerFigures): PlausibilityRule[] {
-  if (f.opaquePx === 0 || f.translucent === null || f.background === null) return [];
-  const judged = f.areaRatio === null || f.areaRatio >= PLAUSIBLE_JUDGED_AREA_RATIO;
-  const out: PlausibilityRule[] = [];
-  if (judged && f.translucent > PLAUSIBLE_TRANSLUCENT_MAX) out.push('PLAN_LAYER_TRANSLUCENT');
-  if (judged && f.background > PLAUSIBLE_BACKGROUND_MAX && f.translucent > PLAUSIBLE_BACKGROUND_TRANSLUCENT_MIN) out.push('PLAN_LAYER_BACKGROUND');
-  if (f.areaRatio !== null && f.areaRatio > PLAUSIBLE_AREA_RATIO_MAX) out.push('PLAN_LAYER_OVERSIZED');
-  return out;
-}
-
-/** A share as `12.3%`. */
-export function pct(v: number | null): string {
-  return v === null ? '-' : `${(v * 100).toFixed(1)}%`;
-}
-
-/** An area ratio as `1.681x`. */
-export function times(v: number | null): string {
-  return v === null ? '-' : `${v.toFixed(3)}x`;
-}
-
-/** The figures, as a plan note and a WARN line say them. */
-export function figuresPhrase(f: LayerFigures): string {
-  return `${pct(f.translucent)} translucent, ${pct(f.background)} background-coloured, ${f.areaRatio === null ? 'no other layer to compare with' : `${times(f.areaRatio)} the rest of the figure`}`;
-}
-
-/** What a rule requires, in words, so the line that names it says the bar. */
-export function ruleSummary(rule: PlausibilityRule): string {
-  const judged = `for a layer at least ${PLAUSIBLE_JUDGED_AREA_RATIO}x the rest of the figure`;
-  if (rule === 'PLAN_LAYER_TRANSLUCENT') return `at most ${PLAUSIBLE_TRANSLUCENT_MAX * 100}% translucent (alpha below ${TRANSLUCENT_ALPHA_BELOW}) ${judged}`;
-  if (rule === 'PLAN_LAYER_BACKGROUND') {
-    return `at most ${PLAUSIBLE_BACKGROUND_MAX * 100}% background-coloured (min channel above ${NEAR_WHITE_MIN}), or at most ${PLAUSIBLE_BACKGROUND_TRANSLUCENT_MIN * 100}% translucent, ${judged}`;
-  }
-  return `at most ${PLAUSIBLE_AREA_RATIO_MAX}x the rest of the figure`;
-}
-
 /** The `layers` line for a hidden-art layer (issue #359): whose art it is, its box and pixels, and that it is never drawn. */
 export function hiddenLayerLine(h: HiddenLayer): string {
   return `hidden art: layer "${h.name}" — "${h.of}"'s art where it is covered, box ${h.left},${h.top} to ${h.right},${h.bottom}, ${h.opaquePx} opaque px; never drawn and never a part: assemble reads it as the under of a cut and the cap of a limb segment that take "${h.of}"'s part`;
