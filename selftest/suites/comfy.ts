@@ -1,3 +1,6 @@
+import { PartsError } from '../../src/errors.ts';
+import { coreGridTransform, cropCoreGrid, isCoreGridTransform, prepareCoreGrid } from '../../src/plate.ts';
+import { newRaster } from '../../src/raster/types.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,6 +55,24 @@ function runComfySuite(
 ): number {
   section('comfy: the adapter against a fake ComfyUI on 127.0.0.1');
   const { say, bad } = counter();
+  const grid = coreGridTransform(3, 5);
+  const inheritedPad = Object.setPrototypeOf([, 0], [0]);
+  const rejected = (run: () => unknown): boolean => {
+    try { run(); } catch (err) { return err instanceof PartsError && err.problems[0]?.code === 'PLATE_MASK_GRID'; }
+    return false;
+  };
+  const gridCases = [
+    isCoreGridTransform(grid, 3, 5),
+    !isCoreGridTransform({ ...grid, pad: inheritedPad }, 3, 5),
+    !isCoreGridTransform({ ...grid, source: [0, 5], padded: [0, 8] }, 0, 5),
+    rejected(() => coreGridTransform(NaN, 8)),
+    rejected(() => prepareCoreGrid(newRaster(0, 8), { width: 0, height: 8, inside: new Uint8Array() })),
+    rejected(() => prepareCoreGrid({ ...newRaster(1, 1), width: 8, height: 8 }, { width: 8, height: 8, inside: new Uint8Array(64) })),
+    rejected(() => prepareCoreGrid(newRaster(8, 8), { width: 8, height: 8, inside: new Uint8Array(1) })),
+    grid !== undefined && rejected(() => cropCoreGrid(newRaster(8, 8), { ...grid, pad: [Number.NaN as 0, 0] })),
+  ];
+  say('CY1819_CORE_GRID', gridCases.every(Boolean), `grid controls: ${gridCases.join(', ')}`,
+    'An off-grid painting pads to a complete RGBA grid. Even the on-grid shortcut needs complete buffers and the crop needs explicit zero offsets.');
   const dir = temp('comfy');
   try {
     runVisibilityChecks(join(dir, 'visibility-controls'), say);
