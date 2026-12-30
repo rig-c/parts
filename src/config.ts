@@ -1,8 +1,8 @@
 import type { EditedParts } from './editedparts.ts';
 import { hiddenExtentNameProblems, type HiddenExtentDeclaration } from './hiddenextent.ts';
 import { occluderFileProblems, occluderNameProblems, type OccluderDeclaration } from './occluders.ts';
-import { SEAM_RULES, type SeamRule } from './seamrule.ts';
-import { DEFAULT_PROJECT_RULE, GROUNDS, type Ground, PROJECT_RULES, type ProjectRule } from './projectrule.ts';
+import type { SeamRule } from './seamrule.ts';
+import { DEFAULT_PROJECT_RULE, type Ground, type ProjectRule } from './projectrule.ts';
 import type { TakeDeclaration } from './takeregion.ts';
 import { paintingExtensionProblems, type PaintingExtension } from './paintingextension.ts';
 import { edgeSplitProblems, type EdgeSplit } from './edgesplit.ts';
@@ -18,12 +18,11 @@ import { setupPaintingFilePath } from './setuppainting.ts';
 import { CLOTH_TARGETS, type ClothRecipes, isSleeveCloth, RECIPE_STRENGTH, RIGC_DEFAULT_DAMPING, springStable } from './cloth.ts';
 import { GRID, MAX_SIDE } from './contour.ts';
 import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { edgeLength } from './length.ts';
 import { setFocusProblems } from './setfocus.ts';
 import { parseReceiptProducer } from './receiptproducer.ts';
 import { type EditorReceipts, SHA256_PATTERN, SHA256_RULE } from './editreceipt.ts';
 import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, SKELETON_NAMES } from './skeleton.ts';
-import { acceptedTagNames, AUTHOR_LABEL_RULE, AUTHOR_PREFIX, readLayerTag } from './tags.ts';
+import { AUTHOR_LABEL_RULE, AUTHOR_PREFIX, readLayerTag } from './tags.ts';
 import type { TurnSpec } from './turn.ts';
 import { FLOOR_FORMS, type FloorForm } from './weights.ts';
 import { isRecordKey, DOORS, type Json, Check, show, partNameOk, isPlainObject } from './config-check.ts';
@@ -67,6 +66,12 @@ import {
 } from './config-turn.ts';
 import { repeatedKeys } from './config-json.ts';
 import { rememberControlSkeleton, type ControlPose } from './config-control.ts';
+import { checkOccluderFiles, readConfigBytes, readConfigFile } from './config-files.ts';
+import { checkAssembleRules, checkHeadBox, checkKeepUnderOccluders, checkProposedRigScale, checkRunTag, checkScene } from './config-assembly.ts';
+import { checkCoverage, checkGather, checkYieldRefused, explicitIslandSlotNames, finalLayerPartNames, type LimbNames } from './config-coverage.ts';
+import { bustClearanceDetail, checkLatticeStray } from './config-mesh.ts';
+
+export { bustClearanceDetail };
 export { cloneConfig, controlSkeletonOf, type ControlPose, type ControlSkeleton } from './config-control.ts';
 export * from './config-model.ts';
 export { type PartBinding, partBoundBones, turnMovingPartPair, ownableBones, turnRidersByBone, explicitBoneNames } from './config-binding.ts';
@@ -328,31 +333,6 @@ export function checkFileReferences(raw: unknown, configFile: string, requiremen
 // ---------------------------------------------------------------------------
 // the loader
 // ---------------------------------------------------------------------------
-
-/** The file's bytes as read and as parsed JSON, or a refusal naming why not. Every loader reads through it. */
-function readConfigBytes(path: string): { raw: Json; bytes: Buffer } {
-  if (!existsSync(path)) refuseIfAny([{ code: 'CONFIG_FILE_PRESENT', object: path, detail: 'no such file' }]);
-  const bytes = readFileSync(path);
-  const text = bytes.toString('utf8');
-  let raw: Json;
-  try {
-    raw = JSON.parse(text);
-  } catch (err) {
-    refuseIfAny([{ code: 'CONFIG_IS_JSON', object: path, detail: `does not parse as JSON: ${(err as Error).message}` }]);
-  }
-  // Check the original spelling before the last occurrence silently wins.
-  refuseIfAny(repeatedKeys(text).map(({ at, key, count }) => ({
-    code: 'CONFIG_KEY_UNIQUE',
-    object: at === '' ? 'config' : `config.${at}`,
-    detail: `names ${JSON.stringify(key)} ${count} times in ${path}; each key must occur once — JSON keeps only the last value`,
-  })));
-  return { raw, bytes };
-}
-
-/** The file as parsed JSON, or a refusal naming why not. */
-function readConfigFile(path: string): Json {
-  return readConfigBytes(path).raw;
-}
 
 export function loadConfig(path: string): CharacterConfig {
   return loadConfigAndAnimations(path).config;
@@ -800,29 +780,6 @@ function parseConfigFrom(raw: Json, base: string | null): { config: CharacterCon
 }
 
 /**
- * Issue #354: `propose` records `parts.json`'s `scale_rig_per_source` on the
- * proposal as `proposed_rig_scale`, and pasting the proposal into `config.json`
- * carries it. When present, `assemble`, `rig` and `build` compare it against
- * `assemble.rig_scale` and refuse a mismatch: the bones, mesh spacings, segment
- * coordinates and motion amplitudes are in the proposed rig canvas's pixels and
- * do not scale when `assemble.rig_scale` changes. A hand-authored config with
- * no `proposed_rig_scale` is not refused.
- */
-function checkProposedRigScale(c: Check, t: Record<string, Json>): void {
-  if (!('proposed_rig_scale' in t)) return;
-  if (!c.number('config.proposed_rig_scale', t.proposed_rig_scale, 'positive')) return;
-  const a = isPlainObject(t.assemble) ? t.assemble : null;
-  if (a === null || !('rig_scale' in a) || !(typeof a.rig_scale === 'number' && Number.isFinite(a.rig_scale) && a.rig_scale > 0)) return;
-  if (t.proposed_rig_scale !== a.rig_scale) {
-    c.fail(
-      'CONFIG_PROPOSED_RIG_SCALE',
-      'config.proposed_rig_scale',
-      `is ${t.proposed_rig_scale}, and config.assemble.rig_scale is ${a.rig_scale} — the bones, meshes, limbs and motion were proposed at rig_scale ${t.proposed_rig_scale} and are in that rig canvas's pixels, so they do not scale when assemble.rig_scale changes; re-run assemble and propose at rig_scale ${a.rig_scale} and paste the new proposal, or restore config.assemble.rig_scale to ${t.proposed_rig_scale}`,
-    );
-  }
-}
-
-/**
  * Issue #556: the file `config.requirements` names is on disk —
  * `CONFIG_FILE_PRESENT` otherwise, as `motion.animations_from`'s. Its shape is
  * the requirements reader's (`src/requirements.ts`), which `build` runs on it
@@ -1059,17 +1016,6 @@ function checkGeneration(c: Check, v: Json): void {
   }
 }
 
-function checkHeadBox(c: Check, path: string, b: Json): void {
-  const ints = Array.isArray(b) && b.length === 4 && b.every((n) => typeof n === 'number' && Number.isInteger(n));
-  if (!ints) c.fail('CONFIG_FIELD_TYPE', path, `is ${show(b)}; [x0, y0, x1, y1] in integer source pixels is required`);
-  else {
-    const [x0, y0, x1, y1] = b as number[];
-    if (!(x1 > x0 && y1 > y0 && x1 - x0 === y1 - y0)) {
-      c.fail('CONFIG_HEAD_BOX_SQUARE', path, `is ${x1 - x0}x${y1 - y0}; a non-empty square is required (the head run is fed a square crop)`);
-    }
-  }
-}
-
 function checkSeeThrough(c: Check, v: Json): void {
   const s = c.object('config.seethrough', v, ['resolution'], ['steps', 'seed', 'offload', 'head_box', 'arm_split']);
   if (s === null) return;
@@ -1127,15 +1073,6 @@ function checkArmSplit(c: Check, path: string, v: Json, resolution: number | nul
     if (!valid) {
       c.fail('CONFIG_FIELD_TYPE', `${path}.order`, `is ${show(o)}; ["handwear-r", "handwear-l"] or ["handwear-l", "handwear-r"] (back to front) is required`);
     }
-  }
-}
-
-function checkRunTag(c: Check, path: string, run: Json, tag: Json): void {
-  if (run !== 'full' && run !== 'head') c.fail('CONFIG_FIELD_TYPE', `${path} run`, `is ${show(run)}; "full" or "head" is required`);
-  // Issue #256: an author-made layer's `author:<label>` is a tag the readers admit, with no role.
-  if (typeof tag !== 'string' || readLayerTag(tag) === null) {
-    const label = typeof tag === 'string' && tag.startsWith(AUTHOR_PREFIX) ? `; after "${AUTHOR_PREFIX}", ${AUTHOR_LABEL_RULE}` : '';
-    c.fail('CONFIG_TAG_KNOWN', `${path} tag`, `is ${show(tag)}; a See-through v3 tag is required — one of ${acceptedTagNames().join(', ')} — or "${AUTHOR_PREFIX}<label>" for a layer the author made${label}`);
   }
 }
 
@@ -1245,67 +1182,6 @@ function checkOccluders(c: Check, a: Record<string, Json>, names: readonly strin
   c.problems.push(...occluderNameProblems(declarations, names));
   if (base !== null) c.problems.push(...occluderFileProblems(declarations, base));
   return partNames;
-}
-
-/** The occluder files, at the doors that know the config's directory but read the plan elsewhere. */
-function checkOccluderFiles(c: Check, assemble: Json, base: string | null): void {
-  if (base === null || !isPlainObject(assemble) || !Array.isArray(assemble.occluders)) return;
-  const declarations = (assemble.occluders as Json[]).flatMap((d): OccluderDeclaration[] => {
-    if (!isPlainObject(d) || typeof d.image !== 'string' || d.image === '' || typeof d.sha256 !== 'string' || !SHA256_PATTERN.test(d.sha256)) return [];
-    const plate = 'plate' in d && typeof d.plate === 'string' && d.plate !== '' ? { plate: d.plate } : {};
-    return [{ image: d.image, sha256: d.sha256, under: [], rgb_within: 0, ...plate }];
-  });
-  c.problems.push(...occluderFileProblems(declarations, base));
-}
-
-function finalLayerPartNames(parts: readonly string[], cuts: readonly string[], limbs: LimbNames | null): Set<string> {
-  return new Set([...parts, ...cuts].filter(name => !limbs?.consumed.has(name)).concat([...(limbs?.parts.keys() ?? [])]));
-}
-
-function checkYieldRefused(c: Check, assemble: Record<string, Json>, outputs?: Set<string>, limbs?: LimbNames | null): void {
-  const value = assemble.yield_refused;
-  if (!('yield_refused' in assemble) || typeof value === 'boolean') return;
-  const at = 'config.assemble.yield_refused';
-  if (!Array.isArray(value)) {
-    c.fail('CONFIG_FIELD_TYPE', at, `is ${show(value)}; true, false or a list of final yielding part names is required`);
-    return;
-  }
-  if (value.length === 0) c.fail('CONFIG_FIELD_TYPE', at, 'is []; use false or omit the key to disable yield');
-  const names = outputs === undefined ? undefined : new Set(outputs);
-  if (names !== undefined && Array.isArray(assemble.alternates)) {
-    for (const alternate of assemble.alternates.filter(isPlainObject)) {
-      if (!Array.isArray(alternate.cuts)) continue;
-      for (const cut of alternate.cuts.filter(isPlainObject)) if (typeof cut.into === 'string') names.add(cut.into);
-    }
-  }
-  const seen = new Set<string>();
-  for (const [i, name] of value.entries()) {
-    const entry = `${at}[${i}]`;
-    if (!c.string(entry, name)) continue;
-    if (seen.has(name)) c.fail('CONFIG_PART_UNIQUE', entry, `names ${show(name)} again; each yielding part is named once`);
-    seen.add(name);
-    if (names !== undefined && !names.has(name)) {
-      const limb = limbs?.consumed.get(name);
-      const segments = limb === undefined ? [] : limbs?.chains.get(limb)?.parts ?? [];
-      const detail = limb === undefined
-        ? 'a final output part name is required (source tags and aliases are not accepted)'
-        : `config.limbs.${limb} consumes it; list its final segment parts instead (${segments.map(part => show(part)).join(', ')})`;
-      c.fail('CONFIG_NAME_RESOLVES', entry, `names ${show(name)}; ${detail}`);
-    }
-  }
-}
-
-function checkKeepUnderOccluders(c: Check, a: Record<string, Json>, plan: readonly string[] | null): void {
-  if (!('keep_under_occluders' in a)) return;
-  const at = 'config.assemble.keep_under_occluders';
-  if (!c.array(at, a.keep_under_occluders, false)) return;
-  const seen = new Set<string>();
-  (a.keep_under_occluders as Json[]).forEach((name, i) => {
-    if (!c.string(`${at}[${i}]`, name)) return;
-    if (seen.has(name)) c.fail('CONFIG_PART_UNIQUE', `${at}[${i}]`, `names "${name}" again; each part is named once`);
-    seen.add(name);
-    if (plan !== null && !plan.includes(name)) c.fail('CONFIG_NAME_RESOLVES', `${at}[${i}]`, `names "${name}"; a part named in assemble.plan is required — name the source part before cuts or limb splitting`);
-  });
 }
 
 function checkTakeLayers(c: Check, value: Json, plan: string[] | null = null, assemble?: Record<string, Json>): void {
@@ -1472,18 +1348,6 @@ function checkEditorReceipts(c: Check, value: Json, at = 'config.assemble.editor
   });
 }
 
-function checkAssembleRules(c: Check, a: Record<string, Json>): void {
-  if ('seam' in a && !(SEAM_RULES as readonly unknown[]).includes(a.seam)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.assemble.seam', `is ${show(a.seam)}; one of ${SEAM_RULES.join(', ')} is required`);
-  }
-  if ('project' in a && !(PROJECT_RULES as readonly unknown[]).includes(a.project)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.assemble.project', `is ${show(a.project)}; one of ${PROJECT_RULES.join(', ')} is required`);
-  }
-  if ('ground' in a && !(GROUNDS as readonly unknown[]).includes(a.ground)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.assemble.ground', `is ${show(a.ground)}; one of ${GROUNDS.join(', ')} is required (busy for an opaque ground of many colours, issue #996)`);
-  }
-}
-
 function checkAssemble(c: Check, v: Json, door: 'assemble' | 'full'): { parts: string[]; patches: string[]; cuts: string[] } {
   const required = sectionRequired(door, 'assemble');
   const a = c.object('config.assemble', v, required.filter((k) => k !== 'plan'), ['plan', 'extend_below_crop', 'patches', 'cuts', 'alternates', 'head_face_underfill', 'yield_refused', 'stage_map', 'keep_under_occluders', 'require_hidden_extent', 'extend_painting', 'edge_splits', 'take', 'seam', 'project', 'ground', 'editor_receipts', 'edited_parts', 'occluders']);
@@ -1619,20 +1483,6 @@ function checkCuts(c: Check, v: Json, plan: string[], patches: string[], p = 'co
     }
   });
   return names;
-}
-
-function explicitIslandSlotNames(baseSlots: ReadonlySet<string>, meshes: Json): string[] {
-  if (!isPlainObject(meshes)) return [];
-  const out: string[] = [];
-  for (const [part, spec] of Object.entries(meshes)) {
-    if (!baseSlots.has(part) || !isPlainObject(spec) || !isPlainObject(spec.explicit) || !Array.isArray(spec.explicit.islands)) continue;
-    for (let i = 1; i < spec.explicit.islands.length; i++) {
-      const isl = spec.explicit.islands[i];
-      const slot = isPlainObject(isl) && typeof isl.slot === 'string' && isl.slot !== '' ? isl.slot : `${part}__island${i + 1}`;
-      out.push(slot);
-    }
-  }
-  return out;
 }
 
 function checkAlternates(
@@ -2269,21 +2119,6 @@ function checkMeshInfluences(c: Check, at: string, m: Record<string, Json>): voi
 }
 
 /**
- * `meshes.<part>.stray` (issue #303): the lattice's largest island, in art pixels, that may be left out — a whole
- * number, 0 or more, as the contour mode's `contour.stray` is. The contour and automatic modes already state it in
- * their own place (`contour.stray`, `auto.source.stray`), so beside either it is refused by name
- * (`CONFIG_STRAY_MODE`) rather than read by nothing.
- */
-function checkLatticeStray(c: Check, at: string, m: Record<string, Json>): void {
-  const elsewhere = 'contour' in m ? ['a contour mesh (contour)', 'contour.stray'] : 'auto' in m ? ['an automatic mesh (auto)', 'auto.source.stray'] : null;
-  if (elsewhere !== null && !('grid' in m)) {
-    c.fail('CONFIG_STRAY_MODE', at, `is ${show(m.stray)} on ${elsewhere[0]}; that mode states the largest island it may leave out in ${elsewhere[1]}, which its trace reads — declare it there, or remove stray`);
-    return;
-  }
-  c.int(at, m.stray, 0);
-}
-
-/**
  * `meshes.<part>.ribs` (issue #188): an object of chain name → `{ stations }`.
  * Each key must be a chain this mesh's `segments` name (a rib is placed along
  * a chain the mesh is weighted to), `stations` a whole number, 0 or more, and
@@ -2312,54 +2147,6 @@ function checkRibs(c: Check, at: string, m: Record<string, Json>, chains: Map<st
     const r = c.object(kat, (v as Record<string, Json>)[k], ['stations'], []);
     if (r !== null && 'stations' in r) c.int(`${kat}.stations`, r.stations, 0);
   }
-}
-
-/**
- * The `CONFIG_BUST_CLEARANCE` rule over three landmarks and the shape's `alpha` and `clearance` (issue #475): the
- * refusal's detail, or null when the points pass. The loader reads it for a config's `contour.bust`, and issue #1441's
- * callers read it with the effective shape (`effectiveBustShape`, src/bustlandmarks.ts) before that shape is written.
- */
-export function bustClearanceDetail(points: { apex_r: Point; apex_l: Point; cleavage: Point }, alpha: number, clearance: number): string | null {
-  const [rx, ry] = points.apex_r;
-  const [lx, ly] = points.apex_l;
-  const [kx, ky] = points.cleavage;
-  const D = edgeLength(lx - rx, ly - ry);
-  const dR = edgeLength(kx - rx, ky - ry);
-  const dL = edgeLength(kx - lx, ky - ly);
-  const RR = Math.round(dR - clearance);
-  const RL = Math.round(dL - clearance);
-  const rR = Math.round(alpha * RR);
-  const rL = Math.round(alpha * RL);
-  const bandR = RR - rR;
-  const bandL = RL - rL;
-  if (clearance <= 0 || RR + RL >= D || rR <= 0 || rL <= 0 || bandR < 0 || bandL < 0) {
-    // Invalid coordinates already have named problems, but c.point accepts any finite pair.
-    // Restrict only this diagnostic search to onGrid's existing domain, not the refusal rule.
-    let remedy = `clearance hint unavailable: correct the CONFIG_FIELD_TYPE landmark coordinates to the 1/${GRID} px grid within ±${MAX_SIDE} px first`;
-    if ([rx, ry, lx, ly, kx, ky].every((n) => Number.isInteger(n * GRID) && Math.abs(n) <= MAX_SIDE)) {
-      let low = 1;
-      let high = Math.ceil(Math.max(dR, dL) * 100) + 100;
-      // The coordinate domain bounds high below 2^24; binary search needs at most 24 steps.
-      const maxSteps = Math.ceil(Math.log2(high));
-      for (let step = 0; low < high && step < maxSteps; step++) {
-        const mid = low + Math.floor((high - low) / 2);
-        if (Math.round(dR - mid / 100) + Math.round(dL - mid / 100) < D) high = mid;
-        else low = mid + 1;
-      }
-      if (low === high) {
-        const candidate = low / 100;
-        const nextRR = Math.round(dR - candidate);
-        const nextRL = Math.round(dL - candidate);
-        const nextR = Math.round(alpha * nextRR);
-        const nextL = Math.round(alpha * nextRL);
-        remedy = nextRR + nextRL < D && nextR > 0 && nextL > 0 && nextRR - nextR >= 0 && nextRL - nextL >= 0
-          ? `the first passing clearance in 0.01 px steps is ${candidate} px for these landmarks and alpha; set clearance to that value`
-          : 'no clearance in 0.01 px steps meets all these rounded-radius checks; move cleavage or the apices, or change alpha, and retry';
-      }
-    }
-    return `is ${clearance} (giving R_r = ${RR}, R_l = ${RL}, R_r + R_l = ${RR + RL} px against apex distance D = ${pyRound(D, 2)} px, r_r = ${rR}, band_r = ${bandR}, r_l = ${rL}, band_l = ${bandL}); a clearance > 0 with R_r + R_l < D and positive core radii and non-negative bands is required; ${remedy}`;
-  }
-  return null;
 }
 
 /**
@@ -2664,11 +2451,6 @@ function checkAuto(c: Check, at: string, v: Json, bones: Set<string>): void {
   }
 }
 
-/** Only false opts out; remove the key for the historical gathering rule. */
-function checkGather(c: Check, at: string, entry: Record<string, Json>): void {
-  if ('gather' in entry && entry.gather !== false) c.fail('CONFIG_FIELD_TYPE', `${at}.gather`, `is ${show(entry.gather)}; false is required to keep a limb rider at its authored draw position — remove gather for normal gathering`);
-}
-
 function checkRegions(c: Check, v: Json, bones: Set<string>): void {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) {
     c.fail('CONFIG_FIELD_TYPE', 'config.regions', `is ${show(v)}; an object of part name -> bone name is required`);
@@ -2686,15 +2468,6 @@ function checkRegions(c: Check, v: Json, bones: Set<string>): void {
     // does not declare says which.
     else if (!bones.has(bone)) c.fail('CONFIG_NAME_RESOLVES', `config.regions.${part}`, `names the bone ${show(bone)} for the part "${part}", which config.bones does not declare; a declared bone is required`);
   }
-}
-
-/** What the loader read off `config.limbs` (issue #349): each limb part with its bone, and each part a limb takes, with the first limb taking it. */
-interface LimbNames {
-  parts: Map<string, { bone: string; at: string; band?: { limb: string; upper: string } }>;
-  consumed: Map<string, string>;
-  chains: Map<string, { parts: string[]; bones: string[]; froms: string[] }>;
-  /** Issue #664: each segment part a limb's `front.parts` names -> that limb. */
-  front: Map<string, string>;
 }
 
 /**
@@ -2977,52 +2750,6 @@ function checkLimbLayouts(c: Check, limbs: Record<string, Json>, made: { parts: 
   }
 }
 
-/**
- * Every plan part — and every cut's piece, which the caller lists with them —
- * is exactly one of a mesh or a region, every patch is a region, and every
- * mesh or region is one of those parts or a patch.
- */
-function checkCoverage(c: Check, made: string[], patches: string[], meshes: Json, regions: Json, limbs: LimbNames | null = null): void {
-  const m = typeof meshes === 'object' && meshes !== null ? Object.keys(meshes) : [];
-  const r = typeof regions === 'object' && regions !== null ? Object.keys(regions) : [];
-  // Issue #349: a part a limb takes is cut into the limb's parts and is not made itself; the limb's parts are.
-  const parts = limbs === null ? made : [...made.filter((n) => !limbs.consumed.has(n)), ...limbs.parts.keys()];
-  if (limbs !== null) {
-    for (const name of [...m, ...r]) {
-      const by = limbs.consumed.get(name);
-      if (by !== undefined) {
-        c.fail('CONFIG_NAME_RESOLVES', `config.${m.includes(name) ? 'meshes' : 'regions'}.${name}`, `names "${name}", which config.limbs.${by} cuts into its parts at the joints, so no part of that name is made — attach the limb's parts instead`);
-      }
-    }
-    for (const [part, seg] of limbs.parts) {
-      if (seg.band !== undefined) continue;
-      const bone = isPlainObject(regions) ? rawRegionBone(regions[part]) : undefined;
-      if (typeof bone === 'string' && bone !== seg.bone) {
-        c.fail('CONFIG_LIMB_BONE', `config.regions.${part}`, `is "${bone}"; "${part}" is ${seg.at}, which rides "${seg.bone}" with weight 1, so config.regions.${part} "${seg.bone}" is required`);
-      }
-    }
-  }
-  for (const patch of patches) {
-    if (m.includes(patch)) c.fail('CONFIG_PART_ATTACHED', `part "${patch}"`, `is an assemble.patches entry and has a meshes entry; a patch is a region — drop config.meshes.${patch} and name its bone in config.regions.${patch}`);
-    else if (!r.includes(patch)) c.fail('CONFIG_PART_ATTACHED', `part "${patch}"`, `is an assemble.patches entry with no regions entry; a patch is a region, so config.regions.${patch} naming its bone is required`);
-  }
-  for (const part of parts) {
-    const inM = m.includes(part);
-    const inR = r.includes(part);
-    if (limbs?.parts.get(part)?.band !== undefined) {
-      if (inM || inR) c.fail('CONFIG_PART_ATTACHED', `part "${part}"`, 'is a generated hybrid band; remove its mesh/region entry — the joint supplies its two-carrier attachment');
-      continue;
-    }
-    if (!inM && !inR) c.fail('CONFIG_PART_ATTACHED', `part "${part}"`, 'has neither a meshes entry nor a regions entry; exactly one is required');
-    if (inM && inR) c.fail('CONFIG_PART_ATTACHED', `part "${part}"`, 'has both a meshes entry and a regions entry; exactly one is required');
-  }
-  for (const name of [...m, ...r]) {
-    if (!parts.includes(name) && !patches.includes(name) && !(limbs?.consumed.has(name) ?? false)) {
-      c.fail('CONFIG_NAME_RESOLVES', `config.${m.includes(name) ? 'meshes' : 'regions'}.${name}`, 'names a part that neither assemble.plan nor assemble.patches makes (nor an assemble.cuts entry, nor config.limbs)');
-    }
-  }
-}
-
 /** What an empty blink group is told: the tags whose parts make its bones, and what to write instead. */
 const BLINK_GROUP_EMPTY: Readonly<Record<'eyes' | 'brows', string>> = {
   eyes: 'is []; the eyes group must name at least one bone (rigc refuses a group with no members). The eye bones come from eyewhite-r / eyewhite-l parts; a figure with none has nothing to blink, so leave config.motion.blink out',
@@ -3245,13 +2972,6 @@ function checkStops(c: Check, v: Json, bones: Set<string>, chains: Map<string, n
 }
 
 /**
- * `config.scene` (issue #242): an object, and today one with no field — a key
- * that is not a record (`x-…`) or an annotation (`note`, `…_note`) is
- * `CONFIG_KEY_KNOWN`, naming the key and saying the object is the whole
- * declaration. Not `true`: an object is what a later field can be added to
- * without changing what an existing config means.
- */
-/**
  * `config.cloth` (issue #364): a recipe per tag `propose --cloth` drafts trees
  * for. Every field is checked here, and every combination that would draft
  * something other than what it says is refused by name:
@@ -3437,21 +3157,6 @@ export function loadClothConfig(path: string): { key: string; cloth: ClothRecipe
   if ('cloth' in t) checkCloth(c, t.cloth);
   refuseIfAny(c.problems);
   return raw as { key: string; cloth: ClothRecipes };
-}
-
-function checkScene(c: Check, v: Json): void {
-  if (!isPlainObject(v)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.scene', `is ${show(v)}; an object is required — {} declares the painting a scene`);
-    return;
-  }
-  for (const key of Object.keys(v)) {
-    if (isRecordKey(key)) continue;
-    if (key === 'note' || key.endsWith('_note')) {
-      if (typeof v[key] !== 'string') c.fail('CONFIG_FIELD_TYPE', `config.scene.${key}`, `is ${show(v[key])}; an annotation is a string`);
-      continue;
-    }
-    c.fail('CONFIG_KEY_KNOWN', `config.scene.${key}`, `is not a field here; scene takes no field — {} is the whole declaration (the figure and its threshold are derived, not chosen) — ${DOORS}`);
-  }
 }
 
 // Keep the turn schema beside the other object key lists read by TY14.
