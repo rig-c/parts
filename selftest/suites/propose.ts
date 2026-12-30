@@ -395,6 +395,12 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
       omittedBust.notes.some(n => n.includes('rigid breastplate')) &&
       JSON.stringify(omittedBust.meshes.skirt) === JSON.stringify(prop.meshes.skirt),
       JSON.stringify(omittedBust.meshes.bodice), 'explicit omission records its reason while keeping the contour and other garment drafts');
+    const dense = readBustLandmarks({ apex_r: [0, 2], apex_l: [3, 4] });
+    const sparse = refusals(() => readBustLandmarks({ apex_r: [, 2], apex_l: [3, 4], cleavage: [2, ,] }));
+    say('PR1764_BUST_POINTS_REQUIRE_BOTH_COORDINATES',
+      dense.apex_r[0] === 0 && sparse?.problems.length === 2 &&
+      sparse.problems.every((p, i) => p.code === 'PROPOSE_BUST_INPUT' && p.object === ['landmarks.apex_r', 'landmarks.cleavage'][i]),
+      JSON.stringify(sparse?.problems), 'zero is finite, but a hole at either index is a missing coordinate');
     say('PR754_BUST_INPUT_REFUSES_BLANK_CONFLICTING_AND_MALFORMED_DECLARATIONS',
       refusals(() => propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, { noBust: '  ' }))?.problems.some(p => p.code === 'PROPOSE_BUST_INPUT') === true &&
       refusals(() => readBustLandmarks({ apex_r: [1, 2], apex_l: [3, NaN] }))?.problems.some(p => p.code === 'PROPOSE_BUST_INPUT') === true &&
