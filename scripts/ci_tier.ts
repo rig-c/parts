@@ -224,6 +224,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/cloth.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
 
   { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-records.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'limb, pad and recomposite record validation and key order' },
   { pattern: 'src/partscheck.ts', suites: ['assemble', 'parts', 'tree'], why: 'check-parts diagnostics owned by assemble and parts' },
   { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'rig', 'build', 'check', 'depth-maps', 'tree'], jobs: ['standalone-tools'], why: 'file inventory shared by check-parts, replacement records, and the parts_input digest of run receipts' },
   { pattern: 'src/partsource.ts', suites: ['part-sources', 'tree'], why: 'part source provenance owned by part-sources' },
@@ -344,6 +345,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/scene-character.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-transform.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-placement.ts', suites: ['scene', 'tree'], why: 'named scene placement query entry' },
+  { pattern: 'src/scene-camera.ts', suites: ['scene', 'requirements', 'tree'], why: 'camera coverage geometry' },
+  { pattern: 'src/scene-idle.ts', suites: ['scene', 'requirements', 'tree'], why: 'idle repeat diagnostics' },
   { pattern: 'src/compose-seams.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
   { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },
   { pattern: 'src/physics-clips.ts', suites: ['scene', 'requirements', 'config', 'chain', 'tree'], why: 'retained clip classification used by compose and its synthetic and sample controls' },
