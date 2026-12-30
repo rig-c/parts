@@ -104,14 +104,16 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       const cases: Array<[Partial<typeof direct>, string, string]> = [
         [{ canvas: Object.create(direct.canvas) }, 'SCENE_FIELD_PRESENT', 'scene.canvas.width'],
         [{ order: sparse }, 'SCENE_FIELD_TYPE', 'scene.order[1]'],
+        // A too-small canvas already fails containment before the extent check.
+        [{ canvas: { ...direct.canvas, width: 1.5 } }, 'SCENE_CHARACTER_INSIDE_CANVAS', 'scene.characters[0] "plain"'],
       ];
-      for (const width of [NaN, Infinity, 1.5, '100' as unknown as number]) {
+      for (const width of [NaN, Infinity, 100.5, '100' as unknown as number]) {
         cases.push([{ canvas: { ...direct.canvas, width } }, 'SCENE_FIELD_TYPE', 'scene.canvas.width']);
       }
       const missed = cases.filter(([over, code, object]) =>
         !refusals(() => run(over))?.problems.some(p => p.code === code && p.object === object));
       say('SC1823_DIRECT_CANVAS_AND_ORDER', build !== null && run({}).rig.skeleton.width === 100 && missed.length === 0,
-        `${missed.length} missed of ${cases.length}`, 'The stage needs explicit dimensions and the order walk needs an entry at every index.');
+        `${missed.length} missed of ${cases.length}: ${missed.map(([, code, field]) => code + " " + field).join(", ")}`, 'The stage needs explicit dimensions and the order walk needs an entry at every index.');
     }
     const two = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       canvas: { width: 100, height: 60 },

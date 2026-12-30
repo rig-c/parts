@@ -5,7 +5,25 @@ import { type RequirementsFile } from './requirements.ts';
 import { type RigSpec } from './rig.ts';
 import type { CharacterBuild } from './scene-character.ts';
 
-type SceneNames = typeof import('./scene-input.ts') & typeof import('./scene-character.ts') & typeof import('./config.ts');
+interface RequirementNames {
+  ROOT_BONE: typeof import('./config.ts').ROOT_BONE;
+  PLATE: typeof import('./scene-input.ts').PLATE;
+  prefixed: typeof import('./scene-input.ts').prefixed;
+}
+
+interface ComposedNames {
+  ROOT_BONE: typeof import('./config.ts').ROOT_BONE;
+  CONSTRAINT_BONE_FIELDS: typeof import('./config.ts').CONSTRAINT_BONE_FIELDS;
+  PREFIX_SEP: typeof import('./scene-input.ts').PREFIX_SEP;
+  IMAGE_SEP: typeof import('./scene-input.ts').IMAGE_SEP;
+  PLATE: typeof import('./scene-input.ts').PLATE;
+  PLATE_IMAGE: typeof import('./scene-input.ts').PLATE_IMAGE;
+  plateImageName: typeof import('./scene-input.ts').plateImageName;
+  isRecord: typeof import('./scene-input.ts').isRecord;
+  show: typeof import('./scene-input.ts').show;
+  animationsOf: typeof import('./scene-character.ts').animationsOf;
+}
+
 type Attachment = Record<string, unknown>;
 
 // ---------------------------------------------------------------------------
@@ -20,7 +38,7 @@ type Attachment = Record<string, unknown>;
  * left to `check`'s own `REQUIREMENTS_RESOLVES`, which names it in its words.
  */
 export function checkRequirementPrefixes(
-  { ROOT_BONE, PLATE, prefixed }: Pick<SceneNames, 'ROOT_BONE' | 'PLATE' | 'prefixed'>,
+  { ROOT_BONE, PLATE, prefixed }: RequirementNames,
   file: RequirementsFile, builds: readonly CharacterBuild[], plate: boolean, plates: readonly string[] = []): Problem[] {
   const out: Problem[] = [];
   const bare = {
@@ -76,7 +94,7 @@ export function checkRequirementPrefixes(
  * Images are held to `<id>.` the same way.
  */
 export function findUnprefixedNames(
-  { ROOT_BONE, CONSTRAINT_BONE_FIELDS, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, plateImageName, isRecord, show, animationsOf }: Pick<SceneNames, 'ROOT_BONE' | 'CONSTRAINT_BONE_FIELDS' | 'PREFIX_SEP' | 'IMAGE_SEP' | 'PLATE' | 'PLATE_IMAGE' | 'plateImageName' | 'isRecord' | 'show' | 'animationsOf'>,
+  { ROOT_BONE, CONSTRAINT_BONE_FIELDS, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, plateImageName, isRecord, show, animationsOf }: ComposedNames,
   rig: RigSpec, motion: MotionSpec, ids: readonly string[], plate: boolean, plates: readonly string[] = [], sceneAnimations: readonly string[] = []): string[] {
   const bad: string[] = [];
   const hasPrefix = (n: unknown): boolean => typeof n === 'string' && ids.some((id) => n.startsWith(`${id}${PREFIX_SEP}`) && n.length > id.length + 1);

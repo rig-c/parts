@@ -10,6 +10,15 @@ import { type ResolvedSceneCamera, type SceneCameraSample } from './sceneclips.t
 import { type CameraBox, type CameraFrameReport, type SceneCameraReport, cameraViewport, cameraPoint, cameraCorners, backdropQuad, cameraEdgeOverruns, nonopaqueSourceTexel } from './scene-camera.ts';
 import type { ComposedScene } from './scene.ts';
 
+interface CameraInputs {
+  IDLE_FPS: typeof import('./check.ts').IDLE_FPS;
+  PREFIX_SEP: typeof import('./scene-input.ts').PREFIX_SEP;
+  PLATE: typeof import('./scene-input.ts').PLATE;
+  PLATE_IMAGE: typeof import('./scene-input.ts').PLATE_IMAGE;
+  plateImageName: typeof import('./scene-input.ts').plateImageName;
+  show: typeof import('./scene-input.ts').show;
+}
+
 export interface CameraEvidence {
   report: SceneCameraReport;
   files: ReadonlyMap<string, string>;
@@ -55,7 +64,7 @@ export function packedFileHash(show: typeof import('./scene-input.ts').show, bui
 }
 
 export function measureSceneCamera(
-  { IDLE_FPS, PREFIX_SEP, PLATE, PLATE_IMAGE, plateImageName, show }: Pick<typeof import('./scene-input.ts'), 'PREFIX_SEP' | 'PLATE' | 'PLATE_IMAGE' | 'plateImageName' | 'show'> & { IDLE_FPS: typeof import('./check.ts').IDLE_FPS },
+  { IDLE_FPS, PREFIX_SEP, PLATE, PLATE_IMAGE, plateImageName, show }: CameraInputs,
   build: string, composed: ComposedScene, camera: ResolvedSceneCamera): CameraEvidence {
   const stage = composed.rig.skeleton;
   const ids = composed.report.characters.map(c => c.id);
