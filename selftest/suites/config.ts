@@ -62,6 +62,23 @@ function runConfigSuite(
 ): number {
   section('config: the character config loader');
   const { say, bad } = counter();
+  const duplicateDir = temp('config-duplicate');
+  try {
+    const file = join(duplicateDir, 'config.json');
+    const clean = minimalConfig();
+    const text = JSON.stringify(clean);
+    writeFileSync(file, text);
+    const loaded = loadConfig(file);
+    writeFileSync(file, '{"k\\u0065y":"discarded",' + text.slice(1));
+    const duplicate = refusals(() => loadConfig(file));
+    say(
+      'CF1793_CONFIG_FILE_KEYS_ARE_UNIQUE_AFTER_DECODING',
+      loaded.key === clean.key && codes(duplicate) === 'CONFIG_KEY_UNIQUE config' &&
+        duplicate?.problems[0].detail.includes('"key" 2 times') === true,
+      `single key ${loaded.key}, escaped duplicate ${codes(duplicate)}`,
+      'a conflicting first key would disappear before validation if only the parsed object were read',
+    );
+  } finally { rmSync(duplicateDir, { recursive: true, force: true }); }
   {
     const own = minimalConfig();
     const inherited = Object.create({ key: own.key });

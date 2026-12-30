@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
-  buildGateLines, causeLines, chainLagWindows, chainLine, gateGreen, packEdgeProblems, type PackMode,
+  barsNotMet, checkBarOutcomes, requirementsNotPass, buildGateLines, causeLines, chainLagWindows, chainLine, gateGreen, packEdgeProblems, type PackMode,
   type PageEdges, parsePackLines, readRigcEntry, RIGC_ENTRY_VERSION, rigcFailed,
 } from '../../src/check.ts';
 import { lagStep, readSine } from '../../src/instruments.ts';
@@ -12,6 +12,34 @@ import { failLine as printedFailLine, type Problem } from '../../src/errors.ts';
 import { ENTRY_FIXTURE_SPINE_CORE, SPINE_CORE, codes, refusals, suiteRigc, temp } from '../../selftest.ts';
 
 function runCheckGateChainCases(say: ReturnType<typeof counter>['say']): void {
+  const gate = { gate_spine_html_green: true };
+  const clean = { ...gate, seam_mean: 0, seam_px_over_40: 0 };
+  const seams = [
+    { ...gate, seam_mean: 0 },
+    { ...clean, seam_mean: NaN },
+    { ...clean, seam_frame_scale: Infinity, seam_px_over_40: 100000 },
+    { ...clean, seam_px_over_40: -Infinity },
+    { ...clean, sets: { alt: { seam_mean: 0, seam_px_over_40: NaN } } },
+  ].map(fig => barsNotMet(fig).join(','));
+  say(
+    'CK1793_SEAM_REQUIRES_COMPLETE_FINITE_READINGS',
+    barsNotMet(clean).length === 0 && checkBarOutcomes(gate, {}).seam.status === 'SKIP' &&
+      seams.every(name => name === 'seam'),
+    `legacy scale omitted, missing count / NaN / infinite scale / negative infinity / alternate -> ${JSON.stringify(seams)}`,
+    'absence of parts may skip the bar, but a partial reading or unordered comparison cannot clear it',
+  );
+  const pass = { status: 'PASS' };
+  const inherited = Object.create(pass);
+  const failed = requirementsNotPass({ requirements: { lines: { valid: pass, grip: inherited } } });
+  const blink = (line: unknown) => checkBarOutcomes({ ...gate, BLINK_NO_HOLE: line }, {}).BLINK_NO_HOLE.status;
+  say(
+    'CK1793_ONLY_OWN_VERDICTS_CAN_PASS',
+    barsNotMet(Object.create(gate)).join(',') === 'gate' && barsNotMet(gate).length === 0 &&
+      blink(pass) === 'PASS' && blink(inherited) === 'FAIL' && failed.join(',') === 'grip' &&
+      barsNotMet({ ...gate, BLINK_NO_HOLE: { status: 'PAS' } }).join(',') === 'BLINK_NO_HOLE',
+    `own blink ${blink(pass)}, inherited blink ${blink(inherited)}, unmet requirements ${failed.join(',')}`,
+    'a prototype cannot certify a report, and a corrupt verdict is not an unmeasured line',
+  );
   const tenFailed = '  ..    49 assertions: 23 measured (13 passed, 10 failed), 26 skipped';
   const pack = parsePackLines(['  ..    pack: skeleton.png 1024x2048, 21 region(s), 49.2% covered, padding 2']);
   say(
