@@ -826,6 +826,36 @@ export function runRigSuite(dependencies: RigSuiteDependencies): number {
     );
   }
 
+  {
+    const cfg = rigCfg();
+    const follow = { type: 'transform' as const, name: 'track', bones: ['eye'], source: 'body' };
+    cfg.constraints = [follow];
+    const valid = buildRig(cfg, rigParts(), rigImages());
+    const plant = { ...follow };
+    Reflect.deleteProperty(plant, 'source');
+    Object.setPrototypeOf(plant, { source: follow.source });
+    cfg.constraints = [plant];
+    const inherited = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    Reflect.deleteProperty(cfg.constraints, '0');
+    const sparse = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    say('RG1817_OWN_CONSTRAINT_FIELDS',
+      valid.rig.constraints?.[0].source === follow.source &&
+      inherited?.problems.some(p => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'config.constraints[0].source') === true &&
+      sparse?.problems.some(p => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'config.constraints[0]') === true,
+      `inherited -> ${codes(inherited)}, hole -> ${codes(sparse)}`,
+      'Constraint resolution must see the same own values as the serialized rig.');
+  }
+  {
+    const cfg = parseConfig(explicitFixture().config);
+    const mesh = cfg.meshes.cloth;
+    if (!('explicit' in mesh) || !mesh.explicit.weights) throw new Error('expected explicit cloth bindings');
+    const valid = buildRig(cfg, rigParts(), rigImages());
+    Reflect.deleteProperty(mesh.explicit.weights[0], '0');
+    const error = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    say('RG1817_DENSE_WEIGHTS', valid.rig.slots.some(s => s.name === 'cloth') &&
+      error?.problems.some(p => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'config.meshes.cloth.explicit.weights[0][0]') === true,
+      codes(error), 'A hole must be named before binding reads its bone.');
+  }
   const directPlants: Array<[string, (cfg: CharacterConfig) => void, string, string]> = [
     ['EMPTY_NAME', cfg => { cfg.bones.push({ name: '', parent: 'root', at: [1, 2] }); }, 'CONFIG_FIELD_TYPE', 'config.bones[3].name'],
     ['INHERITED_REGION', cfg => { cfg.regions = Object.create(cfg.regions); }, 'RIG_PART_ATTACHED', 'part "eye"'],

@@ -260,6 +260,21 @@ export function runBuildSuite({
       ],
     };
     writeAssembleFixture(dir, moving);
+    {
+      const frame = { ...fixtureInput(dir), seamRule: 'near-white' as const };
+      const valid = assemble(frame);
+      for (const key of ['rigScale', 'headBox'] as const) {
+        for (const inherited of [false, true]) {
+          const plant = { ...frame };
+          Reflect.deleteProperty(plant, key);
+          if (inherited) Object.setPrototypeOf(plant, { [key]: frame[key] });
+          const error = refusals(() => assemble(plant));
+          say(`BU1817_FRAME_${key}_${inherited ? 'INHERITED' : 'ABSENT'}`,
+            valid.parts.parts.length > 0 && error?.problems.some(p => p.code === 'ASSEMBLE_FIELD_PRESENT' && p.object === `assemble.${key}`) === true,
+            `${key} -> ${codes(error)}`, 'Direct assembly needs its own frame before any crop or resize.');
+        }
+      }
+    }
     writeFileSync(join(dir, 'still.json'), `${JSON.stringify(assembleConfig(), null, 2)}\n`);
     writeFileSync(join(dir, 'wrongtag.json'), `${JSON.stringify(assembleConfig({ plan: [...PLAN, ['wings', 'head', 'wings']] }), null, 2)}\n`);
 
