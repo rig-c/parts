@@ -1,4 +1,16 @@
+import { motionSeamProblems, type MotionSeamDeclaration } from './motionseams.ts';
 import {
+  type MotionRootSetupRow,
+  type StressPlan,
+  foldBonesTextWith,
+  foldsLineWith,
+  levelFeetWith,
+  stressPlanWith,
+  stressLineWith,
+  motionSeamSelectionWith,
+  chainsCarryingWith,
+  weightStepTextWith,
+  edgeBonesTextWith,
   readFigurePairOpeningsWithRenderer,
   SEAM_MEAN_BAR,
   SEAM_PX_BAR,
@@ -30,18 +42,14 @@ import {
   type FoldsLine,
   type FoldingMesh,
   readFoldSets,
-  foldsLine,
   type LevelFoot,
   type LevelLine,
-  levelFeet,
   type LevelReading,
   levelLine,
   STRESS_TAGS,
   STRESS_SCRATCH,
   readStressSets,
-  stressPlan,
   stressAnimations,
-  stressLine,
   type LimbLine,
   rigTurnTwin,
   limbLine,
@@ -70,7 +78,6 @@ import {
   readMotionSeamBackground,
   motionSeamRequired,
   publishMotionSeamCells,
-  motionSeamSelection,
   motionRootDrawOrderReader,
   type MotionSeamWorldRow,
   motionSeamWorlds,
@@ -84,7 +91,6 @@ import {
   inputFileRecord,
   skip,
   boundBones,
-  chainsCarrying,
   boneTrackOf,
   sameViewport,
   geometryProblem,
@@ -92,8 +98,6 @@ import {
   readGeometry,
   attachmentPoses,
   type StepBinding,
-  weightStepText,
-  edgeBonesText,
 } from './check-motion.ts';
 export {
   SEAM_MEAN_BAR,
@@ -125,13 +129,10 @@ export {
   meshPhysicsConstraints,
   FOLD_GROUPS_SHOWN,
   FOLD_TRIANGLES_SHOWN,
-  foldBonesText,
-  foldsLine,
   type LevelFoot,
   type LevelWorst,
   type LevelRow,
   type LevelLine,
-  levelFeet,
   drawingTurn,
   boneTurn,
   type LevelReading,
@@ -144,9 +145,7 @@ export {
   readStressSets,
   type StressPart,
   type StressPlan,
-  stressPlan,
   stressAnimations,
-  stressLine,
   type LimbRow,
   type LimbLine,
   limbLine,
@@ -189,8 +188,6 @@ export {
   readMotionSeamCellSidecar,
   publishMotionSeamCells,
   motionSeamRequiredLine,
-  motionSeamPairs,
-  motionSeamSelection,
   openingOverFloor,
   frameRuns,
   type MotionSeamPlant,
@@ -217,12 +214,9 @@ export {
   figureOpeningWarnText,
   figureOpeningLines,
   inputFileRecord,
-  chainsCarrying,
   boneTrackOf,
   readGeometry,
   attachmentPoses,
-  weightStepText,
-  edgeBonesText,
   streamMotionSeamCellSidecar,
   hashMotionSeamCellSidecar,
   writeMotionSeamCellSidecar,
@@ -378,11 +372,11 @@ import {
   type WorldBox,
 } from './instruments.ts';
 import { type AlternatePartsRecord, FRONT_SUFFIX, partImageReference, type PartRecord, type PartsFile, readParts } from './parts.ts';
-import { ARM_SPLIT_MIGRATION, poseRigBonesForDrawn, type RigBone, SETS_FILE } from './rig.ts';
+import { writtenShares, ARM_SPLIT_MIGRATION, poseRigBonesForDrawn, type RigBone, SETS_FILE } from './rig.ts';
 import { type CharacterConfig, contourRegionsOf, ROOT_BONE, loadConfigWithBytes, type Point } from './config.ts';
 import { GRID } from './contour.ts';
 import { regionBandSite, regionWeight, type RegionBandSite } from './localweights.ts';
-import { requirementAnimations, aimLine, contactLine, declareConsumerDriven, followLine, forceMix, mutedLine, mutedOnly, placeTargets, type Poses, rangeLine, readRequirements, type RequirementLine, type RequirementsFile, type VisibleSwayRequest, requirementProblem, type RequirementsSummary, requirementsSummary, resolveRequirements, rigFacts, placedArt, seamOverMotionRequired, type PosedAttachment, resolveSeams, type SeamFrame, seamLine, type SeamPair, stretchRequirementLine } from './requirements.ts';
+import { type MayFold, requirementAnimations, aimLine, contactLine, declareConsumerDriven, followLine, forceMix, mutedLine, mutedOnly, placeTargets, type Poses, rangeLine, readRequirements, type RequirementLine, type RequirementsFile, type VisibleSwayRequest, requirementProblem, type RequirementsSummary, requirementsSummary, resolveRequirements, rigFacts, placedArt, seamOverMotionRequired, type PosedAttachment, resolveSeams, type SeamFrame, seamLine, type SeamPair, stretchRequirementLine } from './requirements.ts';
 import { type RigSpec as RigcRigSpec } from '@rig-c/core/rig';
 import { expandStops } from '@rig-c/core/stop';
 import { ENVIRONMENT_SPEC, EnvironmentError, environmentResponse, readEnvironmentSchedule } from '@rig-c/core/environment';
@@ -3487,6 +3481,69 @@ export function besideIdleLine(names: readonly string[], level = false, skipsKey
   if (names.length === 0) return null;
   const readers = level ? `${FOLD_LINE} reads each for folds and ${LEVEL_LINE} for how far the feet turn${skipsKeyedAnimations ? ' in the remaining keyed animations' : ''}` : `${FOLD_LINE} reads each for folds`;
   return `beside the idle: ${names.length} animation(s), ${names.join(', ')} — built and gated by rigc with the rig; ${readers}, every other bar here reads the idle`;
+}
+
+// These dependencies reach check through rig or requirements. Supply them at
+// call time so the motion readers can load independently of the check stage.
+export function foldBonesText(rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, frame: number, triangles: readonly number[], context?: WeightStepContext): string {
+  return foldBonesTextWith(edgeBonesText, weightStepText, rig, motion, slot, attachment, frame, triangles, context);
+}
+
+export function foldsLine(
+  named: readonly string[],
+  fps: number,
+  physicsLeftOut: number,
+  readings: ReadonlyMap<string, readonly FoldingMesh[]>,
+  mayFold: readonly MayFold[],
+  requirementsPath: string | null,
+  problems: Problem[],
+  readingsWithoutPhysics: ReadonlyMap<string, readonly FoldingMesh[]> = readings,
+  rig: Record<string, unknown> = {},
+  physicsList: readonly LoopPhysics[] = [],
+  motion: Record<string, unknown> = {},
+  context?: WeightStepContext,
+  slotParts?: ReadonlyMap<string, string>,
+  physicsOffSkipped: readonly string[] = [],
+): FoldsLine {
+  return foldsLineWith(foldBonesText, named, fps, physicsLeftOut, readings, mayFold, requirementsPath, problems, readingsWithoutPhysics, rig, physicsList, motion, context, slotParts, physicsOffSkipped);
+}
+
+export function levelFeet(parts: PartsFile, rig: Record<string, unknown>): LevelFoot[] {
+  return levelFeetWith(partsTagged, FEET_TAGS, parts, rig);
+}
+
+export function stressPlan(rig: Record<string, unknown>, motion: Record<string, unknown>, parts: readonly PartRecord[]): StressPlan {
+  return stressPlanWith(chainsCarrying, rig, motion, parts);
+}
+
+export function stressLine(plan: StressPlan, geometry: (animation: string) => IdleGeometry, problems: Problem[]): JudgementLine {
+  return stressLineWith(stretchFigures, stretchSeverity, plan, geometry, problems);
+}
+
+/**
+ * The neighbour pairs the inputs declare, in their order: each limb's
+ * consecutive segments (`parts.json`'s limb records, by segment), then each
+ * `seam` requirement's part and neighbour, then explicit parts and requirements motion_seams, then proven roots when rig.json is supplied. A pair named twice, in either
+ * order, is one pair with both declarations.
+ */
+export function motionSeamPairs(parts: PartsFile, seams: ReadonlyArray<{ name: string; part: string; neighbour: string }>, rig?: Record<string, unknown>, readSetup?: (candidates: readonly MotionSeamPair[]) => readonly MotionRootSetupRow[], requirementsMotionSeams?: readonly MotionSeamDeclaration[]): MotionSeamPair[] {
+  return motionSeamSelection(parts, seams, rig, readSetup, requirementsMotionSeams).pairs;
+}
+
+export function motionSeamSelection(parts: PartsFile, seams: ReadonlyArray<{ name: string; part: string; neighbour: string }>, rig?: Record<string, unknown>, readSetup?: (candidates: readonly MotionSeamPair[]) => readonly MotionRootSetupRow[], requirementsMotionSeams?: readonly MotionSeamDeclaration[]): MotionSeamSelection {
+  return motionSeamSelectionWith(motionSeamProblems, partsTagged, ROOT_BONE, parts, seams, rig, readSetup, requirementsMotionSeams);
+}
+
+export function chainsCarrying(rig: Record<string, unknown>, motion: Record<string, unknown>, part: string): { found: string[][]; bound: Set<string> } {
+  return chainsCarryingWith(chainFigures, rig, motion, part);
+}
+
+export function weightStepText(rig: Record<string, unknown>, slot: string, attachment: string, vertices: readonly number[], context?: WeightStepContext): string {
+  return weightStepTextWith(loadConfigWithBytes, writtenShares, rig, slot, attachment, vertices, context);
+}
+
+export function edgeBonesText(rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, edge: readonly number[]): string {
+  return edgeBonesTextWith(chainFigures, rig, motion, slot, attachment, edge);
 }
 
 export function readFigurePairOpenings(

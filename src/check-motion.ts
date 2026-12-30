@@ -9,16 +9,15 @@ import { unsafeSegmentReason } from './outputpaths.ts';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { type BoneTransform, computeExactFrameTransforms, cropToSpineY, normaliseDegrees, toBoneLocal } from './coords.ts';
 import { capBox, inDisc } from './limbs.ts';
-import { motionSeamProblems, type MotionSeamDeclaration } from './motionseams.ts';
+import type { MotionSeamDeclaration } from './motionseams.ts';
 import { seamPoseFrame, seamStaticRange, type SeamPoseAtWorst } from './motionseampose.ts';
 import { type Problem, refuseIfAny } from './errors.ts';
-import { type GeometryPose, type MeshRest, type BoneTrack, type BoneWorld, chainFigures, FEET_TAGS, partsTagged, type StretchAt, stretchFigures, stretchSeverity } from './instruments.ts';
-import { type LimbRecord, type PartRecord, type PartsFile } from './parts.ts';
-import { writtenShares } from './rig.ts';
+import type { GeometryPose, MeshRest, BoneTrack, BoneWorld, StretchAt } from './instruments.ts';
+import type { LimbRecord, PartRecord, PartsFile } from './parts.ts';
 import { TURN_BONE, turnConstraintName, turnTwin } from './turn.ts';
-import { ROOT_BONE, loadConfigWithBytes, type Point } from './config.ts';
+import type { Point } from './config.ts';
 import { influences, meshLimits, type Segment, type Influence, type InfluenceLimits } from './weights.ts';
-import { type MayFold, type PosedAttachment } from './requirements.ts';
+import type { MayFold, PosedAttachment } from './requirements.ts';
 import { RIG_BONE_INHERIT, type RigSpec as RigcRigSpec } from '@rig-c/core/rig';
 import { expandStops } from '@rig-c/core/stop';
 import { ART_ALPHA } from './mesh.ts';
@@ -773,7 +772,10 @@ export const FOLD_TRIANGLES_SHOWN = 6;
  * the skin does not hold, a mesh with no triangle table, or a triangle the table does not reach is said rather than
  * guessed.
  */
-export function foldBonesText(rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, frame: number, triangles: readonly number[], context?: WeightStepContext): string {
+export function foldBonesTextWith(
+  edgeBonesText: typeof import('./check.ts').edgeBonesText,
+  weightStepText: typeof import('./check.ts').weightStepText,
+  rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, frame: number, triangles: readonly number[], context?: WeightStepContext): string {
   const head = `at worst frame ${frame}`;
   if (triangles.length === 0) return `${head} rigc lists no folded triangle`;
   const skins = isRecord(rig.skins) ? rig.skins : {};
@@ -840,7 +842,8 @@ export function foldBonesText(rig: Record<string, unknown>, motion: Record<strin
  * folded triangles, the bones their vertices weigh most ({@link foldBonesText},
  * read off `rig` and `motion`).
  */
-export function foldsLine(
+export function foldsLineWith(
+  foldBonesText: typeof import('./check.ts').foldBonesText,
   named: readonly string[],
   fps: number,
   physicsLeftOut: number,
@@ -992,7 +995,10 @@ export interface LevelLine {
 }
 
 /** The `footwear` parts the line reads (module comment above {@link LEVEL_LINE}), in parts.json's order: each on a slot of its name whose bone has a parent. */
-export function levelFeet(parts: PartsFile, rig: Record<string, unknown>): LevelFoot[] {
+export function levelFeetWith(
+  partsTagged: typeof import('./instruments.ts').partsTagged,
+  FEET_TAGS: typeof import('./instruments.ts').FEET_TAGS,
+  parts: PartsFile, rig: Record<string, unknown>): LevelFoot[] {
   const slots = (Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord);
   const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord);
   const out: LevelFoot[] = [];
@@ -1202,7 +1208,9 @@ export interface StressPlan {
  * off that chain — neither a link nor under one — with their vertex counts
  * and largest weight, read off `rig.json`'s default skin.
  */
-export function stressPlan(rig: Record<string, unknown>, motion: Record<string, unknown>, parts: readonly PartRecord[]): StressPlan {
+export function stressPlanWith(
+  chainsCarrying: typeof import('./check.ts').chainsCarrying,
+  rig: Record<string, unknown>, motion: Record<string, unknown>, parts: readonly PartRecord[]): StressPlan {
   const read: StressPart[] = [];
   const notRead: StressPlan['notRead'] = [];
   const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord).filter((b) => typeof b.name === 'string');
@@ -1285,7 +1293,10 @@ function roundStress(x: number): number {
  * the part, the link and turn, the edge, and the bones off the chain. SKIP,
  * with every part's reason, when no handwear part is read.
  */
-export function stressLine(plan: StressPlan, geometry: (animation: string) => IdleGeometry, problems: Problem[]): JudgementLine {
+export function stressLineWith(
+  stretchFigures: typeof import('./instruments.ts').stretchFigures,
+  stretchSeverity: typeof import('./instruments.ts').stretchSeverity,
+  plan: StressPlan, geometry: (animation: string) => IdleGeometry, problems: Problem[]): JudgementLine {
   if (plan.read.length === 0) return skip(plan.notRead.map((n) => `"${n.part}": ${n.reason}`).join('; '));
   const rows: Array<Record<string, unknown>> = [];
   let worst: { part: string; link: string; turn: number; reading: number } | null = null;
@@ -2192,18 +2203,12 @@ export function motionSeamRequiredLine(r: MotionSeamRequired): string {
   return `${MOTION_SEAM_LINE} required: ${r.status} — ${r.pairs.length} declared pair(s) (${classes}), ${frames} pair-frame(s) read, every frame of every animation: ${r.failed === 0 ? '0 background px on every frame' : `${r.failed} refusal(s)`}, bar 0 px (rigc gapOpen, no floor; seam_over_motion.required: true)`;
 }
 
-/**
- * The neighbour pairs the inputs declare, in their order: each limb's
- * consecutive segments (`parts.json`'s limb records, by segment), then each
- * `seam` requirement's part and neighbour, then explicit parts and requirements motion_seams, then proven roots when rig.json is supplied. A pair named twice, in either
- * order, is one pair with both declarations.
- */
-export function motionSeamPairs(parts: PartsFile, seams: ReadonlyArray<{ name: string; part: string; neighbour: string }>, rig?: Record<string, unknown>, readSetup?: (candidates: readonly MotionSeamPair[]) => readonly MotionRootSetupRow[], requirementsMotionSeams?: readonly MotionSeamDeclaration[]): MotionSeamPair[] {
-  return motionSeamSelection(parts, seams, rig, readSetup, requirementsMotionSeams).pairs;
-}
-
 /** Complete selection: a valid zero setup band is named separately, never a fabricated pair or PASS. */
-export function motionSeamSelection(parts: PartsFile, seams: ReadonlyArray<{ name: string; part: string; neighbour: string }>, rig?: Record<string, unknown>, readSetup?: (candidates: readonly MotionSeamPair[]) => readonly MotionRootSetupRow[], requirementsMotionSeams?: readonly MotionSeamDeclaration[]): MotionSeamSelection {
+export function motionSeamSelectionWith(
+  motionSeamProblems: typeof import('./motionseams.ts').motionSeamProblems,
+  partsTagged: typeof import('./instruments.ts').partsTagged,
+  ROOT_BONE: typeof import('./config.ts').ROOT_BONE,
+  parts: PartsFile, seams: ReadonlyArray<{ name: string; part: string; neighbour: string }>, rig?: Record<string, unknown>, readSetup?: (candidates: readonly MotionSeamPair[]) => readonly MotionRootSetupRow[], requirementsMotionSeams?: readonly MotionSeamDeclaration[]): MotionSeamSelection {
   const out: MotionSeamPair[] = [];
   const unmeasuredRoots: MotionUnmeasuredRoot[] = [];
   const add = (a: string, b: string, declared: string, joint?: string): void => {
@@ -2231,7 +2236,7 @@ export function motionSeamSelection(parts: PartsFile, seams: ReadonlyArray<{ nam
     refuseIfAny(motionSeamProblems(requirementsMotionSeams, new Set(parts.parts.map(p => p.name)), 'requirements.motion_seams', 'REQUIREMENTS_RESOLVES'));
     requirementsMotionSeams.forEach((r, i) => add(r.part, r.neighbour, `requirements.motion_seams[${i}]`));
   }
-  const candidates = rig === undefined ? [] : motionRootCandidates(parts, rig);
+  const candidates = rig === undefined ? [] : motionRootCandidates(partsTagged, ROOT_BONE, parts, rig);
   const selected: MotionSeamPair[] = [];
   if (candidates.length > 0) {
     const rows = readSetup?.(candidates);
@@ -2272,7 +2277,7 @@ export function motionSeamSelection(parts: PartsFile, seams: ReadonlyArray<{ nam
  * establish candidates; stock setup alpha overlap selects all matching drawings.
  * No body provenance means legacy input, not proof of closed body-root seams.
  */
-function motionRootCandidates(parts: PartsFile, rig: Record<string, unknown>): MotionSeamPair[] {
+function motionRootCandidates(partsTagged: typeof import('./instruments.ts').partsTagged, ROOT_BONE: typeof import('./config.ts').ROOT_BONE, parts: PartsFile, rig: Record<string, unknown>): MotionSeamPair[] {
   const limbs = [...new Set(parts.parts.flatMap(p => p.limb === undefined ? [] : [p.limb.name]))];
   // Root-free inputs keep the old selector without inspecting irrelevant body bindings.
   if (limbs.length === 0) return [];
@@ -3307,7 +3312,9 @@ export function boundBones(rig: Record<string, unknown>, part: string, attachmen
  * rotate-keyed links, each under the one before at one period). Each chain is
  * its links' names from the root, once, in the order the leaves find them.
  */
-export function chainsCarrying(rig: Record<string, unknown>, motion: Record<string, unknown>, part: string): { found: string[][]; bound: Set<string> } {
+export function chainsCarryingWith(
+  chainFigures: typeof import('./instruments.ts').chainFigures,
+  rig: Record<string, unknown>, motion: Record<string, unknown>, part: string): { found: string[][]; bound: Set<string> } {
   const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord).filter((b) => typeof b.name === 'string');
   const parent = new Map(bones.map((b) => [String(b.name), typeof b.parent === 'string' ? b.parent : null]));
   const bound = boundBones(rig, part);
@@ -3485,7 +3492,7 @@ export function attachmentPoses(path: string, frames: number): Array<Map<string,
 export type StepBinding = { bone: string; x: number; y: number; weight: number };
 
 /** Recover only a replay that reproduces every written share on the named vertices. */
-function weightCutReplay(rig: Record<string, unknown>, part: string, rows: ReadonlyMap<number, StepBinding[]>, context?: WeightStepContext): { raw: Map<number, Influence[]>; limits: InfluenceLimits } | null {
+function weightCutReplay(loadConfigWithBytes: typeof import('./config.ts').loadConfigWithBytes, writtenShares: typeof import('./rig.ts').writtenShares, rig: Record<string, unknown>, part: string, rows: ReadonlyMap<number, StepBinding[]>, context?: WeightStepContext): { raw: Map<number, Influence[]>; limits: InfluenceLimits } | null {
   if (context?.config === undefined || context.stage === undefined) return null;
   try {
     const loaded = loadConfigWithBytes(context.config.path);
@@ -3534,7 +3541,10 @@ function weightCutReplay(rig: Record<string, unknown>, part: string, rows: Reado
 }
 
 /** Show the first differing bone per edge in written-share order; a cut cause needs a matching production replay. */
-export function weightStepText(rig: Record<string, unknown>, slot: string, attachment: string, vertices: readonly number[], context?: WeightStepContext): string {
+export function weightStepTextWith(
+  loadConfigWithBytes: typeof import('./config.ts').loadConfigWithBytes,
+  writtenShares: typeof import('./rig.ts').writtenShares,
+  rig: Record<string, unknown>, slot: string, attachment: string, vertices: readonly number[], context?: WeightStepContext): string {
   const skins = isRecord(rig.skins) ? rig.skins : {};
   const skin = isRecord(skins.default) ? skins.default : {};
   const onSlot = isRecord(skin[slot]) ? skin[slot] : {};
@@ -3563,7 +3573,7 @@ export function weightStepText(rig: Record<string, unknown>, slot: string, attac
     }
   }
   if (steps.length === 0) return '';
-  const replay = weightCutReplay(rig, slot, rows, context);
+  const replay = weightCutReplay(loadConfigWithBytes, writtenShares, rig, slot, rows, context);
   let madeByCut = false;
   const text = steps.map((step) => {
     const observed = `edge ${step.a}-${step.b} bone "${step.bone}": vertex ${step.a} share ${step.aShare}, vertex ${step.b} share ${step.bShare}`;
@@ -3599,7 +3609,9 @@ export function weightStepText(rig: Record<string, unknown>, slot: string, attac
  * the bones on none. A mesh with no weights rides its slot's bone, and an attachment the skin does not hold, or a
  * vertex its weights do not reach, is said rather than guessed.
  */
-export function edgeBonesText(rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, edge: readonly number[]): string {
+export function edgeBonesTextWith(
+  chainFigures: typeof import('./instruments.ts').chainFigures,
+  rig: Record<string, unknown>, motion: Record<string, unknown>, slot: string, attachment: string, edge: readonly number[]): string {
   const skins = isRecord(rig.skins) ? rig.skins : {};
   const skin = isRecord(skins.default) ? skins.default : {};
   const onSlot = isRecord(skin[slot]) ? skin[slot] : {};
