@@ -156,9 +156,9 @@ import { artCoverage, ART_ALPHA, latticeCells, latticeMesh, latticeStray, ONE_LO
 import { bindFaceSurfaceDeform, CONTROL_SUFFIX, controlledBones, idleMotion, type MotionSpec, moveKeysToControls } from './motion.ts';
 import { type AlternateSetMap, FRONT_SUFFIX, PAINTING_RUN, type PartsFile, readFrom, tagOf } from './parts.ts';
 import { waistPairs, waistBand, waistInfluences } from './waist.ts';
-import { pivotWaistMesh, preserveWaistRest, refineWaistMesh, remapWaistDeforms, sharedWaistCopy, storedWorld, waistBottomMesh, waistBottomLayoutOf, type WaistMapping, type WaistPivotRequest } from './waistmesh.ts';
+import { preserveWaistRest, refineWaistMesh, remapWaistDeforms, storedWorld, waistBottomMesh, waistBottomLayoutOf, type WaistMapping, type WaistPivotRequest } from './waistmesh.ts';
 import { readTag } from './tags.ts';
-import { EYE_GROUP_TAGS } from './propose.ts';
+import { EYE_GROUP_TAGS } from './propose-measure.ts';
 import { alphaAbove, crop, pad, type Raster } from './raster/index.ts';
 import { pyRound } from './round.ts';
 import { boneHeat, type HeatDust, heatInfluences, HEAT_LIMITS, heatRow, latticeSilhouette, tracedSilhouette } from './heat.ts';
@@ -171,7 +171,11 @@ import { writtenShares, nothingKeptProblem, latticeShares, roundShares, smoothFo
 import { places, HEAD_UP_BONE, EYE_BONES, type Bone, pt, orderParentsFirst, setupFrames } from './rig-frames.ts';
 import { poseRigBonesForDrawn, deriveAlternateDrawn, spliceFrontSlots, expandAttachmentTracks } from './rig-sets.ts';
 import { detachedRules, applyStops, turnSurfaceMeshes, turnNeighbourMeshes } from './rig-turn.ts';
+import { checkRigConstraints, checkRigDeclarations } from './rig-declarations.ts';
 import { resolveRigInputs } from './rig-inputs.ts';
+import { HEAD_TURN_ROLL_LIMIT, signed4 } from './rig-turn-diagnostics.ts';
+import { RIG_MOTION_REBIND } from './rig-replay.ts';
+import { refuseSharedWaistMotion, withWaistPivot, withWaistSharedCopy } from './rig-waist.ts';
 
 export { PAD, type RigBone, type WeightEntry, type MeshAttachment, type RegionAttachment, type RigSpec, type DetachedRule, type TurnRow, IDLE_KEYS, type IdleKeys, DEFAULT_IDLE_KEYS, idleKeysOf, isIdleKeys, type RigCommand, IDLE_DRIVES_MESHES_WHY, SETS_SPEC, SETS_FILE, type AttachmentSetsFile, type RigOutput, STILL_SUFFIX } from './rig-model.ts';
 export { writtenShares, nothingKeptProblem, latticeShares, roundShares, FORK_SMOOTH_PASSES, FORK_SMOOTH_SELF, FORK_SMOOTH_FLOOR, FORK_SMOOTH_MAX_INFLUENCES, smoothForkShares, meshBoundBones, type MeshReport, type InfluenceMeshReport, INFLUENCE_THRESHOLD, influenceReach, influenceFarthest, influenceReachHolds, influenceReachProblem, type LatticeMeshReport, type ContourMeshReport, type RibsRow, type StrayCleared, type AutoMeshReport, opaqueCount } from './rig-mesh.ts';
@@ -180,14 +184,8 @@ export { poseRigBonesForDrawn, deriveAlternateDrawn, blinkHoldProblems } from '.
 export { detachedRules, turnNeighbourMeshes } from './rig-turn.ts';
 export { rigJsonText, flattenRig } from './rig-flatten.ts';
 export { ARM_SPLIT_MIGRATION, ARM_SPLIT_REMEDY } from './rig-inputs.ts';
-
-/**
- * Issue #903: midpoint of absolute setup eye-line rolls measured on the public
- * controls (maximum 4.864514437760526 degrees across the five parts examples,
- * dancer and the head-turn demo) and three-quarter (32.106255955117845 degrees).
- * This separates those inputs; it is not an anatomical or visual-quality bar.
- */
-const HEAD_TURN_ROLL_LIMIT = (4.864514437760526 + 32.106255955117845) / 2;
+export { rebindRigMotion } from './rig-replay.ts';
+export { withWaistPivot, withWaistSharedCopy } from './rig-waist.ts';
 
 /**
  * The eye line (issue #239). It exists when parts.json holds an eye on each
@@ -218,12 +216,6 @@ export function eyeLine(parts: PartsFile, eyeBones: ReadonlyMap<string, Point>):
   if (a[0] === b[0]) return { degrees: null, parts: names, none: `${EYE_BONES[0]} ${pt(a)} and ${EYE_BONES[1]} ${pt(b)} share the column x = ${a[0]}, so the eye line has no left-to-right direction to read` };
   // The one derivation of the roll (issue #250): propose's head frame reads the same function on the same origins.
   return { degrees: eyeLineDegrees(a, b, H), parts: [names[0], names[1]] };
-}
-
-/** A fraction as the turn refusals print it: signed, 4 places. */
-function signed4(v: number): string {
-  const r = pyRound(v, 4);
-  return `${r >= 0 ? '+' : '-'}${Math.abs(r).toFixed(4)}`;
 }
 
 /**
@@ -427,13 +419,6 @@ export function draftClothHoldRow(p: PartsFile['parts'][number], image: Raster, 
   return null;
 }
 
-const RIG_MOTION_REBIND = new WeakMap<MotionSpec, (output: RigOutput) => void>();
-
-/** Rebind the generated turn and the animation merge hook to a settled replay's rig. */
-export function rebindRigMotion(output: RigOutput): void {
-  RIG_MOTION_REBIND.get(output.motion)?.(output);
-}
-
 /**
  * Build the rig. `images` holds every parts.json part's PNG by part name.
  * Every problem found is thrown at once, as one `PartsError`. `reduce` runs each
@@ -449,10 +434,12 @@ export function buildWaistPairSource(
   reduce: Reducer = runReduction,
   turnOrderByDeclaration: boolean = true,
 ): RigOutput {
+  checkRigDeclarations(cfg, parts);
   const resolved = resolveRigInputs(cfg, parts, images, from => readFrom(from)?.run === PAINTING_RUN);
   cfg = resolved.cfg;
   const { table, meshSegments, meshSegmentEntries, stills } = resolved;
   const { B, chains, chainLines } = table;
+  checkRigConstraints(cfg, B);
   const configuredAlts = cfg.assemble.alternates ?? [];
   const [W, H] = parts.rig_size;
   const CX = W / 2;
@@ -2450,35 +2437,6 @@ export function expandSetAttachmentKeys(rig: RigSpec, sets: AttachmentSetsFile |
   expandAttachmentTracks(FRONT_SUFFIX, rig, sets, merged);
 }
 
-/** Explicit candidate stage: preserve the ordinary builder and all original topwear bytes. */
-export function withWaistPivot(output: RigOutput, request: WaistPivotRequest): RigOutput {
-  const old = output.rig.skins.default[request.bottom]?.[request.bottom];
-  const top = output.rig.skins.default[request.top]?.[request.top];
-  const oldLm = old !== undefined && 'type' in old ? waistBottomLayoutOf(old) : undefined;
-  const bottomImage = output.images.find(([name]) => name === old?.image)?.[1];
-  const topImage = output.images.find(([name]) => name === top?.image)?.[1];
-  if (old === undefined || !('type' in old) || top === undefined || !('type' in top) || oldLm === undefined || topImage === undefined || bottomImage === undefined) throw new PartsError([{ code: 'RIG_WAIST_PIVOT_SOURCE', object: 'waist candidate', detail: `paired mesh source/layout/images "${request.top}"/"${request.bottom}" required from the original builder` }]);
-  if (output.rig.constraints?.length || output.turn !== null || output.rig.stops !== undefined) throw new PartsError([{ code: 'RIG_WAIST_PIVOT_FRAME', object: 'waist candidate', detail: 'requires the original unconstrained, unturned, unstopped source graph; no existing graph is rewritten' }]);
-  const pivot = pivotWaistMesh(old, oldLm, alphaAbove(topImage, ART_ALPHA), alphaAbove(bottomImage, ART_ALPHA), output.rig.bones, request);
-  return { ...output, rig: { ...output.rig, bones: [...output.rig.bones, pivot.bone], constraints: [pivot.constraint],
-    invariants: { ...output.rig.invariants, detached: [...(output.rig.invariants?.detached ?? []), { bone: request.lower, notUnder: request.bone, why: 'explicit rotation-only waist follows the original lower frame without driving its source' }] },
-    skins: { default: { ...output.rig.skins.default, [request.bottom]: { ...output.rig.skins.default[request.bottom], [request.bottom]: pivot.mesh } } } },
-    meshReport: output.meshReport.map((row) => row.part !== request.bottom ? row : { ...row, vertices: pivot.mesh.weights.length, triangles: pivot.mesh.triangles.length / 3, hull: pivot.mesh.hull, bones: [request.bone, request.lower].sort(), max_influences: Math.max(...pivot.mesh.weights.map((ws) => ws.length)), mean_influences: pyRound(pivot.mesh.weights.reduce((n, ws) => n + ws.length, 0) / pivot.mesh.weights.length, 2) }) };
-}
-
-/** Explicit supplied-output stage. The bottom, existing graph, art and motion remain identical. */
-export function withWaistSharedCopy<T extends Pick<RigOutput, 'rig' | 'motion' | 'images' | 'meshReport'>>(output: T, request: WaistPivotRequest): T {
-  const top=output.rig.skins.default[request.top]?.[request.top],bottom=output.rig.skins.default[request.bottom]?.[request.bottom];
-  const topImage=output.images.find(([name])=>name===top?.image)?.[1],bottomImage=output.images.find(([name])=>name===bottom?.image)?.[1];
-  const refuse=(code:string,detail:string):never=>{throw new PartsError([{code,object:'shared waist copy',detail}]);};
-  if(top===undefined||!('type'in top)||bottom===undefined||!('type'in bottom)||!topImage||!bottomImage)refuse('RIG_WAIST_COPY_SOURCE',`original paired meshes and images "${request.top}"/"${request.bottom}" required`);
-  const W=output.rig.bones.find(b=>b.name===request.bone),c=output.rig.constraints?.find(c=>c.name===request.constraint),props=c?.properties as Record<string,{to?:Record<string,unknown>}>|undefined;
-  if(!W||W.parent!==request.upper||!c||output.rig.constraints?.length!==1||c.type!=='transform'||c.source!==request.lower||JSON.stringify(c.bones)!==JSON.stringify([request.bone])||!props?.rotate?.to?.rotate||Object.keys(props).join()!=='rotate'||Object.keys(props.rotate.to).join()!=='rotate'||(c.mixRotate??1)!==1||['mixX','mixY','mixScaleX','mixScaleY','mixShearY'].some(k=>(c[k]??0)!==0)||c.localSource===true||c.localTarget===true||c.additive===true||output.rig.stops!==undefined)refuse('RIG_WAIST_COPY_FRAME','requires the existing upper-parented, world rotate-only waist frame; no graph or motion rewrite');
-  refuseSharedWaistMotion(output.motion, request.top, request.bone);
-  const copy=sharedWaistCopy(top as MeshAttachment,alphaAbove(topImage!,ART_ALPHA),alphaAbove(bottomImage!,ART_ALPHA),output.rig.bones,request);
-  return {...output,rig:{...output.rig,skins:{...output.rig.skins,default:{...output.rig.skins.default,[request.top]:{...output.rig.skins.default[request.top],[request.top]:copy.mesh}}}},meshReport:output.meshReport.map(row=>row.part!==request.top?row:{...row,vertices:copy.mesh.weights.length,triangles:copy.mesh.triangles.length/3,hull:copy.mesh.hull,bones:[...new Set(copy.mesh.weights.flatMap(ws=>ws.map(w=>w.bone)))].sort(),max_influences:Math.max(...copy.mesh.weights.map(ws=>ws.length)),mean_influences:pyRound(copy.mesh.weights.reduce((sum,ws)=>sum+ws.length,0)/copy.mesh.weights.length,2)})};
-}
-
 /** Reuse the accepted pair, pivot and shared-copy stages only on an explicit declaration. */
 export function buildRig(...input: Parameters<typeof buildWaistPairSource>): RigOutput {
   const [cfg, parts] = input;
@@ -2497,22 +2455,4 @@ export function buildRig(...input: Parameters<typeof buildWaistPairSource>): Rig
   if (binding !== declaration.lower || named === undefined || named.length !== 2 || !named.includes(declaration.lower) || !named.includes(declaration.upper)) refuse(`requires exactly the declared upper/lower segment bones "${declaration.upper}"/"${declaration.lower}" and the bottom bound to lower`);
   const request: WaistPivotRequest = { ...declaration, topOrigin: [top!.x - PAD, top!.y - PAD], bottomOrigin: [bottom!.x - PAD, bottom!.y - PAD], canvas: parts.rig_size };
   return withWaistSharedCopy(withWaistPivot(source, request), request);
-}
-
-/** Imported tracks cannot silently change the accepted shared frame or its old-topology deforms. */
-function refuseSharedWaistMotion(motion: MotionSpec, top: string, bone: string): void {
-  const refuse = (code: string, detail: string): never => { throw new PartsError([{ code, object: 'shared waist copy', detail }]); };
-  const record=(v:unknown):v is Record<string,unknown>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
-  for(const [animation,entry]of Object.entries(motion.animations)){
-    const value:unknown=entry;
-    if(record(value)&&Array.isArray(value.deform))for(const track of value.deform){
-    if(!record(track)||String(track.skin??'default')!=='default'||track.slot!==top||track.attachment!==top||!Array.isArray(track.keys))continue;
-    for(const key of track.keys)if(record(key)&&(key.transform!==undefined||(key.vertices!==undefined&&key.vertices!==null&&(!Array.isArray(key.vertices)||key.vertices.some(v=>typeof v!=='number'||!Number.isFinite(v)||v!==0)))))refuse('RIG_WAIST_COPY_DEFORM',`animation "${animation}" top deform at ${String(key.t)} has no proved per-bone transfer into the new waist support; retain its original numeric field or supply a representable composition`);
-    }
-  }
-
-  for (const [animation, entry] of Object.entries(motion.animations)) {
-    const value: unknown = entry;
-    if (record(value) && Array.isArray(value.tracks) && value.tracks.some((track) => record(track) && track.bone === bone)) refuse('RIG_WAIST_MOTION', `animation "${animation}" drives generated waist bone "${bone}"; original tracks must retain their authored targets`);
-  }
 }

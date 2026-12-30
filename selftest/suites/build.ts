@@ -653,6 +653,22 @@ export function runBuildSuite({
     for (const f of ['skeleton.json', 'skeleton.atlas', 'skeleton.png', RIGC_MODEL_DOCUMENT]) writeFileSync(join(art, f), '');
     const artPack = parsePackLines(['  ..    pack: skeleton.png 4x4, 1 region(s), 50.0% covered, padding 2, page edges free']);
     const withModel = artifactPaths(art, artPack).map((a) => relative(art, a));
+    for (const [file, role] of [['skeleton.json', 'skeleton JSON'], ['skeleton.atlas', 'atlas'], ['skeleton.png', 'packed page']]) {
+      const path = join(art, file);
+      rmSync(path);
+      mkdirSync(path);
+      const refused = refusals(() => artifactPaths(art, artPack));
+      rmSync(path, { recursive: true });
+      writeFileSync(path, '');
+      const restored = artifactPaths(art, artPack).map(a => relative(art, a));
+      say(
+        `BU1799_DIRECTORY_CANNOT_REPLACE_${file.split('.')[1].toUpperCase()}`,
+        refused?.problems.length === 1 && refused.problems[0].code === 'BUILD_ARTIFACT_PRESENT' &&
+          refused.problems[0].object === `${art} ${role}` && restored.join(',') === 'skeleton.json,skeleton.atlas,skeleton.png',
+        `${file} as a directory -> ${codes(refused)}; restored files -> ${restored.join(', ')}`,
+        'an entry with the expected spelling must also be a file before build reports the packed artifact',
+      );
+    }
     writeFileSync(join(art, 'other.json'), '');
     const twoJson = refusals(() => artifactPaths(art, artPack));
     say(
