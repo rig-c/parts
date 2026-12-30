@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { CLOTH_PARTS, CLOTH_RIG, clothRecipe, dressHipJoints } from '../../fixtures/cloth.ts';
 import { PROPOSE_PARTS, type ProposeFixturePart } from '../../fixtures/propose.ts';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
-import { type ClothRecipe, type ClothRecipes, INFLUENCE_RADIUS_CELLS } from '../../src/cloth.ts';
+import { type ClothRecipe, type ClothRecipes, INFLUENCE_RADIUS_CELLS, linkRows, spanCrosses, tailOverlap, type TailSpan } from '../../src/cloth.ts';
 import { type BoneEntry, loadClothConfig, parseConfig, type Segment } from '../../src/config.ts';
 import type { PartsError } from '../../src/errors.ts';
 import { notCompared } from '../../src/meshdraft.ts';
@@ -65,6 +65,19 @@ export function runInfluenceSuite({
 
   section('influence: cloth and hair weighted to every chain link near them, by rig-c\'s own segments rule (issue #378)');
   const { say, bad } = counter();
+  const pixel = { width: 1, height: 1, data: new Uint8Array([1]) };
+  const span: TailSpan = { a: [0, 0], b: [1, 0], link: true, bone: 'a' };
+  const overlap = (spans: TailSpan[]) => tailOverlap({ spans, mask: pixel, part: 'tail' }, pixel, { x: 0, y: 0, w: 1, h: 1 });
+  const invalid = [
+    () => linkRows(0, 1, 0, 1), () => linkRows(0, 1, 2, NaN), () => linkRows(0, Infinity, 2, 1),
+    () => linkRows(-1e308, 1e308, 2, 1), () => linkRows(0, 1e308, 3, 1),
+    () => overlap([]), () => overlap(Array(1)), () => overlap([Object.create(span)]),
+    () => spanCrosses({ ...span, a: [NaN, 0] }, pixel), () => spanCrosses({ ...span, b: [1e308, 0] }, pixel),
+  ].map(run => refusals(run)?.problems[0]?.code);
+  say('IF1821_CLOTH_GEOMETRY',
+    linkRows(0, 30, 3, 1).join() === '0,10,20,30' && overlap([span, span]).counts.join() === '1,0' &&
+      invalid.every(code => code === 'PROPOSE_CLOTH_GEOMETRY'),
+    invalid.join(), 'Equal links and first-span ties stay deterministic. Invalid rows and spans refuse before sampling.');
   const root = temp('influence');
   type Row = { part: string; vertices: number; triangles: number; art_coverage: number; mode?: string; max_influences: number; reach?: { farthest: number; capped: number; widest: number }; lattice?: { keptCells: number } };
   const rowsOf = (dir: string): Row[] => JSON.parse(readFileSync(join(dir, 'mesh_report.json'), 'utf8')) as Row[];

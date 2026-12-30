@@ -12,23 +12,21 @@ import { relocateConfigReferences } from './configrelocation.ts';
 import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { depthReading, readSourceDepth } from './depthsheets.ts';
 import { readEditorReceipts } from './editreceipt.ts';
-import { alphaSupport, depthMapFail as fail, floatBox, integrateNormals, mapQuantile, mapToSheet, readNumericMap, type NumericMap } from './depthmaps.ts';
+import { alphaSupport, depthMapFail as fail, floatBox, integrateNormals, mapToSheet, readNumericMap, type NumericMap } from './depthmaps.ts';
 import { depthImageReference, partImageReference, readParts, type PartsFile } from './parts.ts';
 import { withinPartsPath, type PartsInventoryRow } from './partsfiles.ts';
-import { readPartSet, type PartSet } from './propose.ts';
+import { readPartSet } from './propose.ts';
 import { decodePngBytes, encodePngBytes } from './raster/png.ts';
 import { resize } from './raster/resize.ts';
 import { connectedComponents } from './raster/components.ts';
 import { newRaster, type Raster } from './raster/types.ts';
 import { verifyReplacementRecord } from './replaceparts.ts';
 import { captureReplacementTree, createDepthReplacementRecord, digestReplacementInventory, readBoundReplacementFile, replacementRecordPath } from './replacementrecord.ts';
+import { bindingFound, type DepthRecipe, type Group, groupSelection, type Obj, object, parseDepthRecipe, type PartMap, type Placement, readDepthRecipe } from './depthworkflow-recipe.ts';
+import { checkPlacementScale, type PlacementSample, placementSamples } from './depthworkflow-placement.ts';
 
-type Obj = Record<string, unknown>;
-interface PrepareOptions { longSide: number; paddingFraction: number; padding: number }
-interface Group { median?: never; near: 'black' | 'white'; zScale: number; pivot: number; unitDepths?: Record<string, number> }
-interface PartMap { map: string; source: 'depth' | 'normals'; frame: 'part' | 'upscaled' | 'input'; group: string; median: number; relief: number }
-interface Placement { map: string; near: Group['near']; scale: number; anchor: string; pivot?: 'anchor' | number; round?: string[] }
-export interface DepthRecipe { spec: 'rig-parts-depth/1'; prepare: PrepareOptions; groups: Record<string, Group>; parts: Record<string, PartMap>; clear: string[]; place?: Placement }
+export { type DepthRecipe, parseDepthRecipe };
+
 interface PreparedPart { part: string; crop: number[]; sourceSha256: string; input: string; inputSha256: string; size: number[]; upscaled: number[]; upscale: number; padding: number; inputSize: number[] }
 interface Prepared { spec: 'rig-parts-depth-inputs/1'; partsSha256: string; recipeSha256: string; background: number; alpha: number; parts: PreparedPart[] }
 const hash = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex');
@@ -41,81 +39,10 @@ function aboveDepthBound(bound: number): number {
   bits.setBigUint64(0, bits.getBigUint64(0) + 1n);
   return bits.getFloat64(0);
 }
-function object(raw: unknown, at: string): Obj {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return fail('DEPTH_RECIPE', at, 'requires an object with the documented fields');
-  return raw as Obj;
-}
-function keys(o: Obj, allowed: readonly string[], at: string): void {
-  const unknown = Object.keys(o).filter(k => !allowed.includes(k));
-  if (unknown.length) fail('DEPTH_RECIPE', at, `unknown fields ${unknown.join(', ')}; allowed: ${allowed.join(', ')}`);
-}
-function number(raw: unknown, at: string, min: number, inclusive = true): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || (inclusive ? raw < min : raw <= min)) return fail('DEPTH_RECIPE_NUMBER', at, `is ${String(raw)}; an explicit finite number ${inclusive ? '>=' : '>'} ${min} is required`);
-  return raw;
-}
 function readJson(file: string): unknown {
   if (!existsSync(file) || !statSync(file).isFile()) return fail('DEPTH_INPUT_PRESENT', file, 'is missing or not a file; restore the declared input');
   try { return JSON.parse(readFileSync(file, 'utf8')) as unknown; }
   catch { return fail('DEPTH_INPUT_JSON', file, 'is not valid JSON; finite numeric JSON data is required'); }
-}
-function plain(name: string, at: string): void {
-  if (!name || name.startsWith('.') || /[\\/]/.test(name) || name.includes('\0')) fail('DEPTH_RECIPE', at, `name "${name}" is not a plain part filename`);
-}
-export function parseDepthRecipe(raw: unknown): DepthRecipe {
-  const { recipe, place } = readDepthRecipe(raw);
-  if (place === undefined) return recipe;
-  const { scale } = place;
-  if (!isPlacementScale(scale)) throw new PartsError([placementScaleProblem(scale)]);
-  return { ...recipe, place: { ...place, scale } };
-}
-function readDepthRecipe(raw: unknown): { recipe: DepthRecipe; place?: Omit<Placement, 'scale'> & { scale: unknown } } {
-  const o = object(raw, 'depth recipe'); keys(o, ['spec', 'prepare', 'groups', 'parts', 'clear', 'place'], 'depth recipe');
-  if (o.spec !== 'rig-parts-depth/1') fail('DEPTH_RECIPE', 'spec', 'requires rig-parts-depth/1');
-  const p = object(o.prepare, 'prepare'); keys(p, ['longSide', 'paddingFraction', 'padding'], 'prepare');
-  const prepare = { longSide: number(p.longSide, 'prepare.longSide', 1), paddingFraction: number(p.paddingFraction, 'prepare.paddingFraction', 0), padding: number(p.padding, 'prepare.padding', 0) };
-  if (!Number.isSafeInteger(prepare.longSide) || !Number.isSafeInteger(prepare.padding)) fail('DEPTH_RECIPE_NUMBER', 'prepare', 'longSide and padding must be explicit safe integers');
-  const groups: Record<string, Group> = {};
-  for (const [name, value] of Object.entries(object(o.groups, 'groups'))) {
-    if (!['head', 'body'].includes(name)) fail('DEPTH_RECIPE', `groups.${name}`, 'requires head or body, matching config.turn or config.turn.body');
-    const g = object(value, `groups.${name}`); keys(g, ['near', 'zScale', 'pivot', 'unitDepths'], `groups.${name}`);
-    if (g.near !== 'white' && g.near !== 'black') fail('DEPTH_RECIPE', `groups.${name}.near`, `is ${String(g.near)}; explicit white or black is required`);
-    const unitDepths: Record<string, number> = {};
-    if (g.unitDepths !== undefined) for (const [part, v] of Object.entries(object(g.unitDepths, `groups.${name}.unitDepths`))) unitDepths[part] = number(v, `groups.${name}.unitDepths.${part}`, -Infinity);
-    groups[name] = { near: g.near, zScale: number(g.zScale, `groups.${name}.zScale`, 0, false), pivot: number(g.pivot, `groups.${name}.pivot`, -Infinity), ...(g.unitDepths === undefined ? {} : { unitDepths }) };
-  }
-  const parts: Record<string, PartMap> = {};
-  for (const [name, value] of Object.entries(object(o.parts, 'parts'))) {
-    plain(name, `parts.${name}`); const p = object(value, `parts.${name}`); keys(p, ['map', 'source', 'frame', 'group', 'median', 'relief'], `parts.${name}`);
-    if (typeof p.map !== 'string' || !p.map) fail('DEPTH_RECIPE', `parts.${name}.map`, 'requires a declared numeric JSON map filename relative to the recipe');
-    if (p.source !== 'depth' && p.source !== 'normals') fail('DEPTH_RECIPE', `parts.${name}.source`, 'requires depth or normals');
-    if (p.frame !== 'part' && p.frame !== 'upscaled' && p.frame !== 'input') fail('DEPTH_RECIPE', `parts.${name}.frame`, 'requires part, upscaled or input; registration is never inferred from dimensions');
-    if (typeof p.group !== 'string' || !Object.hasOwn(groups, p.group)) fail('DEPTH_RECIPE', `parts.${name}.group`, 'must resolve to a declared group');
-    parts[name] = { map: p.map, source: p.source, frame: p.frame, group: p.group, median: number(p.median, `parts.${name}.median`, -Infinity), relief: number(p.relief, `parts.${name}.relief`, 0) };
-  }
-  if (!Object.keys(parts).length) fail('DEPTH_RECIPE', 'parts', 'requires at least one named part');
-  if (!Array.isArray(o.clear) || !o.clear.every(n => typeof n === 'string') || new Set(o.clear).size !== o.clear.length) fail('DEPTH_RECIPE', 'clear', 'requires an explicit array of unique part names, [] when none; no sheet is dropped implicitly');
-  for (const name of o.clear as string[]) { plain(name, 'clear'); if (Object.hasOwn(parts, name)) fail('DEPTH_RECIPE', `clear.${name}`, 'also has a new map; choose clear or apply'); }
-  const recipe: DepthRecipe = { spec: 'rig-parts-depth/1', prepare, groups, parts, clear: o.clear as string[] };
-  if (o.place === undefined) return { recipe };
-  const at = 'place', place = object(o.place, at);
-  keys(place, ['map', 'near', 'scale', 'anchor', 'pivot', 'round'], at);
-  if (typeof place.map !== 'string' || !place.map.trim()) return fail('DEPTH_RECIPE', 'place.map', 'requires a numeric JSON map in the painting frame');
-  if (place.near !== 'black' && place.near !== 'white') return fail('DEPTH_PLACE_NEAR', 'place.near', `is ${bindingFound(place.near)}; declare black or white for the painting map`);
-  if (typeof place.anchor !== 'string' || !place.anchor) return fail('DEPTH_PLACE_ANCHOR', 'place.anchor', 'requires the name of the body turn\'s first surface');
-  plain(place.anchor, 'place.anchor');
-  const pivot = place.pivot === undefined || place.pivot === 'anchor' ? place.pivot : number(place.pivot, 'place.pivot', -Infinity);
-  const round = place.round;
-  if (round !== undefined && (!Array.isArray(round) || !round.every(n => typeof n === 'string') || new Set(round).size !== round.length)) {
-    return fail('DEPTH_PLACE_ROUND', 'place.round', 'requires an array of unique recipe part names');
-  }
-  return { recipe, place: { map: place.map, near: place.near, scale: place.scale, anchor: place.anchor,
-    ...(pivot === undefined ? {} : { pivot }), ...(round === undefined ? {} : { round }) } };
-}
-function isPlacementScale(raw: unknown): raw is number {
-  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0;
-}
-function placementScaleProblem(raw: unknown): Problem {
-  return { code: 'DEPTH_PLACE_SCALE', object: 'place.scale', detail: `is ${bindingFound(raw)}; declare a finite number > 0 (rig px per map unit)` };
 }
 function emptyOutput(out: string, inputs: readonly string[]): void {
   const canonical = (p: string): string => existsSync(p) ? realpathSync(p) : resolve(canonical(dirname(resolve(p))), basename(p));
@@ -155,23 +82,6 @@ export function prepareDepth(input: { parts: string; config: string; out: string
   return manifest;
 }
 
-type RoundPlacement = {
-  sections: number;
-  invertedSections: number;
-  scale: number | null;
-  iqr: [number, number] | null;
-};
-interface PlacementSample {
-  part: string;
-  group: 'body';
-  visibleCount: number;
-  visibleFraction: number;
-  rawMedian: number;
-  rawP5: number;
-  rawP95: number;
-  reliefRatio: number | null;
-  round?: RoundPlacement;
-}
 export type DepthPlacementTurnCheck = { status: 'built' } | {
   status: 'refused';
   stage: 'prepare' | 'apply' | 'rig';
@@ -191,136 +101,6 @@ export interface DepthPlacementReport {
   turnCheck?: DepthPlacementTurnCheck;
 }
 type DepthPlacementInput = { parts: string; config: string; rigConfig: string; out: string };
-
-/** The projection uses the full silhouette for its axis and section widths,
- * and only pixels owned by this part for its regression ordinates. */
-function roundPlacement(support: readonly number[], artWidth: number, valueAt: (i: number) => number | undefined, near: Placement['near']): RoundPlacement {
-  let sx = 0, sy = 0;
-  for (const i of support) { sx += i % artWidth; sy += Math.floor(i / artWidth); }
-  const cx = sx / support.length, cy = sy / support.length;
-  let xx = 0, xy = 0, yy = 0;
-  for (const i of support) {
-    const x = i % artWidth - cx, y = Math.floor(i / artWidth) - cy;
-    xx += x * x; xy += x * y; yy += y * y;
-  }
-  if (xx === yy && xy === 0) return { sections: 0, invertedSections: 0, scale: null, iqr: null };
-  const angle = Math.atan2(2 * xy, xx - yy) / 2;
-  const [c, s] = xy === 0 ? (xx > yy ? [1, 0] : [0, 1]) : [Math.cos(angle), Math.sin(angle)];
-  const points = support.map(i => {
-    const x = i % artWidth - cx, y = Math.floor(i / artWidth) - cy;
-    return { i, along: x * c + y * s, across: -x * s + y * c };
-  });
-  const start = points.reduce((min, p) => Math.min(min, p.along), Infinity);
-  const bands = new Map<number, { lo: number; hi: number; visible: Array<{ across: number; value: number }> }>();
-  for (const { i, along, across } of points) {
-    const k = Math.floor((along - start) / 4);
-    let band = bands.get(k);
-    if (band === undefined) { band = { lo: across, hi: across, visible: [] }; bands.set(k, band); }
-    band.lo = Math.min(band.lo, across);
-    band.hi = Math.max(band.hi, across);
-    const value = valueAt(i);
-    if (value !== undefined) band.visible.push({ across, value: near === 'black' ? value : -value });
-  }
-  const scales: number[] = [];
-  let invertedSections = 0;
-  for (const { lo, hi, visible } of bands.values()) {
-    const r = (hi - lo) / 2, center = (hi + lo) / 2;
-    if (r === 0) continue;
-    const samples = visible.flatMap(({ across, value }) => {
-      const v = Math.abs(across - center);
-      if (v > 0.8 * r) return [];
-      // Rationalized r - sqrt(r*r - v*v) keeps shallow sagitta samples distinct.
-      return [{ g: v * v / (r + Math.sqrt(r * r - v * v)), value }];
-    });
-    if (samples.length < 2 || samples.every(({ g }) => g === samples[0].g)) continue;
-    const baseline = samples[0].value;
-    let sumG = 0, sumZ = 0;
-    for (const { g, value } of samples) { sumG += g; sumZ += value - baseline; }
-    const meanG = sumG / samples.length, meanZ = sumZ / samples.length;
-    let variance = 0, covariance = 0;
-    for (const { g, value } of samples) {
-      variance += (g - meanG) ** 2;
-      covariance += (g - meanG) * (value - baseline - meanZ);
-    }
-    if (variance === 0) continue;
-    const slope = covariance / variance, scale = 1 / slope;
-    if (!Number.isFinite(slope) || (slope > 0 && !Number.isFinite(scale))) {
-      return fail('DEPTH_MAP_FORMAT', 'place.map', 'round-section regression overflows; provide representable raw depths');
-    }
-    if (slope <= 0) invertedSections++;
-    else scales.push(scale);
-  }
-  scales.sort((a, b) => a - b);
-  return { sections: scales.length + invertedSections, invertedSections,
-    scale: scales.length === 0 ? null : mapQuantile(scales, 0.5),
-    iqr: scales.length === 0 ? null : [mapQuantile(scales, 0.25), mapQuantile(scales, 0.75)] };
-}
-
-function placementSamples(set: PartSet, map: NumericMap, reliefs: ReadonlyMap<string, number>, place: Omit<Placement, 'scale'>, selected: ReadonlySet<string>): PlacementSample[] {
-  const roundNames = new Set(place.round);
-  // Iterate front-to-back so a pixel can be claimed only once, including by
-  // layers not selected for placement. Scan the stored crop, in rig pixels.
-  const claimed = new Uint8Array(map.data.length);
-  const rows: PlacementSample[] = [], problems: Problem[] = [];
-  for (const p of [...set.recs].reverse()) {
-    const art = set.images.get(p.name)!;
-    const support = alphaSupport(art), values: number[] = [], roundSupport: number[] = [];
-    const roundValues = roundNames.has(p.name) ? new Map<number, number>() : undefined;
-    const measure = selected.has(p.name);
-    let supportCount = 0;
-    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
-      const local = y * p.w + x;
-      if (!support[local]) continue;
-      if (roundValues !== undefined) roundSupport.push(local);
-      if (measure) supportCount++;
-      const pixel = (p.y + y) * map.width + p.x + x;
-      if (claimed[pixel]) continue;
-      claimed[pixel] = 1;
-      if (measure) values.push(map.data[pixel]);
-      roundValues?.set(local, map.data[pixel]);
-    }
-    if (!measure) continue;
-    if (values.length === 0) {
-      problems.push({ code: 'DEPTH_PLACE_OCCLUDED', object: `part "${p.name}"`,
-        detail: `has no visible pixels (0 of ${supportCount} with alpha>=128); at least one topmost pixel is required for a median` });
-      continue;
-    }
-    values.sort((a, b) => a - b);
-    const constant = values[0] === values[values.length - 1] ? values[0] : undefined;
-    const rawMedian = constant ?? mapQuantile(values, 0.5);
-    const rawP5 = constant ?? mapQuantile(values, 0.05), rawP95 = constant ?? mapQuantile(values, 0.95);
-    const span = rawP95 - rawP5, relief = reliefs.get(p.name);
-    const ratio = relief === undefined || span <= 0 ? null : relief / span;
-    if (!Number.isFinite(span)) return fail('DEPTH_MAP_FORMAT', `part "${p.name}"`, 'visible p5-p95 span overflows; provide representable raw depths');
-    rows.push({ part: p.name, group: 'body', visibleCount: values.length,
-      visibleFraction: values.length / supportCount, rawMedian, rawP5, rawP95, reliefRatio: Number.isFinite(ratio) ? ratio : null,
-      ...(roundValues === undefined ? {} : { round: roundPlacement(roundSupport, p.w, i => roundValues.get(i), place.near) }) });
-  }
-  if (problems.length) throw new PartsError(problems);
-  return rows.reverse();
-}
-
-function checkPlacementScale(scale: unknown, samples: readonly PlacementSample[], reliefs: ReadonlyMap<string, number>): number {
-  const problems: Problem[] = [];
-  const validScale = isPlacementScale(scale) ? scale : undefined;
-  if (validScale === undefined) {
-    problems.push(placementScaleProblem(scale));
-    for (const { part, reliefRatio, rawP5, rawP95, round } of samples) {
-      const relief = !reliefs.has(part) ? 'unavailable (no body recipe relief)'
-        : reliefRatio === null ? `unavailable (p5=${rawP5}, p95=${rawP95})` : String(reliefRatio);
-      const fit = round === undefined ? '' : `; implied round scale for "${part}" = ${round.scale ?? 'unavailable'}, IQR=${round.iqr?.join('..') ?? 'unavailable'}, sections=${round.sections}`;
-      problems.push({ code: 'DEPTH_PLACE_SCALE', object: 'place.scale', detail: `implied relief ratio for "${part}" = ${relief}${fit}` });
-    }
-  }
-  for (const { part, round } of samples) {
-    if (round === undefined) continue;
-    if (round.sections === 0) problems.push({ code: 'DEPTH_PLACE_ROUND', object: `part "${part}"`, detail: 'has 0 measurable round sections; visible samples at distinct sagittae are required on a resolved principal axis' });
-    else if (round.invertedSections > 0) problems.push({ code: 'DEPTH_PLACE_ROUND', object: `part "${part}"`,
-      detail: `${round.invertedSections} of ${round.sections} fitted sections (fraction ${round.invertedSections / round.sections}) have a non-positive slope; required edges farther than the centre under place.near` });
-  }
-  if (validScale === undefined || problems.length) throw new PartsError(problems);
-  return validScale;
-}
 
 /** Validate once, then write paths relative to each chosen destination. */
 export function stageDepthPlacement(input: DepthPlacementInput): {
@@ -478,15 +258,6 @@ function extendIntegratedHeight(data: Float64Array, art: Raster): Float64Array {
 }
 const MAP_BINDING_ABSENT = 'DEPTH_MAP_BINDING_ABSENT';
 const BINDING_REMEDY = 're-run depth for these inputs, then rig-parts depth-bind --map <numeric-map.json> --input <prepared.png> --part <name>';
-/** Bound diagnostic values; never echo a receipt payload. */
-function bindingFound(value: unknown): string {
-  if (value === undefined) return 'absent';
-  if (value === null) return 'null';
-  if (Array.isArray(value)) return 'array';
-  if (typeof value === 'object') return 'object';
-  return JSON.stringify(value)?.slice(0, 96) ?? String(value);
-}
-
 /** Attest the two files available now, not the unobserved inference execution. */
 export function bindDepthMap(input: { map: string; input: string; part: string }): Obj {
   if (!input.part || input.part.startsWith('.') || /[\\/]/.test(input.part) || input.part.includes('\0')) {
@@ -543,20 +314,6 @@ function mapBinding(mapPath: string, bytes: Uint8Array, part: PreparedPart): str
 }
 /** `depth-apply --groups` (#1449): the recipe's groups the run applies, in the recipe's declaration order.
  * Every problem in the list is collected and refused at once; absent, every group applies. */
-function groupSelection(recipe: DepthRecipe, groups: readonly string[] | undefined): string[] | undefined {
-  if (groups === undefined) return undefined;
-  const declared = Object.keys(recipe.groups), has = `the recipe's groups are ${declared.map(g => JSON.stringify(g)).join(', ')}`;
-  const problems: Problem[] = [], seen = new Set<string>(), repeated = new Set<string>();
-  const refuse = (detail: string): void => { problems.push({ code: 'DEPTH_GROUP_SELECTION', object: 'depth-apply --groups', detail }); };
-  if (groups.length === 0) refuse(`found an empty list; required one or more group names, comma-separated; ${has}`);
-  for (const name of groups) {
-    if (seen.has(name)) { if (!repeated.has(name)) refuse(`found ${JSON.stringify(name)} more than once; required each group named once; ${has}`); repeated.add(name); continue; }
-    seen.add(name);
-    if (!declared.includes(name)) refuse(`found ${JSON.stringify(name)}, which the recipe does not declare; required a group the recipe declares; ${has}`);
-  }
-  if (problems.length) throw new PartsError(problems);
-  return declared.filter(g => seen.has(g));
-}
 interface ApplyDepthInput {
   parts: string;
   manifest: string;
