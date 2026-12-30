@@ -3257,7 +3257,30 @@ const MOVED_SUITE_FILES = {
   'tree': 'selftest/suites/tree.ts',
   'run-tally': 'selftest/suites/run-tally.ts',
 } as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
-const SELFTEST_MODULE_FILES = ['selftest/support.ts', 'selftest/raster-fixtures.ts', 'selftest/temp.ts', ...Object.values(MOVED_SUITE_FILES)];
+// Static prefix discovery follows named imports only through supplied sources.
+const SELFTEST_MODULE_FILES = [
+  'selftest/support.ts',
+  'selftest/raster-fixtures.ts',
+  'selftest/temp.ts',
+  ...Object.values(MOVED_SUITE_FILES),
+  'selftest/suites/check-animation.ts',
+  'selftest/suites/check-environment.ts',
+  'selftest/suites/check-limbs.ts',
+  'selftest/suites/check-motion-seam.ts',
+  'selftest/suites/check-requirements.ts',
+  'selftest/suites/check-rider.ts',
+  'selftest/suites/check-rows.ts',
+  'selftest/suites/check-shared.ts',
+  'selftest/suites/check-source.ts',
+  'selftest/suites/check-sweep.ts',
+  'selftest/suites/scene-canvas.ts',
+  'selftest/suites/scene-ownership.ts',
+  'selftest/suites/scene-placement.ts',
+  'selftest/suites/scene-repeat.ts',
+  'selftest/suites/scene-stretch.ts',
+  'selftest/suites/scene-support.ts',
+  'selftest/suites/scene-wind.ts',
+];
 
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
   ['behind-seams', runBehindSeamSuite],

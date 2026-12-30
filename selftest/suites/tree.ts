@@ -997,11 +997,46 @@ function runDocumentReadCases(text: ReadonlyArray<readonly [string, string]>, sa
   }
 }
 
+function selftestModuleFaults(files: readonly string[], registered: readonly string[]): string[] {
+  const disk = new Set(files.filter(file => file.startsWith('selftest/') && file.endsWith('.ts')));
+  const seen = new Set<string>();
+  const faults: string[] = [];
+  for (const file of registered) {
+    if (!disk.has(file)) faults.push(`${file} registered but missing on disk`);
+    if (seen.has(file)) faults.push(`${file} registered more than once`);
+    seen.add(file);
+  }
+  for (const file of disk) {
+    if (!seen.has(file)) faults.push(`${file} on disk but missing from SELFTEST_MODULE_FILES`);
+  }
+  return faults;
+}
+
+function selftestModuleCase(files: readonly string[], say: ReturnType<typeof counter>['say']) {
+  const faults = selftestModuleFaults(files, SELFTEST_MODULE_FILES);
+  const helper = 'selftest/suites/planted-helper.ts';
+  const unlisted = selftestModuleFaults([helper], []);
+  const absent = selftestModuleFaults([], [helper]);
+  const duplicate = selftestModuleFaults([helper], [helper, helper]);
+  say(
+    'TY1761_SELFTEST_MODULE_FILES_MATCH_THE_TREE',
+    faults.length === 0 &&
+      unlisted.join() === `${helper} on disk but missing from SELFTEST_MODULE_FILES` &&
+      absent.join() === `${helper} registered but missing on disk` &&
+      duplicate.join() === `${helper} registered more than once`,
+    `${SELFTEST_MODULE_FILES.length} registered modules; ${faults.join('; ') || 'no differences'}; ` +
+      `planted unlisted, absent and duplicate: ${unlisted.length}, ${absent.length}, ${duplicate.length}`,
+    'static prefix discovery needs every TypeScript file under selftest/ registered exactly once and present on disk',
+  );
+}
+
 function runTreeSuite(_corpus: string | null = null, pre = false): number {
   section('tree: the rules CLAUDE.md states, held to the files');
   const { say, bad } = counter();
+  const files = treeFiles();
+  selftestModuleCase(files, say);
   if (pre) {
-    const text = readTreeText(treeFiles());
+    const text = readTreeText(files);
     treeNamesCase(text, say);
     treeGuideCase(text, say);
     return bad();
@@ -1012,7 +1047,6 @@ function runTreeSuite(_corpus: string | null = null, pre = false): number {
   runMotionSeamDocumentationCases(say);
   const patterns = ignorePatterns();
   const readerFaults = ignoreReaderFaults(patterns);
-  const files = treeFiles();
   const text = readTreeText(files);
   runDocumentReadCases(text, say);
   expectedPartsLegacyCase(text, say);
