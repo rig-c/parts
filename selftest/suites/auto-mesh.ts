@@ -6,17 +6,17 @@ import { RIGC_MODEL_DOCUMENT, rigStage, stimulusTexts, strayClause } from '../..
 import type { RigcRunner } from '../../src/check.ts';
 import type { MotionKey, MotionSpec } from '../../src/motion.ts';
 import { type AutoSpec, type BoneEntry, type Point, parseConfig } from '../../src/config.ts';
-import { contourFit, type ContourMesh, contourMesh, type ContourParams, GRID, MAX_SIDE } from '../../src/contour.ts';
+import { contourFit, contourMesh, type ContourParams, GRID, MAX_SIDE } from '../../src/contour.ts';
 import { blocks, CONVEX } from '../../fixtures/contour.ts';
 import { ART_ALPHA, counterClockwiseInSpineWorld } from '../../src/mesh.ts';
 import {
-  type AlphaMask, measureAuthoredMeshFit, measureMeshQuality, type MeshQualityReport, type MeshReductionInput,
-  type ReducedMesh, windCounterClockwiseInSpineWorld,
+  type AlphaMask, measureAuthoredMeshFit, measureMeshQuality, type MeshReductionInput,
+  windCounterClockwiseInSpineWorld,
 } from '@rig-c/core/mesh';
 import {
-  AUTO_SOURCE_FIT_CONNECTIVITY, AUTO_THRESHOLD, autoReductionInput, autoSource, type AutoVerdict, autoVerdict,
-  CIRCLE_CLEARANCE, circlePolygon, type Reducer, reductionKey, type Residual, residuals, runReduction,
-  sourceWeights, legacyArtCoverage, terminationText, unboundedClause, worstRegion, worstResidual,
+  AUTO_SOURCE_FIT_CONNECTIVITY, AUTO_THRESHOLD, autoReductionInput, autoSource, autoVerdict, CIRCLE_CLEARANCE,
+  circlePolygon, type Reducer, reductionKey, type Residual, residuals, runReduction, sourceWeights,
+  legacyArtCoverage, terminationText, unboundedClause, worstRegion, worstResidual,
 } from '../../src/automesh.ts';
 import {
   AUTO_CASES, densityOnly, DIAGONAL_POCKET_SIDE, diagonalPocketMask, examplePolicy, finerSourcePolicy,
@@ -78,16 +78,7 @@ import {
 import { regionWeight } from '../../src/localweights.ts';
 import { pyRound } from '../../src/round.ts';
 import type { AutoMeshSuiteDependencies, MotionStageRun } from '../../selftest.ts';
-
-/** One geometry-only call on a mask under a spec, every step this mode takes: the source, the call, the verdict. */
-function autoGeometry(name: string, mask: AlphaMask, spec: AutoSpec): { source: ContourMesh; input: MeshReductionInput; ran: { mesh: ReducedMesh | null; report: MeshQualityReport }; verdict: AutoVerdict } | string {
-  const source = autoSource(name, mask, spec);
-  if (Array.isArray(source)) return source.map(problemLine).join('; ');
-  const input = autoReductionInput({ part: name, mask, ox: 0, oy: 0, spec, source, weights: null, boneOrder: [] });
-  const ran = runReduction(name, input);
-  if ('code' in ran) return problemLine(ran);
-  return { source, input, ran, verdict: autoVerdict(name, ran) };
-}
+import { autoGeometry } from './auto-mesh-geometry.ts';
 
 export function runAutoMeshSuite({
   autoRigConfig, buildRig, clothMask, contourRigConfig, motionStage, refusals, ROOT, sameVertices,

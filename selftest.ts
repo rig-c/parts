@@ -3267,6 +3267,7 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/assemble-cuts.ts',
   'selftest/suites/assemble-limbs.ts',
   'selftest/suites/assemble-yield.ts',
+  'selftest/suites/auto-mesh-geometry.ts',
   'selftest/suites/build-context.ts',
   'selftest/suites/build-gesture.ts',
   'selftest/suites/build-idle.ts',
@@ -3288,6 +3289,10 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/check-shared.ts',
   'selftest/suites/check-source.ts',
   'selftest/suites/check-sweep.ts',
+  'selftest/suites/config-constraints.ts',
+  'selftest/suites/config-motion.ts',
+  'selftest/suites/config-sections.ts',
+  'selftest/suites/config-shared.ts',
   'selftest/suites/propose-chains.ts',
   'selftest/suites/propose-cloth.ts',
   'selftest/suites/propose-features.ts',
@@ -3312,6 +3317,10 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/scene-stretch.ts',
   'selftest/suites/scene-support.ts',
   'selftest/suites/scene-wind.ts',
+  'selftest/suites/tree-headings.ts',
+  'selftest/suites/tree-ledger.ts',
+  'selftest/suites/tree-names.ts',
+  'selftest/suites/tree-source.ts',
 ];
 
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
