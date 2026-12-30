@@ -64,6 +64,25 @@ function runConfigSuite(
 ): number {
   section('config: the character config loader');
   const { say, bad } = counter();
+  {
+    const own = minimalConfig();
+    const inherited = Object.create({ key: own.key });
+    Object.assign(inherited, own);
+    delete inherited.key;
+    const missing = refusals(() => parseConfig(inherited));
+    const inheritedPaint = refusals(() => parseEarlyConfig({ __proto__: { generation: fixtureGeneration() }, key: own.key }, 'paint'));
+    const shadow = refusals(() => parseEarlyConfig({ key: own.key, generation: { ...fixtureGeneration(), constructor: {} } }, 'paint'));
+    const clean = parseConfig(Object.assign(Object.create(null), own));
+    say(
+      'CF1765_CONFIG_FIELDS_ARE_OWN_KEYS',
+      clean.key === own.key &&
+        missing?.problems.some((p) => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'config.key') === true &&
+        inheritedPaint?.problems.some((p) => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'config.generation') === true &&
+        shadow?.problems.some((p) => p.code === 'CONFIG_KEY_KNOWN' && p.object === 'config.generation.constructor') === true,
+      `own key ${clean.key}, inherited key ${codes(missing)}, inherited generation ${codes(inheritedPaint)}, shadowed constructor ${codes(shadow)}`,
+      'issue #1765: fields and retired-key advice come from own properties, including on records without a prototype',
+    );
+  }
   runHiddenExtentConfigChecks((name, ok, detail) => say(name, ok, detail, 'issue #1047: declared original-source enclosed material'));
   const scopedCutConfig = (name: string) => {
     const base = minimalConfig();
