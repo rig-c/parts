@@ -140,30 +140,31 @@ import { connectedComponents } from './raster/components.ts';
 import { dilate } from './raster/morph.ts';
 import { readPng } from './raster/png.ts';
 import { alphaAbove, type Mask, newMask, newRaster, type Raster } from './raster/types.ts';
-import { npMean, pyFixed, pyIntList, pyRepr } from './pyfmt.ts';
+import { npMean, pyFixed, pyRepr } from './pyfmt.ts';
 import { type RigJoints } from './keypoints.ts';
-import { IDLE_FPS } from './motion.ts';
-import { draftMotionSeams, type MotionSeamDeclaration } from './motionseams.ts';
+import { draftMotionSeams } from './motionseams.ts';
 import { draftClothHoldRow, FORK_SMOOTH_MAX_INFLUENCES, influenceFarthest } from './rig.ts';
 import { pyRound as roundTo } from './round.ts';
 import { type KeypointName } from './skeleton.ts';
 import { configRoles } from './structure.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
 import { TURN_BONE, TURN_CARRIER_TAG, TURN_PLACES, TURN_RIDER_OFFSET, TURN_RIDER_TAGS, turnFractions, turnNearest, turnPivot, turnRiderDepth, type TurnSpec } from './turn.ts';
-import { edgeLength } from './length.ts';
 import { bonePlaces, jointLine, limbPolyline, nearestLimb, offLineFigure, segmentOf } from './limbs.ts';
-import { type BranchSqueezeFinding, branchSqueezes, chainSqueezes } from './squeeze.ts';
+import { branchSqueezes, chainSqueezes } from './squeeze.ts';
 import { INFLUENCE_RADIUS_CELLS, RECIPE_BACK_HAIR_CHAINS, RECIPE_LENGTH_RATIO, type ClothRecipe, type ClothRecipes, type ClothTarget, CLOTH_TARGETS, draftTrees, isSleeveCloth, type SleeveClothTarget, type TreeChain, type TreeInput } from './cloth.ts';
 import { TEXTURE_STRETCH_CEILING } from './check.ts';
-import { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, DEFAULT_GRID_RULE, FIGURE_GRID_DIVISOR, FIGURE_GRID_IDLE_PX, figureGrid, partGrid, splitFrom, or, center, rnd, isOn, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TORSO_TAGS, figureExtent, torsoRows, shoulderOf, waistOf, TAG_REGION, faceBoxOf } from './propose-measure.ts';
+import { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, DEFAULT_GRID_RULE, figureGrid, partGrid, splitFrom, or, center, rnd, isOn, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TORSO_TAGS, figureExtent, torsoRows, shoulderOf, waistOf, TAG_REGION, faceBoxOf } from './propose-measure.ts';
 import { trunkLineOf, along, WRIST_ON_PART_PX, FOOT_INHERIT, artDistance, anklesOffArt, meshSegmentsOf, legsFromJoints, fmtAt, usedAs, jointNotes } from './propose-joints.ts';
-import { FRINGE_STEP_PX, headFrameNotes, lashStills } from './propose-head.ts';
-import { type SqueezeLintFinding, type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintFinding, type LintBasis, type LintResult, lintGeometry } from './propose-lint.ts';
+import { headFrameNotes, lashStills } from './propose-head.ts';
+import { type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintResult, lintGeometry } from './propose-lint.ts';
 import { type BustDraft, bustCleavage, readBustLandmarks } from './propose-bust.ts';
 import { lintCoverageWith } from './propose-coverage.ts';
 import { draftGarments } from './propose-garments.ts';
 import { draftHairAndAccessories } from './propose-hair.ts';
 import { type BasisJoint, type BoneBasis, type FrameBasis, type FrameKey, type Placement, type ProposalBasis, placement, konst } from './propose-basis.ts';
+import type { Proposal, ProposedBlink, ProposedChainTrack, ProposedSingleTrack } from './propose-output.ts';
+import { breathTrack, IDLE_SECONDS, REFERENCE_IDLE_SECONDS } from './propose-idle.ts';
+import { gridNote } from './propose-report.ts';
 
 export * from './propose-bust.ts';
 
@@ -174,95 +175,9 @@ export { type OffArtFinding, type OffLockFinding, type HipAboveChestFinding, typ
 export { type ExpandedBone, expand, type Comparison, compare, compareLines, drawLandmarks } from './propose-landmarks.ts';
 export { contourRegionsOf, deriveBustRegions } from './config.ts';
 export { draftMotionSeams } from './motionseams.ts';
-
-// ---------------------------------------------------------------------------
-// the output shape — config-shaped, key order as the reference writes it
-// ---------------------------------------------------------------------------
-
-export interface ProposedSingleTrack {
-  bone: string;
-  prop: 'rotate' | 'translatey' | 'scalex';
-  amp: number;
-  period: number;
-  phase: number;
-  base?: number;
-}
-
-export interface ProposedChainTrack {
-  chain: string;
-  amps: number[];
-  period: number;
-  phase: number;
-  lag: number;
-}
-
-/** `brows` and `brow_drop` are absent together when no eyebrow part exists: rigc refuses a group with no members. */
-export interface ProposedBlink {
-  t: number;
-  eyes: string[];
-  brows?: string[];
-  squash: number;
-  brow_drop?: number;
-  still?: Record<string, { row: number; bone: string }>;
-}
-
-/**
- * The drafted idle's length, in frames at {@link IDLE_FPS} (issue #252): 40
- * frames, 40/12 s. The reference drafted a 4 s idle; HQ calibrated the breath
- * over 40 frames at 12 fps, and a duration of a whole number of frames is what
- * `check`'s loop compares frame 0 with (issue #244).
- */
-export const IDLE_FRAMES = 40;
-/** {@link IDLE_FRAMES} in seconds: 3.3333333333333335 as a double, the time rigc's last frame is read at within `TIME_SLACK`. */
-export const IDLE_SECONDS = IDLE_FRAMES / IDLE_FPS;
-/**
- * The idle the reference drafted, in seconds. Every drafted track's period is
- * written against it (4 s: one cycle per idle; 2 s: two) and scaled by
- * `IDLE_SECONDS / REFERENCE_IDLE_SECONDS` when the proposal is returned, so
- * each keeps its number of cycles per idle — the loader refuses a period that
- * does not divide the idle (`CONFIG_PERIOD_DIVIDES_DURATION`). The scale is
- * 10/12 = 0.8333333333333334, and 4 and 2 times it are 40/12 and 20/12 to the
- * last bit, since only a power of two multiplies it.
- */
-export const REFERENCE_IDLE_SECONDS = 4;
-/**
- * The breath's travel, peak to peak, as a fraction of the torso (issue #252):
- * HQ's calibration, about 2.5 %. Issue #252 took the torso as the `topwear`
- * part's height; on the trailer's seated character that is 267 px, and the
- * reference's fixed 2.6 px peak to peak (amplitude 1.3, the base 1.3 so the
- * chest rises from its setup pose and returns) was 0.97 % of it, read by its
- * owner as a still paper doll; the production scene rig that replaced it
- * breathes 6.4 px, 2.4 %. Issue #270 measures the torso as the trunk the rig
- * has instead — the neck bone to the hip bone, {@link breathTrack} — because a
- * garment's box is not the body: `scarf`'s sweater runs to the thighs (690 px)
- * and breathed 2.9 times as deep as `demo`.
- */
-export const BREATH_FRACTION = 0.025;
-/** The breath's amplitude the reference drafted on every figure, kept only where the trunk has no length to scale by. */
-export const REFERENCE_BREATH_AMP = 1.3;
-
-export interface Proposal {
-  bones: BoneEntry[];
-  meshes: Record<string, MeshSpec>;
-  regions: Record<string, string>;
-  /** Only under `--keypoints`, where an arm or a leg is drafted from its joints (issue #349): absent otherwise, so a proposal without one is the one written before it. */
-  limbs?: Record<string, Limb>;
-  /** Source-bound torso/sleeve observations, written only when the structure resolves. */
-  motion_seams?: MotionSeamDeclaration[];
-  motion: {
-    duration: number;
-    tracks: Array<ProposedSingleTrack | ProposedChainTrack>;
-    /** Absent when no part feeds the `eyes` group ({@link EYE_GROUP_TAGS}): a blink with nothing to blink is not written. */
-    blink?: ProposedBlink;
-  };
-  /** Only with `propose --cloth` (issue #364, `src/cloth.ts`): the physics (and a skirt swing's transforms) of the trees it drafted; absent otherwise, so a proposal without it is the one written before it. */
-  constraints?: ConfigConstraint[];
-  /** Only with `propose --full`/`--head` (issue #251, {@link draftTurn}); absent otherwise, so a proposal without them is the one written before it. */
-  turn?: TurnSpec & { pivot: number; depths: Record<string, number> };
-  /** The `assemble.rig_scale` (`parts.json`'s `scale_rig_per_source`) its coordinates were drafted at (issue #354). */
-  proposed_rig_scale: number;
-  notes: string[];
-}
+export { type ProposedSingleTrack, type ProposedChainTrack, type ProposedBlink, type Proposal, serializeProposal } from './propose-output.ts';
+export { IDLE_FRAMES, IDLE_SECONDS, REFERENCE_IDLE_SECONDS, BREATH_FRACTION, REFERENCE_BREATH_AMP, breathTrack } from './propose-idle.ts';
+export { gridNote, basisLines, lintLine, branchSqueezeLine } from './propose-report.ts';
 
 /**
  * Every section of a proposal that is a config section, in the order the
@@ -361,18 +276,6 @@ export function proposalAsConfig(P: PartSet, p: { readonly [K in (typeof PROPOSA
     if (p[k] !== undefined) sections[k] = p[k];
   }
   return parseConfig({ key: 'proposal', assemble: proposalAssemble(P), ...sections });
-}
-
-/** Fixed key order, two-space indent, trailing newline: the same inputs write the same bytes. */
-export function serializeProposal(p: Proposal): string {
-  // JSON would silently substitute null for a non-finite measurement.
-  const text = JSON.stringify(p, (key, value: unknown) => {
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new PartsError([{ code: 'CONFIG_FIELD_TYPE', object: `proposal field "${key}"`, detail: `is ${value}. A finite number is required before writing proposal.json` }]);
-    }
-    return value;
-  }, 2);
-  return `${text}\n`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1633,49 +1536,6 @@ export function draftPassingChainSigns(P: PartSet, proposal: Proposal): Proposal
 }
 
 /**
- * The note the `figure` grid rule writes (issue #265): the spacing and where it came from, per lattice part its own
- * spacing and the one drafted, what it costs and what it was calibrated on.
- */
-export function gridNote(fig: { top: number; bottom: number; height: number; grid: number }, parts: ReadonlyArray<readonly [string, number]>): string {
-  const took = parts.filter(([, g]) => g < fig.grid).map(([m, g]) => `${m} ${g} -> ${fig.grid}`);
-  const kept = parts.filter(([, g]) => g >= fig.grid).map(([m, g]) => `${m} ${g}`);
-  return (
-    `mesh spacing: grid ${fig.grid} = round(H / ${FIGURE_GRID_DIVISOR}), H ${fig.height} rig px the height of every part's box together (rows ${fig.top} to ${fig.bottom}), in place of a tenth of each part's short side (${took.length > 0 ? took.join(', ') : 'none'}; kept, already as coarse: ${kept.length > 0 ? kept.join(', ') : 'none'}); r is the part's own. ` +
-    `Calibrated on three figures of similar size (H 1106-1185 rig px, issue #265 Stage A), where every check bar passed at this divisor and the idle moved by up to ${FIGURE_GRID_IDLE_PX} rig px against the finer lattice — no bar reads that. propose --grid-rule part drafts the part's own spacing`
-  );
-}
-
-/**
- * The drafted breath (issues #252, #270): `chest` `translatey`, its travel peak
- * to peak {@link BREATH_FRACTION} of the torso's length — the distance from the
- * `neck` bone's origin to the `hip` bone's, as the proposal writes them (so the
- * figure can be recomputed from proposal.json): the run the chest is placed
- * half way along and the trunk segments are laid along (issue #243), whichever
- * rule placed the two ends (joints, the face and bottomwear, the waist, or the
- * figure's proportion — the hip's own note names it). Amplitude half of it to
- * two decimals, and the base the amplitude. When neck and hip are one point the
- * trunk has no length to take a fraction of, and inventing one is not done: the
- * track keeps the reference's amplitude, {@link REFERENCE_BREATH_AMP}, and the
- * note says so.
- */
-export function breathTrack(neck: readonly [number, number], hip: readonly [number, number]): { track: ProposedSingleTrack; note: string } {
-  const length = edgeLength(hip[0] - neck[0], hip[1] - neck[1]);
-  const run = `neck ${pyIntList(neck)} -> hip ${pyIntList(hip)}`;
-  if (length === 0) {
-    const a = REFERENCE_BREATH_AMP;
-    return {
-      track: { bone: 'chest', prop: 'translatey', amp: a, period: REFERENCE_IDLE_SECONDS, phase: 0.0, base: a },
-      note: `breath: ${run} are one point, so the trunk has no length to take a fraction of: chest translatey keeps the reference's amplitude ${a} (${pyFixed(2 * a, 2)} px peak to peak), not ${pyFixed(BREATH_FRACTION * 100, 1)} % of a torso — scale it to the figure`,
-    };
-  }
-  const amp = roundTo((BREATH_FRACTION * length) / 2, 2);
-  return {
-    track: { bone: 'chest', prop: 'translatey', amp, period: REFERENCE_IDLE_SECONDS, phase: 0.0, base: amp },
-    note: `breath: chest translatey ${pyFixed(2 * amp, 2)} px peak to peak (amp ${pyFixed(amp, 2)}, base ${pyFixed(amp, 2)}) = ${pyFixed(BREATH_FRACTION * 100, 1)} % of the torso's length, ${pyFixed(length, 1)} px (${run}), once per ${IDLE_FRAMES}-frame idle at ${IDLE_FPS} fps`,
-  };
-}
-
-/**
  * Chain links that sit off the art of a mesh they are a candidate for
  * (the part's mask dilated 15 px each way). A chain point in the background
  * still weights by distance, but it is almost always a mis-pick.
@@ -1742,143 +1602,4 @@ export function lint(
   return basis === undefined
     ? { findings, unknownMeshes, lockUnread, missingTorsoBones, squeezeUnread, branchSqueezes: branchSq, coverage }
     : { findings, unknownMeshes, lockUnread, missingTorsoBones, squeezeUnread, branchSqueezes: branchSq, basis, coverage };
-}
-
-/**
- * The lines `propose --keypoints` prints before its LINT lines: which rule set
- * read the torso and on what basis, and which chains were read against which
- * joints. Without `--keypoints` nothing is printed, and the rule set is the
- * screen's, as it always was.
- */
-export function basisLines(b: LintBasis): string[] {
-  const out: string[] = [];
-  if (b.torso.read) {
-    out.push(
-      `lint rule set: joints (person "${b.person}") — the torso is read along the line from the neck joint ${fmtAt(b.torso.neck)} to the midpoint of r_hip and l_hip ${fmtAt(b.torso.hips)}: ` +
-        'the chest strictly between them, the hip past the chest, and the hip nearer the hips than the neck; the two screen-y torso rules do not run, and the off-art check is unchanged',
-    );
-  } else out.push(`lint rule set: screen — the torso joints do not declare a line (${b.torso.why}), so the hip is read by screen y as without keypoints; the off-art check is unchanged`);
-  for (const c of b.chains) {
-    out.push(c.line === null ? `lint chain ${c.chain}: not read against the joints (${c.why})` : `lint chain ${c.chain}: each link and the tip must advance from ${c.joints[0]} ${fmtAt(c.line.from)} toward ${c.joints[1]} ${fmtAt(c.line.to)}`);
-  }
-  return out;
-}
-
-/**
- * The LINT line. The off-art line is the reference's, verbatim:
- * `LINT sleeve_r0 at [335, 330] is off the art of mesh 'sleeves'`; the
- * torso and chain lines keep its shape, `LINT <bone> at [x, y] …`.
- */
-export function lintLine(f: LintFinding): string {
-  switch (f.kind) {
-    case 'chain-left-behind':
-      return (
-        `LINT ${f.bone} under ${f.above}: amplitude ${f.amp.toFixed(3)} below the link above's ${f.aboveAmp.toFixed(3)} in the keyed chain ${f.chain.join(' > ')}, which check reads only now that the recipe took the idle keys off ${f.above}'s other keyed children (${f.siblings.join(', ')}), ` +
-        `so CHECK_CHAIN_LAG refuses the build ("amps" grow toward the tip; check names a bone by its control, <bone>_ctl, where --idle-keys ctl gives it one) — ${f.field} at ${f.aboveAmp.toFixed(3)} or more in size passes; the draft leaves it as keyed, the amplitude is the author's`
-      );
-    case 'influence-radius':
-      return (
-        `LINT ${f.part} on mesh ${pyRepr(f.part)}: influence radius ${f.radius} = farthest ${f.farthest} + ${f.cells} × cell ${f.cell} — drafted by config.cloth.${JSON.stringify(f.tag)}.influence, ` +
-        `the farthest lattice vertex from its nearest link (the figure RIG_INFLUENCE_REACH holds the radius above) plus ${f.cells} cells; a radius at the floor folds more than the lattice and a larger one is not safer (AUTHORING, influence.radius) — state influence.radius in the recipe to keep your own`
-      );
-    case 'limb-joint-off-art':
-      return (
-        `LINT ${f.part} at ${pyIntList(f.at)}, the ${f.keypoint} joint and ${f.link}'s tip, lies on none of ${f.limb}'s art within 1 px along its joint line (${offLineFigure(f.nearest)}), ` +
-        `so assemble could not size the ankle's cap (ASSEMBLE_LIMB_JOINT_ON_ART): ${f.limb} is drafted without its ankle cut and ${f.from} stays one part — move the ${f.keypoint} keypoint onto the art of the leg or of ${f.from}, then re-run propose`
-      );
-    case 'off-art':
-      return `LINT ${f.bone} at ${pyIntList(f.at)} is off the art of mesh ${pyRepr(f.mesh)}`;
-    case 'off-lock':
-      return (
-        `LINT ${f.bone} at ${pyIntList(f.from)} runs to ${pyIntList(f.to)} ${pyFixed(f.degrees, 1)} degrees off the head's down axis (the eye line's perpendicular, roll ${pyFixed(f.roll, 1)}), ` +
-        (f.limit === null
-          ? 'and does not reach down it at all'
-          : `more than the ${pyFixed(f.limit, 1)} its reach allows (a drift of ${FRINGE_STEP_PX} px across, the fringe template's widest step, and a pixel's rounding at each end)`) +
-        `: a lock of mesh ${pyRepr(f.mesh)} the head carries runs along the head, and this link leaves it`
-      );
-    case 'hip-not-below-chest':
-      return `LINT hip at ${pyIntList(f.hip)} is not below chest at ${pyIntList(f.chest)}: the hip must have the larger y, or breathing and the skirt hang from the shoulders`;
-    case 'hip-too-high':
-      return `LINT hip at ${pyIntList(f.hip)} is above ${HIP_MIN_FRACTION} of the figure height (figure y ${f.figure.top}..${f.figure.bot}, so hip y must be at least ${pyFixed(f.limit, 1)}): a hip at the shoulders`;
-    case 'chest-not-between':
-      return `LINT chest at ${pyIntList(f.chest)} is not between the neck joint ${fmtAt(f.neck)} and the midpoint of the hip joints ${fmtAt(f.hips)}: it falls at ${pyFixed(f.t, 2)} of the way from one to the other, and strictly between 0 and 1 is required`;
-    case 'hip-not-past-chest':
-      return `LINT hip at ${pyIntList(f.hip)} is not past chest at ${pyIntList(f.chest)} on the way from the neck joint to the hip joints (hip at ${pyFixed(f.tHip, 2)}, chest at ${pyFixed(f.tChest, 2)} of the way): breathing and the skirt hang from the wrong end of the torso`;
-    case 'hip-nearer-neck':
-      return `LINT hip at ${pyIntList(f.hip)} is nearer the neck joint ${fmtAt(f.neck)} (${pyFixed(f.dNeck, 1)} px) than the midpoint of the hip joints ${fmtAt(f.hips)} (${pyFixed(f.dHips, 1)} px): a hip at the shoulders`;
-    case 'squeeze':
-      return squeezeLine(f);
-    case 'near-empty-hand': {
-      const why =
-        f.basis.kind === 'other-hand'
-          ? `${f.basis.share} of ${f.basis.otherPart} (${f.basis.otherFrom}), ${f.basis.otherPx} px`
-          : `forearm width ${pyFixed(f.basis.width, 1)} px squared`;
-      return `LINT ${f.part} (${f.from}) holds ${f.opaquePx} opaque px while ${f.wrist} at ${fmtAt(f.wristAt)} says a hand is there — below the bar of ${f.bar} px (${why}): the hands may overlap in the other layer and leave finger slivers here`;
-    }
-    case 'overlapping-arms':
-      return `LINT ${f.part} (${f.from}) holds both arms in one ${f.opaquePx} px component (r_wrist at ${fmtAt(f.rAt)}, l_wrist at ${fmtAt(f.lAt)}): declare config.seethrough.arm_split (x or line, and order: ["handwear-r", "handwear-l"] or ["handwear-l", "handwear-r"]) to separate the overlapping arms into two layers`;
-    case 'crossed-limbs':
-      return `LINT ${f.a} and ${f.b} on ${f.part}${f.from === '' ? '' : ` (${f.from})`} cross at ${fmtAt(f.at)} with no per-limb split: nearest-bone splitting cuts a straight line through the crossing; declare config.limbs.<covering>.split (line: [[x, y], ...] or edge: "painting") on the covering limb so the seam follows the limb`;
-    case 'stop-touch-above-root':
-      return `LINT stop on ${f.chain} (${f.firstLink} at ${fmtAt(f.rootAt)}) against ${f.against} (at ${fmtAt(f.at)}) places ${f.chain}_touch at ${fmtAt(f.touchAt)}, above ${f.firstLink}'s root (rest ${pyFixed(f.rest, 2)} deg, |rest| + outward ${pyFixed(Math.abs(f.rest) + f.outward, 2)} deg): stop against the descending limb bone below ${f.firstLink}, set links to start at a link below ${f.chain}_touch, or omit the stop on a rising limb`;
-    case 'back-hair-masses': {
-      const massDesc =
-        f.masses.length === 0
-          ? 'none'
-          : f.masses.map((m, i) => `mass ${i} columns x=${m.minX}..${m.maxX}, y=${m.minY}..${m.maxY}`).join('; ');
-      const outDesc =
-        f.outside.length === 0
-          ? ''
-          : `; outside mass columns: ${f.outside.map((o) => `${o.point} at ${pyIntList(o.at)} (outside x=${o.minX}..${o.maxX})`).join(', ')}`;
-      return `LINT ${f.trunks.join(', ')} on mesh ${pyRepr(f.mesh)} (side ${f.side}): ${f.trunks.length} tree(s) for ${f.masses.length} visible hair mass(es) (${massDesc})${outDesc} — draft one tree per visible hair mass, rooted at that mass's top row and inside its columns`;
-    }
-    case 'chain-not-advancing':
-      return `LINT ${f.point} at ${pyIntList(f.at)} does not advance from ${f.fromJoint} toward ${f.toJoint}: it falls ${pyFixed(f.t, 1)} px along that line and ${f.previous} ${pyFixed(f.tPrevious, 1)} px, and each must fall further than the one before`;
-  }
-}
-
-/**
- * The squeeze LINT line (issue #314): the pair and the mesh, the worst edge with both swinging and the bone each of
- * its two vertices rides most, the bar it is held to (check's), each chain swung alone, the tips' distance and the
- * amplitudes, and the remedies whose figure passes the bar — one sign when the amplitudes are opposed, dropping a
- * chain when the other alone passes — or, when none does, that the amplitudes are too large for this lattice.
- */
-function squeezeLine(f: SqueezeLintFinding): string {
-  const e = f.both.at;
-  const C = TEXTURE_STRETCH_CEILING;
-  const rides = f.vertices.map((v) => (v.weights.length === 0 ? `vertex ${v.vertex} rides no bone` : `vertex ${v.vertex} rides ${v.weights[0].bone} ${v.weights[0].weight}`)).join(', ');
-  const amps = (c: { amps: readonly number[] }): string => `[${c.amps.join(', ')}]`;
-  const remedies: string[] = [];
-  if (f.turned !== null && f.turned <= C) remedies.push(`give both the same sign (then ${pyFixed(f.turned, 3)})`);
-  if (f.aloneA <= C && f.aloneB <= C) remedies.push('drop one chain');
-  else if (f.aloneA <= C) remedies.push(`drop ${f.b.chain}, which alone is past the bar too`);
-  else if (f.aloneB <= C) remedies.push(`drop ${f.a.chain}, which alone is past the bar too`);
-  const said =
-    f.turned !== null
-      ? `their amplitudes are opposed (${f.a.chain} ${amps(f.a)}, ${f.b.chain} ${amps(f.b)}), so their tips swing towards each other and apart`
-      : `their amplitudes are ${f.a.chain} ${amps(f.a)} and ${f.b.chain} ${amps(f.b)}`;
-  const remedy = remedies.length > 0 ? remedies.join(', or ') : 'neither one sign nor either chain alone passes the bar: lower the amplitudes';
-  return (
-    `LINT ${f.a.chain} and ${f.b.chain} on mesh ${pyRepr(f.mesh)} ${e.ratio >= 1 ? 'stretch' : 'squeeze'} it: swung together, every other bone held, ` +
-    `edge ${e.edge.join('-')} of triangle ${e.triangle} ${e.ratio >= 1 ? 'opens' : 'closes'} to ${pyFixed(e.ratio, 3)} times its rest length at idle frame ${e.frame} (max(ratio, 1/ratio) ${pyFixed(f.both.severity, 3)}; ` +
-    `<= ${C} is required, check's TEXTURE_STRETCH bar) — ${rides}; alone, ${f.a.chain} reads ${pyFixed(f.aloneA, 3)} and ${f.b.chain} ${pyFixed(f.aloneB, 3)}. ` +
-    `Their tips are ${pyFixed(f.tipGap, 1)} px apart and ${said}: ${remedy}`
-  );
-}
-
-/**
- * Issue #403: the note line naming a branch tip's squeezed triangle, the bones (`a` and `b` forked from `parent`),
- * the mechanism (`the weights where two branches' cells meet` and, when present, unequal spring strength on the fork),
- * and the setting (`split.hold_tip: true`) that holds the tip.
- */
-export function branchSqueezeLine(f: BranchSqueezeFinding): string {
-  const stiff =
-    f.strengthA !== null && f.strengthB !== null && f.strengthA !== f.strengthB
-      ? ` and unequal spring strength on the fork (${f.a} ${f.strengthA} vs ${f.b} ${f.strengthB})`
-      : '';
-  return (
-    `LINT ${f.a} and ${f.b} (forked from ${f.parent}) on mesh ${pyRepr(f.mesh)} squeeze their tip: triangle ${f.triangle} across edge ${f.edge[0]}-${f.edge[1]} (tips ${pyFixed(f.tipGap, 1)} px apart) ` +
-    `is squeezed by the weights where two branches' cells meet (vertex ${f.edge[0]} rides ${f.a} ${pyFixed(f.weightA, 5)}, vertex ${f.edge[1]} rides ${f.b} ${pyFixed(f.weightB, 5)} at r=${f.r} on a ${f.grid} px lattice)${stiff} — ` +
-    `set split.hold_tip: true to hold the branch tips (keeps branch strength across the fork and raises r to grid)`
-  );
 }
