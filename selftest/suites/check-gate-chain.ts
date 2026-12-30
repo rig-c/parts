@@ -14,6 +14,17 @@ import { ENTRY_FIXTURE_SPINE_CORE, SPINE_CORE, codes, refusals, suiteRigc, temp 
 function runCheckGateChainCases(say: ReturnType<typeof counter>['say']): void {
   const gate = { gate_spine_html_green: true };
   const clean = { ...gate, seam_mean: 0, seam_px_over_40: 0 };
+  const badSets = [new Array<unknown>(2), 42].map(sets => ({ ...clean, sets }));
+  const badLoop = { ...gate, loop_max_diff: '0' };
+  say(
+    'CK1815_CORRUPT_READINGS_CANNOT_CLEAR_BARS',
+    barsNotMet({ ...clean, sets: { alt: clean }, loop_max_diff: 0 }).length === 0 &&
+      checkBarOutcomes({ ...gate, loop_max_diff: null }, {}).loop.status === 'SKIP' &&
+      badSets.every(fig => barsNotMet(fig).join() === 'seam' && checkBarOutcomes(fig, {}).seam.status === 'FAIL') &&
+      barsNotMet(badLoop).join() === 'loop' && checkBarOutcomes(badLoop, {}).loop.status === 'FAIL',
+    `malformed sets ${badSets.map(barsNotMet).join('/')}, string diff ${barsNotMet(badLoop).join()}`,
+    'optional measurements may be absent, but a corrupt container or a string difference is not an absent reading',
+  );
   const seams = [
     { ...gate, seam_mean: 0 },
     { ...clean, seam_mean: NaN },

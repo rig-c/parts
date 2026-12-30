@@ -657,8 +657,9 @@ export {
   windBandLines,
 } from './check-wind.ts';
 
-import { JUDGEMENT_LINES, BARS, LOOP_MAX_BAR, readBarStatus, seamStatus } from './check-bars.ts';
+import { JUDGEMENT_LINES, BARS, LOOP_MAX_BAR, seamStatus } from './check-bars.ts';
 export { JUDGEMENT_LINES, type JudgementName, BARS, ACCEPTABLE_BARS, LOOP_MAX_BAR, requirementsNotPass } from './check-bars.ts';
+import { checkBarStatus as classifyBar, checkBarSkipReason as skipReasonFor } from './check-outcomes.ts';
 
 /** The idle render the reference makes, and the one issue #1's loop is encoded from. Defined beside the blink it has to see (`src/motion.ts`). */
 export { IDLE_FPS };
@@ -1287,51 +1288,11 @@ export type CheckBarOutcome = { status: 'PASS' | 'FAIL' } | { status: 'SKIP'; re
 export type CheckBarOutcomes = Record<CheckBarId, CheckBarOutcome>;
 
 function checkBarStatus(fig: Readonly<Record<string, unknown>>, id: CheckBarId): CheckBarOutcome['status'] {
-  return readBarStatus(LOOP_SEAM_SPEC, fig, id);
+  return classifyBar(LOOP_SEAM_SPEC, fig, id);
 }
 
 function checkBarSkipReason(fig: Readonly<Record<string, unknown>>, id: Exclude<CheckBarId, 'gate'>, readings: CheckBarSkipReasons): CheckBarSkipReason {
-  const hasIdle = typeof fig.loop_max_diff === 'number';
-  const hasParts = typeof fig.seam_mean === 'number';
-  const hasAnimation = fig[FOLD_LINE] !== undefined;
-  switch (id) {
-    case 'loop': return hasIdle ? 'physics-omitted' : 'no-idle';
-    case 'seam': return 'no-parts';
-    case 'BREATH_VISIBLE':
-    case 'BLINK_NO_HOLE':
-    case 'TIP_OVER_ROOT':
-    case 'STILL_REGIONS_DARK':
-      if (!hasIdle) return 'no-idle';
-      if (!hasParts) return 'no-parts';
-      break;
-    case 'TEXTURE_STRETCH':
-      if (!hasIdle) return 'no-idle';
-      break;
-    case 'CHAIN_LAG': return hasIdle ? 'no-comparable-tracks' : 'no-idle';
-    case FOLD_LINE: return 'no-animation';
-    case LEVEL_LINE: return !hasAnimation ? 'no-animation' : !hasParts ? 'no-parts' : fig[id] === undefined ? 'no-hanging-footwear' : 'no-posed-footwear';
-    case STRESS_LINE: return !hasIdle ? 'no-idle' : !hasParts ? 'no-parts' : fig[id] === undefined ? 'no-handwear' : 'no-readable-binding';
-    case LIMB_LINE: return hasParts ? 'no-limb-segments' : 'no-parts';
-    case SWEEP_LINE: return hasParts ? 'no-joint-range' : 'no-parts';
-    case ART_JOINT_LINE: return fig[id] === undefined ? 'undeclared' : 'no-limit';
-    case CUT_MATERIAL_LINE:
-    case BOUNDARY_COLOUR_LINE:
-      return 'undeclared';
-    case SETUP_PAINTING_LINE: {
-      const painting = fig[id];
-      return isRecord(painting) && 'regions' in painting ? 'no-limit' : 'undeclared';
-    }
-    case BEHIND_SEAM_LINE: return fig[id] === undefined ? 'undeclared' : 'no-complete-threshold-reading';
-    case MOTION_SEAM_LINE: {
-      if (!hasParts) return 'no-parts';
-      const motion = fig[id];
-      if (!isRecord(motion) || !isRecord(motion.roots)) return 'no-root-gate';
-      return Array.isArray(motion.animations) && motion.animations.length === 0 ? 'no-animation' : 'no-complete-root-reading';
-    }
-  }
-  const reason = readings[id];
-  if (reason === undefined) throw new Error(`check bar ${id} skipped without a reading-level reason`);
-  return reason;
+  return skipReasonFor({ ART_JOINT_LINE, CUT_MATERIAL_LINE, SETUP_PAINTING_LINE, BOUNDARY_COLOUR_LINE, BEHIND_SEAM_LINE }, fig, id, readings);
 }
 
 /** The ordered producer view. A degenerate rest edge can fail stretch even when no ratio was read. */
