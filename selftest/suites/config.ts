@@ -62,6 +62,43 @@ function runConfigSuite(
 ): number {
   section('config: the character config loader');
   const { say, bad } = counter();
+  {
+    const clean = minimalConfig();
+    const motion = clean.motion as Record<string, unknown>;
+    const holes = new Array<unknown>(1);
+    const tracks = refusals(() => parseConfig({ ...clean, motion: { ...motion, tracks: holes } }));
+    const stops = refusals(() => parseConfig({ ...clean, stops: holes }));
+    say(
+      'CF1815_MOTION_ENTRIES_ARE_PRESENT',
+      parseConfig(clean).key === clean.key && codes(tracks) === 'CONFIG_FIELD_PRESENT config.motion.tracks[0]' &&
+        codes(stops) === 'CONFIG_FIELD_PRESENT config.stops[0]',
+      `tracks ${codes(tracks)}, stops ${codes(stops)}`,
+      'a hole in a declared list must not disappear during iteration',
+    );
+  }
+  {
+    const clean = minimalConfig();
+    const motion = clean.motion as { tracks: { amps?: number[] }[]; blink: { eyes: string[]; brows: string[] } };
+    const inherited = motion.tracks.slice();
+    Object.setPrototypeOf(inherited, [inherited[0]]);
+    delete inherited[0];
+    const proto = refusals(() => parseConfig({ ...clean, motion: { ...motion, tracks: inherited } }));
+    const stop = { chain: 'hem', against: 'hip', at: [0, 0], inward: 0, outward: 1, links: ['hem0'] };
+    const valid = parseConfig({ ...clean, stops: [stop] });
+    delete stop.links[0];
+    delete motion.tracks[1].amps?.[0];
+    delete motion.blink.eyes[0];
+    delete motion.blink.brows[0];
+    const nested = refusals(() => parseConfig({ ...clean, stops: [stop] }));
+    const paths = ['motion.tracks[1].amps[0]', 'motion.blink.eyes[0]', 'motion.blink.brows[0]', 'stops[0].links[0]'];
+    say(
+      'CF1815_NESTED_MOTION_ENTRIES_ARE_OWN',
+      valid.key === clean.key && codes(proto) === 'CONFIG_FIELD_PRESENT config.motion.tracks[0]' &&
+        codes(nested) === paths.map(path => 'CONFIG_FIELD_PRESENT config.' + path).join('; '),
+      `inherited ${codes(proto)}, nested ${codes(nested)}`,
+      'the length of a group or chain cannot establish the presence of its members',
+    );
+  }
   const duplicateDir = temp('config-duplicate');
   try {
     const file = join(duplicateDir, 'config.json');
