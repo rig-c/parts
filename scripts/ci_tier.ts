@@ -280,6 +280,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/limbslots.ts', suites: ['limb-slots', 'limb-layout', 'tree'], why: 'limb slot draw order owned by limb-slots and limb-layout' },
   { pattern: 'src/painting-reference.ts', suites: ['parts', 'tree'], why: 'sealed painting reference sidecar owned by parts suite' },
   { pattern: 'src/paintingedges.ts', suites: ['assemble', 'ground-examples', 'config', 'tree'], jobs: ['painting-public'], why: 'painting edge allocation owned by assemble and ground-examples' },
+  { pattern: 'src/paintingedges-contract.ts', suites: ['assemble', 'ground-examples', 'config', 'tree'], jobs: ['painting-public'], why: 'painting edge allocation owned by assemble and ground-examples' },
+  { pattern: 'src/paintingedges-coverage.ts', suites: ['assemble', 'ground-examples', 'config', 'tree'], jobs: ['painting-public'], why: 'painting edge allocation owned by assemble and ground-examples' },
+  { pattern: 'src/paintingedges-input.ts', suites: ['assemble', 'ground-examples', 'config', 'tree'], jobs: ['painting-public'], why: 'painting edge allocation owned by assemble and ground-examples' },
   { pattern: 'src/paintingextension.ts', suites: ['assemble', 'tree'], why: 'painting extension owned by assemble' },
   { pattern: 'src/paintingowner.ts', suites: ['assemble', 'editor-receipts', 'tree'], jobs: ['painting-public'], why: 'painting pixel ownership owned by assemble and check_painting_public' },
   { pattern: 'src/projectrule.ts', suites: ['assemble', 'assemble-examples', 'tree'], why: 'projection rule helper' },
@@ -376,6 +379,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/clipstretch.ts', suites: ['cli', 'check', 'scene', 'tree'], why: 'clip stretch flag, shared bar controls, and scene diagnostic' },
   { pattern: 'src/physics-clips.ts', suites: ['scene', 'requirements', 'config', 'chain', 'tree'], why: 'retained clip classification used by compose and its synthetic and sample controls' },
   { pattern: 'src/sceneclips.ts', suites: ['scene', 'check', 'tree'], why: 'named scene animation clips and track property helpers shared by scene and check' },
+  { pattern: 'src/sceneclips-camera.ts', suites: ['scene', 'check', 'tree'], why: 'named scene animation clips and track property helpers shared by scene and check' },
+  { pattern: 'src/sceneclips-input.ts', suites: ['scene', 'check', 'tree'], why: 'named scene animation clips and track property helpers shared by scene and check' },
+  { pattern: 'src/sceneclips-seams.ts', suites: ['scene', 'check', 'tree'], why: 'named scene animation clips and track property helpers shared by scene and check' },
   { pattern: 'src/scenerepeat.ts', suites: ['scene', 'tree'], why: 'scene character idle repeat compiler owned by scene' },
 
   // Phase B addition: src/check.ts also selects `chain` (catches #1317 and #938)

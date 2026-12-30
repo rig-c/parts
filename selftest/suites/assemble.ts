@@ -1,3 +1,4 @@
+import { paintingEdges } from '../../src/paintingedges.ts';
 import {
   copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync,
   symlinkSync, writeFileSync,
@@ -67,7 +68,7 @@ import {
 import { exportLayers, type Layer, type LayerSet, readPsdLayers, readWrapperLayers } from '../../src/layers.ts';
 import { type PartRecord, readParts, serializeParts, writeParts } from '../../src/parts.ts';
 import {
-  connectedComponents, crop, encodePngBytes, newMask, newRaster, type Raster, readPng,
+  connectedComponents, crop, encodePngBytes, newMask, newRaster, type Raster, RasterError, readPng,
 } from '../../src/raster/index.ts';
 import { checkProposal, type Proposal } from '../../src/propose.ts';
 import { rigJsonText } from '../../src/rig.ts';
@@ -577,6 +578,27 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runDiffComponentChecks((name, ok, detail) => say(name, ok, detail, 'issue #1005: hand-counted whole-error components and planted report mutations'));
     runDiffDraftChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1369: hand-counted draft-to-draft assemble diff controls and planted refusals'));
     runPaintingExtensionChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #848: public generated controls; explicit ownership, bounds and exact painting samples'));
+    {
+      const r = newRaster(1, 1);
+      const options = { painted: new Uint8Array(1), editable: [true] };
+      const empty = paintingEdges([], newRaster(0, 1), { painted: new Uint8Array(), editable: [] });
+      const cases: Array<[string, () => unknown]> = [
+        ['source size', () => paintingEdges([], { ...r, width: NaN }, { painted: new Uint8Array(), editable: [] })],
+        ['source.data', () => paintingEdges([r], { ...r, data: new Uint8ClampedArray(3) }, options)],
+        ['part 0', () => paintingEdges(new Array<Raster>(1), r, options)],
+        ['editable[0]', () => paintingEdges([r], r, { ...options, editable: new Array<boolean>(1) })],
+        ['own painted', () => paintingEdges([r], r, Object.create(options))],
+        ['own painted', () => paintingEdges([r], r, { editable: [true] } as typeof options)],
+        ['keep[0]', () => paintingEdges([r], r, { ...options, keep: [{ ...newMask(1, 1), height: Infinity }] })],
+      ];
+      const missed = cases.filter(([field, run]) => {
+        try { run(); return true; }
+        catch (err) { return !(err instanceof RasterError && err.message.startsWith('paintingEdges:') && err.message.includes(field)); }
+      });
+      say('ED1813_EDGE_INPUTS_ARE_OWN_AND_CANVAS_SIZED',
+        paintingEdges([r], r, options).changed.length === 1 && empty.changed.length === 0 && missed.length === 0,
+        `missed fields: ${missed.map(([field]) => field).join(', ')}`, 'Reject malformed inputs before the first allocation or write.');
+    }
     runPaintingEdgeChecks((name, ok, detail) => say(name, ok, detail, 'issue #953: under visible, a part edge takes the painting\'s line and coverage; every skip reason planted next to a positive strip'));
     runGroundUnitChecks((name, ok, detail) => say(name, ok, detail, 'issue #996: the ring share and its cut-off, and the busy-ground rules on a strip next to the plain mutant that takes the ground'));
     runCropEdgeChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1075: generated two-run crop, exact integer samples, independent outside counts'));

@@ -1,3 +1,4 @@
+import { readSceneAnimations, readSceneCamera } from '../../src/sceneclips.ts';
 import { BOUNDARY_COLOUR_LINE, UNDECLARED_BOUNDARY_COLOUR_REASON } from '../../src/boundarycolour.ts';
 import { BEHIND_SEAM_LINE, UNDECLARED_BEHIND_SEAM_REASON } from '../../src/behindseams.ts';
 import { counter, section } from '../support.ts';
@@ -62,6 +63,22 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
   } = deps;
   section('scene: finished builds composed into one rig, a plate and a declared order (issue #74)');
   const { say, bad } = counter();
+  {
+    const clip = { duration: 1, tracks: [{ bone: 'x', property: 'rotate', keys: [{ t: 0, v: [1] }] }] };
+    const camera = { backdrop: 'plate', tracks: { x: [{ t: 0, pan: [0, 0], zoom: 1 }] } };
+    const cases: Array<[string, () => unknown]> = [
+      ['scene.animations', () => readSceneAnimations(Object.create({ x: clip }), 'scene')],
+      ['scene.animations["x"]', () => readSceneAnimations({ x: Object.create(clip) }, 'scene')],
+      ['scene.camera', () => readSceneCamera(Object.create(camera))],
+    ];
+    const missed = cases.filter(([field, run]) => {
+      try { run(); return true; }
+      catch (err) { return !(err instanceof PartsError && err.problems.some(p => p.code === 'SCENE_FIELD_TYPE' && p.object === field)); }
+    });
+    say('SC1813_CLIPS_AND_CAMERAS_REQUIRE_OWN_FIELDS',
+      readSceneAnimations({ x: clip }, 'scene').x.duration === 1 && readSceneCamera(camera).tracks.x.length === 1 && missed.length === 0,
+      `missed fields: ${missed.map(([field]) => field).join(', ')}`, 'Inherited takes must neither disappear nor supply required fields.');
+  }
   const dir = temp('scene');
   try {
     const plain = writeSceneBuild(join(dir, 'plain'), 'plain');
