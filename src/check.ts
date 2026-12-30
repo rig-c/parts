@@ -51,7 +51,6 @@ import {
   readStressSets,
   stressAnimations,
   type LimbLine,
-  rigTurnTwin,
   limbLine,
   SWEEP_SCRATCH,
   type SweepJoint,
@@ -222,21 +221,37 @@ export {
   writeMotionSeamCellSidecar,
 } from './check-motion.ts';
 import { refuseStaleAssembly, type AssemblyRules } from './assembly-reading.ts';
-import { checkRow, checkSlotRow, checkSlotParts, serializeCheckRows, type CheckRowLabels } from './checkrow.ts';
+import { checkRow, checkSlotRow, checkSlotParts, serializeCheckRows } from './checkrow.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
 import { readSetupBackdrop } from './setupbackdrop.ts';
 import { COINCIDE_LINE, SETUP_SEAM_TRANSMISSION_LINE, type SetupSeamTransmissionReport, type SupportReport } from './coincide.ts';
 import { observeSetupSeamTransmission, observeSupport } from './coincideio.ts';
-import { SETUP_PAINTING_LINE, SETUP_PAINTING_UNCOVERED_WARNING, UNDECLARED_SETUP_PAINTING_REASON, setupPaintingBounds, setupPaintingLine, setupPaintingWarningCount, type SetupPainting, type SetupPaintingLine, type SetupPaintingObservation } from './setuppainting.ts';
+import {
+  SETUP_PAINTING_LINE,
+  SETUP_PAINTING_UNCOVERED_WARNING,
+  UNDECLARED_SETUP_PAINTING_REASON,
+  setupPaintingBounds,
+  setupPaintingLine,
+  setupPaintingWarningCount,
+  type SetupPainting,
+  type SetupPaintingLine,
+  type SetupPaintingObservation,
+} from './setuppainting.ts';
 import { readMaterialSources } from './cutmaterialio.ts';
 import { CUT_MATERIAL_LINE, checkJointMaterial, type MaterialLine } from './cutmaterial.ts';
 import { ART_JOINT_LINE, artJointLine, type ArtJointLine } from './artjoints.ts';
-import { BOUNDARY_COLOUR_LINE, BOUNDARY_COLOUR_UNMEASURED_CODE, BOUNDARY_COLOUR_UNMEASURED_SUFFIX, measureBoundaryColour, type BoundaryColourMeasured } from './boundarycolour.ts';
+import {
+  BOUNDARY_COLOUR_LINE,
+  BOUNDARY_COLOUR_UNMEASURED_CODE,
+  BOUNDARY_COLOUR_UNMEASURED_SUFFIX,
+  measureBoundaryColour,
+  type BoundaryColourMeasured,
+} from './boundarycolour.ts';
 import { BEHIND_SEAM_LINE, behindTurnAnimations, measureBehindSeams, type BehindSeamsMeasured } from './behindseams.ts';
 import { hasSourceStateMaps, measureSourceExposure, readSourceStateMaps, SOURCE_EXPOSURE_LINE, type SourceExposureMeasured } from './sourceexposure.ts';
 import { baseAnchorMoves, type AnchorRegion } from './baseanchor.ts';
 import { PHYSICS_CONTRIBUTES_LINE, measurePhysicsContribution, physicsLine, type PhysicsContributionLine } from './physicscontrib.ts';
-import { FORCE_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, UNSCALED_PHYSICS_TRACK_PROPERTIES } from './sceneclips.ts';
+
 /**
  * The check stage: build a rig through rig-c, gate it under both
  * profiles, render its idle, and measure the two things the gate cannot see —
@@ -320,13 +335,13 @@ import { FORCE_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, UNSCALED_PHYSICS_T
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { poseSlider, readModel, underNoSkin } from '@rig-c/core/core';
-import type { AttachmentPose, AttachmentRest, Candidate, EnvironmentStep, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
+import type { AttachmentRest, Candidate, EnvironmentStep, Viewport as RootCoverageViewport } from '@rig-c/core/render-shared';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { argvPathFromOut, diagnosticSegment, diagnosticSiblings, unsafeSegmentReason } from './outputpaths.ts';
+import { argvPathFromOut, diagnosticSegment, diagnosticSiblings } from './outputpaths.ts';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { measureRecomposite, type RecompositeFigures, recompositeRecord, scenePhrase, sourceInRig, figureSilhouette } from './assemble.ts';
 import { cropToSpineY, toBoneLocal } from './coords.ts';
-import { coreCompileGuideLine, failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
+import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { framesInside, IDLE_FPS, TIME_SLACK } from './motion.ts';
 import {
   blinkFigures,
@@ -334,7 +349,6 @@ import {
   type MeshRest,
   blinkTracks,
   type ArtMask,
-  type BoneTrack,
   type BoneWorld,
   boxLabel,
   crossingOf,
@@ -349,7 +363,6 @@ import {
   frameBox,
   heatField,
   partsTagged,
-  type PixelBox,
   type PosedTriangles,
   regionHeat,
   partWorldBox,
@@ -368,362 +381,439 @@ import {
   tipRootBands,
   chainToward,
   type Toward,
-  type ChainEdge,
   type WorldBox,
 } from './instruments.ts';
 import { type AlternatePartsRecord, FRONT_SUFFIX, partImageReference, type PartRecord, type PartsFile, readParts } from './parts.ts';
 import { writtenShares, ARM_SPLIT_MIGRATION, poseRigBonesForDrawn, type RigBone, SETS_FILE } from './rig.ts';
 import { type CharacterConfig, contourRegionsOf, ROOT_BONE, loadConfigWithBytes, type Point } from './config.ts';
 import { GRID } from './contour.ts';
-import { regionBandSite, regionWeight, type RegionBandSite } from './localweights.ts';
-import { type MayFold, requirementAnimations, aimLine, contactLine, declareConsumerDriven, followLine, forceMix, mutedLine, mutedOnly, placeTargets, type Poses, rangeLine, readRequirements, type RequirementLine, type RequirementsFile, type VisibleSwayRequest, requirementProblem, type RequirementsSummary, requirementsSummary, resolveRequirements, rigFacts, placedArt, seamOverMotionRequired, type PosedAttachment, resolveSeams, type SeamFrame, seamLine, type SeamPair, stretchRequirementLine } from './requirements.ts';
-import { type RigSpec as RigcRigSpec } from '@rig-c/core/rig';
-import { expandStops } from '@rig-c/core/stop';
-import { ENVIRONMENT_SPEC, EnvironmentError, environmentResponse, readEnvironmentSchedule } from '@rig-c/core/environment';
-import { ART_ALPHA } from './mesh.ts';
-import { connectedComponents } from './raster/components.ts';
+import { regionBandSite, regionWeight } from './localweights.ts';
+import {
+  type MayFold,
+  requirementAnimations,
+  aimLine,
+  contactLine,
+  declareConsumerDriven,
+  followLine,
+  forceMix,
+  mutedLine,
+  mutedOnly,
+  placeTargets,
+  type Poses,
+  rangeLine,
+  readRequirements,
+  type RequirementLine,
+  type RequirementsFile,
+  type VisibleSwayRequest,
+  requirementProblem,
+  type RequirementsSummary,
+  requirementsSummary,
+  resolveRequirements,
+  rigFacts,
+  placedArt,
+  seamOverMotionRequired,
+  type PosedAttachment,
+  resolveSeams,
+  type SeamFrame,
+  seamLine,
+  type SeamPair,
+  stretchRequirementLine,
+} from './requirements.ts';
+
+import { ENVIRONMENT_SPEC, environmentResponse } from '@rig-c/core/environment';
+
 import { alphaComposite } from './raster/composite.ts';
-import { alphaAbove } from './raster/index.ts';
+
 import { readPng, writePng } from './raster/png.ts';
 import { type Mask, newFloatImage, newRaster, type Raster } from './raster/types.ts';
-import type { BaseTag } from './tags.ts';
+
 import { type ScaleTranslate, warpAffine } from './raster/warp.ts';
 import { edgeLength } from './length.ts';
+import {
+  IDLE_MAX_PX,
+  STILL_FPS,
+  type LoopSeamRequest,
+  COMPOSE_PREVIEW_LOOP_SEAM_DETAIL,
+  LOOP_SEAM_SPEC,
+  LOOP_SEAM_BAR_UNMET,
+  type LoopSeamReport,
+  type StageBox,
+  PARTS_HOME_SENTENCE,
+  SOURCE_SENTENCE,
+  type SourceInput,
+  type CheckInputs,
+  type FullInputs,
+  sourceSizeProblem,
+  resolveStandaloneComposedCharacter,
+  type Viewport,
+  type FrameSet,
+  readLoopSeam,
+  type LoopPhysics,
+  withoutSliders,
+  withoutPhysics,
+  loopPhysicsLine,
+} from './check-inputs.ts';
+export {
+  IDLE_MAX_PX,
+  type LoopSeamRequest,
+  COMPOSE_PREVIEW_LOOP_SEAM_DETAIL,
+  LOOP_SEAM_BAR_UNMET,
+  type LoopSeamReport,
+  type StageBox,
+  PARTS_HOME_SENTENCE,
+  NO_PARTS_SENTENCE,
+  SOURCE_SENTENCE,
+  type SourceInput,
+  type CheckInputs,
+  type FullInputs,
+  sourceSizeProblem,
+  type Viewport,
+  type FrameSet,
+  CORE_A09_FRAME,
+  float32Step,
+  type LoopPhysics,
+  withoutPhysics,
+  loopPhysicsLine,
+} from './check-inputs.ts';
+import {
+  BREATH_TORSO_MEAN_FLOOR,
+  BREATH_FEET_MAX_CEILING,
+  BLINK_HOLE_BAR,
+  BLINK_PATCH_LEVEL,
+  CHAIN_LAG_MIN_STEP,
+  TIP_RATIO_FLOOR,
+  TIP_TRAVEL_FLOOR,
+  TIP_REST_RATIO_CEILING,
+  BLINK_ANIMATION,
+  type ReadingSkip,
+  tagWords,
+  quoteParts,
+  type Isolate,
+  breathForwardedBlock,
+  BREATH_ANIMATION,
+  BREATH_SCRATCH,
+  breathTracks,
+  heldTrack,
+  isBreathTrack,
+  type BreathPair,
+  type BreathPairRender,
+  breathPairProblem,
+  type TorsoBreath,
+  type TipUnmeasuredReason,
+  type TipExceptions,
+  NO_TIP_EXCEPTIONS,
+  TIP_INSTRUMENT,
+  carrierFrame,
+  carrierExcitation,
+  type VisibleSwayReading,
+  visibleSwayCentroidDelta,
+  finishVisibleSway,
+  swayRefusal,
+  requireVisibleSwayThreshold,
+  requireVisibleSwayModel,
+  BREATH_PROPS,
+  type SetupBone,
+  type HeadBone,
+  STILL_INSTRUMENT,
+  idleDrivenSlots,
+  idleSliderDrivenSlots,
+  ridesOnly,
+  type StillHalf,
+  fmt3,
+  chainStepDetail,
+  type ChainRests,
+  NO_CHAIN_RESTS,
+} from './check-idle.ts';
+export {
+  BREATH_TORSO_MEAN_FLOOR,
+  BREATH_FEET_MAX_CEILING,
+  BLINK_HOLE_BAR,
+  BLINK_PATCH_LEVEL,
+  CHAIN_LAG_MIN_STEP,
+  TIP_RATIO_FLOOR,
+  TIP_TRAVEL_FLOOR,
+  TIP_REST_RATIO_CEILING,
+  BLINK_ANIMATION,
+  BREATH_ANIMATION,
+  breathTracks,
+  type BreathPair,
+  type BreathPairRender,
+  breathPairProblem,
+  type TipUnmeasuredReason,
+  type TipExceptions,
+  TIP_INSTRUMENT,
+  carrierFrame,
+  carrierExcitation,
+  type VisibleSwayReading,
+  visibleSwayCentroidDelta,
+  finishVisibleSway,
+  requireVisibleSwayThreshold,
+  requireVisibleSwayModel,
+  type SetupBone,
+  type HeadBone,
+  readBoneTrack,
+  STILL_INSTRUMENT,
+  chainLagWindows,
+  chainStepDetail,
+  type ChainRests,
+} from './check-idle.ts';
+import {
+  TEXTURE_STRETCH_CEILING,
+  type IdleGeometry,
+  stretchAtText,
+  type WeightStepContext,
+  RIG_RUN_STAMP_FILE,
+  RIG_RUN_STAMP_SPEC,
+  CONTOUR_GRID_TOLERANCE,
+  bandSiteLabel,
+  bandTargetShare,
+  SLIDER_STRETCH_RULE,
+  type SliderStretchBinding,
+  type SliderStretchProvider,
+  type SliderStretchPeak,
+  type SliderStretchRow,
+  type SliderStretchBlock,
+  sliderStretchBindings,
+  sliderStretchRefusal,
+  sliderSampleLabel,
+  finiteSliderNumber,
+  sliderDialGrid,
+  type SliderPose,
+  sliderMeshGeometry,
+  type SliderMeshFacts,
+  sliderMeshFacts,
+  sliderLastPassingDial,
+} from './check-stretch.ts';
+export {
+  TEXTURE_STRETCH_CEILING,
+  type IdleGeometry,
+  type WeightStepContext,
+  type SliderStretchBinding,
+  type SliderStretchProvider,
+  type SliderStretchPeak,
+  type SliderStretchPassingDial,
+  type SliderStretchRow,
+  type SliderStretchBlock,
+  sliderStretchBindings,
+  sliderStretchLine,
+} from './check-stretch.ts';
+import {
+  RIGC_GEOMETRY_VERSION,
+  type PageEdges,
+  type PackShape,
+  parsePageSize,
+  type PackMode,
+  DEFAULT_PACK_MODE,
+  packedBuildArgs,
+  packedBuildLabel,
+  type RigcCall,
+  type RigcRunner,
+  rigcRanClause,
+  type RigcEntryRecord,
+  readRigcEntry,
+  buildGateLines,
+  gateGreen,
+  type PackLine,
+  parsePackLines,
+  packEdgeProblems,
+  opaqueShare,
+  rigcFailed,
+  requireRigcVersion,
+} from './check-gate.ts';
+export {
+  RIGC_GEOMETRY_VERSION,
+  SPINEBOY_YARDSTICK,
+  PAGE_EDGES,
+  type PageEdges,
+  DEFAULT_PAGE_EDGES,
+  PACK_SHAPES,
+  type PackShape,
+  DEFAULT_PACK_SHAPE,
+  PACK_PAGE_SIZE,
+  parsePageSize,
+  type PackMode,
+  DEFAULT_PACK_MODE,
+  GATE_PROFILE,
+  packedBuildArgs,
+  packedBuildLabel,
+  type RigcCall,
+  type RigcRunner,
+  type RigcSpawn,
+  rigcIdentity,
+  rigcRanClause,
+  rigcRunnerAt,
+  causeLines,
+  RIGC_ENTRIES,
+  type RigcEntry,
+  RIGC_ENTRY_VERSION,
+  type RigcEntryRecord,
+  readRigcEntry,
+  buildGateLines,
+  measuredRules,
+  gateGreen,
+  type PackLine,
+  parsePackLines,
+  packEdgeProblems,
+  opaqueShare,
+  rigcFailed,
+  parseRigcVersion,
+  requireRigcVersion,
+} from './check-gate.ts';
+import {
+  type ComposedCharacterInput,
+  type ResolvedComposedCharacter,
+  COMPOSED_CHARACTER_BAR_IDS,
+  type ComposedCharacterBarOutcomes,
+  type ComposedCharacterCheckFigures,
+  type ComposedCharacterReport,
+  stripCharacterSlotPrefixForSeam,
+  unplaceGeometryFile,
+  aggregateCharacterBarOutcome,
+  mergeComposedBarOutcomes,
+  mergeMultiCharacterJudgementDeclarations,
+} from './check-character.ts';
+export {
+  type ComposedCharacterForwardedExceptions,
+  type ComposedCharacterInput,
+  type ResolvedComposedCharacter,
+  COMPOSED_CHARACTER_BAR_IDS,
+  type ComposedCharacterBarId,
+  type ComposedCharacterBarOutcomes,
+  type ComposedCharacterCheckFigures,
+  type ComposedCharacterReport,
+} from './check-character.ts';
+import {
+  maxRgbDiff,
+  type SeamFigures,
+  type ReferencePlacement,
+  partIslandSlots,
+  resolvePlacedAlpha,
+  placedRigToFrameMap,
+  frameToRigMap,
+  placedFrameToRigMap,
+  type SeamSupportUnavailable,
+  SeamSupportError,
+  seamSourceValue,
+  seamDrawingSignature,
+  seamImageSource,
+  seamSourceAttachment,
+  type SeamSupport,
+  type SeamEffects,
+  SEAM_EFFECT_REASONS,
+  seamEffectSelection,
+  type SeamStateBounds,
+  type OfficialRenderer,
+  seamUnionViewport,
+  seamCanonicalViewport,
+  SeamStacks,
+  type SeamPlaced,
+  type SeamScope,
+  canonicalDenominator,
+  seamReading,
+  STILL_DIR,
+  SEAM_DIR,
+  SEAM_NO_ART,
+  type SeamPairRow,
+  createSeamPopulation,
+  seamPicture,
+  seamPairText,
+  SOURCE_LINE,
+  SETUP_POSE_COVER,
+  BLACK_RIG,
+  blackRig,
+  boxText,
+} from './check-pixels.ts';
+export {
+  maxRgbDiff,
+  type SeamFigures,
+  splitPartIslands,
+  type ReferencePlacement,
+  resolvePlacedAlpha,
+  placedRigToFrameMap,
+  frameToRigMap,
+  placedFrameToRigMap,
+  type SeamSupportUnavailable,
+  seamDrawingSignature,
+  seamSourceAttachment,
+  type SeamSupport,
+  type SeamEffects,
+  seamEffectSelection,
+  type SeamStateBounds,
+  seamUnionViewport,
+  seamCanonicalViewport,
+  type SeamReading,
+  type SeamScope,
+  STILL_DIR,
+  SEAM_DIR,
+  SEAM_NO_ART,
+  type SeamPairRow,
+  type PlacedAlpha,
+  type SeamPopulationCounts,
+  type SeamPopulation,
+  createSeamPopulation,
+  seamPairRows,
+  SEAM_MARK,
+  SEAM_BOX,
+  seamPicture,
+  seamPairText,
+  SOURCE_LINE,
+  SETUP_POSE_COVER,
+  blackRig,
+} from './check-pixels.ts';
+import {
+  CLOTH_LINE,
+  type ClothRow,
+  type ClothLine,
+  clothChains,
+  clothRow,
+  clothLine,
+  type CheckEnvironment,
+  environmentRefused,
+  readCheckEnvironment,
+  WIND_BAND_LINE,
+  WIND_BAND_SCRATCH,
+  type WindBandLine,
+  readWindBand,
+  resolveWindBand,
+  measureWindBand,
+  sig4,
+} from './check-wind.ts';
+export {
+  CLOTH_LINE,
+  CLOTH_SETTLE_FLOOR,
+  CLOTH_FLOOR_TEXT,
+  CLOTH_LEVERS_TEXT,
+  type ClothRow,
+  type ClothLine,
+  clothChains,
+  clothRow,
+  clothLine,
+  clothWarnText,
+  ENVIRONMENT_RULE,
+  type CheckEnvironment,
+  readCheckEnvironment,
+  environmentLine,
+  WIND_BAND_SPEC,
+  WIND_BAND_RULE,
+  WIND_BAND_LINE,
+  WIND_BAND_MAX_STEPS,
+  type WindBandSpec,
+  type WindBandBreak,
+  type WindBandStepReading,
+  type WindBandPairRow,
+  type WindBandLine,
+  type WindBandPlant,
+  readWindBand,
+  resolveWindBand,
+  measureWindBand,
+  windBandLines,
+} from './check-wind.ts';
+
 /** Loop: frame 0 vs the frame at t = duration, largest |d|, exactly this. */
 export const LOOP_MAX_BAR = 0;
 
 /** The idle render the reference makes, and the one issue #1's loop is encoded from. Defined beside the blink it has to see (`src/motion.ts`). */
 export { IDLE_FPS };
-export const IDLE_MAX_PX = 640;
-const STILL_FPS = 10;
-
-/** The caller's RGBA seam bar and maximum number of warm-up loops. */
-export type LoopSeamRequest = { channelDelta: number; pixelsAbove: number; cap: number };
-export const COMPOSE_PREVIEW_LOOP_SEAM_DETAIL = 'found=preview, required=default or no-extremes. The check.json loop_seam record binds the first and wrap PNG paths and hashes under check/idle_frames/, which preview removes.';
-const LOOP_SEAM_SPEC = 'rigc-loop-seam/1';
-export const LOOP_SEAM_BAR_UNMET = 'LOOP_SEAM_BAR_UNMET';
-const LOOP_SEAM_FILE = 'loop-seam.json';
-const LOOP_WRAP_FILE = 'loop-wrap.png';
-
-interface LoopSeamPixels {
-  differingPixels: number;
-  maxChannelDelta: number;
-  pixelsAbove: number;
-}
-
-interface LoopSeamEndpoint {
-  time: number;
-  path: string;
-  sha256: string;
-}
-
-/** Core's met report for the shipped idle take, preserved as read. */
-export interface LoopSeamReport extends LoopSeamPixels {
-  spec: typeof LOOP_SEAM_SPEC;
-  animation: 'idle';
-  period: number;
-  fps: number;
-  viewport: Viewport;
-  status: 'met';
-  warmup: number;
-  bar: Pick<LoopSeamRequest, 'channelDelta' | 'pixelsAbove'>;
-  cap: number;
-  first: LoopSeamEndpoint & { time: 0 };
-  wrap: LoopSeamEndpoint & { encoding: 'png' };
-  series: Array<LoopSeamPixels & { warmup: number }>;
-}
-
-/**
- * The judgement lines' bars (issue #11). Each is derived from the two public
- * examples by one stated rule, and AUTHORING §7 quotes what each example
- * measures beside it: a floor is half the weaker example's figure, a ceiling
- * twice the worse one's, so the weaker example clears every bar by a factor of
- * two; a bar the model itself fixes (a still part does not move, a lag is
- * above 0, a hole is 0 pixels) is that value, not a margin. The still regions'
- * bar is the model's too — nothing moves — read up to the arithmetic's own
- * rounding (`stillTolerance` in `src/instruments.ts`, issue #123).
- */
-export const BREATH_TORSO_MEAN_FLOOR = 3.809;
-export const BREATH_FEET_MAX_CEILING = 0;
-export const BLINK_HOLE_BAR = 0;
-/** The reported colour-patch level: the seam's own "differs by more than 40". */
-export const BLINK_PATCH_LEVEL = SEAM_PX_LEVEL;
-/** The smallest lag the reading resolves, in cycles: phases are written to three places. */
-export const CHAIN_LAG_MIN_STEP = 0.001;
-export const TIP_RATIO_FLOOR = 1.4725;
-/** Issue #994 sets half a rig pixel as the floor on the larger half travel. */
-export const TIP_TRAVEL_FLOOR = 0.5;
-/**
- * Issue #245: the bar a part the scene declares `rests` is held to — its tip
- * half travels no further than its root half, tip / root <= 1, read at the
- * line's precision (three places), and with a root that does not move, a tip
- * that does not either. The declaration's own relation fixes it ("the tip's
- * motion no greater than the root's"), a value the model fixes and not a
- * margin: no example declares `rests`, so the floor-and-ceiling rule above
- * has no figure to halve or double.
- */
-export const TIP_REST_RATIO_CEILING = 1;
-/**
- * `TEXTURE_STRETCH`'s ceiling on max(ratio, 1/ratio) (issue #31): the worse
- * example's figure (demo, 1.388) squared. The ceiling rule is "twice the worse
- * one's", and it is applied to the quantity whose zero means "nothing
- * happened", as it is for heat: for an edge ratio that is |ln r|, so twice
- * |ln 1.388| is ln(1.388²). Doubling the ratio itself (2.776) was rejected —
- * its zero is not at 1, and it would pass an edge drawn at 2.7 times its rest
- * length, the mutant the line exists to catch included.
- */
-export const TEXTURE_STRETCH_CEILING = 1.926544;
-
-/** The first rig-c whose `render` writes `geometry.json` (`--geometry`, rig-c 1.4.0's changelog). */
-export const RIGC_GEOMETRY_VERSION = '1.4.0';
-
-/** Issue #2's yardstick, measured on the Spine example export `spineboy.png` (alpha > 0). */
-export const SPINEBOY_YARDSTICK = '1024x256, 40 region(s), 45.8% opaque (alpha > 0)';
-
-/**
- * What a packed page's edges may be: rig-c's `build --pack --page-edges`,
- * handed to it verbatim (the flag is in rig-c's CLI since 1.4.0, the
- * floor `check` already requires; 1.5.0 made `free` search every width).
- * `pot` is a power of two on both edges; `free` is the least-area page the
- * placement needs, at the cost rigc's help states: region attachments sample
- * within 1 LSB of the loose build rather than exactly.
- *
- * `free` is the default here although rigc's own default is `pot`: the packed
- * page is this package's final artifact, and on the two public examples `free`
- * takes the page from 1024x2048 to 967x1338 (covered 56.3 % -> 91.2 %) and
- * from 512x2048 to 479x1166 (49.7 % -> 93.4 %), rigc 1.5.1, 2.0.3, 2.1.3 and 2.10.1 (`rect`) alike. The cost was
- * measured on the same two builds. Each of the 49 idle frames differs from the
- * `pot` build's, by at most 1 level in any channel (demo 2,373 px, sample 651
- * px over all 49). On sample that moves STILL_REGIONS_DARK's reported
- * screen-space face mean from 11.475 to 11.472; no bar or status moves. The
- * atlas rigc writes says `filter: Linear, Linear` and has no `repeat` line, so
- * a consumer that mipmaps or repeats the page itself is the one that wants
- * `pot`. AUTHORING §5, *Page edges*, holds the tables.
- */
-export const PAGE_EDGES = ['pot', 'free'] as const;
-export type PageEdges = (typeof PAGE_EDGES)[number];
-export const DEFAULT_PAGE_EDGES: PageEdges = 'free';
-
-/**
- * What two packed rectangles may share: rig-c's `build --pack
- * --pack-shape`, handed to it verbatim (in rig-c's CLI since 2.1.0; this
- * package's range starts at 2.15.0). `rect` keeps every region's cell apart;
- * `polygon` packs a region that only meshes draw by its emitted hull, so a
- * neighbour may sit inside its rectangle where the hull is not, with the
- * padding kept between footprints — a region attachment stays its rectangle
- * (rigc's help).
- *
- * `polygon` is the default here although rigc's own default is `rect`, for the
- * reason {@link DEFAULT_PAGE_EDGES} is `free`: the packed page is this
- * package's final artifact, rigc gates the footprints on the pages on disk
- * (`A49_PACKED_FOOTPRINTS_DO_NOT_OVERLAP`), and the cost is the class already
- * accepted for `free`. Measured with rig-c 2.1.3, and again with 2.10.1,
- * whose pages, atlases and idle frames are byte-identical to it (the full entry,
- * spine-core 4.3.13 beside it), `rig-parts build` on the two public examples
- * under `--page-edges free`: `polygon` takes demo's page from 967x1338 (91.2 %
- * covered) to 922x1348 (95.0 %), 3.9 % less area, and sample's from 479x1166
- * (93.4 %) to 477x1151 (95.0 %), 1.7 % less. Each of the 49 idle frames at 12
- * fps differs from the `rect` build's by at most 1 level in any channel (demo
- * 2,594 px, sample 740 px over all 49), and no figure in `check.json` but
- * `pack_mode` moves. Under `--page-edges pot` both shapes give the same page
- * size and the same frames. AUTHORING §5, *Pack shape*, holds the tables.
- * `--pack-shape rect` writes the page and atlas rigc 2.0.3 wrote for 0.7.0
- * (measured byte for byte on both examples; selftest `CK53` holds rect to
- * rigc's own rect page).
- */
-export const PACK_SHAPES = ['rect', 'polygon'] as const;
-export type PackShape = (typeof PACK_SHAPES)[number];
-export const DEFAULT_PACK_SHAPE: PackShape = 'polygon';
-
-/** The refusal of a `--page-size` that is not a positive integer (issue #1273). */
-export const PACK_PAGE_SIZE = 'PACK_PAGE_SIZE';
-
-/** Parse `--page-size <px>`: a positive integer, handed to rigc verbatim; anything else is refused under {@link PACK_PAGE_SIZE}. */
-export function parsePageSize(value: string | number | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const shown = typeof value === 'string' ? JSON.stringify(value) : String(value);
-  if (typeof value === 'number') {
-    if (Number.isSafeInteger(value) && value >= 1) return value;
-    throw new PartsError([{ code: PACK_PAGE_SIZE, object: '--page-size', detail: `${shown} found; a positive integer is required` }]);
-  }
-  const n = Number(value);
-  if (/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(n) && n >= 1) return n;
-  throw new PartsError([{ code: PACK_PAGE_SIZE, object: '--page-size', detail: `${shown} found; a positive integer is required` }]);
-}
-
-/** How a packed build packs: its `--page-edges`, its `--pack-shape`, and its optional `--page-size`, each handed to rigc verbatim. */
-export interface PackMode {
-  pageEdges: PageEdges;
-  packShape: PackShape;
-  pageSize?: number;
-}
-
-/** Both defaults, {@link DEFAULT_PAGE_EDGES} and {@link DEFAULT_PACK_SHAPE}. */
-export const DEFAULT_PACK_MODE: PackMode = { pageEdges: DEFAULT_PAGE_EDGES, packShape: DEFAULT_PACK_SHAPE };
-
-/**
- * The profile every rigc build this package runs is gated under. rig-c 2.50.0
- * renamed `spine-html` to `rig-play` and runs the same rules under it; the old
- * name was removed in rig-c 3.0.0 (selftest `CK20` holds every stage's build to
- * the new name and verifies the old one is refused).
- */
-export const GATE_PROFILE = 'rig-play';
-
-/** The packed build's rigc arguments after `--out <dir>`, as every stage that packs passes them. */
-export function packedBuildArgs(mode: PackMode): string[] {
-  const pageSize = parsePageSize(mode.pageSize);
-  return [
-    '--profile',
-    GATE_PROFILE,
-    '--pack',
-    '--page-edges',
-    mode.pageEdges,
-    '--pack-shape',
-    mode.packShape,
-    ...(pageSize === undefined ? [] : ['--page-size', String(pageSize)]),
-  ];
-}
-
-/** The packed build as a label: the rigc command line that was run, after `rigc`. */
-export function packedBuildLabel(mode: PackMode): string {
-  return `build ${packedBuildArgs(mode).join(' ')}`;
-}
-
-// ---------------------------------------------------------------------------
-// the rigc process, injected
-// ---------------------------------------------------------------------------
-
-export interface RigcCall {
-  /** Exit status; a process that did not start is reported by the runner as a non-zero status with the reason in `out`. */
-  status: number;
-  /** stdout then stderr. */
-  out: string;
-  /**
-   * Which rigc ran the call, as {@link rigcIdentity} words it (`rigc <version> at <path>`), from a runner that knows
-   * its binary ({@link rigcRunnerAt}): set on every call that exited non-zero and on every `--version` call, so a
-   * refusal quoting the call names the binary and its version (issue #337). Absent from a runner that does not know.
-   */
-  ran?: string;
-}
-
-export type RigcRunner = (args: readonly string[]) => RigcCall;
-
-/** The process primitive {@link rigcRunnerAt} is given: `src/` spawns nothing, so the caller's spawn is injected. */
-export type RigcSpawn = (bin: string, args: readonly string[]) => RigcCall;
-
-/**
- * A rigc binary as what it says it is: `rigc <version> at <path>`, the version being the first line `--version`
- * printed — the line `check` prints before it builds (`checkStage`). A `--version` run that exited non-zero or
- * printed nothing is said so, with the path, rather than read as a version.
- */
-export function rigcIdentity(bin: string, version: RigcCall): string {
-  const first = version.out.trim().split('\n')[0] ?? '';
-  if (version.status === 0 && first !== '') return `rigc ${first} at ${bin}`;
-  return `rigc (\`--version\` exited ${version.status}${first === '' ? ' and printed nothing' : `, printing ${JSON.stringify(first)}`}) at ${bin}`;
-}
-
-/** The clause a refusal quoting a rigc call ends with: which rigc ran it ({@link RigcCall.ran}), or nothing when the runner did not say. */
-export function rigcRanClause(call: { ran?: string }): string {
-  return call.ran === undefined ? '' : `; ${call.ran} ran it`;
-}
-
-/**
- * The runner every stage is given (issue #337): `bin` spawned through `spawn`, each call that exited non-zero, and
- * each `--version` call, carrying {@link RigcCall.ran}. The identity is read once per runner, off its first
- * `--version` call or, when a call fails before any, off one `--version` run then — so a green run spawns nothing
- * extra, and a failure names the binary and version that produced it rather than leaving the reader to guess
- * which rigc a path resolved to.
- */
-export function rigcRunnerAt(bin: string, spawn: RigcSpawn): RigcRunner {
-  let identity: string | null = null;
-  return (args) => {
-    const call = spawn(bin, args);
-    const version = args.length === 1 && args[0] === '--version';
-    if (version) {
-      const own = rigcIdentity(bin, call);
-      identity ??= own;
-      return { ...call, ran: own };
-    }
-    if (call.status === 0) return call;
-    identity ??= rigcIdentity(bin, spawn(bin, ['--version']));
-    return { ...call, ran: identity };
-  };
-}
-
-/** A line in which a rigc run that stopped says why: Bun's own `error: …`, rigc's `rigc <command>: …` refusals, a `usage: …` line. */
-const CAUSE = /^(error: |rigc[\w -]*: |usage: )/;
-
-/**
- * What a rigc run that exited non-zero said about why, for a refusal whose own
- * filter (FAIL lines, the assertion summary) matched nothing: every line that
- * names a cause, or, when none does, the last three non-empty lines. Measured
- * against rig-c 2.0.3: its `cli.ts` run by path without
- * `@esotericsoftware/spine-core` beside it dies at import with one
- * `error: Cannot find module '@esotericsoftware/spine-core' from …` line, and its
- * core entry refuses `validate` with one `rigc validate: …` line, neither of
- * which a gate filter reads. The last lines and not the first are the fallback
- * because `rigc build` prints its header and inputs before it can stop. Empty
- * only when the run printed nothing at all.
- */
-export function causeLines(out: string): string[] {
-  const lines = out.split('\n').map((l) => l.trim()).filter((l) => l !== '');
-  const named = lines.filter((l) => CAUSE.test(l));
-  return named.length > 0 ? named : lines.slice(-3);
-}
-
-/** The two entries rig-c's launcher (`bin/rigc.cjs`, rig-c 2.0.0 and later) runs. */
-export const RIGC_ENTRIES = ['cli.ts', 'cli_core.ts'] as const;
-export type RigcEntry = (typeof RIGC_ENTRIES)[number];
-
-/** The first rig-c whose `--version` names the entry that ran (its launcher's stderr line; rig-c 2.0.0's changelog, issue #1061 there). */
-export const RIGC_ENTRY_VERSION = '2.0.0';
-
-/**
- * Which rigc entry gated the build, as `check.json` records it: `cli.ts`, the
- * spine-core round trip, with the runtime's version; `cli_core.ts`, rigc's own
- * validator over its model document, with no runtime (`spine_core` null).
- */
-export interface RigcEntryRecord {
-  entry: RigcEntry;
-  spine_core: string | null;
-}
-
-/** The launcher's two `entry:` lines, whole, as rig-c 2.0.3's `bin/rigc.cjs` writes them. */
-const ENTRY_FULL = /^entry: cli\.ts — @esotericsoftware\/spine-core (\S+) present$/;
-const ENTRY_CORE = /^entry: cli_core\.ts — @esotericsoftware\/spine-core absent — /;
-
-/**
- * The entry a `rigc --version` run names. A run with no `entry:` line is a
- * rigc older than {@link RIGC_ENTRY_VERSION}, or not rigc's launcher, and is
- * refused `CHECK_RIGC_ENTRY`; an `entry:` line in neither form above is refused
- * `CHECK_RIGC_ENTRY_READS`, naming the line — a third entry is not read as
- * either of the two.
- */
-export function readRigcEntry(versionOut: string): RigcEntryRecord {
-  const lines = versionOut.split('\n').map((l) => l.trim());
-  const line = lines.find((l) => l.startsWith('entry:'));
-  if (line === undefined) {
-    refuseIfAny([
-      {
-        code: 'CHECK_RIGC_ENTRY',
-        object: '`rigc --version`',
-        detail: `printed ${JSON.stringify(versionOut.trim())} and no \`entry:\` line; rig-c ${RIGC_ENTRY_VERSION} or later is required — its launcher names the entry that ran, and check.json records which one gated the build (\`bun install\` puts this package's own rig-c at node_modules/.bin/rigc)`,
-      },
-    ]);
-  }
-  const at = line as string;
-  const full = ENTRY_FULL.exec(at);
-  if (full !== null) return { entry: 'cli.ts', spine_core: full[1] };
-  if (ENTRY_CORE.test(at)) return { entry: 'cli_core.ts', spine_core: null };
-  refuseIfAny([
-    {
-      code: 'CHECK_RIGC_ENTRY_READS',
-      object: `rigc's entry line ${JSON.stringify(at)}`,
-      detail: 'reads as neither "entry: cli.ts — @esotericsoftware/spine-core <version> present" nor "entry: cli_core.ts — @esotericsoftware/spine-core absent — …"; one of the two is required',
-    },
-  ]);
-  throw new Error('unreachable');
-}
 
 /** Executable names, in selection order. Bun's rigc.bunx is a companion, never a command. */
 function rigcPaths(directory: string, platform: 'win32' | 'posix'): string[] {
@@ -788,116 +878,6 @@ export function findRigc(from: string, pathVar: string, platform: 'win32' | 'pos
   return '';
 }
 
-// ---------------------------------------------------------------------------
-// inputs
-// ---------------------------------------------------------------------------
-
-export interface StageBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** What `--parts` is, said once for the refusals and the help. */
-export const PARTS_HOME_SENTENCE = '--parts names the directory holding parts.json and parts/, not parts/ itself (after build, that is build\'s --out, whose rig is <out>/rig); without --parts it is --rig';
-
-/**
- * What `check` does without `--parts` when the rig directory holds no
- * `parts.json` (issue #77), said once for the help and the SKIP lines.
- */
-export const NO_PARTS_SENTENCE = 'without --parts, a rig directory holding no parts.json is measured without one: the seam and every line that reads parts.json say SKIP, by name — unless the directory above --rig holds parts.json (build\'s layout), which is refused naming it';
-
-/**
- * What the painting `--source` names is compared with (issue #77), for the
- * refusals and the help: assemble's own resample of it onto the rig canvas.
- */
-export const SOURCE_SENTENCE = '--source names the painting the rig was made from: the stage size itself, or any size assemble takes to the stage (width and height each the painting\'s times one rig_scale, truncated — parts.json\'s scale_rig_per_source when parts.json is read), resampled onto the stage as assemble resamples it (lanczos3, alpha dropped)';
-
-/** The painting `--source` names, read and checked against the stage before anything is built. */
-export interface SourceInput {
-  path: string;
-  painting: Raster;
-}
-
-/** Prefixed part exceptions forwarded from one character build's hash-bound `check/check.json` (issue #1679). */
-export interface ComposedCharacterForwardedExceptions {
-  build: string;
-  not_swinging: string[];
-  rises: string[];
-  rests: string[];
-  not_planted: string[];
-}
-
-/** One character's manifest bound to a composed rig for `check`. */
-export interface ComposedCharacterInput {
-  id: string;
-  partsHome: string;
-  offset: [number, number];
-  scale: number;
-  source?: string;
-  forwardedExceptions?: ComposedCharacterForwardedExceptions;
-}
-
-export interface ResolvedComposedCharacter {
-  id: string;
-  partsHome: string;
-  partsPath: string;
-  partsDir: string;
-  parts: PartsFile;
-  offset: [number, number];
-  scale: number;
-  source: SourceInput | null;
-  forwardedExceptions?: ComposedCharacterForwardedExceptions;
-}
-
-export interface CheckInputs {
-  rigDir: string;
-  rigPath: string;
-  motionPath: string;
-  partsPath: string;
-  partsDir: string;
-  rig: Record<string, unknown>;
-  motion: Record<string, unknown>;
-  /** Null when the rig directory holds no `parts.json` and no `--parts` was named (issue #77); {@link noParts} says why. */
-  parts: PartsFile | null;
-  /** Why `parts` is null, as the SKIP lines say it; null when `parts.json` or `composedCharacters` was read. */
-  noParts: string | null;
-  stage: StageBox;
-  rootBone: string;
-  /** Null when `motion.json` declares no `idle` animation (issue #77); {@link noIdle} says why. */
-  idleDuration: number | null;
-  /** Why `idleDuration` is null, as the SKIP lines say it; null when there is an idle. */
-  noIdle: string | null;
-  /** The painting `--source` named, or null without `--source`. */
-  source: SourceInput | null;
-  /** Character manifests bound against a composed rig (issue #1679). */
-  composedCharacters?: ResolvedComposedCharacter[];
-}
-
-/** The inputs every line that reads both the parts and the idle takes: both present. */
-export type FullInputs = CheckInputs & { parts: PartsFile; idleDuration: number };
-
-/**
- * Whether a painting `w`x`h` can be the one assemble made a `W`x`H` rig canvas
- * from: assemble's `checkGeometry` makes the canvas `trunc(w * S)` x
- * `trunc(h * S)` for `rig_scale` S, so with S known (parts.json's
- * `scale_rig_per_source`) both must come out; with S unknown some S must
- * satisfy both, which is `W h < (H + 1) w` and `H w < (W + 1) h` in integers.
- * The same size is S = 1. Null when it can; otherwise the refusal's detail.
- */
-export function sourceSizeProblem(w: number, h: number, stage: StageBox, scale: number | null): string | null {
-  const { width: W, height: H } = stage;
-  const whole = (v: number): boolean => Number.isInteger(v) && v > 0;
-  if (!whole(W) || !whole(H)) return `the stage (rig.json's "skeleton") is ${W}x${H}; whole positive pixel counts are required to compare it with a painting pixel for pixel`;
-  if (scale !== null) {
-    if (Math.trunc(w * scale) === W && Math.trunc(h * scale) === H) return null;
-    return `is ${w}x${h}, which parts.json's scale_rig_per_source ${scale} takes to ${Math.trunc(w * scale)}x${Math.trunc(h * scale)}; the stage is ${W}x${H}, so the painting assemble was given is required`;
-  }
-  if (W * h < (H + 1) * w && H * w < (W + 1) * h) return null;
-  return `is ${w}x${h}; no single rig_scale takes it to the ${W}x${H} stage (assemble truncates width and height times the same scale), so the painting is not this rig's — ${SOURCE_SENTENCE}`;
-}
-
 /**
  * Read and cross-check the rig directory. Every problem is collected before
  * one refusal. `partsHome` is the directory holding `parts.json` and `parts/`
@@ -937,61 +917,6 @@ function validatePartsHomePngs(home: string, parts: PartsFile, problems: Problem
       }
     }
   }
-}
-
-function resolveStandaloneComposedCharacter(
-  rigDir: string,
-  home: string,
-  slots: ReadonlySet<string>,
-  stage: StageBox | null,
-  parts: PartsFile,
-  problems: Problem[],
-): { id: string; offset: [number, number]; scale: number } | null {
-  if (parts.parts.length === 0 || parts.parts.every(p => slots.has(p.name))) return null;
-  const sceneReportPath = join(dirname(rigDir), 'scene.json');
-  if (existsSync(sceneReportPath) && statSync(sceneReportPath).isFile()) {
-    try {
-      const raw: unknown = JSON.parse(readFileSync(sceneReportPath, 'utf8'));
-      if (isRecord(raw) && (raw.spec === 'spine-parts-scene-report/1' || raw.spec === 'spine-parts-scene-report/2') && Array.isArray(raw.characters)) {
-        const rows = raw.characters.filter(isRecord).filter(row =>
-          typeof row.id === 'string' && Array.isArray(row.offset) && row.offset.length === 2 &&
-          typeof row.offset[0] === 'number' && typeof row.offset[1] === 'number' &&
-          Array.isArray(row.rig_size) && row.rig_size[0] === parts.rig_size[0] && row.rig_size[1] === parts.rig_size[1] &&
-          parts.parts.every(p => slots.has(`${String(row.id)}:${p.name}`)));
-        let matched = rows;
-        if (matched.length > 1) {
-          const sceneDir = typeof raw.scene === 'string' ? dirname(resolve(process.cwd(), raw.scene)) : dirname(rigDir);
-          const byBuild = matched.filter(row => typeof row.build === 'string' &&
-            (resolve(sceneDir, row.build) === home || resolve(dirname(rigDir), row.build) === home));
-          if (byBuild.length === 1) matched = byBuild;
-        }
-        if (matched.length === 1) {
-          const hit = matched[0];
-          return {
-            id: String(hit.id),
-            offset: [Number((hit.offset as unknown[])[0]), Number((hit.offset as unknown[])[1])],
-            scale: typeof hit.scale === 'number' && Number.isFinite(hit.scale) && hit.scale > 0 ? hit.scale : 1,
-          };
-        }
-        if (matched.length > 1) {
-          problems.push({
-            code: 'CHECK_PART_SLOT_PRESENT',
-            object: home,
-            detail: `matches ${matched.length} characters in ${sceneReportPath} (${matched.map(r => `"${String(r.id)}"`).join(', ')}); give the character's own build directory so its id, offset and scale resolve uniquely`,
-          });
-          return null;
-        }
-      }
-    } catch { /* Fall through to slot-prefix check below. */ }
-  }
-  const suffix = `:${parts.parts[0].name}`;
-  const prefixes = [...slots].filter((s): s is string => typeof s === 'string' && s.endsWith(suffix))
-    .map(s => s.slice(0, -suffix.length))
-    .filter(id => id.length > 0 && parts.parts.every(p => slots.has(`${id}:${p.name}`)));
-  if (prefixes.length === 1 && stage !== null && stage.width === parts.rig_size[0] && stage.height === parts.rig_size[1]) {
-    return { id: prefixes[0], offset: [0, 0], scale: 1 };
-  }
-  return null;
 }
 
 export function readCheckInputs(
@@ -1225,450 +1150,6 @@ export function readCheckInputs(
   };
 }
 
-// ---------------------------------------------------------------------------
-// gate lines
-// ---------------------------------------------------------------------------
-
-/**
- * The `here:` line rig-c's core entry (`cli_core.ts`, 2.0.0 and later)
- * prints after its assertion summary, saying which rules ran and that the
- * spine-core round trip did not; `cli.ts` prints none.
- */
-const HERE_LINE = /^\.\.\s+here: /;
-
-/**
- * `check_rig.py`'s filter for the build: summary, stats and pack lines, and
- * anything that failed — and, under rigc's core entry, its `here:` line, so the
- * gate file says which validator ran.
- */
-export function buildGateLines(out: string): string[] {
-  return out
-    .split('\n')
-    .filter((l) => (l.trim().startsWith('..') && (l.includes(' assertions: ') || l.includes('pages=') || l.includes('pack:') || HERE_LINE.test(l.trim()))) || l.includes('FAIL') || l.includes('compile error'))
-    .map(coreCompileGuideLine);
-}
-
-/**
- * The rules a rigc run measured — every `PASS` and `FAIL` line's rule name, in
- * the order printed, each once. A SKIP, a PROF line and a summary are not
- * measurements. The selftest's `CH09` compares a build's set with
- * `rigc validate --profile spine`'s on the same build.
- */
-export function measuredRules(out: string): string[] {
-  const seen: string[] = [];
-  for (const m of out.matchAll(/^ {2}(?:PASS|FAIL) {2}([A-Z][A-Z0-9_]*)/gm)) if (!seen.includes(m[1])) seen.push(m[1]);
-  return seen;
-}
-
-const SUMMARY = /\((\d+) passed, (\d+) failed\)/;
-
-/**
- * Green = rigc exited 0, at least one summary line, and every summary line says
- * `0 failed`. Read with a pattern: the reference's substring test `"0 failed"`
- * is also true of `"10 failed"`, and its `all()` over no summary line is true.
- */
-export function gateGreen(status: number, lines: readonly string[]): boolean {
-  const summaries = lines.filter((l) => l.includes(' assertions: '));
-  return status === 0 && summaries.length > 0 && summaries.every((l) => SUMMARY.exec(l)?.[2] === '0');
-}
-
-export interface PackLine {
-  line: string;
-  page: string;
-  width: number;
-  height: number;
-  regions: number;
-  coveredPct: number;
-  padding: number;
-  /** `free` when the line carries `, page edges free` after the padding, `pot` when it does not — rig-c prints the clause exactly when it packed under `--page-edges free` (its `src/cli/shared.ts`, the pack line). */
-  pageEdges: PageEdges;
-  /**
-   * The line's last clause, `, shape rect` or `, shape polygon`: rig-c
-   * 2.1 names the `--pack-shape` it packed under on every pack line, its
-   * default included. A line with no shape clause is the 1.5.1–2.0.3 form,
-   * from a rigc that had no other shape, and reads as `rect`.
-   */
-  packShape: PackShape;
-}
-
-/** rigc's pack line, whole: the line is this and nothing else, or it is refused. */
-const PACK = /^pack: (\S+) (\d+)x(\d+), (\d+) region\(s\), (\d+(?:\.\d+)?)% covered, padding (\d+)(, page edges free)?(?:, shape (rect|polygon))?$/;
-
-/** A pack line that names its shape: the rig-c 2.1 form. */
-const PACK_SHAPE_CLAUSE = /, shape (?:rect|polygon)$/;
-
-/**
- * Every pack line among the gate lines — a line that reads `pack:` once its
- * `..` gutter is taken off. Two forms are read, each by name: rig-c
- * 2.1's, which ends `, shape rect` or `, shape polygon`, and the 1.5.1–2.0.3
- * form, which has no shape clause and reads as `rect`; in both,
- * `, page edges free` sits between the padding and the shape or is absent. Any
- * other line (an unknown shape, an unknown suffix, a missing field, the clauses
- * out of order) is refused, `CHECK_PACK_LINE_READS`, naming the line and the
- * form required: a line half-read would lose the field that changed.
- */
-export function parsePackLines(lines: readonly string[]): PackLine[] {
-  const out: PackLine[] = [];
-  const problems: Problem[] = [];
-  for (const l of lines) {
-    const text = l.trim().replace(/^\.\.\s+/, '');
-    if (!text.startsWith('pack:')) continue;
-    const m = PACK.exec(text);
-    if (m === null) {
-      problems.push({
-        code: 'CHECK_PACK_LINE_READS',
-        object: `rigc's pack line ${JSON.stringify(text)}`,
-        detail: 'does not read as "pack: <page> <W>x<H>, <N> region(s), <P>% covered, padding <D>", then ", page edges free" or nothing, then ", shape rect", ", shape polygon" or nothing; that form is required',
-      });
-      continue;
-    }
-    out.push({
-      line: text,
-      page: m[1],
-      width: Number(m[2]),
-      height: Number(m[3]),
-      regions: Number(m[4]),
-      coveredPct: Number(m[5]),
-      padding: Number(m[6]),
-      pageEdges: m[7] === undefined ? 'pot' : 'free',
-      packShape: m[8] === 'polygon' ? 'polygon' : 'rect',
-    });
-  }
-  refuseIfAny(problems);
-  return out;
-}
-
-function powerOfTwo(n: number): boolean {
-  return Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
-}
-
-/**
- * Where a pack line disagrees with the pack mode the build was given. The
- * line's own page-edges clause must say the `--page-edges` passed, and a `pot`
- * page must be a power of two on both edges, as rigc's help defines it,
- * `CHECK_PACK_PAGE_EDGES`. By the same rule the line's shape must be the
- * `--pack-shape` passed, `CHECK_PACK_SHAPE` — a line with no shape clause
- * reads as `rect`, so under `polygon` it disagrees. That is the case that
- * matters: rigc 2.0.3 takes `--pack-shape` without a word, packs by
- * rectangles and prints the form with no shape clause (measured), so a rigc
- * older than 2.1.0 first on `PATH` is refused here rather than shipping a
- * rect page as a polygon one. One problem per disagreement; empty is
- * agreement.
- */
-export function packEdgeProblems(pack: readonly PackLine[], mode: PackMode): Problem[] {
-  const edges = mode.pageEdges;
-  const problems: Problem[] = [];
-  for (const p of pack) {
-    const object = `packed page ${p.page}`;
-    if (p.pageEdges !== edges) {
-      problems.push({
-        code: 'CHECK_PACK_PAGE_EDGES',
-        object,
-        detail: `rigc's pack line says page edges ${p.pageEdges} (${p.pageEdges === 'free' ? 'it carries ", page edges free"' : 'no ", page edges free" clause'}); the build was run with --page-edges ${edges}, so page edges ${edges} is required`,
-      });
-    } else if (edges === 'pot' && !(powerOfTwo(p.width) && powerOfTwo(p.height))) {
-      problems.push({ code: 'CHECK_PACK_PAGE_EDGES', object, detail: `is ${p.width}x${p.height}; the build was run with --page-edges pot, so a power of two on both edges is required` });
-    }
-    if (p.packShape !== mode.packShape) {
-      problems.push({
-        code: 'CHECK_PACK_SHAPE',
-        object,
-        detail: `rigc's pack line says shape ${p.packShape} (${PACK_SHAPE_CLAUSE.test(p.line) ? `it ends ", shape ${p.packShape}"` : 'no ", shape" clause: the 1.5.1-2.0.3 form, read as rect'}); the build was run with --pack-shape ${mode.packShape}, so shape ${mode.packShape} is required`,
-      });
-    }
-  }
-  return problems;
-}
-
-/** Share of a page's pixels with alpha above 0 — the measure issue #2's spineboy figure is in. rigc's "covered" is region rectangles, not pixels. */
-export function opaqueShare(r: Raster): number {
-  let n = 0;
-  for (let i = 3; i < r.data.length; i += 4) if (r.data[i] > 0) n++;
-  return n / (r.width * r.height);
-}
-
-// ---------------------------------------------------------------------------
-// rigc's frames
-// ---------------------------------------------------------------------------
-
-export interface Viewport {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scale: number;
-  pixelWidth: number;
-  pixelHeight: number;
-}
-
-export interface FrameSet {
-  /** The directory holding the frames. */
-  dir: string;
-  animation: string | null;
-  fps: number;
-  sampled: number;
-  written: number;
-  stride: number;
-  /** The last sampled frame's time, as rigc records it. */
-  duration: number;
-  background: [number, number, number, number];
-  viewport: Viewport;
-  /** `f<index>.png`, in index order. */
-  frames: Array<{ name: string; index: number; image: Raster }>;
-}
-
-function readLoopSeamSidecar(path: string): Record<string, unknown> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (err) {
-    return sidecarProblem(path, `cannot read the JSON sidecar: ${(err as Error).message}`);
-  }
-  return isRecord(raw) ? raw : sidecarProblem(path, 'a JSON object is required');
-}
-
-/**
- * One 60 fps frame (`1 / 60` s): Core's `FRAME` in `a09.ts:18`, the maximum
- * undershoot `A09_ANIMATION_DURATION_MATCHES_SPEC` allows between a declared
- * duration and an animation's packed float32 last-key duration. Core exports it
- * on no named `@rig-c/core` entry; `CK1714` pins it via `rigc validate --cut`.
- */
-export const CORE_A09_FRAME = 1 / 60;
-
-/**
- * Binary32 grid spacing `2 ** (floor(log2(|t|)) - 23)` at `t`, matching Core's
- * `float32Step` in `timelines.ts:132-136`, the maximum overshoot `A09` allows
- * past a declared duration. Core exports it on no named `@rig-c/core` entry;
- * `CK1714` pins it via `rigc validate --cut`.
- */
-export function float32Step(t: number): number {
-  const magnitude = Math.abs(t);
-  if (!Number.isFinite(magnitude) || magnitude === 0) return 0;
-  return 2 ** (Math.floor(Math.log2(magnitude)) - 23);
-}
-
-/** Bind Core's report to the retained take before any bar can use it. */
-function readLoopSeam(root: string, duration: number, request: LoopSeamRequest): { frames: FrameSet; report: LoopSeamReport } {
-  const frameIndexPath = join(root, 'frames.json');
-  const frameIndex = readLoopSeamSidecar(frameIndexPath);
-  const set: unknown = Array.isArray(frameIndex.sets) && frameIndex.sets.length === 1 ? frameIndex.sets[0] : undefined;
-  if (frameIndex.spec !== 'rigc-frames/1' || !isRecord(set) || typeof set.dir !== 'string' || unsafeSegmentReason(set.dir) !== null) {
-    return sidecarProblem(frameIndexPath, 'the loop seam requires rigc-frames/1 with one set and a safe "dir" segment');
-  }
-  const frames = readFrameSet(root);
-  const path = join(frames.dir, LOOP_SEAM_FILE);
-  const report = readLoopSeamSidecar(path);
-  const viewport = report.viewport;
-  const period = report.period;
-  if (report.spec !== LOOP_SEAM_SPEC || report.status !== 'met') {
-    return sidecarProblem(path, `spec ${JSON.stringify(report.spec)}, status ${JSON.stringify(report.status)}; ${LOOP_SEAM_SPEC} with status "met" is required`);
-  }
-  const spacing = float32Step(duration);
-  const expectedLastIndex =
-    typeof period === 'number' && Number.isFinite(period) && period > 0 ? Math.round(period * IDLE_FPS) : -1;
-  const lastIndex = frames.frames[frames.frames.length - 1]?.index;
-  const expectedFramesDuration = expectedLastIndex * (1 / IDLE_FPS);
-  if (
-    report.animation !== 'idle' ||
-    frames.animation !== 'idle' ||
-    report.fps !== IDLE_FPS ||
-    frames.fps !== IDLE_FPS ||
-    typeof period !== 'number' ||
-    !Number.isFinite(period) ||
-    period <= 0 ||
-    duration - period > CORE_A09_FRAME ||
-    period - duration > spacing ||
-    !Number.isSafeInteger(expectedLastIndex) ||
-    frames.sampled !== expectedLastIndex + 1 ||
-    lastIndex !== expectedLastIndex ||
-    frames.duration !== expectedFramesDuration
-  ) {
-    return sidecarProblem(
-      path,
-      `report animation ${JSON.stringify(report.animation)}, fps ${JSON.stringify(report.fps)}, period ${JSON.stringify(period)}; ` +
-        `frames.json animation ${JSON.stringify(frames.animation)}, fps ${frames.fps}, sampled ${frames.sampled} (last index ${JSON.stringify(lastIndex)}), duration ${frames.duration}s; ` +
-        `both must name idle at ${IDLE_FPS} fps, keep period within [${duration - CORE_A09_FRAME}, ${duration + spacing}]s of declared ${duration}s, ` +
-        `and match expected last frame ${expectedLastIndex} (${expectedLastIndex + 1} sampled, duration ${expectedFramesDuration}s)`,
-    );
-  }
-  if (!isRecord(viewport) || (Object.keys(frames.viewport) as Array<keyof Viewport>).some(key => viewport[key] !== frames.viewport[key])) {
-    return sidecarProblem(path, `viewport ${JSON.stringify(viewport)} must match frames.json viewport ${JSON.stringify(frames.viewport)}`);
-  }
-  const bar = report.bar;
-  const { channelDelta, pixelsAbove, cap } = request;
-  if (!isRecord(bar) || bar.channelDelta !== channelDelta || bar.pixelsAbove !== pixelsAbove || report.cap !== cap) {
-    return sidecarProblem(path, `bar ${JSON.stringify(bar)}, cap ${JSON.stringify(report.cap)}; the requested bar is ${channelDelta},${pixelsAbove} with cap ${cap}`);
-  }
-  const whole = (n: unknown, max: number): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
-  const warmup = report.warmup;
-  if (!whole(warmup, cap) || set.preroll !== (warmup === 0 ? undefined : warmup)) {
-    return sidecarProblem(path, `warmup ${JSON.stringify(warmup)} must be within 0..${cap} and match frames.json preroll ${JSON.stringify(set.preroll)} (absent at zero)`);
-  }
-  const total = frames.viewport.pixelWidth * frames.viewport.pixelHeight;
-  const pixelFigures = (row: unknown): row is Record<string, unknown> & LoopSeamPixels =>
-    isRecord(row) && whole(row.differingPixels, total) && whole(row.maxChannelDelta, 255) &&
-    whole(row.pixelsAbove, row.differingPixels) && (row.maxChannelDelta > 0) === (row.differingPixels > 0) &&
-    (row.maxChannelDelta > channelDelta) === (row.pixelsAbove > 0);
-  const series = report.series;
-  if (!Array.isArray(series) || series.length !== warmup + 1 ||
-      !series.every((row: unknown, index) => pixelFigures(row) && row.warmup === index && (row.pixelsAbove <= pixelsAbove) === (index === warmup))) {
-    return sidecarProblem(path, `series must record each warm-up from 0 through ${warmup}, with the selected take the first to meet ${pixelsAbove} px over ${channelDelta}`);
-  }
-  const selected: unknown = series[warmup];
-  if (!pixelFigures(report) || !pixelFigures(selected) || report.differingPixels !== selected.differingPixels ||
-      report.maxChannelDelta !== selected.maxChannelDelta || report.pixelsAbove !== selected.pixelsAbove) {
-    return sidecarProblem(path, `pixel figures must match the selected series entry at warm-up ${warmup}`);
-  }
-  if (frames.frames[0]?.name !== 'f0000.png') {
-    return sidecarProblem(frameIndexPath, `the shipped idle starts at ${JSON.stringify(frames.frames[0]?.name)}; f0000.png is required`);
-  }
-  for (const [label, name, time] of [['first', 'f0000.png', 0], ['wrap', LOOP_WRAP_FILE, period]] as const) {
-    const endpoint = report[label];
-    const relativePath = `${set.dir}/${name}`;
-    if (!isRecord(endpoint) || endpoint.path !== relativePath || endpoint.time !== time || (label === 'wrap' && endpoint.encoding !== 'png')) {
-      return sidecarProblem(path, `${label} endpoint ${JSON.stringify(endpoint)} must name ${relativePath} at t = ${time}s${label === 'wrap' ? ' with png encoding' : ''}`);
-    }
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(join(frames.dir, name));
-    } catch (err) {
-      return sidecarProblem(path, `cannot read the ${label} endpoint ${relativePath}: ${(err as Error).message}`);
-    }
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    if (endpoint.sha256 !== sha256) {
-      return sidecarProblem(path, `${label} endpoint ${relativePath} has SHA-256 ${sha256}; the report names ${JSON.stringify(endpoint.sha256)}`);
-    }
-  }
-  return { frames, report: report as unknown as LoopSeamReport };
-}
-
-// ---------------------------------------------------------------------------
-// the keyed loop: physics left out (issue #183)
-// ---------------------------------------------------------------------------
-
-/** A physics constraint the loop's frames leave out, as the `loop:` physics line names it. */
-export interface LoopPhysics {
-  name: string;
-  bone: string;
-  /** Where it was declared: rig.json's `constraints`, or motion.json's `physics` table. */
-  in: 'rig.json' | 'motion.json';
-}
-
-/**
- * A throwaway copy of `rig` whose accompanying `motion` replaces `animations`
- * with a synthetic set (`still`, `blink_shut`, `stress ...`, `sweep ...`) omits
- * any `slider` constraint whose target animation is not in that set and the
- * tuples that refer to those removed sliders.
- */
-function withoutSliders(rig: Record<string, unknown>, animations: Record<string, unknown>): Record<string, unknown> {
-  if (!Array.isArray(rig.constraints)) return rig;
-  const removed = new Set<string>();
-  const kept = rig.constraints.filter((c) => {
-    if (!isRecord(c) || c.type !== 'slider' || typeof c.animation !== 'string' || c.animation in animations) return true;
-    if (typeof c.name === 'string') removed.add(c.name);
-    return false;
-  });
-  if (kept.length === rig.constraints.length) return rig;
-  const out: Record<string, unknown> = { ...rig };
-  if (kept.length > 0) out.constraints = kept;
-  else delete out.constraints;
-  if (isRecord(rig.invariants) && Array.isArray(rig.invariants.deformSliderCombinations)) {
-    const { deformSliderCombinations, ...invariants } = rig.invariants;
-    const retained = deformSliderCombinations.filter(tuple => !isRecord(tuple) || !Array.isArray(tuple.inputs) ||
-      !tuple.inputs.some(input => isRecord(input) && typeof input.slider === 'string' && removed.has(input.slider)));
-    if (retained.length > 0) out.invariants = { ...invariants, deformSliderCombinations: retained };
-    else if (Object.keys(invariants).length > 0) out.invariants = invariants;
-    else delete out.invariants;
-  }
-  return out;
-}
-
-/**
- * The rig spec and motion spec with every physics constraint left out, and
- * the constraints it left out; null when there is none, so a rig without one
- * is measured from the very build and render it always was.
- *
- * rig-c's render resets physics at frame 0 and steps it by 1/fps (its
- * `spinePoser`), so a constraint still moving at the idle's duration makes
- * the last frame differ from the first by what the simulation is doing, not by
- * what the keys say. `CHECK_LOOP_CLOSES` measures the keys: a rig-c
- * `constraints` entry of `type` `"physics"` and every entry of motion.json's
- * `physics` table are dropped, with what names them only to activate or key
- * them — a skin's `physics` list, and an animation track whose target is a
- * `physics` constraint. A named animation beside the idle is dropped if this
- * removes its last timeline. The idle still has to pass the keyed build's
- * gate. The line naming what was left out reports it.
- */
-export function withoutPhysics(rig: Record<string, unknown>, motion: Record<string, unknown>): { rig: Record<string, unknown>; motion: Record<string, unknown>; physics: LoopPhysics[]; droppedAnimations: string[] } | null {
-  const physics: LoopPhysics[] = [];
-  const constraints = Array.isArray(rig.constraints) ? rig.constraints : null;
-  if (constraints !== null) {
-    for (const c of constraints) if (isRecord(c) && c.type === 'physics') physics.push({ name: String(c.name), bone: String(c.bone), in: 'rig.json' });
-  }
-  const table = isRecord(motion.physics) ? motion.physics : null;
-  if (table !== null) for (const [name, e] of Object.entries(table)) physics.push({ name, bone: isRecord(e) ? String(e.bone) : '', in: 'motion.json' });
-  if (physics.length === 0) return null;
-  const expanded = Array.isArray(rig.stops) ? (expandStops(rig as unknown as RigcRigSpec, 'rig.json') as unknown as Record<string, unknown>) : rig;
-  const r: Record<string, unknown> = { ...expanded };
-  delete r.stops;
-  if (Array.isArray(r.constraints)) {
-    const kept = r.constraints.filter((c) => !(isRecord(c) && c.type === 'physics'));
-    if (kept.length > 0) r.constraints = kept;
-    else delete r.constraints;
-  }
-  if (isRecord(rig.skins)) {
-    r.skins = Object.fromEntries(Object.entries(rig.skins).map(([skin, entry]) => {
-      if (!isRecord(entry) || !('physics' in entry)) return [skin, entry];
-      return [skin, Object.fromEntries(Object.entries(entry).filter(([k]) => k !== 'physics'))];
-    }));
-  }
-  const m: Record<string, unknown> = { ...motion };
-  delete m.physics;
-  const droppedAnimations: string[] = [];
-  if (isRecord(motion.animations)) {
-    m.animations = Object.fromEntries(Object.entries(motion.animations).flatMap(([name, a]): Array<[string, unknown]> => {
-      if (!isRecord(a) || !Array.isArray(a.tracks)) return [[name, a]];
-      const tracks = a.tracks.filter((t) => !(isRecord(t) && 'physics' in t));
-      if (tracks.length === a.tracks.length) return [[name, a]];
-      const hasOtherTimeline = [a.ik, a.transform, a.deform, a.sequence, a.drawOrder, a.events]
-        .some(timeline => Array.isArray(timeline) && timeline.length > 0);
-      if (name !== 'idle' && tracks.length === 0 && !hasOtherTimeline) {
-        droppedAnimations.push(name);
-        return [];
-      }
-      return [[name, { ...a, tracks }]];
-    }));
-  }
-  return { rig: r, motion: m, physics, droppedAnimations };
-}
-
-/** The one line naming what {@link withoutPhysics} left out of the loop's frames: reported, not judged. */
-export function loopPhysicsLine(physics: readonly LoopPhysics[], droppedAnimations: readonly string[] = []): string {
-  const dropped = droppedAnimations.length === 0 ? ''
-    : `; physics-only animation(s) omitted from the keyed build: ${droppedAnimations.map(name => JSON.stringify(name)).join(', ')}`;
-  return `loop physics: ${physics.length} physics constraint(s) left out of the loop's frames, reported, not judged — ${physics.map((p) => `"${p.name}" on bone "${p.bone}" (${p.in})`).join(', ')}${dropped}`;
-}
-
-// ---------------------------------------------------------------------------
-// pixel measurements
-// ---------------------------------------------------------------------------
-
-/** Largest per-channel |a - b| over RGB (alpha dropped, as PIL's `convert("RGB")` does), and the first pixel where it is. */
-export function maxRgbDiff(a: Raster, b: Raster): { max: number; x: number; y: number } {
-  let max = 0;
-  let at = 0;
-  for (let p = 0; p < a.width * a.height; p++) {
-    for (let c = 0; c < 3; c++) {
-      const d = Math.abs(a.data[p * 4 + c] - b.data[p * 4 + c]);
-      if (d > max) {
-        max = d;
-        at = p;
-      }
-    }
-  }
-  return { max, x: at % a.width, y: Math.floor(at / a.width) };
-}
-
 /**
  * The motion heat map: frame 0 as grey, blended 0.6 toward a red channel
  * holding each pixel's largest per-channel change from frame 0 across all
@@ -1698,181 +1179,6 @@ export function motionHeat(frames: readonly Raster[]): Raster {
     out.data[p * 4 + 3] = 255;
   }
   return out;
-}
-
-export interface SeamFigures {
-  /** Authored support size for a canonical union; absent for the unchanged auto reading. */
-  denominator?: number;
-  mean: number;
-  over40: number;
-  over80: number;
-  /**
-   * Under a scene (issue #242), the frame pixels on the painting's border that the
-   * figures above leave out ({@link seamFigures}): how many there are, and how many
-   * of them were over {@link SEAM_PX_LEVEL}. Null when the painting is not a scene.
-   */
-  border: { framePx: number; over40: number } | null;
-  /** The frame pixels {@link over40} counts, by index into the frame, ascending; each one's max-channel |d| is in {@link countedDiff}. */
-  counted: number[];
-  countedDiff: number[];
-  /** The rig-to-frame map the composite was warped by ({@link rigToFrameMap}): frame = (sx u + tx, sy v + ty), pixel index to pixel index, as float32 values. */
-  map: { sx: number; sy: number; tx: number; ty: number };
-}
-
-/**
- * Partition a multi-island part's raster into one raster per declared island
- * slot (`<part>`, `<part>__island2..<part>__island<N>`), ordered by descending
- * `alpha > ART_ALPHA` 4-connected component area (tie-broken by ascending
- * row-major label). Anti-aliased fringe pixels (`1 <= alpha <= ART_ALPHA`)
- * propagate from their connected island seed via 4-connected BFS over
- * `alpha > 0`, with any disconnected sub-threshold pixel assigned to the
- * nearest seed centroid so every non-transparent pixel of `image` lands in
- * exactly one island raster.
- */
-export function splitPartIslands(image: Raster, count: number): Raster[] {
-  if (count <= 1) return [image];
-  const { width, height, data } = image;
-  const cc = connectedComponents(alphaAbove(image, ART_ALPHA), 4);
-  const seeds = cc.stats
-    .slice(1)
-    .sort((a, b) => b.area - a.area || a.label - b.label)
-    .slice(0, count);
-  if (seeds.length <= 1) return [image];
-  const owner = new Int16Array(width * height).fill(-1);
-  const labelToSeed = new Int16Array(cc.count + 1).fill(-1);
-  seeds.forEach((s, idx) => {
-    labelToSeed[s.label] = idx;
-  });
-  const queue = new Int32Array(width * height);
-  let head = 0;
-  let tail = 0;
-  for (let i = 0; i < width * height; i++) {
-    const seedIdx = labelToSeed[cc.labels[i]];
-    if (seedIdx >= 0) {
-      owner[i] = seedIdx;
-      queue[tail++] = i;
-    }
-  }
-  while (head < tail) {
-    const cur = queue[head++];
-    const seedIdx = owner[cur];
-    const x = cur % width;
-    const y = (cur - x) / width;
-    if (x > 0) {
-      const n = cur - 1;
-      if (owner[n] < 0 && data[n * 4 + 3] > 0) {
-        owner[n] = seedIdx;
-        queue[tail++] = n;
-      }
-    }
-    if (x + 1 < width) {
-      const n = cur + 1;
-      if (owner[n] < 0 && data[n * 4 + 3] > 0) {
-        owner[n] = seedIdx;
-        queue[tail++] = n;
-      }
-    }
-    if (y > 0) {
-      const n = cur - width;
-      if (owner[n] < 0 && data[n * 4 + 3] > 0) {
-        owner[n] = seedIdx;
-        queue[tail++] = n;
-      }
-    }
-    if (y + 1 < height) {
-      const n = cur + width;
-      if (owner[n] < 0 && data[n * 4 + 3] > 0) {
-        owner[n] = seedIdx;
-        queue[tail++] = n;
-      }
-    }
-  }
-  const out = Array.from({ length: count }, () => newRaster(width, height));
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      const p = i * 4;
-      if (data[p + 3] === 0) continue;
-      let idx = owner[i];
-      if (idx < 0) {
-        let best = 0;
-        let bestD2 = Infinity;
-        seeds.forEach((s, si) => {
-          const dx = x - s.cx;
-          const dy = y - s.cy;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            best = si;
-          }
-        });
-        idx = best;
-      }
-      out[idx].data.set(data.subarray(p, p + 4), p);
-    }
-  }
-  return out;
-}
-
-export interface ReferencePlacement {
-  name: string;
-  png: string;
-  box: PartRecord;
-  islandIndex?: number;
-  islandCount?: number;
-}
-
-function partIslandSlots(part: string, slotOrder?: readonly string[]): string[] {
-  if (slotOrder === undefined || !slotOrder.includes(`${part}__island2`)) return [part];
-  const out = [part];
-  for (let k = 2; slotOrder.includes(`${part}__island${k}`); k++) {
-    out.push(`${part}__island${k}`);
-  }
-  return out;
-}
-
-export function resolvePlacedAlpha(placements: readonly ReferencePlacement[], partsDir: string): PlacedAlpha[] {
-  const rawCache = new Map<string, Raster>();
-  const splitCache = new Map<string, Raster[]>();
-  const readRaw = (png: string): Raster => {
-    const hit = rawCache.get(png);
-    if (hit !== undefined) return hit;
-    const img = readPng(join(dirname(partsDir), png));
-    rawCache.set(png, img);
-    return img;
-  };
-  return placements.map((pl) => {
-    const raw = readRaw(pl.png);
-    if (pl.islandCount !== undefined && pl.islandCount > 1 && pl.islandIndex !== undefined) {
-      const key = `${pl.png}:${pl.islandCount}`;
-      let islands = splitCache.get(key);
-      if (islands === undefined) {
-        islands = splitPartIslands(raw, pl.islandCount);
-        splitCache.set(key, islands);
-      }
-      return { name: pl.name, from: pl.box.from, x: pl.box.x, y: pl.box.y, image: islands[pl.islandIndex] ?? raw };
-    }
-    return { name: pl.name, from: pl.box.from, x: pl.box.x, y: pl.box.y, image: raw };
-  }).map(placed => {
-    if (Number.isInteger(placed.x) && Number.isInteger(placed.y)) return placed;
-    // Explicit anchored placement can be subpixel. Preserve premultiplied edge
-    // colour while moving it onto the integer reference grid, never the PNG.
-    const { image } = placed, premult = newFloatImage(image.width, image.height, 4);
-    for (let i = 0; i < image.width * image.height; i++) {
-      const alpha = image.data[i * 4 + 3];
-      for (let c = 0; c < 3; c++) premult.data[i * 4 + c] = image.data[i * 4 + c] * alpha / 255;
-      premult.data[i * 4 + 3] = alpha;
-    }
-    const x = Math.floor(placed.x) - 1, y = Math.floor(placed.y) - 1;
-    const warped = warpAffine(premult, { sx: 1, sy: 1, tx: placed.x - x, ty: placed.y - y }, image.width + 2, image.height + 2, 'bilinear');
-    const shifted = newRaster(warped.width, warped.height);
-    for (let i = 0; i < shifted.width * shifted.height; i++) {
-      const alpha = warped.data[i * 4 + 3];
-      for (let c = 0; c < 3; c++) shifted.data[i * 4 + c] = alpha > 0 ? warped.data[i * 4 + c] * 255 / alpha : 0;
-      shifted.data[i * 4 + 3] = alpha;
-    }
-    return { ...placed, x, y, image: shifted };
-  });
 }
 
 export function basePlacements(parts: PartsFile, slotOrder?: readonly string[]): ReferencePlacement[] {
@@ -2126,77 +1432,6 @@ export function stillRigForSet(
   return out;
 }
 
-/** {@link rigToFrameMap} for a character placed on a composed canvas at `charScale`. Identical to {@link rigToFrameMap} at `charScale === 1`. */
-export function placedRigToFrameMap(stage: StageBox, rigH: number, vp: Viewport, charScale = 1, centres = true): ScaleTranslate {
-  if (charScale === 1) return rigToFrameMap(stage, rigH, vp, centres);
-  const eff = charScale * vp.scale;
-  const f = Math.fround;
-  const c = centres ? 0.5 * (eff - 1) : 0;
-  return { sx: f(eff), sy: f(eff), tx: f((stage.x - vp.x) * vp.scale + c), ty: f((vp.y + vp.height - (stage.y + cropToSpineY(0, charScale * rigH))) * vp.scale + c) };
-}
-
-/**
- * {@link rigToFrameMap} turned round, from frame pixel indices to rig pixel
- * indices: u = (frame - t - 0.5 (s - 1)) / s, rounded to float32 as the
- * forward map is. The source line warps the frame onto the stage by it.
- */
-export function frameToRigMap(stage: StageBox, rigH: number, vp: Viewport): ScaleTranslate {
-  const s = vp.scale;
-  const f = Math.fround;
-  const c = 0.5 * (s - 1);
-  return { sx: f(1 / s), sy: f(1 / s), tx: f(vp.x - stage.x - c / s), ty: f(stage.y + cropToSpineY(0, rigH) - (vp.y + vp.height) - c / s) };
-}
-
-/** {@link frameToRigMap} for a character placed on a composed canvas at `charScale`. */
-export function placedFrameToRigMap(stage: StageBox, rigH: number, vp: Viewport, charScale = 1): ScaleTranslate {
-  if (charScale === 1) return frameToRigMap(stage, rigH, vp);
-  const eff = charScale * vp.scale;
-  const f = Math.fround;
-  const c = 0.5 * (eff - 1);
-  return {
-    sx: f(1 / eff),
-    sy: f(1 / eff),
-    tx: f((vp.x - stage.x) / charScale - c / eff),
-    ty: f((stage.y + cropToSpineY(0, charScale * rigH) - (vp.y + vp.height)) / charScale - c / eff),
-  };
-}
-
-export interface SeamSupportUnavailable {
-  code: 'RENDERER_API_UNAVAILABLE' | 'SOURCE_RIG_UNREADABLE' | 'SOURCE_SKIN_UNSUPPORTED' |
-    'SOURCE_ATTACHMENT_MISSING' | 'SOURCE_ATTACHMENT_AMBIGUOUS' | 'SOURCE_MAPPING_UNSUPPORTED' |
-    'SOURCE_IMAGE_UNREADABLE' | 'POSE_EXPORT_UNREADABLE' | 'POSE_MISMATCH' |
-    'POSE_ATTACHMENT_MISSING' | 'RASTER_READ_UNAVAILABLE';
-  slot?: string;
-  attachment?: string;
-  feature?: 'clipping' | 'sequence-or-non-image-attachment';
-}
-
-class SeamSupportError extends Error {
-  constructor(readonly reason: SeamSupportUnavailable) { super(reason.code); }
-}
-
-/** Sort object keys only; array order is part of UV/topology/weight semantics. */
-function seamSourceValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(seamSourceValue);
-  if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map(k => [k, seamSourceValue(value[k])]));
-  return value;
-}
-
-/**
- * One semantic drawing identity, never an atlas or a frame ordinal. Source
- * UVs, triangles, weights and all other declared attachment fields stay in the
- * signature. Only the image path is replaced by its resolved OWN image content;
- * page UVs, packed page bytes, and piece bookkeeping are not arguments.
- */
-export function seamDrawingSignature(input: {
-  slot: string; attachment: string; source: Record<string, unknown>;
-  image: { width: number; height: number; rgba_sha256: string };
-  vertices: readonly number[]; color: readonly number[];
-}): string {
-  const source = Object.fromEntries(Object.entries(input.source).filter(([key]) => key !== 'image'));
-  return JSON.stringify(seamSourceValue({ slot: input.slot, attachment: input.attachment, source, image: input.image, vertices: input.vertices, color: input.color }));
-}
-
 /** File-only rig-image padding checks after the parts loader has validated each PNG against its record. */
 export function boundaryColourSizeProblems(inp: CheckInputs): Problem[] {
   if (inp.parts === null) return [];
@@ -2228,92 +1463,6 @@ export function boundaryColourSizeProblems(inp: CheckInputs): Problem[] {
   }
   return problems;
 }
-
-/** The image mapping supported by seam and boundary-colour source readers. */
-function seamImageSource(source: unknown): source is Record<string, unknown> & { image: string } {
-  return isRecord(source) && ['region', 'mesh'].includes(typeof source.type === 'string' ? source.type : 'region') && typeof source.image === 'string' && source.image.length > 0 && source.sequence === undefined;
-}
-
-/** Resolve only the actually selected default-skin identity, not a filename suffix. */
-export function seamSourceAttachment(rig: Record<string, unknown>, slot: string, attachment: string): Record<string, unknown> {
-  const skins = isRecord(rig.skins) ? rig.skins : null;
-  const skin = skins !== null && isRecord(skins.default) ? skins.default : null;
-  if (skin === null) throw new SeamSupportError({ code: 'SOURCE_SKIN_UNSUPPORTED', slot, attachment });
-  const drawings = isRecord(skin[slot]) ? skin[slot] : {};
-  const matches = Object.entries(drawings).filter(([key, value]) => isRecord(value) && (typeof value.name === 'string' ? value.name : key) === attachment);
-  if (matches.length !== 1) throw new SeamSupportError({ code: matches.length === 0 ? 'SOURCE_ATTACHMENT_MISSING' : 'SOURCE_ATTACHMENT_AMBIGUOUS', slot, attachment });
-  const source = matches[0][1];
-  if (!seamImageSource(source)) {
-    throw new SeamSupportError({ code: 'SOURCE_MAPPING_UNSUPPORTED', slot, attachment, feature: 'sequence-or-non-image-attachment' });
-  }
-  return source;
-}
-
-/** #705: ordered contributor identities on the fixed source grid, before residuals. */
-export interface SeamSupport {
-  reference: Int32Array;
-  posed: Int32Array;
-  referenceDepth: Uint8Array;
-  posedDepth: Uint8Array;
-  unavailable?: SeamSupportUnavailable;
-  drawings?: Array<{ scope: 'reference' | 'posed'; name: string; identity: string; order: number; geometry: string; art: string; source_png_sha256?: string }>;
-}
-
-export interface SeamEffects {
-  mask: Uint8Array;
-  /** Indices into SEAM_EFFECT_REASONS, used only for the raw pair audit. */
-  cellReasons: Uint8Array;
-  reasons: { reference_changed: number; posed_changed: number; no_art_or_singleton: number; unavailable: number; inherited: number };
-  changes: Array<{ scope: 'reference' | 'posed'; drawing: string; reasons: string[] }>;
-}
-
-const SEAM_EFFECT_REASONS = ['reference_changed', 'posed_changed', 'no_art_or_singleton', 'unavailable', 'inherited'] as const;
-
-/** Exact stack equality proves inheritance; missing/singleton provenance never proves exclusion. */
-export function seamEffectSelection(base: SeamSupport, selected: SeamSupport): SeamEffects {
-  const n = base.reference.length;
-  if ([base.posed, base.referenceDepth, base.posedDepth, selected.reference, selected.posed, selected.referenceDepth, selected.posedDepth].some(a => a.length !== n)) {
-    refuseIfAny([{ code: 'CHECK_SEAM_SUPPORT', object: 'the alternate effect grid', detail: 'does not have the base source grid size' }]);
-  }
-  const mask = new Uint8Array(n), cellReasons = new Uint8Array(n);
-  const reasons: SeamEffects['reasons'] = { reference_changed: 0, posed_changed: 0, no_art_or_singleton: 0, unavailable: 0, inherited: 0 };
-  for (let q = 0; q < n; q++) {
-    const reason: keyof typeof reasons = base.unavailable !== undefined || selected.unavailable !== undefined ? 'unavailable'
-      : base.reference[q] !== selected.reference[q] ? 'reference_changed'
-      : base.posed[q] !== selected.posed[q] ? 'posed_changed'
-      : Math.min(base.referenceDepth[q], selected.referenceDepth[q]) < 2 ? 'no_art_or_singleton' : 'inherited';
-    reasons[reason]++;
-    cellReasons[q] = SEAM_EFFECT_REASONS.indexOf(reason);
-    if (reason !== 'inherited') mask[q] = 1;
-  }
-  const changes: SeamEffects['changes'] = [];
-  const before = base.drawings ?? [], after = selected.drawings ?? [];
-  for (const scope of ['reference', 'posed'] as const) {
-    const names = [...new Set([...before, ...after].filter(d => d.scope === scope).map(d => d.name))];
-    for (const name of names) {
-      const b = before.find(d => d.scope === scope && d.name === name), a = after.find(d => d.scope === scope && d.name === name);
-      const fields = b === undefined ? ['added'] : a === undefined ? ['hidden/removed'] :
-        (['identity', 'order', 'geometry', 'art'] as const).filter(k => b[k] !== a[k]);
-      if (fields.length > 0) changes.push({ ...checkRow('seam_scope.changes', 'rig', false, []), scope, drawing: name, reasons: fields });
-    }
-  }
-  return { mask, cellReasons, reasons, changes };
-}
-
-/** Public state evidence excludes raw candidate bytes: compiler image paths vary with output location. */
-export interface SeamStateBounds {
-  state: string;
-  frames: number;
-  pieces: number;
-  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
-  pose_sha256: string;
-}
-
-/** The promised read facade (rig-c >=2.69.0 <3); optional Spine registration
- * follows rigc's own package-root resolution. No candidate error selects a
- * different API. Importing check, or constructing a root-free reader, loads none.
- */
-type OfficialRenderer = typeof import('@rig-c/core/render-shared');
 export function officialRenderer(): OfficialRenderer {
   const require = createRequire(import.meta.url);
   const coreRoot = dirname(require.resolve('@rig-c/core/package.json'));
@@ -2386,66 +1535,6 @@ export function seamStateBounds(build: string, state: string): SeamStateBounds {
     throw new Error('unreachable');
   }
 }
-
-/** Source-relative integer lattice: odd-width canvases keep their half-integer world origin. */
-export function seamUnionViewport(stage: StageBox, states: readonly Pick<SeamStateBounds, 'state' | 'bounds'>[]): Viewport {
-  const bad = (detail: string): never => { refuseIfAny([{ code: 'CHECK_SEAM_DOMAIN', object: 'the common setup-seam union', detail }]); throw new Error('unreachable'); };
-  if (![stage.x, stage.y, stage.width, stage.height].every(Number.isFinite) ||
-    !Number.isSafeInteger(stage.width) || !Number.isSafeInteger(stage.height) || stage.width <= 0 || stage.height <= 0 || states.length === 0) return bad('requires finite authored bounds and actual state readings');
-  let minX = stage.x, minY = stage.y, maxX = stage.x + stage.width, maxY = stage.y + stage.height;
-  if (![maxX, maxY].every(Number.isFinite)) return bad('authored endpoints are not finite');
-  for (const state of states) {
-    const b = state.bounds;
-    if (b === null) continue; // Actual empty drawn roster; the authored stage remains in U.
-    if (![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) || b.maxX < b.minX || b.maxY < b.minY) return bad('state ' + JSON.stringify(state.state) + ' has unavailable finite bounds');
-    minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY);
-  }
-  const left = Math.floor(minX - stage.x), bottom = Math.floor(minY - stage.y);
-  const right = Math.ceil(maxX - stage.x), top = Math.ceil(maxY - stage.y);
-  const width = right - left, height = top - bottom;
-  const x = stage.x + left, y = stage.y + bottom;
-  if (![left, bottom, right, top, width, height, -left, top - stage.height].every(n => Number.isSafeInteger(n) && Math.fround(n) === n) ||
-    width <= 0 || height <= 0 || x > minX || y > minY || x + width < maxX || y + height < maxY ||
-    x - stage.x !== left || y - stage.y !== bottom || x + width - stage.x !== right || y + height - stage.y !== top) return bad('union endpoints/offsets cannot preserve the exact finite source-relative float32 sample map');
-  const cells = width * height, authored = stage.width * stage.height;
-  // Known live lower bound: two RGBA still frames (8U), RGB Float32 warp (12U),
-  // RGB Float32 source (12D). Refuse before these alone exceed the existing6GiB
-  // execution guard (#677/#705); this is not a claim that other heap/atlas work fits that guard.
-  const knownBytes = 20 * cells + 12 * authored;
-  if (!Number.isSafeInteger(cells) || !Number.isSafeInteger(knownBytes) || knownBytes > 6 * 1024 ** 3) return bad('union ' + width + 'x' + height + ' requires at least ' + knownBytes + ' known raster bytes, beyond the existing 6 GiB execution budget');
-  return { x, y, width, height, scale: 1, pixelWidth: width, pixelHeight: height };
-}
-
-/** U is a picture, not the mean denominator. Strict outside metadata checks every actual still frame. */
-export function seamCanonicalViewport(stage: StageBox, vp: Viewport, sidecar: unknown, expected: Viewport = { ...stage, scale: 1, pixelWidth: stage.width, pixelHeight: stage.height }): Viewport {
-  const pinned = isRecord(sidecar) && isRecord(sidecar.pinned) ? sidecar.pinned : null;
-  const map = rigToFrameMap(stage, stage.height, expected);
-  if (![map.tx, map.ty].every(n => Number.isSafeInteger(n) && Math.fround(n) === n) ||
-    Object.keys(expected).some(k => vp[k as keyof Viewport] !== expected[k as keyof Viewport]) || pinned?.by !== '--viewport' || !Array.isArray(pinned.outside) || pinned.outside.length !== 0) {
-    refuseIfAny([{ code: 'CHECK_SEAM_DOMAIN', object: 'the source-anchored setup seam', detail: `requires the fixed common union at scale1 and official pinned.outside=[]; viewport ${JSON.stringify(vp)}, pinned ${JSON.stringify(pinned)}; an incomplete or unavailable union cannot pass` }]);
-  }
-  return expected;
-}
-
-/** Collision-free interning: a stack is its exact preceding stack and drawing identity. */
-class SeamStacks {
-  private readonly signatures = new Map<string, number>();
-  private readonly links = new Map<string, number>();
-  append(previous: number, signature: string): number {
-    let drawing = this.signatures.get(signature);
-    if (drawing === undefined) { drawing = this.signatures.size + 1; this.signatures.set(signature, drawing); }
-    const key = `${previous},${drawing}`;
-    let id = this.links.get(key);
-    if (id === undefined) {
-      id = this.links.size + 1;
-      if (id > 0x7fffffff) refuseIfAny([{ code: 'CHECK_SEAM_SUPPORT', object: 'the contributor stack', detail: 'exceeds the signed 32-bit index domain' }]);
-      this.links.set(key, id);
-    }
-    return id;
-  }
-}
-
-type SeamPlaced = PlacedAlpha & { png?: string };
 
 /**
  * Reference alpha uses the same 2x2 gather as seamPairRows. Actual support is
@@ -2529,366 +1618,6 @@ function seamSupport(build: string, rigPath: string, set: FrameSet, placed: read
     support.unavailable = error instanceof SeamSupportError ? error.reason : boundary;
   }
   return support;
-}
-
-export interface SeamReading {
-  mean: number;
-  display_mean: number;
-  denominator_px: number;
-  px_over_40: number;
-  px_over_80: number;
-  frame_scale: number;
-  viewport: Viewport;
-}
-
-export interface SeamScope {
-  mode: 'source-grid/base' | 'source-grid/affected-set';
-  domain?: { viewport: Viewport; authored: StageBox; numerator: 'whole-union' | 'authored-scene-interior'; states: SeamStateBounds[] };
-  denominator_px: number;
-  /** The unchanged auto-fitted reading is diagnostic, never another acceptance bar. */
-  auto_frame_raw: SeamReading;
-  /** All canonical residuals, including inherited ones, before selecting effects. */
-  whole: SeamReading;
-  effects?: SeamEffects['reasons'];
-  changes?: SeamEffects['changes'];
-  unavailable?: SeamSupportUnavailable;
-  /** Every actually observed pre-threshold reference contributor category, not error-only rows. */
-  population?: SeamPopulation;
-  whole_pairs?: Array<Omit<SeamPairRow, 'picture'>>;
-  pairs?: Array<{ parts: [string, string]; whole_px_over_40: number; affected_px_over_40: number; inherited_px_over_40: number; reasons: Partial<SeamEffects['reasons']> }>;
-}
-
-function canonicalDenominator(seam: SeamFigures): number {
-  const denominator = seam.denominator;
-  if (denominator === undefined) {
-    refuseIfAny([{ code: 'CHECK_SEAM_SUPPORT', object: 'the canonical seam denominator', detail: 'the fixed authored support was not read' }]);
-    throw new Error('unreachable');
-  }
-  return denominator;
-}
-
-function seamReading(seam: SeamFigures, viewport: Viewport, charScale = 1): SeamReading {
-  return { mean: seam.mean, display_mean: round3(seam.mean), denominator_px: seam.denominator ?? viewport.pixelWidth * viewport.pixelHeight - (seam.border?.framePx ?? 0), px_over_40: seam.over40, px_over_80: seam.over80, frame_scale: charScale === 1 ? viewport.scale : round6(charScale * viewport.scale), viewport };
-}
-
-/**
- * Where `check --keep-stills` leaves the setup-pose still under `--out`
- * (issue #209): rigc's own render directory as `render` wrote it —
- * `frames.json` (the canonical viewport the seam maps by, and the
- * background) and the set directory beside it — so a reader compares against
- * the frame the bars read rather than rebuilding it. Removed at the start of
- * every run, so it is on disk only after a run that asked for it.
- */
-export const STILL_DIR = 'setup_still';
-
-/** Where `check` writes the seam pictures, under `--out` (issue #202): one per row of {@link SeamPairRow}, named by its rank and its two parts. */
-export const SEAM_DIR = 'seam';
-
-/** What a seam row names in place of a part when the counted pixel's sample reads fewer than two parts' art. */
-export const SEAM_NO_ART = '(no art)';
-
-/**
- * One row of `check.json`'s `seam_pairs` (issue #202): the pixels the seam bar
- * counts (max-channel |d| over {@link SEAM_PX_LEVEL}) that one pair of parts
- * answers for, on the setup-pose still — the one frame the bar reads.
- *
- * A counted frame pixel is answered for by the parts whose art (alpha above
- * 0) lies under the composite's own sample of it: the frame pixel's centre
- * carried back to rig pixels by the inverse of {@link SeamFigures.map}, and
- * the 2x2 rig pixels the bilinear warp reads there (`floor(u)`, `floor(u) +
- * 1` by `floor(v)`, `floor(v) + 1`, those inside the rig). Of those parts the
- * two drawn last (parts.json's order is the draw order) are the pair, lower
- * first; where only one part's art lies there it is named first and the
- * second is {@link SEAM_NO_ART}, and where none does both are.
- * `frame_box` is the counted pixels' bounding box in frame pixels, inclusive,
- * `[x0, y0, x1, y1]`; `rig_box` the bounding box of the rig pixels those
- * samples read, in the rig pixels of `parts.json`, `cuts[].polygon` and the
- * patches.
- *
- * `cut` is written only when the two parts come from one layer (the same
- * parts.json `from`, as a cut's base and piece do, `assemble.cuts`): `from`
- * is that layer, and `differing_copies_px` how many of the row's counted
- * pixels have, among the rig pixels their sample reads, one that both parts
- * hold (alpha above 0 in each — a cut's band) in a different colour (any of
- * R, G, B unequal). It is what the seam bar sees of a cut's band (issue #202):
- * the band is not excluded, because the two copies are not one drawing — the
- * piece shows the painting where it is seen and the base keeps the layer's
- * colour under it — and the upper part's resampled edge shows the lower
- * part's copy. The pair's other counted pixels on a cut line are the same
- * resampling where the art changes colour across the line; this count does
- * not name them.
- */
-export interface SeamPairRow {
-  parts: [string, string];
-  px_over_40: number;
-  px_over_80: number;
-  frame_box: [number, number, number, number];
-  rig_box: [number, number, number, number];
-  cut?: { from: string; differing_copies_px: number };
-  /** Counted sample centres outside the authored source; clamped rig_box is not source provenance there. */
-  outside_authored_px?: number;
-  picture: string;
-}
-
-/** A part's art in rig pixels: where it is, its image and the layer it comes from (parts.json's `from`). */
-export interface PlacedAlpha {
-  name: string;
-  from: string;
-  x: number;
-  y: number;
-  image: Raster;
-}
-
-/** Actual included source-grid sample support, independent of RGB error. */
-export interface SeamPopulationCounts {
-  whole_sample_px: number;
-  scope_sample_px: number;
-  inherited_sample_px: number;
-}
-
-export interface SeamPopulation {
-  basis: 'reference-alpha/top-two-of-2x2';
-  measured_sample_px: number;
-  pair_count: number;
-  pairs: Array<SeamPopulationCounts & { parts: [string, string] }>;
-  single_art: Array<SeamPopulationCounts & { part: string }>;
-  no_reference_art: SeamPopulationCounts;
-}
-
-interface SeamReferenceSample {
-  first: number; second: number; u0: number; v0: number;
-  rx0: number; ry0: number; rx1: number; ry1: number;
-  read: Array<[number, number]>;
-}
-
-/** The existing 2x2 reference attribution; no posed ownership or anatomical pair is inferred. */
-function seamReferenceAttribution(parts: readonly PlacedAlpha[], rigSize: readonly [number, number], vp: Viewport) {
-  const [W, H] = rigSize;
-  // Each rig pixel's two topmost parts with art there (-1 for none): the top two of a union of pixels are among each pixel's own top two.
-  const top = new Int32Array(W * H).fill(-1);
-  const next = new Int32Array(W * H).fill(-1);
-  parts.forEach((part, k) => {
-    const img = part.image;
-    for (let j = 0; j < img.height; j++) {
-      const v = part.y + j;
-      if (v < 0 || v >= H) continue;
-      for (let i = 0; i < img.width; i++) {
-        const u = part.x + i;
-        if (u < 0 || u >= W || img.data[(j * img.width + i) * 4 + 3] === 0) continue;
-        const q = v * W + u;
-        next[q] = top[q];
-        top[q] = k;
-      }
-    }
-  });
-  const sample: SeamReferenceSample = { first: -1, second: -1, u0: 0, v0: 0, rx0: 0, ry0: 0, rx1: 0, ry1: 0, read: [] };
-  return (p: number, map: ScaleTranslate, details = false): SeamReferenceSample => {
-    const fx = p % vp.pixelWidth, fy = Math.floor(p / vp.pixelWidth);
-    const { sx, sy, tx, ty } = map;
-    const u0 = Math.floor((fx - tx) / sx), v0 = Math.floor((fy - ty) / sy);
-    let first = -1, second = -1;
-    const read = sample.read; read.length = 0;
-    let rx0 = Infinity, ry0 = Infinity, rx1 = -Infinity, ry1 = -Infinity;
-    for (let dv = 0; dv < 2; dv++) {
-      for (let du = 0; du < 2; du++) {
-        const u = u0 + du, v = v0 + dv;
-        if (u < 0 || u >= W || v < 0 || v >= H) continue;
-        if (details) read.push([u, v]);
-        rx0 = Math.min(rx0, u); ry0 = Math.min(ry0, v);
-        rx1 = Math.max(rx1, u); ry1 = Math.max(ry1, v);
-        for (let layer = 0; layer < 2; layer++) {
-          const k = layer === 0 ? top[v * W + u] : next[v * W + u];
-          if (k < 0 || k === first || k === second) continue;
-          if (k > first) { second = first; first = k; }
-          else if (k > second) second = k;
-        }
-      }
-    }
-    if (rx1 < rx0) {
-      rx0 = rx1 = Math.min(Math.max(u0, 0), W - 1);
-      ry0 = ry1 = Math.min(Math.max(v0, 0), H - 1);
-    }
-    sample.first = first; sample.second = second; sample.u0 = u0; sample.v0 = v0;
-    sample.rx0 = rx0; sample.ry0 = ry0; sample.rx1 = rx1; sample.ry1 = ry1;
-    return sample;
-  };
-}
-
-/**
- * Observe only cells the existing seam loop actually includes. The callback has
- * no RGB argument: membership cannot be selected from threshold-error pixels.
- * Source-grid background is a bucket, not a fabricated two-part pair. Counted
- * residuals still use their old NO_ART attribution, boxes and pictures.
- */
-export function createSeamPopulation(parts: readonly PlacedAlpha[], rigSize: readonly [number, number], vp: Viewport, scope?: Uint8Array) {
-  const at = seamReferenceAttribution(parts, rigSize, vp);
-  const counts = (): SeamPopulationCounts => ({ whole_sample_px: 0, scope_sample_px: 0, inherited_sample_px: 0 });
-  const pairs = new Map<number, Map<number, SeamPopulationCounts & { parts: [string, string] }>>();
-  const singles = new Map<number, SeamPopulationCounts & { part: string }>();
-  const noArt = counts();
-  let measured = 0;
-  return {
-    observe: (p: number, map: ScaleTranslate): void => {
-      const { first: b, second: a } = at(p, map);
-      let row: SeamPopulationCounts;
-      if (a >= 0) {
-        let lower = pairs.get(b);
-        if (lower === undefined) { lower = new Map(); pairs.set(b, lower); }
-        let pair = lower.get(a);
-        if (pair === undefined) { pair = { parts: [parts[a].name, parts[b].name], ...counts() }; lower.set(a, pair); }
-        row = pair;
-      } else if (b >= 0) {
-        let single = singles.get(b);
-        if (single === undefined) { single = { part: parts[b].name, ...counts() }; singles.set(b, single); }
-        row = single;
-      } else row = noArt;
-      measured++; row.whole_sample_px++;
-      if (scope === undefined || scope[p] !== 0) row.scope_sample_px++;
-      else row.inherited_sample_px++;
-    },
-    finish: (): SeamPopulation => {
-      const rows = [...pairs.entries()].sort(([a], [b]) => a - b)
-        .flatMap(([, lower]) => [...lower.entries()].sort(([a], [b]) => a - b).map(([, row]) => ({ ...row })));
-      return { basis: 'reference-alpha/top-two-of-2x2', measured_sample_px: measured,
-        pair_count: rows.length, pairs: rows.map(row => ({ ...row, ...checkRow('seam_scope.population.pairs', 'pair', false, row.parts) })),
-        single_art: [...singles.entries()].sort(([a], [b]) => a - b).map(([, row]) => ({ ...row, ...checkRow('seam_scope.population.single_art', 'part', false, [row.part]) })),
-        no_reference_art: { ...noArt } };
-    },
-    rows: (seam: SeamFigures) => seamPairRowsFrom(seam, parts, rigSize, vp, at),
-  };
-}
-
-/**
- * Split only counted error pixels into the existing diagnostic rows, worst
- * first; population metadata does not create zero-error boxes or pictures.
- */
-export function seamPairRows(seam: SeamFigures, parts: readonly PlacedAlpha[], rigSize: readonly [number, number], vp: Viewport): Array<{ row: SeamPairRow; pixels: number[] }> {
-  return seamPairRowsFrom(seam, parts, rigSize, vp, seamReferenceAttribution(parts, rigSize, vp));
-}
-
-function seamPairRowsFrom(seam: SeamFigures, parts: readonly PlacedAlpha[], rigSize: readonly [number, number], vp: Viewport, attribution: ReturnType<typeof seamReferenceAttribution>): Array<{ row: SeamPairRow; pixels: number[] }> {
-  const [W, H] = rigSize;
-  // A part's pixel at rig (u, v) as an offset into its image, or -1 where it holds no art.
-  const at = (k: number, u: number, v: number): number => {
-    const part = parts[k];
-    const i = u - part.x;
-    const j = v - part.y;
-    if (i < 0 || j < 0 || i >= part.image.width || j >= part.image.height) return -1;
-    const o = (j * part.image.width + i) * 4;
-    return part.image.data[o + 3] === 0 ? -1 : o;
-  };
-  const differ = (a: number, b: number, u: number, v: number): boolean => {
-    const oa = at(a, u, v);
-    const ob = at(b, u, v);
-    if (oa < 0 || ob < 0) return false;
-    const da = parts[a].image.data;
-    const db = parts[b].image.data;
-    return da[oa] !== db[ob] || da[oa + 1] !== db[ob + 1] || da[oa + 2] !== db[ob + 2];
-  };
-  interface Acc { a: number; b: number; over40: number; over80: number; f: [number, number, number, number]; r: [number, number, number, number]; pixels: number[]; differing: number; outside: number }
-  const byPair = new Map<string, Acc>();
-  seam.counted.forEach((p, idx) => {
-    const fx = p % vp.pixelWidth;
-    const fy = Math.floor(p / vp.pixelWidth);
-    const { u0, v0, first, second, read, rx0, ry0, rx1, ry1 } = attribution(p, seam.map, true);
-    const a = second;
-    const b = first;
-    const key = `${a},${b}`;
-    let acc = byPair.get(key);
-    if (acc === undefined) {
-      acc = { a, b, over40: 0, over80: 0, f: [fx, fy, fx, fy], r: [rx0, ry0, rx1, ry1], pixels: [], differing: 0, outside: 0 };
-      byPair.set(key, acc);
-    }
-    if (a >= 0 && parts[a].from === parts[b].from && read.some(([u, v]) => differ(a, b, u, v))) acc.differing++;
-    acc.over40++;
-    if (u0 < 0 || v0 < 0 || u0 >= W || v0 >= H) acc.outside++;
-    acc.pixels.push(p);
-    if (seam.countedDiff[idx] > SEAM_PX_LEVEL_HIGH) acc.over80++;
-    acc.f = [Math.min(acc.f[0], fx), Math.min(acc.f[1], fy), Math.max(acc.f[2], fx), Math.max(acc.f[3], fy)];
-    acc.r = [Math.min(acc.r[0], rx0), Math.min(acc.r[1], ry0), Math.max(acc.r[2], rx1), Math.max(acc.r[3], ry1)];
-  });
-  const name = (k: number): string => (k < 0 ? SEAM_NO_ART : parts[k].name);
-  const sorted = [...byPair.values()].sort((x, y) => y.over40 - x.over40 || x.b - y.b || x.a - y.a);
-  const width = String(sorted.length).length;
-  return sorted.map((acc, i) => {
-    // A part over no other art is named first, then SEAM_NO_ART.
-    const pair: [string, string] = acc.a < 0 ? [name(acc.b), SEAM_NO_ART] : [name(acc.a), name(acc.b)];
-    const file = diagnosticSegment(`${String(i + 1).padStart(Math.max(2, width), '0')}_${pair.map((n) => (n === SEAM_NO_ART ? 'no-art' : n)).join('_')}`, '.png');
-    const subjects = pair.filter(p => p !== SEAM_NO_ART);
-    const cut = acc.a >= 0 && parts[acc.a].from === parts[acc.b].from ? { cut: { from: parts[acc.a].from, differing_copies_px: acc.differing } } : {};
-    return { row: { ...checkRow('seam_pairs', subjects.length === 0 ? 'rig' : subjects.length === 1 ? 'part' : 'pair', false, subjects), parts: pair, px_over_40: acc.over40,
-        ...(acc.outside > 0 ? { outside_authored_px: acc.outside } : {}), px_over_80: acc.over80, frame_box: acc.f, rig_box: acc.r, ...cut, picture: `${SEAM_DIR}/${file}` }, pixels: acc.pixels };
-  });
-}
-
-/** The marks a seam picture draws: the counted pixels of its pair, and the box round them. */
-export const SEAM_MARK: readonly [number, number, number] = [255, 0, 255];
-export const SEAM_BOX: readonly [number, number, number] = [0, 255, 255];
-
-/**
- * A seam row's picture: the setup-pose frame with the pair's counted pixels
- * painted {@link SEAM_MARK} and the rectangle one pixel outside its
- * `frame_box` drawn {@link SEAM_BOX} where it falls inside the frame. Every
- * other pixel is the frame's own, opaque. `pixels` are the row's counted
- * pixels, by index into the frame.
- */
-export function seamPicture(frame: Raster, row: SeamPairRow, pixels: readonly number[]): Raster {
-  const out = newRaster(frame.width, frame.height);
-  out.data.set(frame.data);
-  for (let p = 0; p < frame.width * frame.height; p++) out.data[p * 4 + 3] = 255;
-  const paint = (x: number, y: number, rgb: readonly [number, number, number]): void => {
-    if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) return;
-    out.data.set(rgb, (y * frame.width + x) * 4);
-  };
-  const [x0, y0, x1, y1] = row.frame_box;
-  for (let x = x0 - 1; x <= x1 + 1; x++) {
-    paint(x, y0 - 1, SEAM_BOX);
-    paint(x, y1 + 1, SEAM_BOX);
-  }
-  for (let y = y0 - 1; y <= y1 + 1; y++) {
-    paint(x0 - 1, y, SEAM_BOX);
-    paint(x1 + 1, y, SEAM_BOX);
-  }
-  for (const p of pixels) paint(p % frame.width, Math.floor(p / frame.width), SEAM_MARK);
-  return out;
-}
-
-/** A seam row as the console prints it: the pair, the frame, the counts, both boxes and the picture. */
-export function seamPairText(row: SeamPairRow): string {
-  const q = (n: string): string => (n === SEAM_NO_ART ? n : `"${n}"`);
-  const box = (b: readonly number[]): string => `x ${b[0]}..${b[2]}, y ${b[1]}..${b[3]}`;
-  const cut =
-    row.cut === undefined
-      ? ''
-      : `; one layer cut in two (both from ${row.cut.from}): ${row.cut.differing_copies_px} of these px read a pixel both parts hold in different colours. Along a cut line the render draws the upper part's resampled edge over the lower part's own resampled copy, so it parts from the flat stack where the two copies differ and where the art changes colour across the line; a wider cuts[].overlap moves neither, a polygon edge through art of one colour on both sides, in both copies, does`;
-  return `${q(row.parts[0])} / ${q(row.parts[1])} at the setup pose: ${row.px_over_40} px over ${SEAM_PX_LEVEL} (${row.px_over_80} over ${SEAM_PX_LEVEL_HIGH}), frame box ${box(row.frame_box)}, rig box ${box(row.rig_box)}, picture ${row.picture}${cut}`;
-}
-
-// ---------------------------------------------------------------------------
-// the setup pose against the painting (issue #77)
-// ---------------------------------------------------------------------------
-
-/** The line `--source` adds: the setup pose against the painting, with assemble's recomposite figures. */
-export const SOURCE_LINE = 'SETUP_POSE_VS_SOURCE';
-
-/** The name the setup pose's coverage goes by where assemble's measure names a part. */
-export const SETUP_POSE_COVER = '(setup pose)';
-
-/** The throwaway rig whose every slot is tinted black, rendered beside the setup-pose still: the coverage the opaque render does not carry. */
-const BLACK_RIG = 'rig_black.json';
-
-/**
- * The rig with every slot tinted black (`color` `000000` with the slot's own
- * alpha kept, and `dark` `000000` where the slot has one), so the setup pose
- * drawn from it is the render's background times what the art lets through.
- */
-export function blackRig(rig: Record<string, unknown>): Record<string, unknown> {
-  const slots = (Array.isArray(rig.slots) ? rig.slots : []).map((s) => {
-    if (!isRecord(s)) return s;
-    const alpha = typeof s.color === 'string' && s.color.length === 8 ? s.color.slice(6) : 'ff';
-    return { ...s, color: `000000${alpha}`, ...(s.dark === undefined ? {} : { dark: '000000' }) };
-  });
-  return { ...rig, slots };
 }
 
 /**
@@ -3122,61 +1851,6 @@ export interface CheckFigures {
   /** Per-character manifest readings on a composed rig (issue #1679), in scene character declaration order. */
   characters?: Record<string, ComposedCharacterCheckFigures>;
   PASS: boolean;
-}
-
-export const COMPOSED_CHARACTER_BAR_IDS = [
-  'seam',
-  'BREATH_VISIBLE',
-  'BLINK_NO_HOLE',
-  'TIP_OVER_ROOT',
-  'STILL_REGIONS_DARK',
-  'FEET_STAY_LEVEL',
-  'STRESS_OFF_CHAIN',
-  'LIMB_ONE_BONE',
-  'SEAM_OVER_RANGE',
-  'SEAM_OVER_MOTION',
-] as const;
-
-export type ComposedCharacterBarId = (typeof COMPOSED_CHARACTER_BAR_IDS)[number];
-export type ComposedCharacterBarOutcomes = Record<ComposedCharacterBarId, CheckBarOutcome>;
-
-/** Per-character manifest figures recorded under `check.json`'s `characters.<id>` on a composed rig (issue #1679). */
-export interface ComposedCharacterCheckFigures {
-  offset: [number, number];
-  scale?: number;
-  bar_outcomes: ComposedCharacterBarOutcomes;
-  seam_mean: number | null;
-  seam_px_over_40: number | null;
-  seam_px_over_80: number | null;
-  seam_frame_scale: number | null;
-  seam_scope?: SeamScope;
-  seam_border?: { frame_px_left_out: number; px_over_40_left_out: number };
-  seam_pairs?: SeamPairRow[];
-  BREATH_VISIBLE: JudgementLine;
-  BLINK_NO_HOLE: JudgementLine;
-  TIP_OVER_ROOT: JudgementLine;
-  STILL_REGIONS_DARK: JudgementLine;
-  [LEVEL_LINE]?: LevelLine;
-  [STRESS_LINE]?: JudgementLine;
-  [LIMB_LINE]?: LimbLine;
-  [SWEEP_LINE]?: SweepLine;
-  [MOTION_SEAM_LINE]?: MotionSeamLine;
-  [PHYSICS_CONTRIBUTES_LINE]?: PhysicsContributionLine;
-  RECOMPOSITE_HOLES: ReportedLine;
-  SETUP_POSE_VS_SOURCE?: ReportedLine;
-  skipped?: { seam?: string };
-}
-
-export interface ComposedCharacterReport {
-  id: string;
-  offset: [number, number];
-  scale: number;
-  figures: ComposedCharacterCheckFigures;
-  seamViewport: Viewport | null;
-  motionSeam: MotionSeamLine;
-  backgroundRows: MotionBackgroundRow[];
-  physics: PhysicsContributionLine;
-  sweepSteps: Map<string, { left: number; right: number }>;
 }
 
 /** One alternate set's setup-pose check record under `--set` or `--all-sets` (issue #454). */
@@ -3553,701 +2227,6 @@ export function readFigurePairOpenings(
   fps = IDLE_FPS,
 ): FigureOpeningReading {
   return readFigurePairOpeningsWithRenderer(officialRenderer, buildDir, animationNames, declaredPairs, fps);
-}
-
-// ---------------------------------------------------------------------------
-// cloth that comes to rest on the idle (issue #501; the line is {@link CLOTH_LINE}'s)
-// ---------------------------------------------------------------------------
-
-/**
- * `CLOTH_SETTLES` (issue #501): every physics chain read by its tip on the
- * idle as `check` renders it (physics on, rigc's default environment) — a
- * **warning, never a bar**. The owner's ruling: cloth at rest while the
- * character stands can be intended, so the line names the chain, the time its
- * tip comes to rest and the floor, and moves neither the exit status nor
- * `check: PASS`; the summary counts it apart from the bars.
- *
- * Why it exists: `CHAIN_LAG` reads the idle's keyed chains off `motion.json`
- * and `TIP_OVER_ROOT` the idle's posed parts, and neither reads what a
- * physics constraint does with a chain nothing above it moves. A skirt hung
- * from `hip` under an idle that keys only the breath is pushed by rigc's
- * reset at frame 0 and then comes to rest, and every bar passes.
- *
- * A chain is a physics leaf — a bone carrying a physics constraint (rig.json's
- * `constraints` or motion.json's `physics`) with no such bone under it — and
- * the physics bones above it, as far as the run of them goes. Its tip is the
- * leaf's end (origin plus `length` along its world x axis), or its origin when
- * the leaf has no length. Its speed between two frames is the tip's distance
- * over their time; it **settles** at the first frame from which every speed
- * to the idle's last frame is under {@link CLOTH_SETTLE_FLOOR}, and the line
- * warns when one does — that is, before the loop's length is out.
- */
-export const CLOTH_LINE = 'CLOTH_SETTLES';
-
-/**
- * The floor, rig px per second — half the slowest tip a keyed bone drives on
- * the public examples, the repository's floor rule (half the weaker figure).
- * Measured for issue #501 with this port's build of each example (rig-c
- * 2.60.0, `check`'s idle at 12 fps, physics on): over the 31 physics chains an
- * idle key drives — a keyed bone at or above the leaf (`demo` 12,
- * `reference-sample` 1, `scarf` 11, `wind` 7) — the slowest frame-to-frame tip
- * speed is `scarf`'s `skirt_l2`, 0.03388; the ten no key drives (`wind`'s
- * skirt, its eight trees and its swing, and `reference-sample`'s `hip_jiggle`)
- * fall under half of it, from 0 s (`hip_jiggle`, which never moves) to 2.75 s
- * on a 3.333 s idle, and end at 0.0025 rig px/s or less. `reference-demo`
- * declares no physics constraint.
- */
-export const CLOTH_SETTLE_FLOOR = 0.01694;
-
-/** The floor as the console and `check.json` state it. */
-export const CLOTH_FLOOR_TEXT = `a chain settles at the first frame from which its tip moves slower than ${CLOTH_SETTLE_FLOOR} rig px/s to the idle's last frame — half the slowest tip an idle key drives on the public examples (scarf's skirt_l2, 0.03388 rig px/s)`;
-
-/** The consumer's two levers, as the console and `check.json` state them. */
-export const CLOTH_LEVERS_TEXT = "a chain at rest moves again when the world or the body does: an environment at render (rigc render --environment, wind and gravity in time; AUTHORING §3, What moves them, has a worked schedule) or a consumer's animation that moves the bone it hangs from; the drafted idle keys no hip (rig-c/parts#502)";
-
-/** One physics chain as the line reads it. */
-export interface ClothRow {
-  /** The leaf: the physics bone with no physics bone under it. */
-  tip: string;
-  /** The topmost physics bone of the run the leaf ends. */
-  root: string;
-  /** Physics bones from root to tip. */
-  links: number;
-  /** What was tracked: the leaf's end, or its origin when it has no `length`. */
-  point: 'end' | 'origin';
-  /** The time of the frame from which the tip stays under the floor; null when it never does. */
-  settles_at: number | null;
-  /** The fastest and slowest frame-to-frame speeds of the point, rig px/s, four significant figures. */
-  max_rig_px_per_s: number;
-  min_rig_px_per_s: number;
-}
-
-/** The line: `WARN` with a chain that settles, `CLEAR` with none, `SKIP` with no chain or no idle. */
-export interface ClothLine {
-  status: 'WARN' | 'CLEAR' | 'SKIP';
-  reason?: string;
-  fps: number;
-  frames: number;
-  duration: number;
-  floor_rig_px_per_s: number;
-  floor: string;
-  levers: string;
-  /** Rows that settle: the WARN lines. */
-  warnings: number;
-  rows: ClothRow[];
-}
-
-/**
- * The physics chains of a rig, leaf by leaf in rig.json's bone order: each
- * bone a physics constraint names with no such bone under it, and how far up
- * the run of physics bones above it goes.
- */
-export function clothChains(rig: Record<string, unknown>, physics: readonly LoopPhysics[]): Array<{ tip: string; root: string; links: number; length: number }> {
-  const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord);
-  const parent = new Map(bones.map((b) => [String(b.name), typeof b.parent === 'string' ? b.parent : null]));
-  const length = new Map(bones.map((b) => [String(b.name), typeof b.length === 'number' && Number.isFinite(b.length) ? b.length : 0]));
-  const held = new Set(physics.map((p) => p.bone));
-  const above = (b: string, a: string): boolean => {
-    const seen = new Set<string>();
-    for (let p = parent.get(b) ?? null; p !== null && !seen.has(p); p = parent.get(p) ?? null) {
-      if (p === a) return true;
-      seen.add(p);
-    }
-    return false;
-  };
-  const out: Array<{ tip: string; root: string; links: number; length: number }> = [];
-  for (const b of bones.map((x) => String(x.name))) {
-    if (!held.has(b) || [...held].some((o) => o !== b && above(o, b))) continue;
-    let root = b;
-    let links = 1;
-    for (let p = parent.get(b) ?? null; p !== null && held.has(p); p = parent.get(p) ?? null) {
-      root = p;
-      links++;
-    }
-    out.push({ tip: b, root, links, length: length.get(b) ?? 0 });
-  }
-  return out;
-}
-
-/** One chain's row off its leaf's bone track: the point, the speeds, and when it settles under the floor. */
-export function clothRow(chain: { tip: string; root: string; links: number; length: number }, track: BoneTrack, floor: number = CLOTH_SETTLE_FLOOR): ClothRow {
-  const L = chain.length;
-  const pts = track.frames.map((w) => [w.worldX + L * w.a, w.worldY + L * w.c]);
-  const speeds: number[] = [];
-  for (let i = 1; i < pts.length; i++) {
-    const dt = track.times[i] - track.times[i - 1];
-    speeds.push(dt > 0 ? edgeLength(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) / dt : Infinity);
-  }
-  let s = speeds.length;
-  while (s > 0 && speeds[s - 1] < floor) s--;
-  return {
-    ...checkRow('CLOTH_SETTLES.rows', 'rig', speeds.length > 0 && s < speeds.length, []),
-    tip: chain.tip,
-    root: chain.root,
-    links: chain.links,
-    point: L > 0 ? 'end' : 'origin',
-    settles_at: speeds.length > 0 && s < speeds.length ? round3(track.times[s]) : null,
-    max_rig_px_per_s: speeds.length === 0 ? 0 : sig4(Math.max(...speeds)),
-    min_rig_px_per_s: speeds.length === 0 ? 0 : sig4(Math.min(...speeds)),
-  };
-}
-
-/** The line from its rows: WARN when a chain settles, CLEAR when none does, SKIP with the reason when nothing was read. */
-export function clothLine(rows: ClothRow[], fps: number, frames: number, duration: number, reason?: string): ClothLine {
-  const warnings = rows.filter((r) => r.settles_at !== null).length;
-  return {
-    status: reason !== undefined ? 'SKIP' : warnings > 0 ? 'WARN' : 'CLEAR',
-    ...(reason === undefined ? {} : { reason }),
-    fps,
-    frames,
-    duration: round3(duration),
-    floor_rig_px_per_s: CLOTH_SETTLE_FLOOR,
-    floor: CLOTH_FLOOR_TEXT,
-    levers: CLOTH_LEVERS_TEXT,
-    warnings,
-    rows,
-  };
-}
-
-/** One warning as the console prints it. */
-export function clothWarnText(r: ClothRow, duration: number): string {
-  const chain = r.links === 1 ? `"${r.tip}"` : `"${r.root}" .. "${r.tip}"`;
-  return `WARN chain ${chain} (${r.links} physics link(s)) settles at ${r.settles_at ?? ''} s of the ${round3(duration)} s idle — its tip's ${r.point} under ${CLOTH_SETTLE_FLOOR} rig px/s from there to the last frame (fastest on the idle ${r.max_rig_px_per_s} rig px/s)`;
-}
-
-/**
- * One `CHECK_RIGC_GREEN` per line that says why `rigc <what>` was not green:
- * its FAIL and compile-error lines, or, when there are none, {@link causeLines}.
- * A run that printed nothing is still one problem, never none.
- */
-export function rigcFailed(what: string, call: RigcCall, lines: readonly string[]): Problem[] {
-  const named = lines.filter((l) => l.includes('FAIL') || l.includes('compile error'));
-  const quoted = (named.length > 0 ? named.map((l) => l.trim()) : causeLines(call.out)).map(coreCompileGuideLine);
-  const object = `\`rigc ${what}\``;
-  const ran = rigcRanClause(call);
-  if (quoted.length === 0) return [{ code: 'CHECK_RIGC_GREEN', object, detail: `exit ${call.status}, and it printed nothing${ran}` }];
-  return quoted.map((l) => ({ code: 'CHECK_RIGC_GREEN', object, detail: `exit ${call.status}: ${l}${ran}` }));
-}
-
-// ---------------------------------------------------------------------------
-// the world the readings are taken in (issue #538)
-// ---------------------------------------------------------------------------
-
-/** The refusal of a schedule `check --environment` names: rigc's reader's sentence, or rigc render's, verbatim. */
-export const ENVIRONMENT_RULE = 'CHECK_ENVIRONMENT';
-
-/** What `check.json` records of the schedule under `--environment`: provenance, not a bar. */
-export interface CheckEnvironment {
-  /** The path as the command line gave it — never resolved, so the record holds no directory the caller did not type. */
-  path: string;
-  /** The sha256 of the file's bytes as read, the bytes rigc's reader read. */
-  sha256: string;
-  /** How many steps rigc's reader read off it. */
-  steps: number;
-}
-
-function environmentRefused(given: string, sentence: string): PartsError {
-  return new PartsError([{ code: ENVIRONMENT_RULE, object: given, detail: sentence }]);
-}
-
-/**
- * `--environment <file>` read once, before anything is built (issue #538): the file's bytes hashed and handed to
- * rig-c's own reader, `readEnvironmentSchedule` (`@rig-c/core/environment`), which refuses every malformed schedule
- * — a `spec` other than {@link ENVIRONMENT_SPEC}, a key it does not read, no step, a `t` that is not finite, at or
- * above 0 and after the step before, a `wind` or `gravity` that is not a pair of finite numbers, a step that changes
- * nothing — by entry, field, the value found and the value required. Nothing here reads the schedule's meaning: its
- * sentence is carried as {@link ENVIRONMENT_RULE}'s detail, verbatim, and a path with no file at it is worded as
- * `rigc render --environment` words it. What a well-formed schedule cannot do to this rig — move a rig with no
- * physics constraint, change a half no constraint answers, fall after the last frame drawn — is rigc render's to
- * refuse, and {@link runCheck} carries that sentence the same way.
- */
-export function readCheckEnvironment(given: string): CheckEnvironment {
-  const path = resolve(given);
-  if (!existsSync(path) || !statSync(path).isFile()) throw environmentRefused(given, `--environment ${given}: nothing at ${path} — it takes a schedule file { "spec": "${ENVIRONMENT_SPEC}", "steps": [...] }`);
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch (err) {
-    throw environmentRefused(given, `--environment ${given}: not readable — ${(err as Error).message}`);
-  }
-  try {
-    const steps = readEnvironmentSchedule(bytes.toString('utf8'), given);
-    return { path: given, sha256: createHash('sha256').update(bytes).digest('hex'), steps: steps.length };
-  } catch (err) {
-    if (err instanceof EnvironmentError) throw environmentRefused(given, err.message);
-    throw err;
-  }
-}
-
-/** The line `check` prints under `--environment`, beside rigc's identity: which schedule, by path and digest, and which renders it poses. */
-export function environmentLine(env: CheckEnvironment): string {
-  return `environment: ${env.path}, ${ENVIRONMENT_SPEC}, ${env.steps} step(s), sha256 ${env.sha256.slice(0, 16)} — every render a bar or a warning reads with the physics on is posed under it; the physics-off, setup-pose and loop renders are not`;
-}
-
-// ---------------------------------------------------------------------------
-// the steady-wind seam band (issue #590)
-// ---------------------------------------------------------------------------
-
-/** The spec id of a `--wind-band` file (issue #590). */
-export const WIND_BAND_SPEC = 'rig-parts-wind-band/1';
-/** The refusal rule of `--wind-band` (issue #590). */
-export const WIND_BAND_RULE = 'CHECK_WIND_BAND';
-/** The reported line `--wind-band` writes to `check.json` and the console (issue #590). */
-export const WIND_BAND_LINE = 'WIND_BAND';
-/** Maximum number of steps `(max - min) / step` a `--wind-band` sweep may take. */
-export const WIND_BAND_MAX_STEPS = 64;
-
-const WIND_BAND_KEYS = ['spec', 'min', 'max', 'step', 'fps', 'max_gap', 'max_ghost', 'pairs'] as const;
-const WIND_BAND_SCRATCH = '_wind_band';
-
-/** Parsed `--wind-band <spec.json>` specification (issue #590). Every field is required; nothing falls back. */
-export interface WindBandSpec {
-  path: string;
-  sha256: string;
-  min: number;
-  max: number;
-  step: number;
-  steps: number[];
-  fps: number;
-  max_gap: number;
-  max_ghost: number;
-  pairs: Array<{ pair: string; a: string; b: string }>;
-}
-
-/** First step where a seam pair exceeds `max_gap` or `max_ghost` below or above its holding band. */
-export interface WindBandBreak {
-  x: number;
-  kind: 'gap' | 'ghost';
-  px: number;
-  bar: number;
-  animation: string;
-  frame: number;
-}
-
-/** Per-step steady-wind seam reading for one pair across all animations. */
-export interface WindBandStepReading {
-  x: number;
-  holds: boolean;
-  gap_max_px: number;
-  ghost_max_px: number;
-}
-
-/** One declared seam pair's steady-wind band and worst readings across the swept range. */
-export interface WindBandPairRow {
-  pair: string;
-  a: string;
-  b: string;
-  holds_all: boolean;
-  holds_from: number | null;
-  holds_to: number | null;
-  first_break_below: WindBandBreak | null;
-  first_break_above: WindBandBreak | null;
-  worst_gap: { x: number; px: number; animation: string; frame: number | null };
-  worst_ghost: { x: number; px: number; animation: string; frame: number | null };
-  steps: WindBandStepReading[];
-}
-
-/** `check.json`'s `WIND_BAND` block (issue #590): REPORTED, never a bar. */
-export interface WindBandLine {
-  status: 'REPORTED';
-  spec: typeof WIND_BAND_SPEC;
-  path: string;
-  sha256: string;
-  steady_wind_only: true;
-  gravity: [0, 1];
-  min: number;
-  max: number;
-  step: number;
-  steps: number[];
-  fps: number;
-  animations: string[];
-  max_gap: number;
-  max_ghost: number;
-  holds_from: number | null;
-  holds_to: number | null;
-  pairs_holding_all: number;
-  pairs: WindBandPairRow[];
-}
-
-/** Planted mutants for negative controls on `WIND_BAND`. */
-export interface WindBandPlant {
-  /** Mutant: ignore gap/ghost bar violations so every step is reported as holding. */
-  ignoreBreaks?: boolean;
-  /** Mutant: suppress per-pair breaking console lines. */
-  silentPairs?: boolean;
-}
-
-/**
- * Read and validate `--wind-band <spec.json>` before anything is built (issue #590).
- * Every field (`spec`, `min`, `max`, `step`, `fps`, `max_gap`, `max_ghost`, `pairs`) is
- * required; nothing falls back to `SEAM_OVER_MOTION`'s pairs, floor or fps.
- */
-export function readWindBand(given: string): WindBandSpec {
-  const path = resolve(given);
-  if (!existsSync(path) || !statSync(path).isFile()) {
-    throw new PartsError([
-      {
-        code: WIND_BAND_RULE,
-        object: given,
-        detail: `--wind-band ${given}: nothing at ${path} — it takes a wind-band spec { "spec": "${WIND_BAND_SPEC}", ${WIND_BAND_KEYS.slice(1).map((k) => `"${k}"`).join(', ')} }`,
-      },
-    ]);
-  }
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch (err) {
-    throw new PartsError([{ code: WIND_BAND_RULE, object: given, detail: `--wind-band ${given}: not readable — ${(err as Error).message}` }]);
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(bytes.toString('utf8'));
-  } catch (err) {
-    throw new PartsError([{ code: WIND_BAND_RULE, object: given, detail: `does not parse as JSON — ${(err as Error).message}; a ${WIND_BAND_SPEC} object is required` }]);
-  }
-  if (!isRecord(raw)) {
-    throw new PartsError([{ code: WIND_BAND_RULE, object: given, detail: `is ${Array.isArray(raw) ? 'an array' : typeof raw}; a ${WIND_BAND_SPEC} JSON object is required` }]);
-  }
-  const problems: Problem[] = [];
-  const bad = (object: string, detail: string): void => {
-    problems.push({ code: WIND_BAND_RULE, object, detail });
-  };
-  for (const k of Object.keys(raw)) {
-    if (!(WIND_BAND_KEYS as readonly string[]).includes(k)) {
-      bad(`${given} "${k}"`, `unknown key; ${WIND_BAND_SPEC} takes ${WIND_BAND_KEYS.join(', ')}`);
-    }
-  }
-  for (const k of WIND_BAND_KEYS) {
-    if (!Object.hasOwn(raw, k)) {
-      bad(`${given} "${k}"`, `is missing; ${WIND_BAND_SPEC} requires every field (${WIND_BAND_KEYS.join(', ')}) and guesses none`);
-    }
-  }
-  if (Object.hasOwn(raw, 'spec') && raw.spec !== WIND_BAND_SPEC) {
-    bad(`${given} "spec"`, `is ${JSON.stringify(raw.spec)}; "${WIND_BAND_SPEC}" is required`);
-  }
-  const finite = (k: 'min' | 'max' | 'step'): number | null => {
-    if (!Object.hasOwn(raw, k)) return null;
-    const v = raw[k];
-    if (typeof v !== 'number' || !Number.isFinite(v)) {
-      bad(`${given} "${k}"`, `is ${JSON.stringify(v)}; a finite number is required`);
-      return null;
-    }
-    return v;
-  };
-  const min = finite('min');
-  const max = finite('max');
-  const step = finite('step');
-  const steps: number[] = [];
-  if (min !== null && max !== null && min >= max) {
-    bad(`${given} "min".."max"`, `min is ${min} and max is ${max}; min < max is required`);
-  }
-  if (step !== null && step <= 0) {
-    bad(`${given} "step"`, `is ${step}; a positive number (> 0) is required`);
-  }
-  if (min !== null && max !== null && step !== null && min < max && step > 0) {
-    const rawCount = (max - min) / step;
-    const count = Math.round(rawCount);
-    if (!Number.isFinite(rawCount) || Math.abs(rawCount - count) > 1e-6) {
-      bad(`${given} "step"`, `(max - min) / step is ${rawCount}; an integer number of steps (within 1e-6) is required so the sweep lands on max ${max}`);
-    } else if (count < 1 || count > WIND_BAND_MAX_STEPS) {
-      bad(`${given} "step"`, `sweeps ${count} step(s) (${count + 1} wind points); between 1 and ${WIND_BAND_MAX_STEPS} steps is required`);
-    } else {
-      for (let k = 0; k <= count; k++) steps.push(k === count ? round6(max) : round6(min + k * step));
-    }
-  }
-  if (Object.hasOwn(raw, 'fps')) {
-    if (typeof raw.fps !== 'number' || !Number.isInteger(raw.fps) || raw.fps < 1) {
-      bad(`${given} "fps"`, `is ${JSON.stringify(raw.fps)}; a positive integer (>= 1) is required`);
-    }
-  }
-  for (const k of ['max_gap', 'max_ghost'] as const) {
-    if (!Object.hasOwn(raw, k)) continue;
-    const v = raw[k];
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
-      bad(`${given} "${k}"`, `is ${JSON.stringify(v)}; a non-negative integer (>= 0) is required`);
-    }
-  }
-  const pairs: Array<{ pair: string; a: string; b: string }> = [];
-  if (Object.hasOwn(raw, 'pairs')) {
-    if (!Array.isArray(raw.pairs) || raw.pairs.length === 0) {
-      bad(`${given} "pairs"`, `is ${JSON.stringify(raw.pairs)}; a non-empty array of "<a>|<b>" or "<a>:<b>" slot pairs is required`);
-    } else {
-      const seen = new Set<string>();
-      raw.pairs.forEach((entry, i) => {
-        const at = `${given} pairs[${i}]`;
-        if (typeof entry !== 'string') {
-          bad(at, `is ${JSON.stringify(entry)}; a string "<a>|<b>" or "<a>:<b>" naming two distinct slots is required`);
-          return;
-        }
-        const m = /^([^|:]+)[|:]([^|:]+)$/.exec(entry);
-        const a = m?.[1]?.trim() ?? '';
-        const b = m?.[2]?.trim() ?? '';
-        if (m === null || a === '' || b === '' || a !== m[1] || b !== m[2] || a === b) {
-          bad(at, `is ${JSON.stringify(entry)}; "<a>|<b>" or "<a>:<b>" naming two distinct non-empty slots is required`);
-          return;
-        }
-        const canon = a < b ? `${a}|${b}` : `${b}|${a}`;
-        if (seen.has(canon)) {
-          bad(at, `names "${a}|${b}", which duplicates an earlier pair in pairs`);
-          return;
-        }
-        seen.add(canon);
-        pairs.push({ pair: `${a}|${b}`, a, b });
-      });
-    }
-  }
-  refuseIfAny(problems);
-  return {
-    path: given,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    min: min as number,
-    max: max as number,
-    step: step as number,
-    steps,
-    fps: raw.fps as number,
-    max_gap: raw.max_gap as number,
-    max_ghost: raw.max_ghost as number,
-    pairs,
-  };
-}
-
-function rigAnswersWind(rig: Record<string, unknown>, motion: Record<string, unknown>): boolean {
-  const constraints = Array.isArray(rig.constraints) ? rig.constraints.filter(isRecord) : [];
-  for (const c of constraints) {
-    if (c.type === 'physics' && typeof c.wind === 'number' && c.wind !== 0) return true;
-  }
-  if (isRecord(motion.physics)) {
-    for (const e of Object.values(motion.physics)) {
-      if (isRecord(e) && typeof e.wind === 'number' && e.wind !== 0) return true;
-    }
-  }
-  if (isRecord(motion.animations)) {
-    for (const a of Object.values(motion.animations)) {
-      const tracks = isRecord(a) && Array.isArray(a.tracks) ? a.tracks.filter(isRecord) : [];
-      for (const t of tracks) {
-        if ('physics' in t && t.property === 'wind' && Array.isArray(t.keys) && t.keys.length > 0) return true;
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Resolve every slot in `wb.pairs` against `rig.json`, check that `motion.json` holds at least one animation,
- * and check that the rig declares a wind-responsive physics constraint before `rigc build` runs (issue #590).
- */
-export function resolveWindBand(wb: WindBandSpec, inp: Pick<CheckInputs, 'rig' | 'rigPath' | 'motion' | 'motionPath'>): void {
-  const problems: Problem[] = [];
-  const slotList = (Array.isArray(inp.rig.slots) ? inp.rig.slots : []).filter(isRecord).map((s) => String(s.name));
-  const slotSet = new Set(slotList);
-  for (const p of wb.pairs) {
-    const missing = [p.a, p.b].filter((n) => !slotSet.has(n));
-    if (missing.length > 0) {
-      problems.push({
-        code: WIND_BAND_RULE,
-        object: `${wb.path} pair "${p.pair}"`,
-        detail: `names ${missing.map((n) => `slot "${n}"`).join(' and ')}, which ${inp.rigPath} does not have (slots: ${slotList.join(', ')})`,
-      });
-    }
-  }
-  if (!(isRecord(inp.motion.animations) && Object.keys(inp.motion.animations).length > 0)) {
-    problems.push({
-      code: WIND_BAND_RULE,
-      object: wb.path,
-      detail: `${inp.motionPath} holds no animation, so check renders no frame a wind-band sweep could pose`,
-    });
-  }
-  if (withoutPhysics(inp.rig, inp.motion) === null) {
-    problems.push({
-      code: WIND_BAND_RULE,
-      object: wb.path,
-      detail: `${inp.rigPath} declares no physics constraint, so no wind moves anything in it`,
-    });
-  } else if (!rigAnswersWind(inp.rig, inp.motion)) {
-    problems.push({
-      code: WIND_BAND_RULE,
-      object: wb.path,
-      detail: `no physics constraint in ${inp.rigPath} or ${inp.motionPath} answers wind (every constraint has wind 0), so a wind sweep moves nothing in it`,
-    });
-  }
-  refuseIfAny(problems);
-}
-
-function holdingSpan(holdsAt: readonly boolean[], steps: readonly number[]): { start: number; end: number } | null {
-  const runs: Array<{ start: number; end: number }> = [];
-  let i = 0;
-  while (i < holdsAt.length) {
-    if (!holdsAt[i]) {
-      i++;
-      continue;
-    }
-    let j = i;
-    while (j + 1 < holdsAt.length && holdsAt[j + 1]) j++;
-    runs.push({ start: i, end: j });
-    i = j + 1;
-  }
-  if (runs.length === 0) return null;
-  const distToDefault = (r: { start: number; end: number }): number => {
-    const lo = steps[r.start];
-    const hi = steps[r.end];
-    return 1 >= lo && 1 <= hi ? 0 : Math.min(Math.abs(1 - lo), Math.abs(1 - hi));
-  };
-  return [...runs].sort((a, b) => distToDefault(a) - distToDefault(b) || (b.end - b.start) - (a.end - a.start) || a.start - b.start)[0];
-}
-
-/**
- * Sweep steady wind `wind: [x, 0], gravity: [0, 1]` at `t = 0` across `wb.steps` through `rigc render --seam`
- * (`--max 16`) and compute the holding band of each pair and of the rig overall (issue #590).
- */
-export function measureWindBand(
-  wb: WindBandSpec,
-  buildDir: string,
-  scratchDir: string,
-  animationNames: readonly string[],
-  rigc: RigcRunner,
-  plant: WindBandPlant = {},
-): WindBandLine {
-  rmSync(scratchDir, { recursive: true, force: true });
-  mkdirSync(scratchDir, { recursive: true });
-  const list = wb.pairs.map((p) => `${p.a}:${p.b}`).join(',');
-  const seamPairs: MotionSeamPair[] = wb.pairs.map((p) => ({ ...p, declared: [wb.path] }));
-  const stepRows: MotionSeamWorldRow[][] = [];
-  for (let idx = 0; idx < wb.steps.length; idx++) {
-    const x = wb.steps[idx];
-    const schedulePath = join(scratchDir, `step_${idx}.json`);
-    const renderDir = join(scratchDir, `render_${idx}`);
-    writeFileSync(schedulePath, JSON.stringify({ spec: ENVIRONMENT_SPEC, steps: [{ t: 0, wind: [x, 0], gravity: [0, 1] }] }));
-    const rendered = rigc(['render', '--candidate', buildDir, '--seam', list, '--fps', String(wb.fps), '--max', String(FOLD_RENDER_MAX), '--environment', schedulePath, '--out', renderDir]);
-    if (rendered.status !== 0) {
-      refuseIfAny(rigcFailed(`render --seam (wind-band x = ${x})`, rendered, rendered.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-    }
-    const rows = readMotionSeamWorldRows(renderDir, animationNames, wb.fps, seamPairs);
-    rmSync(renderDir, { recursive: true, force: true });
-    if (idx === 0) {
-      const unbandedProblems: Problem[] = [];
-      for (const p of wb.pairs) {
-        if (!rows.some((r) => r.pair === p.pair && r.status === 'read' && r.banded > 0)) {
-          unbandedProblems.push({
-            code: WIND_BAND_RULE,
-            object: `${wb.path} pair "${p.pair}"`,
-            detail: `rigc read no seam band on any frame of ${animationNames.join(', ')}; the two slots share no setup-pose alpha overlap band to measure`,
-          });
-        }
-      }
-      refuseIfAny(unbandedProblems);
-    }
-    stepRows.push(rows);
-  }
-
-  const pairRows: WindBandPairRow[] = wb.pairs.map((p) => {
-    const perStep = wb.steps.map((x, idx) => {
-      const rows = stepRows[idx].filter((r) => r.pair === p.pair);
-      let gapPx = 0;
-      let gapAnim = animationNames[0] ?? 'idle';
-      let gapFrame: number | null = null;
-      let ghostPx = 0;
-      let ghostAnim = animationNames[0] ?? 'idle';
-      let ghostFrame: number | null = null;
-      for (const r of rows) {
-        if (r.gap.max_px > gapPx || (r.gap.max_px === gapPx && gapFrame === null && r.gap.worst !== null)) {
-          gapPx = r.gap.max_px;
-          gapAnim = r.animation;
-          gapFrame = r.gap.worst?.index ?? null;
-        }
-        if (r.ghost.max_px > ghostPx || (r.ghost.max_px === ghostPx && ghostFrame === null && r.ghost.worst !== null)) {
-          ghostPx = r.ghost.max_px;
-          ghostAnim = r.animation;
-          ghostFrame = r.ghost.worst?.index ?? null;
-        }
-      }
-      const holds = plant.ignoreBreaks === true ? true : gapPx <= wb.max_gap && ghostPx <= wb.max_ghost;
-      return { x, holds, gapPx, gapAnim, gapFrame, ghostPx, ghostAnim, ghostFrame };
-    });
-
-    const breakAt = (idx: number): WindBandBreak => {
-      const s = perStep[idx];
-      const gapOver = s.gapPx - wb.max_gap;
-      const ghostOver = s.ghostPx - wb.max_ghost;
-      const kind: 'gap' | 'ghost' = s.gapPx > wb.max_gap && (s.ghostPx <= wb.max_ghost || gapOver >= ghostOver) ? 'gap' : 'ghost';
-      return {
-        x: s.x,
-        kind,
-        px: kind === 'gap' ? s.gapPx : s.ghostPx,
-        bar: kind === 'gap' ? wb.max_gap : wb.max_ghost,
-        animation: kind === 'gap' ? s.gapAnim : s.ghostAnim,
-        frame: (kind === 'gap' ? s.gapFrame : s.ghostFrame) ?? 0,
-      };
-    };
-
-    const span = holdingSpan(perStep.map((s) => s.holds), wb.steps);
-    const holdsAll = perStep.every((s) => s.holds);
-    const worstGap = perStep.reduce((best, s) => (s.gapPx > best.gapPx ? s : best), perStep[0]);
-    const worstGhost = perStep.reduce((best, s) => (s.ghostPx > best.ghostPx ? s : best), perStep[0]);
-
-    return {
-      ...checkRow('WIND_BAND.pairs', 'pair', !holdsAll, [p.a, p.b]),
-      pair: p.pair,
-      a: p.a,
-      b: p.b,
-      holds_all: holdsAll,
-      holds_from: span === null ? null : wb.steps[span.start],
-      holds_to: span === null ? null : wb.steps[span.end],
-      first_break_below: span !== null && span.start > 0 ? breakAt(span.start - 1) : null,
-      first_break_above: span === null ? breakAt(0) : span.end < wb.steps.length - 1 ? breakAt(span.end + 1) : null,
-      worst_gap: { x: worstGap.x, px: worstGap.gapPx, animation: worstGap.gapAnim, frame: worstGap.gapFrame },
-      worst_ghost: { x: worstGhost.x, px: worstGhost.ghostPx, animation: worstGhost.ghostAnim, frame: worstGhost.ghostFrame },
-      steps: perStep.map((s) => ({ ...checkRow('WIND_BAND.pairs[].steps', 'pair', !s.holds, [p.a, p.b]), x: s.x, holds: s.holds, gap_max_px: s.gapPx, ghost_max_px: s.ghostPx })),
-    };
-  });
-
-  const allHoldAt = wb.steps.map((_, idx) => pairRows.every((p) => p.steps[idx].holds));
-  const overallSpan = holdingSpan(allHoldAt, wb.steps);
-
-  return {
-    status: 'REPORTED',
-    spec: WIND_BAND_SPEC,
-    path: wb.path,
-    sha256: wb.sha256,
-    steady_wind_only: true,
-    gravity: [0, 1],
-    min: wb.min,
-    max: wb.max,
-    step: wb.step,
-    steps: wb.steps,
-    fps: wb.fps,
-    animations: [...animationNames],
-    max_gap: wb.max_gap,
-    max_ghost: wb.max_ghost,
-    holds_from: overallSpan === null ? null : wb.steps[overallSpan.start],
-    holds_to: overallSpan === null ? null : wb.steps[overallSpan.end],
-    pairs_holding_all: pairRows.filter((p) => p.holds_all).length,
-    pairs: pairRows,
-  };
-}
-
-/**
- * Console lines for `WIND_BAND` (issue #590): one summary line with the steady-wind band and the count of pairs that
- * hold throughout, plus one `WIND_BAND:` line per pair that breaks inside the swept range.
- */
-export function windBandLines(line: WindBandLine, plant: WindBandPlant = {}): string[] {
-  const bandText =
-    line.holds_from === null || line.holds_to === null
-      ? `none of [${line.min}, ${line.max}]`
-      : `[${line.holds_from}, ${line.holds_to}] of [${line.min}, ${line.max}]`;
-  const summary =
-    `${WIND_BAND_LINE}: ${line.status} — steady wind [x, 0], gravity [0, 1] at t = 0 over [${line.min}, ${line.max}] step ${line.step} (${line.steps.length} step(s) at ${line.fps} fps across ${line.animations.join(', ')}; bars gap <= ${line.max_gap}, ghost <= ${line.max_ghost}; steady wind only, does not measure gusts): ` +
-    `band ${bandText}; ${line.pairs_holding_all}/${line.pairs.length} pair(s) hold throughout`;
-  if (plant.silentPairs === true) return [summary];
-  const breaking = line.pairs
-    .filter((p) => !p.holds_all)
-    .map((p) => {
-      const pairBand = p.holds_from === null || p.holds_to === null ? 'holds nowhere' : `holds [${p.holds_from}, ${p.holds_to}]`;
-      const fmtBreak = (dir: 'below' | 'above', b: WindBandBreak | null): string | null =>
-        b === null ? null : `first break ${dir} at x = ${b.x} (${b.kind} ${b.px} > ${b.bar} in "${b.animation}" frame ${b.frame})`;
-      const breaks = [fmtBreak('below', p.first_break_below), fmtBreak('above', p.first_break_above)].filter((s): s is string => s !== null).join('; ');
-      return `${WIND_BAND_LINE}: pair "${p.pair}" — ${pairBand}; ${breaks}; worst gap ${p.worst_gap.px} at x = ${p.worst_gap.x}, worst ghost ${p.worst_ghost.px} at x = ${p.worst_ghost.x}`;
-    });
-  return [summary, ...breaking];
 }
 
 /**
@@ -5812,25 +3791,6 @@ export function altHolesLine(parts: PartsFile, alt: AlternatePartsRecord): Repor
   };
 }
 
-function boxText(h: { x: number; y: number; w: number; h: number }): string {
-  return `${h.x},${h.y} ${h.w}x${h.h}`;
-}
-
-/** The throwaway animation that holds the blink tracks at their closed value, rendered beside the setup-pose still. */
-export const BLINK_ANIMATION = 'blink_shut';
-
-type ReadingSkip<Id extends keyof CheckBarSkipReasons> = (reason: string, code: NonNullable<CheckBarSkipReasons[Id]>) => ReturnType<typeof skip>;
-
-function tagWords(tags: readonly BaseTag[]): string {
-  return tags.map((t) => `"${t}"`).join(' or ');
-}
-
-function quoteParts(ps: readonly PartRecord[]): string {
-  return ps.map((p) => `"${p.name}"`).join(', ');
-}
-
-type Isolate = (label: string, ps: readonly PartRecord[]) => FrameSet;
-
 /**
  * The scene file's three exceptions (issue #231), read against parts.json
  * before anything is built: each name must be a part parts.json lists
@@ -5908,13 +3868,6 @@ function noneHeldText(declared: readonly string[], forwardedFrom?: Readonly<Reco
       : `"${n}" (scene requirements)`;
   });
   return `every ${tagWords(FEET_TAGS)} part (${listed.join(', ')}) is declared not planted, so there are no feet to hold still`;
-}
-
-function breathForwardedBlock(declared: readonly string[], forwardedNotPlanted?: Readonly<Record<string, string>>): Record<string, unknown> {
-  const entries = declared
-    .filter((n) => forwardedNotPlanted?.[n] !== undefined)
-    .map((n) => [n, forwardedNotPlanted![n]] as const);
-  return entries.length === 0 ? {} : { forwarded_from_build: { not_planted: Object.fromEntries(entries) } };
 }
 
 /**
@@ -6062,83 +4015,6 @@ function oneHalf(
   };
 }
 
-/** The throwaway animation BREATH_VISIBLE adds beside the idle (issue #411): the idle with its breath tracks held at rest; a trailing `_` is added while the rig already has an animation of the name. */
-export const BREATH_ANIMATION = 'idle_without_breath';
-/** Where BREATH_VISIBLE's copy is built and rendered, under the stage's scratch; removed before the stage returns. */
-const BREATH_SCRATCH = 'breath';
-
-/** The idle track properties that make up the breath on a breath bone (issue #411): it moves and it swells; the drafted breath is `chest` `translatey` and `scalex` (src/propose.ts). */
-const BREATH_TRACK_PROPS: readonly string[] = ['translate', 'translatex', 'translatey', 'scale', 'scalex', 'scaley'];
-
-/**
- * The breath's tracks (issue #411), in the idle's order: the breath bones are
- * every bone an idle track translates ({@link BREATH_PROPS}, issue #262), and
- * their breath tracks every idle track that translates or scales one of them
- * ({@link BREATH_TRACK_PROPS}). A track that turns a breath bone, a group's
- * track and every track on another bone are not the breath. Empty when no
- * idle track translates a bone.
- */
-export function breathTracks(motion: Record<string, unknown>): Array<{ bone: string; property: string }> {
-  const anims = isRecord(motion.animations) ? motion.animations : {};
-  const idle = isRecord(anims.idle) ? anims.idle : {};
-  const tracks = (Array.isArray(idle.tracks) ? idle.tracks : []).filter(isRecord).filter((t) => typeof t.bone === 'string' && typeof t.property === 'string');
-  const bones = new Set(tracks.filter((t) => BREATH_PROPS.includes(String(t.property))).map((t) => String(t.bone)));
-  return tracks.filter((t) => bones.has(String(t.bone)) && BREATH_TRACK_PROPS.includes(String(t.property))).map((t) => ({ bone: String(t.bone), property: String(t.property) }));
-}
-
-/**
- * A breath track held at rest (issue #411): the setup pose's value — 0 for a translate, 1 for a scale, one per axis
- * the track's first key gives — at its first and last key times, no curve. That is the track removed, as the bone
- * stands without it, while the idle stays keyed to its end: a dropped track could leave the idle's last key before
- * its duration, which rigc refuses. (Held at its first key instead, the bone would stand offset from frame 0 on and
- * the physics under it would answer that start, which is not the idle without its breath.)
- */
-function heldTrack(t: Record<string, unknown>): Record<string, unknown> {
-  const keys = (Array.isArray(t.keys) ? t.keys : []).filter(isRecord);
-  if (keys.length === 0) return t;
-  const first = keys[0];
-  const last = keys[keys.length - 1];
-  const rest = String(t.property).startsWith('scale') ? 1 : 0;
-  const v = (Array.isArray(first.v) ? first.v : [first.v]).map(() => rest);
-  return { ...t, keys: keys.length === 1 ? [{ t: first.t, v }] : [{ t: first.t, v }, { t: last.t, v }] };
-}
-
-function isBreathTrack(t: Record<string, unknown>, tracks: ReadonlyArray<{ bone: string; property: string }>): boolean {
-  return tracks.some((b) => b.bone === t.bone && b.property === t.property);
-}
-
-/** The torso rendered alone twice from one build (issue #411): the idle (`with`) and the idle less its breath tracks (`without`), and those tracks as `bone property`. */
-export interface BreathPair {
-  with: FrameSet;
-  without: FrameSet;
-  tracks: string[];
-}
-
-/** Renders {@link BreathPair} for the torso parts; null when the idle has no breath track. */
-export type BreathPairRender = (ps: readonly PartRecord[]) => BreathPair | null;
-
-/**
- * Why the two renders of a {@link BreathPair} cannot be compared pixel for
- * pixel, or null when they can: one grid (the viewport), one background, the
- * same number of frames, each of one size. Both come from one build, so a
- * difference is rigc's, refused by name (`CHECK_BREATH_VISIBLE`) rather than
- * read.
- */
-export function breathPairProblem(pair: BreathPair): Problem | null {
-  const a = pair.with;
-  const b = pair.without;
-  const size = (s: FrameSet): string => [...new Set(s.frames.map((f) => `${f.image.width}x${f.image.height}`))].join(',');
-  if (sameViewport(a.viewport, b.viewport) && a.background.join(',') === b.background.join(',') && a.frames.length === b.frames.length && size(a) === size(b) && !size(a).includes(',')) return null;
-  return {
-    code: 'CHECK_BREATH_VISIBLE',
-    object: `the torso's two idle renders (with and without the breath tracks ${pair.tracks.join(', ')})`,
-    detail: `are ${a.frames.length} frame(s) of ${size(a)} on ${JSON.stringify(a.viewport)} over ${JSON.stringify(a.background)} and ${b.frames.length} frame(s) of ${size(b)} on ${JSON.stringify(b.viewport)} over ${JSON.stringify(b.background)}; the breath is read pixel for pixel between them, which needs one grid, one background and one frame count`,
-  };
-}
-
-/** The torso half's reading (issue #411): the breath's heat mean over the box, the whole idle's beside it, and the breath tracks; `none` when the idle has no breath track. */
-type TorsoBreath = { box: PixelBox; mean: number; whole: number; tracks: string[] } | { none: string; mean: number } | { skip: true };
-
 /**
  * `BREATH_VISIBLE`'s torso half (issue #411): the breath alone. The breath
  * bones are every bone an idle track translates, and the breath tracks every
@@ -6185,41 +4061,6 @@ function torsoProblem(ps: readonly PartRecord[], tr: Exclude<TorsoBreath, { skip
     detail: `breath heat mean ${tr.mean}/255 over the idle — the idle with and without its breath tracks (${tr.tracks.join(', ')}), on one grid; the whole idle reads ${tr.whole} over the box, and what is not the breath's is not counted; >= ${BREATH_TORSO_MEAN_FLOOR} is required — the chest's breath track moves too little, or the torso is not weighted to the bone it keys`,
   };
 }
-
-/** Typed per-row reason recorded alongside `unmeasured` in `TIP_OVER_ROOT.parts[]` (issue #1696). */
-export type TipUnmeasuredReason =
-  | 'declared_not_swinging'
-  | 'limb_segment'
-  | 'hybrid_band'
-  | 'no_attachment'
-  | 'empty_half'
-  | 'below_travel_floor';
-
-/** The scene file's exceptions to `TIP_OVER_ROOT` (issues #231, #245), and the file they were read from, which a refusal names. */
-export interface TipExceptions {
-  path: string;
-  not_swinging: readonly string[];
-  rises: readonly string[];
-  rests: readonly string[];
-  forwardedFrom?: {
-    not_swinging?: Readonly<Record<string, string>>;
-    rises?: Readonly<Record<string, string>>;
-    rests?: Readonly<Record<string, string>>;
-  };
-}
-
-const NO_TIP_EXCEPTIONS: TipExceptions = { path: '', not_swinging: [], rises: [], rests: [] };
-
-/**
- * What `TIP_OVER_ROOT` is measured with, written into its line (issue #118):
- * the idle's posed geometry, not a render of the part. Until #118 the line
- * read rendered pixels — figures in frame px under `root_px`/`tip_px` — so an
- * old and a new check.json are told apart by this key and by the units in
- * the field names. Issue #987: the halves are read in the frame of the bone
- * the part hangs from ({@link hangBone}), the world reading beside them
- * (`world_*`), so the key names the frame too.
- */
-export const TIP_INSTRUMENT = 'geometry, carrier frame';
 
 /**
  * The bone a part hangs from (issue #987): the deepest common ancestor-or-self of the bones its attachments are
@@ -6299,162 +4140,6 @@ function tipHang(rig: Record<string, unknown>, motion: Record<string, unknown>, 
   return { bone: at, onLink };
 }
 
-/**
- * Each idle frame's posed vertices mapped into the setup place of `bone` (issue #987): world point p on frame i
- * goes to setup(bone) · frame_i(bone)⁻¹ · p, so what the bone's own motion carries is taken out and what moves
- * against it is left. Identity when `bone` is null; null when the geometry does not record the bone on every frame.
- */
-export function carrierFrame(geo: IdleGeometry | null, bone: string | null): ((i: number, posed: readonly number[]) => number[]) | null {
-  if (bone === null) return (_i, posed) => posed.slice();
-  if (geo === null) return null;
-  const world = (bs: unknown): BoneWorld | null => {
-    const b = Array.isArray(bs) ? bs.filter(isRecord).find((x) => x.name === bone) : undefined;
-    if (b === undefined) return null;
-    const f = [b.a, b.b, b.c, b.d, b.worldX, b.worldY];
-    if (!f.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-    return { a: b.a as number, b: b.b as number, c: b.c as number, d: b.d as number, worldX: b.worldX as number, worldY: b.worldY as number };
-  };
-  const s = world(geo.setupBones);
-  const fs = geo.frameBones.map(world);
-  if (s === null || fs.some((f) => f === null || f.a * f.d - f.b * f.c === 0)) return null;
-  return (i, posed) => {
-    const m = fs[i] as BoneWorld;
-    const det = m.a * m.d - m.b * m.c;
-    const out = posed.slice();
-    for (let j = 0; j + 1 < out.length; j += 2) {
-      const dx = posed[j] - m.worldX;
-      const dy = posed[j + 1] - m.worldY;
-      const lx = (m.d * dx - m.b * dy) / det;
-      const ly = (-m.c * dx + m.a * dy) / det;
-      out[j] = s.a * lx + s.b * ly + s.worldX;
-      out[j + 1] = s.c * lx + s.d * ly + s.worldY;
-    }
-    return out;
-  };
-}
-
-/**
- * Root-to-carrier excitation measured from the idle's world transforms, never
- * from keys: inherited and physics motion count too. Origin travel and both
- * affine basis columns use the travel reading's round3 zeroing. A stationary
- * origin alone does not prove a stationary carrier. Null means incomplete or
- * unusable transforms or ancestry, not a static chain. The driver is the
- * nearest measured moving bone to the carrier, not an attribution to a key.
- */
-export function carrierExcitation(rig: Record<string, unknown>, geo: IdleGeometry | null, bone: string | null): { chain: string[]; driver: string | null } | null {
-  if (bone === null || geo === null || geo.frames.length < 2 || geo.frameBones.length !== geo.frames.length) return null;
-  const bones = (Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord);
-  const chain: string[] = [];
-  for (let at: string | null = bone; at !== null;) {
-    if (chain.includes(at)) return null;
-    const matches = bones.filter(b => b.name === at);
-    if (matches.length !== 1) return null;
-    const parent: unknown = matches[0].parent;
-    if (parent !== undefined && typeof parent !== 'string') return null;
-    chain.push(at);
-    at = typeof parent === 'string' ? parent : null;
-  }
-  chain.reverse();
-  const fields = ['worldX', 'worldY', 'a', 'c', 'b', 'd'] as const;
-  const world = (rows: unknown, name: string): BoneWorld | null => {
-    const matches = Array.isArray(rows) ? rows.filter(isRecord).filter(b => b.name === name) : [];
-    if (matches.length !== 1) return null;
-    const b = matches[0];
-    if (!fields.every(key => typeof b[key] === 'number' && Number.isFinite(b[key]))) return null;
-    const m = b as unknown as BoneWorld;
-    const det = m.a * m.d - m.b * m.c;
-    return Number.isFinite(det) && det !== 0 ? m : null;
-  };
-  let driver: string | null = null;
-  for (const name of chain) {
-    if (world(geo.setupBones, name) === null) return null;
-    const frames = geo.frameBones.map(rows => world(rows, name));
-    if (frames.some(m => m === null)) return null;
-    const span = (key: typeof fields[number]): number => {
-      const values = frames.map(m => (m as BoneWorld)[key]);
-      return Math.max(...values) - Math.min(...values);
-    };
-    if ([edgeLength(span('worldX'), span('worldY')), edgeLength(span('a'), span('c')), edgeLength(span('b'), span('d'))].some(travel => round3(travel) !== 0)) driver = name;
-  }
-  return { chain, driver };
-}
-
-type VisibleSwaySubject = Pick<VisibleSwayRequest, 'character' | 'part' | 'slot' | 'attachment'>;
-type SwayBands = ReturnType<typeof tipRootBands>;
-type SwayAlpha = { data: ArrayLike<number> };
-type SwaySkip = 'missing_idle' | 'missing_link' | 'attachment_not_drawn' | 'no_visible_regions';
-export type VisibleSwayReading = {
-  spec: 'rig-parts-visible-sway/1';
-  metric: 'peak_to_peak_tip_minus_root_x';
-  unit: 'output_px';
-  comparator: 'gte';
-  subject: VisibleSwaySubject;
-  model_sha256: string;
-  clip: 'idle';
-  threshold_px: number;
-  sampling: {
-    start_s: number; end_s: number; fps: number; viewport: Viewport;
-    physics: 'on' | 'off'; preroll: number; frames_sha256: string;
-  } | null;
-  frames_measured: number;
-  frames_excluded: number;
-} & ({ status: 'PASS' | 'FAIL'; excursion_px: number } | { status: 'SKIP'; reason: SwaySkip });
-
-/** Read source-over visible alpha on Core's fixed output grid. The rigid two-band
- * control moves one opaque mesh by 0, 0.5 and 1 output px. Its relative centroid
- * reads 0.5, 1 and 0.5 px respectively (Core 3.13.0, VS02): sampling alone can
- * move the last reading at subpixel offsets. The integer control is exactly 0.
- */
-export function visibleSwayCentroidDelta(alone: SwayAlpha, front: SwayAlpha, bands: SwayBands, viewport: RootCoverageViewport, project: (x: number, y: number) => [number, number]): number | null {
-  const centroid = ([left, bottom, right, top]: SwayBands['root']): number | null => {
-    const [x0, y0] = project(left, top);
-    const [x1, y1] = project(right, bottom);
-    let mass = 0, moment = 0;
-    // Pixel centres in half-open projected bands. The shared row at the midpoint
-    // can vote only once. The +0.5 in each centroid cancels in their difference.
-    for (let y = Math.max(0, Math.ceil(y0 - 0.5)); y < Math.min(viewport.height, Math.ceil(y1 - 0.5)); y++) {
-      for (let x = Math.max(0, Math.ceil(x0 - 0.5)); x < Math.min(viewport.width, Math.ceil(x1 - 0.5)); x++) {
-        const i = 4 * (y * viewport.width + x) + 3;
-        const alpha = alone.data[i] * (255 - front.data[i]);
-        mass += alpha;
-        moment += x * alpha;
-      }
-    }
-    return mass === 0 ? null : moment / mass;
-  };
-  const tip = centroid(bands.tip);
-  const root = centroid(bands.root);
-  return tip === null || root === null ? null : tip - root;
-}
-
-export function finishVisibleSway(values: readonly (number | null)[], threshold: number, reason: SwaySkip): Pick<VisibleSwayReading, 'frames_measured' | 'frames_excluded'>
-  & ({ status: 'PASS' | 'FAIL'; excursion_px: number } | { status: 'SKIP'; reason: SwaySkip }) {
-  const samples = values.filter((x): x is number => x !== null);
-  const counts = { frames_measured: samples.length, frames_excluded: values.length - samples.length };
-  if (samples.length === 0) return { ...counts, status: 'SKIP', reason };
-  let min = samples[0], max = min;
-  for (const value of samples) {
-    min = Math.min(min, value);
-    max = Math.max(max, value);
-  }
-  const excursion_px = max - min;
-  return { ...counts, status: excursion_px >= threshold ? 'PASS' : 'FAIL', excursion_px };
-}
-
-function swayRefusal(code: string, object: string, detail: string): never {
-  throw new PartsError([{ code, object, detail }]);
-}
-
-/** VS02 measured this rigid subpixel excursion on Core 3.13.0, in output pixels. */
-const VISIBLE_SWAY_RASTER_RESIDUAL_PX = 0.5;
-
-export function requireVisibleSwayThreshold(threshold: number): void {
-  if (threshold <= VISIBLE_SWAY_RASTER_RESIDUAL_PX) {
-    swayRefusal('CHECK_VISIBLE_SWAY_THRESHOLD', 'requirements.visible_sway.threshold_px',
-      `found ${threshold} output px; required > ${VISIBLE_SWAY_RASTER_RESIDUAL_PX} output px (VS02 rigid raster control)`);
-  }
-}
-
 export function resolveVisibleSwaySubject(inp: Pick<CheckInputs, 'rig' | 'parts' | 'stage' | 'composedCharacters'>, request: VisibleSwayRequest, rises: readonly string[]) {
   const object = 'requirements.visible_sway ' + JSON.stringify(request);
   const fail = (detail: string): never => swayRefusal('CHECK_VISIBLE_SWAY_SUBJECT', object, detail);
@@ -6490,10 +4175,6 @@ export function resolveVisibleSwaySubject(inp: Pick<CheckInputs, 'rig' | 'parts'
   const box = { x: part.x * scale, y: part.y * scale, w: part.w * scale, h: part.h * scale };
   const toward = rises.includes(partName) || owner?.forwardedExceptions?.rises.includes(partName) ? 'up' : 'down';
   return { slot, attachment, attachmentKey: key, bands: tipRootBands(box, stage, toward) };
-}
-
-export function requireVisibleSwayModel(expected: string, actual: string): void {
-  if (expected !== actual) swayRefusal('CHECK_VISIBLE_SWAY_TAKE', 'packed idle', `model SHA-256 is ${actual}; expected ${expected} from the exact check build`);
 }
 
 function measureVisibleSway(inp: CheckInputs, buildDir: string, modelSha256: string, idleDir: string, idle: FrameSet | null,
@@ -6828,9 +4509,6 @@ export function chainRootsBelowArtClause(
   return `the carrying chains' roots are below the art: ${list}; the part's crop y range is ${part.y}..${part.y + part.h} — re-place these chains' \`bones\` \`points\` / \`tip\` across this art, rooting them in its upper half (y ${part.y}..${part.y + part.h / 2}) and ending in its lower half (y ${part.y + part.h / 2}..${part.y + part.h}); \`propose\` on these assembled parts drafts those positions; increasing amplitudes leaves the root positions unchanged`;
 }
 
-/** The idle track properties that move a bone without turning it: the breath is one of these (issue #262). */
-const BREATH_PROPS: readonly string[] = ['translate', 'translatex', 'translatey'];
-
 /**
  * The bone a failing part's root travels with, when that is the breath's (issues #262, #351). The breath is every idle
  * track that translates a bone ({@link BREATH_PROPS}), each read on its own: `K` the bone it keys. Its motion is
@@ -6961,14 +4639,6 @@ function breathingSegmentRemedy(rig: Record<string, unknown>, motion: Record<str
   return `; this breathing carrier is inside the keyed chain: binding it to ${hangName} can fail STRESS_OFF_CHAIN while passing TIP_OVER_ROOT; ${rebind}try moving \`${keyed}\`'s translate to ${hangName} or an ancestor; these options must be measured on this rig`;
 }
 
-/** A bone at the setup pose off the idle's geometry: its world origin, and its world x axis (a, c) when the file gives it. */
-export interface SetupBone {
-  x: number;
-  y: number;
-  a?: number;
-  c?: number;
-}
-
 /**
  * Which way the chain carrying a part runs at its tip (issues #231, #322), for
  * a part the scene declares `rises`: the bones its attachments are bound to in
@@ -7023,14 +4693,6 @@ export function chainDirection(rig: Record<string, unknown>, motion: Record<stri
   return { toward: ways[0], chains: read.map((r) => r.text) };
 }
 
-/**
- * The bone the face is measured in the frame of (issue #33): the bone every
- * `face`-tagged part's slot rides in rig.json — which is the bone the config's
- * `regions.<part>` (or, for a mesh, its first segment) names for it, carried
- * into the rig spec by the rig stage. Never a bone found by its name.
- */
-export type HeadBone = { bone: string } | { none: string };
-
 export function headBoneOf(inp: Pick<FullInputs, 'rig' | 'parts'>): HeadBone {
   const face = partsTagged(inp.parts, FACE_TAGS);
   if (face.length === 0) return { none: `no part comes from a See-through ${tagWords(FACE_TAGS)} layer` };
@@ -7038,179 +4700,6 @@ export function headBoneOf(inp: Pick<FullInputs, 'rig' | 'parts'>): HeadBone {
   const bones = [...new Set(face.map((p) => slotBone.get(p.name) ?? null))];
   if (bones.length === 1 && bones[0] !== null) return { bone: bones[0] };
   return { none: `the face parts ride ${face.map((p) => `"${p.name}" on ${JSON.stringify(slotBone.get(p.name) ?? null)}`).join(', ')}; the head frame is one bone's, so they must share a slot bone` };
-}
-
-/** {@link readGeometry} then {@link boneTrackOf}, for a frame set's own `geometry.json`. */
-export function readBoneTrack(set: FrameSet, bone: string): BoneTrack | string {
-  const path = join(set.dir, GEOMETRY_FILE);
-  return boneTrackOf(readGeometry(path, set.written), path, set, bone);
-}
-
-/**
- * What `STILL_REGIONS_DARK` is measured with, written into each half (issue
- * #123): the idle's posed geometry, not its frames. Until #123 the face half
- * compared a heat mean in the head's frame with twice the resampler's own and
- * the feet half a screen-space heat mean with a ceiling, both read off the
- * idle's pixels, so an old and a new check.json are told apart by this key.
- */
-export const STILL_INSTRUMENT = 'geometry';
-
-/** Four significant figures: a figure that may be a rounding residue near 1e-12 keeps its size rather than reading 0. */
-function sig4(x: number): number {
-  return x === 0 ? 0 : Number(x.toPrecision(4));
-}
-
-/**
- * The slots the idle moves on purpose, by slot rather than by bone: every slot
- * a `deform` or `sequence` entry or a slot-targeted track of the idle names.
- * A still-set candidate rides the head bone alone, so a bone track cannot move
- * it relative to that bone; what can is a key on the slot itself.
- */
-function idleDrivenSlots(motion: Record<string, unknown>): Set<string> {
-  const anims = isRecord(motion.animations) ? motion.animations : {};
-  const groups = isRecord(motion.groups) ? motion.groups : {};
-  const idle = isRecord(anims.idle) ? anims.idle : {};
-  const named = new Set<string>();
-  for (const key of ['deform', 'sequence', 'tracks']) {
-    const list = idle[key];
-    if (!Array.isArray(list)) continue;
-    for (const t of list) {
-      if (!isRecord(t)) continue;
-      if (typeof t.slot === 'string') named.add(t.slot);
-      else if (key === 'tracks' && typeof t.group === 'string' && typeof t.property === 'string' &&
-               !isSceneBoneProperty(t.property) && !UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(t.property) &&
-               !FORCE_PHYSICS_TRACK_PROPERTIES.includes(t.property) && Array.isArray(groups[t.group])) {
-        for (const m of groups[t.group] as unknown[]) if (typeof m === 'string') named.add(m);
-      }
-    }
-  }
-  return named;
-}
-
-function sliderChannelsForProperty(prop: string): ReadonlyArray<{ prop: string; idx: number; rest: number }> {
-  switch (prop) {
-    case 'rotate': return [{ prop: 'rotate', idx: 0, rest: 0 }];
-    case 'x': return [{ prop: 'translatex', idx: 0, rest: 0 }, { prop: 'translate', idx: 0, rest: 0 }];
-    case 'y': return [{ prop: 'translatey', idx: 0, rest: 0 }, { prop: 'translate', idx: 1, rest: 0 }];
-    case 'scaleX':
-    case 'scalex': return [{ prop: 'scalex', idx: 0, rest: 1 }, { prop: 'scale', idx: 0, rest: 1 }];
-    case 'scaleY':
-    case 'scaley': return [{ prop: 'scaley', idx: 0, rest: 1 }, { prop: 'scale', idx: 1, rest: 1 }];
-    case 'shearX':
-    case 'shearx': return [{ prop: 'shearx', idx: 0, rest: 0 }, { prop: 'shear', idx: 0, rest: 0 }];
-    case 'shearY':
-    case 'sheary': return [{ prop: 'sheary', idx: 0, rest: 0 }, { prop: 'shear', idx: 1, rest: 0 }];
-    default: return [];
-  }
-}
-
-function animKeysBoneChannelAwayFromRest(
-  anim: Record<string, unknown>,
-  groups: Record<string, unknown>,
-  bone: string,
-  sliderProp: string,
-): boolean {
-  const channels = sliderChannelsForProperty(sliderProp);
-  if (channels.length === 0 || !Array.isArray(anim.tracks)) return false;
-  for (const rawTrack of anim.tracks) {
-    if (!isRecord(rawTrack) || typeof rawTrack.property !== 'string' || !Array.isArray(rawTrack.keys)) continue;
-    const direct = rawTrack.bone === bone;
-    const viaGroup = !direct && typeof rawTrack.group === 'string' && Array.isArray(groups[rawTrack.group]) &&
-      (groups[rawTrack.group] as unknown[]).includes(bone);
-    if (!direct && !viaGroup) continue;
-    for (const ch of channels) {
-      if (rawTrack.property !== ch.prop) continue;
-      for (const k of rawTrack.keys) {
-        if (!isRecord(k)) continue;
-        if (direct) {
-          if (Array.isArray(k.v) && typeof k.v[ch.idx] === 'number' && k.v[ch.idx] !== ch.rest) return true;
-          if (typeof k.v === 'number' && ch.idx === 0 && k.v !== ch.rest) return true;
-          if (isRecord(k.derive) && typeof k.derive.degrees === 'number' && k.derive.degrees !== 0) return true;
-        } else {
-          if (Array.isArray(k.v) && typeof k.v[ch.idx] === 'number' && k.v[ch.idx] !== ch.rest) return true;
-          if (isRecord(k.v)) {
-            const mv = k.v[bone];
-            if (Array.isArray(mv) && typeof mv[ch.idx] === 'number' && mv[ch.idx] !== ch.rest) return true;
-            if (typeof mv === 'number' && ch.idx === 0 && mv !== ch.rest) return true;
-          }
-          if (isRecord(k.derive) && typeof k.derive.degrees === 'number' && k.derive.degrees !== 0) {
-            if (typeof k.derive.depth === 'number' || (isRecord(k.derive.depth) && typeof k.derive.depth[bone] === 'number')) return true;
-          }
-        }
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Slots driven on the idle through a slider constraint whose input bone channel
- * the idle keys away from rest (issue #1679), mapped to the dial bone(s) that drive each.
- */
-function idleSliderDrivenSlots(rig: Record<string, unknown>, motion: Record<string, unknown>): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  const anims = isRecord(motion.animations) ? motion.animations : {};
-  const groups = isRecord(motion.groups) ? motion.groups : {};
-  const idle = isRecord(anims.idle) ? anims.idle : null;
-  if (idle === null) return out;
-  const sliders = (Array.isArray(rig.constraints) ? rig.constraints : []).filter(isRecord).filter(
-    (c) => c.type === 'slider' && typeof c.bone === 'string' && typeof c.animation === 'string' && c.mix !== 0 && c.scale !== 0,
-  );
-  for (const c of sliders) {
-    const dialBone = c.bone as string;
-    const animName = c.animation as string;
-    const sliderProp = typeof c.property === 'string' ? c.property : 'rotate';
-    if (!animKeysBoneChannelAwayFromRest(idle, groups, dialBone, sliderProp)) continue;
-    const target = isRecord(anims[animName]) ? anims[animName] : null;
-    if (target === null) continue;
-    const addSlot = (slot: string): void => {
-      const list = out.get(slot);
-      if (list === undefined) out.set(slot, [dialBone]);
-      else if (!list.includes(dialBone)) list.push(dialBone);
-    };
-    for (const key of ['deform', 'sequence', 'tracks'] as const) {
-      const list = target[key];
-      if (!Array.isArray(list)) continue;
-      for (const entry of list) {
-        if (!isRecord(entry)) continue;
-        if (typeof entry.slot === 'string') addSlot(entry.slot);
-        else if (key === 'tracks' && typeof entry.group === 'string' && typeof entry.property === 'string' &&
-                 !isSceneBoneProperty(entry.property) && !UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(entry.property) &&
-                 !FORCE_PHYSICS_TRACK_PROPERTIES.includes(entry.property) && Array.isArray(groups[entry.group])) {
-          for (const m of groups[entry.group] as unknown[]) if (typeof m === 'string') addSlot(m);
-        }
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Whether every attachment the default skin gives a slot is carried by one
- * bone alone: a region or an unweighted mesh on a slot of that bone, or a mesh
- * whose every weight names it.
- */
-function ridesOnly(rig: Record<string, unknown>, slot: string, slotBone: string | undefined, bone: string): boolean {
-  const skins = isRecord(rig.skins) ? rig.skins : {};
-  const skin = isRecord(skins.default) ? skins.default : {};
-  const atts = isRecord(skin[slot]) ? Object.values(skin[slot]) : [];
-  if (atts.length === 0) return false;
-  return atts.every((a) => {
-    if (!isRecord(a)) return false;
-    const type = a.type ?? 'region';
-    if (type === 'region') return slotBone === bone;
-    if (type !== 'mesh') return false;
-    if (!Array.isArray(a.weights)) return slotBone === bone;
-    return a.weights.every((v) => Array.isArray(v) && v.length > 0 && v.every((w) => isRecord(w) && w.bone === bone));
-  });
-}
-
-/** One half's figures (issue #123): the still set's displacement in the reference frame, its tolerance, and the reported crossings. */
-interface StillHalf {
-  figures: Record<string, unknown>;
-  over: Array<{ slot: string; max: number; frame: number }>;
-  rms: number;
-  tolerance: number;
 }
 
 /**
@@ -7465,58 +4954,6 @@ export function stillLine(
   };
 }
 
-function fmt3(x: number): string {
-  return x.toFixed(3);
-}
-
-/** A phase in cycles carried into [0, 1) at three decimals, so 0.9995 prints 0.000 and not 1.000. */
-function phase3(x: number): number {
-  const r = round3((((x % 1) + 1) % 1));
-  return r >= 1 ? 0 : r;
-}
-
-/**
- * The child phases whose step from `parent` passes the floor: a step from {@link CHAIN_LAG_MIN_STEP} to 1/4 inclusive,
- * which, the step being read modulo half a cycle, is two windows a half cycle apart. Each is carried into [0, 1) and
- * split where it crosses the cycle's end, so every window printed is one an author can type.
- */
-export function chainLagWindows(parent: number): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  for (const half of [0, 0.5]) {
-    const lo = phase3(parent + half + CHAIN_LAG_MIN_STEP);
-    const hi = phase3(parent + half + 0.25);
-    if (lo <= hi) out.push([lo, hi]);
-    else out.push([lo, 1], [0, hi]);
-  }
-  return out.sort((a, b) => a[0] - b[0]);
-}
-
-/**
- * Issue #580: the detail of a step refusal. The step alone ("-0.230") read as advice to raise the phase or flip the
- * amplitude's sign, neither of which moves it until the phase has gone half a cycle; so the line says the raw phases
- * it read, that the step is their difference folded into (-1/4, 1/4] (a sine's sign is half a cycle, so a sign flip
- * does not change it), and the child phases that would pass for this parent.
- */
-export function chainStepDetail(e: Pick<ChainEdge, 'parent' | 'child' | 'step' | 'parentPhase' | 'childPhase'>): string {
-  const windows = chainLagWindows(e.parentPhase)
-    .map(([lo, hi]) => (hi === 1 ? `[${fmt3(lo)}, 1)` : `[${fmt3(lo)}, ${fmt3(hi)}]`))
-    .join(' or ');
-  return (
-    `phase step ${fmt3(e.step)} cycle(s); >= ${CHAIN_LAG_MIN_STEP} is required — a link must lag the one above it. ` +
-    `Phases read: "${e.parent}" ${fmt3(phase3(e.parentPhase))}, "${e.child}" ${fmt3(phase3(e.childPhase))} (a negative amplitude is read as amplitude > 0 at phase + 0.5); ` +
-    `the step is their difference, ${fmt3(phase3(e.childPhase - e.parentPhase))}, folded into (-1/4, 1/4] cycle, since a sine's sign is half a cycle — so flipping an amplitude's sign does not change it. ` +
-    `To pass, the child's phase is the parent's + ${CHAIN_LAG_MIN_STEP} to + 0.25, modulo 0.5: here a "${e.child}" phase in ${windows} (its "phase", or the "lag" on the chain track)`
-  );
-}
-
-/** The scene file's `rests` parts as `CHAIN_LAG` reads them (issue #245), and the file they were read from. */
-export interface ChainRests {
-  path: string;
-  rests: readonly string[];
-}
-
-const NO_CHAIN_RESTS: ChainRests = { path: '', rests: [] };
-
 /**
  * (3) Down every chain the phase lags and the amplitude does not shrink, read off motion.json's rotate tracks.
  *
@@ -7638,66 +5075,6 @@ function blinkLine(
   };
 }
 
-// ---------------------------------------------------------------------------
-// texture stretch (issue #31): rigc's geometry export
-// ---------------------------------------------------------------------------
-
-/** `major.minor.patch` of a `rigc --version` line, or null when it holds none. */
-export function parseRigcVersion(out: string): [number, number, number] | null {
-  const m = /^\s*(\d+)\.(\d+)\.(\d+)/.exec(out);
-  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
-}
-
-/**
- * Refuse, before anything is built, a rigc older than
- * {@link RIGC_GEOMETRY_VERSION}: its `render` has no `--geometry`, so the idle
- * render would fail on the flag after the build had run, and
- * the refusal would name a flag rather than the version that lacks it.
- * Returns what `--version` printed, stdout then stderr, which is where
- * {@link readRigcEntry} reads the entry.
- */
-export function requireRigcVersion(rigc: RigcRunner): string {
-  const v = rigc(['--version']);
-  const got = v.status === 0 ? parseRigcVersion(v.out) : null;
-  const need = parseRigcVersion(RIGC_GEOMETRY_VERSION) as [number, number, number];
-  const below = got !== null && (got[0] - need[0] || got[1] - need[1] || got[2] - need[2]) < 0;
-  if (got === null || below) {
-    refuseIfAny([
-      {
-        code: 'CHECK_RIGC_VERSION',
-        object: '`rigc --version`',
-        detail: `${got === null ? `exit ${v.status}, printed ${JSON.stringify(v.out.trim().split('\n')[0] ?? '')} — no version` : `is ${got.join('.')}`}${rigcRanClause(v)}; rig-c ${RIGC_GEOMETRY_VERSION} or later is required — its \`render --geometry\` writes the skinned mesh vertices TEXTURE_STRETCH is measured from (\`bun install\` puts this package's own rig-c at node_modules/.bin/rigc)`,
-      },
-    ]);
-  }
-  return v.out;
-}
-
-export interface IdleGeometry {
-  meshes: MeshRest[];
-  frames: GeometryPose[];
-  /** The rest, carried as read for {@link boneTrackOf}, which checks what it uses: the viewport, the setup pose's and each frame's `bones`, each frame's `time`. */
-  viewport: Record<string, unknown> | null;
-  setupBones: unknown;
-  frameBones: unknown[];
-  times: unknown[];
-}
-
-function stretchAtText(s: { triangle: number; vertices: readonly number[]; edge: readonly number[]; frame: number }): string {
-  return `triangle ${s.triangle} (vertices ${s.vertices.join(' ')}), edge ${s.edge.join('-')}, idle frame ${s.frame}`;
-}
-
-/** Config provenance is optional for standalone check and older generated rigs. */
-export interface WeightStepContext {
-  config?: InputFileRecord;
-  stage?: StageBox;
-  rigDir?: string;
-}
-
-const RIG_RUN_STAMP_FILE = 'run.json';
-const RIG_RUN_STAMP_SPEC = 'rig-run/1';
-const CONTOUR_GRID_TOLERANCE = 1e-2;
-
 /** Load a hash-verified config from an explicit record (`build`) or the rig directory's `rig-run/1` stamp (`check`). */
 function loadVerifiedContourConfig(context?: WeightStepContext): CharacterConfig | null {
   if (context === undefined) return null;
@@ -7725,22 +5102,6 @@ function loadVerifiedContourConfig(context?: WeightStepContext): CharacterConfig
     return null;
   }
   return null;
-}
-
-function bandSiteLabel(site: RegionBandSite): string {
-  if (site === 'band') return 'inside the band';
-  if (site === 'cutoff') return 'at its cutoff';
-  return site === 'region' ? 'inside the region' : 'outside the band';
-}
-
-function bandTargetShare(part: string, targetBone: string, bindings: readonly StepBinding[]): number {
-  const twin = rigTurnTwin(part, targetBone);
-  const stopped = `${targetBone}_d`;
-  let share = 0;
-  for (const b of bindings) {
-    if (b.bone === targetBone || b.bone === twin || b.bone === stopped) share += b.weight;
-  }
-  return round6(share);
 }
 
 /**
@@ -7821,171 +5182,6 @@ export function measureTextureStretch(meshes: readonly MeshRest[], frames: reado
     const rounded = round3(raw);
     return { mesh, peak: { at, raw, rounded, exceeds: rounded > TEXTURE_STRETCH_CEILING } };
   });
-}
-
-const SLIDER_STRETCH_RULE = 'CHECK_SLIDER_STRETCH';
-const SLIDER_STRETCH_SAMPLES = 13;
-
-export interface SliderStretchBinding {
-  slider: string;
-  clip: string;
-  bone?: unknown;
-  from?: unknown;
-  max?: unknown;
-}
-
-export type SliderStretchProvider = (candidate: Candidate, binding: SliderStretchBinding, dial: number) => {
-  attachments: readonly AttachmentPose[];
-  time: number;
-};
-
-export interface SliderStretchPeak {
-  severity: number;
-  gate: number;
-  dial_value: number;
-  sample: number;
-  clip_frame: number | null;
-  clip_time_s: number;
-  slot: string;
-  attachment: string;
-  triangle: number;
-  vertices: StretchAt['vertices'];
-  edge: StretchAt['edge'];
-  area_share: number;
-  on_hull: boolean;
-}
-
-export interface SliderStretchPassingDial {
-  lower: number | null;
-  upper: number | null;
-}
-
-export interface SliderStretchRow {
-  slider: string;
-  clip: string;
-  status: 'PASS' | 'FAIL' | 'SKIP';
-  range: [number, number] | null;
-  sample_count: number;
-  last_passing_dial?: SliderStretchPassingDial;
-  peak?: SliderStretchPeak;
-  reason?: string;
-}
-
-export interface SliderStretchBlock {
-  fps: number;
-  limit: number;
-  rows: Array<SliderStretchRow & CheckRowLabels>;
-}
-
-/** Read authored endpoints before the compiler fills in defaults. */
-export function sliderStretchBindings(rig: Record<string, unknown>): SliderStretchBinding[] {
-  const bindings: SliderStretchBinding[] = [];
-  if (!Array.isArray(rig.constraints)) return bindings;
-  for (const c of rig.constraints) {
-    if (!isRecord(c) || c.type !== 'slider' || typeof c.name !== 'string' || typeof c.animation !== 'string') continue;
-    bindings.push({ slider: c.name, clip: c.animation,
-      ...(Object.hasOwn(c, 'bone') ? { bone: c.bone } : {}),
-      ...(Object.hasOwn(c, 'from') ? { from: c.from } : {}),
-      ...(Object.hasOwn(c, 'max') ? { max: c.max } : {}) });
-  }
-  return bindings;
-}
-
-function sliderStretchObject(binding: Pick<SliderStretchBinding, 'slider' | 'clip'>): string {
-  return `slider-applied clip ${JSON.stringify(binding.clip)} via dial ${JSON.stringify(binding.slider)}`;
-}
-
-function sliderStretchRefusal(api: OfficialRenderer, err: unknown): string {
-  if (err instanceof PartsError) {
-    const [first] = err.problems;
-    return err.problems.length === 1 && first?.code === SLIDER_STRETCH_RULE ? first.detail : err.message;
-  }
-  if (err instanceof api.CandidateAtlasError || err instanceof api.CandidatePairError || err instanceof api.CoreInputError ||
-    err instanceof api.PoserChoiceError || err instanceof api.SlotSubsetError || err instanceof api.SpineRuntimeError) return err.message;
-  throw err;
-}
-
-function sliderSampleLabel(sample: number, dial: number): string {
-  return `sample ${sample}, dial ${dial}`;
-}
-
-function finiteSliderNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-function sliderDialGrid([from, max]: [number, number]): number[] {
-  const span = max - from;
-  return Array.from({ length: SLIDER_STRETCH_SAMPLES }, (_, i) => {
-    const last = SLIDER_STRETCH_SAMPLES - 1;
-    if (i === 0) return from;
-    if (i === last) return max;
-    const t = i / last;
-    return Number.isFinite(span) ? from + span * t : from * (1 - t) + max * t;
-  });
-}
-
-type SliderPose = ReturnType<SliderStretchProvider> & { sample: number; dial: number };
-
-function sliderMeshGeometry(mesh: AttachmentRest, pose: AttachmentPose): string | undefined {
-  const { vertices, triangles } = mesh;
-  if (!numberArray(vertices) || vertices.length % 2 !== 0 || vertices.length !== pose.vertices.length ||
-    !numberArray(triangles) || triangles.length % 3 !== 0 || !triangles.every(i => Number.isInteger(i) && i >= 0 && 2 * i < vertices.length)) {
-    return 'requires finite setup vertices matching the posed vertex count and triangle triplets indexing those vertices';
-  }
-  // Finite vertices can still yield an overflowing length. The shared extrema
-  // alone cannot detect a NaN ratio between finite readings of other edges.
-  for (let i = 0; i < triangles.length; i += 3) {
-    const triangle = triangles.slice(i, i + 3);
-    for (let edge = 0; edge < 3; edge++) {
-      const a = triangle[edge], b = triangle[(edge + 1) % 3];
-      if ([vertices, pose.vertices].some(v => !Number.isFinite(edgeLength(v[2 * a] - v[2 * b], v[2 * a + 1] - v[2 * b + 1])))) {
-        return `triangle ${i / 3} edge ${a}-${b} has a non-finite setup or posed length`;
-      }
-    }
-  }
-}
-
-interface SliderMeshFacts {
-  triangle: (index: number) => { area_share: number; on_hull: boolean };
-}
-
-function sliderMeshFacts(mesh: MeshRest): SliderMeshFacts | null {
-  const { vertices: v, triangles: t } = mesh;
-  const twiceAreas: number[] = [];
-  const edgeUses = new Map<string, number>();
-  const edgeKey = (p: number, q: number) => `${Math.min(p, q)},${Math.max(p, q)}`;
-  for (let i = 0; i < t.length; i += 3) {
-    const a = t[i], b = t[i + 1], c = t[i + 2];
-    const twice = Math.abs((v[2 * b] - v[2 * a]) * (v[2 * c + 1] - v[2 * a + 1]) - (v[2 * b + 1] - v[2 * a + 1]) * (v[2 * c] - v[2 * a]));
-    if (!Number.isFinite(twice)) return null;
-    twiceAreas.push(twice);
-    for (const key of new Set([edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)])) {
-      edgeUses.set(key, (edgeUses.get(key) ?? 0) + 1);
-    }
-  }
-  const totalTwiceArea = twiceAreas.reduce((sum, area) => sum + area, 0);
-  if (!Number.isFinite(totalTwiceArea) || totalTwiceArea <= 0) return null;
-  return {
-    triangle: index => {
-      const i = 3 * index;
-      const a = t[i], b = t[i + 1], c = t[i + 2];
-      return {
-        area_share: round6(twiceAreas[index] / totalTwiceArea),
-        on_hull: [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)].some(key => edgeUses.get(key) === 1),
-      };
-    },
-  };
-}
-
-function sliderLastPassingDial(dials: readonly number[], passes: (sample: number) => boolean): SliderStretchPassingDial {
-  const mid = (dials.length - 1) / 2;
-  if (!passes(mid)) return { lower: null, upper: null };
-  const norm = (d: number) => d === 0 ? 0 : d;
-  let lower = norm(dials[mid]);
-  for (let i = mid - 1; i >= 0 && passes(i); i--) lower = norm(dials[i]);
-  let upper = norm(dials[mid]);
-  for (let i = mid + 1; i < dials.length && passes(i); i++) upper = norm(dials[i]);
-  return { lower, upper };
 }
 
 function measureSliderStretch(api: OfficialRenderer, candidate: Candidate, binding: SliderStretchBinding, range: [number, number], provide: SliderStretchProvider): SliderStretchRow {
@@ -8165,29 +5361,6 @@ export function readSliderStretch(buildDir: string, bindings: readonly SliderStr
     limit: TEXTURE_STRETCH_CEILING,
     rows: rows.map(row => ({ ...row, ...checkRow('slider_stretch.rows', 'rig', row.status === 'FAIL', []) })),
   };
-}
-
-function sliderPassingText(value: number | null, bound: number | undefined): string {
-  if (value === null) return 'none (midpoint fails)';
-  return value === bound ? `${value} (range end)` : String(value);
-}
-
-export function sliderStretchLine(row: SliderStretchRow, advisory = false): string {
-  const object = sliderStretchObject(row);
-  const { last_passing_dial: reach, peak, range, reason, sample_count: samples } = row;
-  const coverage = samples === SLIDER_STRETCH_SAMPLES ? String(samples) : `${samples} of ${SLIDER_STRETCH_SAMPLES}`;
-  const grid = range === null || row.status === 'SKIP' ? '' : `${coverage} dial samples in [${range.join(', ')}]`;
-  const reachClause = reach === undefined ? '' :
-    `, last passing dial lower ${sliderPassingText(reach.lower, range?.[0])}, upper ${sliderPassingText(reach.upper, range?.[1])}`;
-  const reading = peak === undefined ? grid :
-    `peak ${peak.severity.toFixed(6)}x (gate ${peak.gate.toFixed(3)}x, limit ${TEXTURE_STRETCH_CEILING}x), ${grid}, ` +
-    `dial ${peak.dial_value}, sample ${peak.sample}, clip frame ${peak.clip_frame ?? 'off-grid'} at ${peak.clip_time_s.toFixed(6)} s, ` +
-    `mesh ${JSON.stringify(peak.slot)} attachment ${JSON.stringify(peak.attachment)}, triangle ${peak.triangle} (vertices ${peak.vertices.join(' ')}), ` +
-    `edge ${peak.edge.join('-')}, area share ${peak.area_share.toFixed(6)}, ${peak.on_hull ? 'hull' : 'interior'}${reachClause}`;
-  const detail = [reading, reason].filter(Boolean).join('; ');
-  if (row.status === 'FAIL' && !advisory) return failLine({ code: SLIDER_STRETCH_RULE, object, detail });
-  const level = row.status === 'FAIL' ? 'WARN' : row.status;
-  return `  ${level}  ${SLIDER_STRETCH_RULE}: ${object} — ${detail}`;
 }
 
 /**
@@ -8460,113 +5633,6 @@ function scopeCharacterRig(
   return { rig: scopedRig, motion: scopedMotion, onlyCharacterInRig: false };
 }
 
-function stripCharacterSlotPrefixForSeam(
-  rig: Record<string, unknown>,
-  motion: Record<string, unknown>,
-  id: string,
-): { rig: Record<string, unknown>; motion: Record<string, unknown>; unprefixSlot: (name: string) => string } {
-  const prefix = `${id}:`;
-  const unprefixSlot = (name: string): string => name.startsWith(prefix) ? name.slice(prefix.length) : name;
-  const slots = (Array.isArray(rig.slots) ? rig.slots : []).map(s =>
-    isRecord(s) && typeof s.name === 'string' ? { ...s, name: unprefixSlot(s.name) } : s);
-  const skins = isRecord(rig.skins) ? rig.skins : {};
-  const defaultSkin = isRecord(skins.default)
-    ? Object.fromEntries(Object.entries(skins.default).map(([slot, drawings]) => [unprefixSlot(slot), drawings]))
-    : skins.default;
-  const constraints = Array.isArray(rig.constraints)
-    ? rig.constraints.map(con =>
-        isRecord(con) && con.type === 'path' && typeof con.slot === 'string'
-          ? { ...con, slot: unprefixSlot(con.slot) }
-          : con)
-    : undefined;
-  let invariants = rig.invariants;
-  if (isRecord(rig.invariants) && rig.invariants.deformMayFold !== undefined) {
-    if (Array.isArray(rig.invariants.deformMayFold)) {
-      invariants = {
-        ...rig.invariants,
-        deformMayFold: rig.invariants.deformMayFold.map(e =>
-          isRecord(e) && typeof e.slot === 'string' ? { ...e, slot: unprefixSlot(e.slot) } : e),
-      };
-    } else if (isRecord(rig.invariants.deformMayFold)) {
-      invariants = {
-        ...rig.invariants,
-        deformMayFold: Object.fromEntries(Object.entries(rig.invariants.deformMayFold).map(([sl, v]) => [unprefixSlot(sl), v])),
-      };
-    }
-  }
-  const seamRig: Record<string, unknown> = {
-    ...rig,
-    slots,
-    skins: { ...skins, default: defaultSkin },
-    ...(constraints === undefined ? {} : { constraints }),
-    ...(invariants === undefined ? {} : { invariants }),
-  };
-
-  const slotGroups = new Set<string>();
-  const rawAnims = isRecord(motion.animations) ? motion.animations : {};
-  for (const anim of Object.values(rawAnims)) {
-    if (!isRecord(anim) || !Array.isArray(anim.tracks)) continue;
-    for (const tr of anim.tracks) {
-      if (!isRecord(tr) || typeof tr.group !== 'string' || typeof tr.property !== 'string') continue;
-      if (!isSceneBoneProperty(tr.property) &&
-          !UNSCALED_PHYSICS_TRACK_PROPERTIES.includes(tr.property) &&
-          !FORCE_PHYSICS_TRACK_PROPERTIES.includes(tr.property)) {
-        slotGroups.add(tr.group);
-      }
-    }
-  }
-  const groups = isRecord(motion.groups)
-    ? Object.fromEntries(Object.entries(motion.groups).map(([g, members]) => [
-        g,
-        slotGroups.has(g) && Array.isArray(members) ? members.map(m => typeof m === 'string' ? unprefixSlot(m) : m) : members,
-      ]))
-    : undefined;
-  const mapSlotRecord = (rec: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(Object.entries(rec).map(([k, v]) => [unprefixSlot(k), v]));
-  const animations: Record<string, unknown> = {};
-  for (const [animName, anim] of Object.entries(rawAnims)) {
-    if (!isRecord(anim)) {
-      animations[animName] = anim;
-      continue;
-    }
-    const tracks = Array.isArray(anim.tracks)
-      ? anim.tracks.map(tr => {
-          if (!isRecord(tr)) return tr;
-          if (typeof tr.slot === 'string') return { ...tr, slot: unprefixSlot(tr.slot) };
-          if (typeof tr.group === 'string' && slotGroups.has(tr.group) && Array.isArray(tr.keys)) {
-            return {
-              ...tr,
-              keys: tr.keys.map(k => !isRecord(k) ? k : {
-                ...k,
-                ...(isRecord(k.v) ? { v: mapSlotRecord(k.v) } : {}),
-                ...(isRecord(k.derive) && isRecord(k.derive.depth) ? { derive: { ...k.derive, depth: mapSlotRecord(k.derive.depth) } } : {}),
-              }),
-            };
-          }
-          return tr;
-        })
-      : anim.tracks;
-    const deform = Array.isArray(anim.deform)
-      ? anim.deform.map(d => isRecord(d) && typeof d.slot === 'string' ? { ...d, slot: unprefixSlot(d.slot) } : d)
-      : undefined;
-    const sequence = Array.isArray(anim.sequence)
-      ? anim.sequence.map(sq => isRecord(sq) && typeof sq.slot === 'string' ? { ...sq, slot: unprefixSlot(sq.slot) } : sq)
-      : undefined;
-    animations[animName] = {
-      ...anim,
-      tracks,
-      ...(deform === undefined ? {} : { deform }),
-      ...(sequence === undefined ? {} : { sequence }),
-    };
-  }
-  const seamMotion: Record<string, unknown> = {
-    ...motion,
-    ...(groups === undefined ? {} : { groups }),
-    animations,
-  };
-  return { rig: seamRig, motion: seamMotion, unprefixSlot };
-}
-
 function unplaceCharacterRig(
   rig: Record<string, unknown>,
   id: string,
@@ -8589,47 +5655,6 @@ function unplaceCharacterRig(
     };
   });
   return { ...rig, bones };
-}
-
-function unplaceGeometryFile(srcPath: string, destPath: string, shiftX: number, shiftY: number, scale: number): void {
-  const raw: unknown = JSON.parse(readFileSync(srcPath, 'utf8'));
-  if (!isRecord(raw)) {
-    copyFileSync(srcPath, destPath);
-    return;
-  }
-  const mapVerts = (vs: unknown): unknown => {
-    if (!Array.isArray(vs)) return vs;
-    return vs.map((v, i) => typeof v === 'number' ? ((i % 2 === 0 ? v - shiftX : v - shiftY) / scale) : v);
-  };
-  const mapBones = (bs: unknown): unknown => {
-    if (!Array.isArray(bs)) return bs;
-    return bs.map(b => isRecord(b) && typeof b.worldX === 'number' && typeof b.worldY === 'number'
-      ? { ...b, worldX: (b.worldX - shiftX) / scale, worldY: (b.worldY - shiftY) / scale }
-      : b);
-  };
-  const out: Record<string, unknown> = {
-    ...raw,
-    ...(Array.isArray(raw.rest)
-      ? { rest: raw.rest.map(r => isRecord(r) ? { ...r, vertices: mapVerts(r.vertices) } : r) }
-      : {}),
-    ...(isRecord(raw.setup)
-      ? { setup: { ...raw.setup, bones: mapBones(raw.setup.bones) } }
-      : {}),
-    ...(Array.isArray(raw.frames)
-      ? {
-          frames: raw.frames.map(f => isRecord(f)
-            ? {
-                ...f,
-                bones: mapBones(f.bones),
-                ...(Array.isArray(f.attachments)
-                  ? { attachments: f.attachments.map(a => isRecord(a) ? { ...a, vertices: mapVerts(a.vertices) } : a) }
-                  : {}),
-              }
-            : f),
-        }
-      : {}),
-  };
-  writeFileSync(destPath, JSON.stringify(out));
 }
 
 function levelFeetForCharacter(parts: PartsFile, rig: Record<string, unknown>, id: string): LevelFoot[] {
@@ -9357,130 +6382,6 @@ function measureOneComposedCharacter(
   } finally {
     rmSync(scratchDir, { recursive: true, force: true });
   }
-}
-
-const SILENT_SKIP_REASONS = new Set<CheckBarSkipReason>([
-  'no-hanging-footwear',
-  'no-handwear',
-  'no-limb-segments',
-  'no-joint-range',
-  'no-root-gate',
-  'undeclared',
-  'no-animation',
-]);
-
-function aggregateCharacterBarOutcome(outcomes: readonly CheckBarOutcome[]): CheckBarOutcome {
-  if (outcomes.some(o => o.status === 'FAIL')) return { status: 'FAIL' };
-  if (outcomes.some(o => o.status === 'PASS')) return { status: 'PASS' };
-  const skips = outcomes.filter((o): o is Extract<CheckBarOutcome, { status: 'SKIP' }> => o.status === 'SKIP');
-  if (skips.some(o => o.reason === 'no-reading') && skips.some(o => o.reason === 'below-travel-floor')) {
-    return { status: 'SKIP', reason: 'no-reading' };
-  }
-  const reading = skips.find(o => o.reason === 'below-travel-floor' || o.reason === 'no-reading');
-  if (reading !== undefined) return reading;
-  const loud = skips.find(o => !SILENT_SKIP_REASONS.has(o.reason));
-  if (loud !== undefined) return loud;
-  return outcomes[0];
-}
-
-function mergeComposedBarOutcomes(base: CheckBarOutcomes, reports: readonly ComposedCharacterReport[]): CheckBarOutcomes {
-  const out: CheckBarOutcomes = { ...base };
-  for (const id of COMPOSED_CHARACTER_BAR_IDS) {
-    out[id] = aggregateCharacterBarOutcome(reports.map(r => r.figures.bar_outcomes[id]));
-  }
-  if (base[MOTION_SEAM_LINE].status === 'FAIL') out[MOTION_SEAM_LINE] = { status: 'FAIL' };
-  return out;
-}
-
-function mergeMultiCharacterJudgementDeclarations(
-  id: 'BREATH_VISIBLE' | 'TIP_OVER_ROOT' | 'STILL_REGIONS_DARK',
-  chosen: JudgementLine,
-  reports: readonly ComposedCharacterReport[],
-): JudgementLine {
-  if (reports.length <= 1) return chosen;
-  const stringArr = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  const strMap = (v: unknown): Record<string, string> => isRecord(v)
-    ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'))
-    : {};
-  const strArrMap = (v: unknown): Record<string, string[]> => isRecord(v)
-    ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string[]] => Array.isArray(e[1]) && e[1].every(x => typeof x === 'string')))
-    : {};
-  if (id === 'TIP_OVER_ROOT') {
-    const notSwinging = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_not_swinging)))];
-    const rises = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_rises)))];
-    const rests = [...new Set(reports.flatMap(r => stringArr(r.figures.TIP_OVER_ROOT.declared_rests)))];
-    const fwdNs: Record<string, string> = {};
-    const fwdRi: Record<string, string> = {};
-    const fwdRe: Record<string, string> = {};
-    for (const r of reports) {
-      const f = isRecord(r.figures.TIP_OVER_ROOT.forwarded_from_build) ? r.figures.TIP_OVER_ROOT.forwarded_from_build : {};
-      Object.assign(fwdNs, strMap(f.not_swinging));
-      Object.assign(fwdRi, strMap(f.rises));
-      Object.assign(fwdRe, strMap(f.rests));
-    }
-    const fwdMap = {
-      ...(Object.keys(fwdNs).length === 0 ? {} : { not_swinging: fwdNs }),
-      ...(Object.keys(fwdRi).length === 0 ? {} : { rises: fwdRi }),
-      ...(Object.keys(fwdRe).length === 0 ? {} : { rests: fwdRe }),
-    };
-    if (notSwinging.length === 0 && rises.length === 0 && rests.length === 0 && Object.keys(fwdMap).length === 0) return chosen;
-    const { status: _s, reason: _r, declared_not_swinging: _a, declared_rises: _b, declared_rests: _c, forwarded_from_build: _d, ...rest } = chosen;
-    const extra = {
-      ...(notSwinging.length === 0 ? {} : { declared_not_swinging: notSwinging }),
-      ...(rises.length === 0 ? {} : { declared_rises: rises }),
-      ...(rests.length === 0 ? {} : { declared_rests: rests }),
-      ...(Object.keys(fwdMap).length === 0 ? {} : { forwarded_from_build: fwdMap }),
-      ...rest,
-    };
-    return chosen.status === 'SKIP' ? { status: 'SKIP', reason: chosen.reason, ...extra } : { status: chosen.status, ...extra };
-  }
-  if (id === 'BREATH_VISIBLE') {
-    const notPlanted = [...new Set(reports.flatMap(r => stringArr(r.figures.BREATH_VISIBLE.declared_not_planted)))];
-    const fwdNp: Record<string, string> = {};
-    for (const r of reports) {
-      const f = isRecord(r.figures.BREATH_VISIBLE.forwarded_from_build) ? r.figures.BREATH_VISIBLE.forwarded_from_build : {};
-      Object.assign(fwdNp, strMap(f.not_planted));
-    }
-    if (notPlanted.length === 0 && Object.keys(fwdNp).length === 0) return chosen;
-    const { status: _s, reason: _r, declared_not_planted: _a, forwarded_from_build: _b, ...rest } = chosen;
-    const extra = {
-      ...(notPlanted.length === 0 ? {} : { declared_not_planted: notPlanted }),
-      ...(Object.keys(fwdNp).length === 0 ? {} : { forwarded_from_build: { not_planted: fwdNp } }),
-      ...rest,
-    };
-    return chosen.status === 'SKIP' ? { status: 'SKIP', reason: chosen.reason, ...extra } : { status: chosen.status, ...extra };
-  }
-  const allSliderDriven: Record<string, string[]> = {};
-  const allNotPlanted: string[] = [];
-  const allFwdNp: Record<string, string> = {};
-  for (const r of reports) {
-    const st = r.figures.STILL_REGIONS_DARK;
-    if (isRecord(st.face)) Object.assign(allSliderDriven, strArrMap(st.face.slider_driven_slots));
-    if (isRecord(st.feet)) {
-      for (const n of stringArr(st.feet.declared_not_planted)) if (!allNotPlanted.includes(n)) allNotPlanted.push(n);
-      const ff = isRecord(st.feet.forwarded_from_build) ? st.feet.forwarded_from_build : {};
-      Object.assign(allFwdNp, strMap(ff.not_planted));
-    }
-  }
-  if (Object.keys(allSliderDriven).length === 0 && allNotPlanted.length === 0 && Object.keys(allFwdNp).length === 0) return chosen;
-  const nextFace = isRecord(chosen.face) && Object.keys(allSliderDriven).length > 0
-    ? { ...chosen.face, slider_driven_slots: allSliderDriven }
-    : chosen.face;
-  const nextFeet = isRecord(chosen.feet) && (allNotPlanted.length > 0 || Object.keys(allFwdNp).length > 0)
-    ? (() => {
-        const { declared_not_planted: _a, forwarded_from_build: _b, ...fRest } = chosen.feet;
-        return {
-          ...(allNotPlanted.length === 0 ? {} : { declared_not_planted: allNotPlanted }),
-          ...(Object.keys(allFwdNp).length === 0 ? {} : { forwarded_from_build: { not_planted: allFwdNp } }),
-          ...fRest,
-        };
-      })()
-    : chosen.feet;
-  return {
-    ...chosen,
-    ...(nextFace === undefined ? {} : { face: nextFace }),
-    ...(nextFeet === undefined ? {} : { feet: nextFeet }),
-  };
 }
 
 function runComposedCharacters(ctx: {
