@@ -9,6 +9,9 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   assemblyConfigChanges, assemblyConfigReading, assemblyProjectionProblems, projectAssemblyConfig,
 } from '../../src/assembly-reading.ts';
+import { PartsError } from '../../src/errors.ts';
+import { breathHeat, heatField, readSine } from '../../src/instruments.ts';
+import { bonePlaces, limbPolyline } from '../../src/limbs.ts';
 import { writePng } from '../../src/raster/png.ts';
 import { runPartsCheckChecks } from '../../fixtures/parts_check_checks.ts';
 import { runSourceCoverChecks } from '../../fixtures/source_cover_checks.ts';
@@ -553,6 +556,40 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
 
   section('assemble: the stage, on generated runs');
   const { say, bad } = counter();
+  {
+    const refused = (code: string, run: () => unknown): boolean => {
+      try { run(); } catch (error) {
+        return error instanceof PartsError && error.problems.some(p => p.code === code);
+      }
+      return false;
+    };
+    const bones = [{ name: 'arm', parent: 'root', at: [0, 0] as [number, number] }];
+    const places = bonePlaces(bones, { arm: [2, 3] });
+    const limb = { segments: [{ bone: 'arm', part: 'arm', from: 'arms' }] };
+    const sparse: [number, number] = [2, 3];
+    Reflect.deleteProperty(sparse, '0');
+    const line = limbPolyline(limb, places);
+    say('AS1807_LIMB_POINTS', isDeepStrictEqual(line, [[0, 0], [2, 3]]) &&
+      refused('ASSEMBLE_ALT_TIP_POINT', () => bonePlaces(bones, { arm: sparse })) &&
+      refused('ASSEMBLE_LIMB_SPEC', () => limbPolyline(Object.create(limb), places)) &&
+      refused('ASSEMBLE_LIMB_SPEC', () => limbPolyline({ segments: [] }, places)) &&
+      refused('ASSEMBLE_LIMB_SPEC', () => limbPolyline({ segments: [Object.create(limb.segments[0])] }, places)),
+      JSON.stringify(line), 'A placed bone supplies both endpoints. Inherited segments and holes cannot supply coordinates.');
+    const frame = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
+    const red = { ...frame, data: new Uint8ClampedArray([9, 0, 0, 0]) };
+    const heat = heatField([frame, red])[0];
+    say('AS1807_HEAT_GRID', heat === 9 && breathHeat([frame, red], [frame, frame])[0] === 9 &&
+      refused('CHECK_HEAT_GRID', () => heatField([{ ...frame, width: NaN }])) &&
+      refused('CHECK_HEAT_GRID', () => heatField([frame, { ...red, data: new Uint8ClampedArray() }])) &&
+      refused('CHECK_HEAT_GRID', () => breathHeat([frame], [frame, red])),
+      `red delta ${heat}`, 'One changed channel contributes nine. Missing samples cannot establish zero movement.');
+    const keys = [0, 1, 0, -1, 0].map((v, t) => ({ t, v: [v] }));
+    const sine = readSine(keys, 4);
+    say('AS1807_SINE_SAMPLES', sine?.period === 4 && sine.amp === 1 &&
+      readSine(keys.map(k => Object.create(k)), 4) === null &&
+      readSine(keys.map(k => k.t === 1 ? { ...k, t: NaN } : k), 4) === null,
+      JSON.stringify(sine), 'Four quarter-cycle steps measure one cycle. Inherited or non-finite samples are unreadable.');
+  }
   const dir = temp('assemble');
   try {
     const boxFile = join(dir, 'density-box.json');
