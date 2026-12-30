@@ -22,7 +22,7 @@ import { edgeLength } from './length.ts';
 import { setFocusProblems } from './setfocus.ts';
 import { parseReceiptProducer } from './receiptproducer.ts';
 import { type EditorReceipts, SHA256_PATTERN, SHA256_RULE } from './editreceipt.ts';
-import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, type PosePoints, scaledPoints, SKELETON_NAMES } from './skeleton.ts';
+import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, SKELETON_NAMES } from './skeleton.ts';
 import { acceptedTagNames, AUTHOR_LABEL_RULE, AUTHOR_PREFIX, readLayerTag } from './tags.ts';
 import type { TurnSpec } from './turn.ts';
 import { FLOOR_FORMS, type FloorForm } from './weights.ts';
@@ -66,6 +66,8 @@ import {
   checkContourBandCovers,
 } from './config-turn.ts';
 import { repeatedKeys } from './config-json.ts';
+import { rememberControlSkeleton, type ControlPose } from './config-control.ts';
+export { cloneConfig, controlSkeletonOf, type ControlPose, type ControlSkeleton } from './config-control.ts';
 export * from './config-model.ts';
 export { type PartBinding, partBoundBones, turnMovingPartPair, ownableBones, turnRidersByBone, explicitBoneNames } from './config-binding.ts';
 export { CONSTRAINT_BONE_FIELDS, CONSTRAINT_FOLLOWS, isDoorKey, constraintForRig, stopForRig } from './config-constraints.ts';
@@ -331,12 +333,19 @@ export function checkFileReferences(raw: unknown, configFile: string, requiremen
 function readConfigBytes(path: string): { raw: Json; bytes: Buffer } {
   if (!existsSync(path)) refuseIfAny([{ code: 'CONFIG_FILE_PRESENT', object: path, detail: 'no such file' }]);
   const bytes = readFileSync(path);
+  const text = bytes.toString('utf8');
   let raw: Json;
   try {
-    raw = JSON.parse(bytes.toString('utf8'));
+    raw = JSON.parse(text);
   } catch (err) {
     refuseIfAny([{ code: 'CONFIG_IS_JSON', object: path, detail: `does not parse as JSON: ${(err as Error).message}` }]);
   }
+  // Check the original spelling before the last occurrence silently wins.
+  refuseIfAny(repeatedKeys(text).map(({ at, key, count }) => ({
+    code: 'CONFIG_KEY_UNIQUE',
+    object: at === '' ? 'config' : `config.${at}`,
+    detail: `names ${JSON.stringify(key)} ${count} times in ${path}; each key must occur once — JSON keeps only the last value`,
+  })));
   return { raw, bytes };
 }
 
@@ -589,8 +598,7 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
   const pose = base === null ? null : poseBeside(c, t.generation, base);
   refuseIfAny(c.problems);
   const config = raw as PaintConfig | EarlyConfig | AssembleConfig;
-  const controlSkel = resolveControlSkeleton(t.generation, pose);
-  if (controlSkel !== undefined) controlSkeletons.set(config, controlSkel);
+  rememberControlSkeleton(config, t.generation, pose);
   return { config, pose };
 }
 
@@ -609,48 +617,6 @@ export function loadEarlyConfig(path: string, door: EarlyDoor, project?: Project
 export function loadPaintConfig(path: string): { config: PaintConfig; pose: ControlPose | null } {
   const { config, pose } = parseEarlyConfigFrom(readConfigFile(path), 'paint', dirname(resolve(path)));
   return { config: config as PaintConfig, pose };
-}
-
-/**
- * Issue #490: the control skeleton `config.generation.control.skeleton` names,
- * with its points on the `generation.latent` canvas (`[w, h]`, x right, y down).
- */
-export interface ControlSkeleton {
-  latent: readonly [number, number];
-  points: PosePoints;
-}
-
-const controlSkeletons = new WeakMap<object, ControlSkeleton>();
-
-function resolveControlSkeleton(gen: Json, pose: ControlPose | null): ControlSkeleton | undefined {
-  if (!isPlainObject(gen) || !isPlainObject(gen.control)) return undefined;
-  const l = gen.latent;
-  if (!(Array.isArray(l) && l.length === 2 && typeof l[0] === 'number' && typeof l[1] === 'number' && l[0] > 0 && l[1] > 0)) return undefined;
-  const latent: readonly [number, number] = [l[0], l[1]];
-  if (pose !== null) return { latent, points: pose.points };
-  const skel = gen.control.skeleton;
-  if (isSkeletonName(skel)) return { latent, points: scaledPoints(skel, latent[0], latent[1]) };
-  return undefined;
-}
-
-/**
- * Return the {@link ControlSkeleton} resolved for a loaded or parsed config
- * (`loadEarlyConfig`, `loadConfig`, `parseEarlyConfig`, `parseConfig`), or
- * computed from an inline `generation.control.skeleton` built-in when present.
- */
-export function controlSkeletonOf(cfg: object): ControlSkeleton | undefined {
-  const cached = controlSkeletons.get(cfg);
-  if (cached !== undefined) return cached;
-  const gen = (cfg as { generation?: unknown }).generation;
-  return resolveControlSkeleton(gen, null);
-}
-
-/** Clone a config and its already resolved control pose, without reading a relative file again. */
-export function cloneConfig<T extends object>(cfg: T): T {
-  const clone = structuredClone(cfg);
-  const skeleton = controlSkeletonOf(cfg);
-  if (skeleton !== undefined) controlSkeletons.set(clone, structuredClone(skeleton));
-  return clone;
 }
 
 /** The pose file a checked `generation` block's control names, read relative to `base`; null for a built-in, an absent control, or a block already refused. */
@@ -829,8 +795,7 @@ function parseConfigFrom(raw: Json, base: string | null): { config: CharacterCon
   const pose = base === null ? null : poseBeside(c, t.generation, base);
   refuseIfAny(c.problems);
   const config = raw as CharacterConfig;
-  const controlSkel = resolveControlSkeleton(t.generation, pose);
-  if (controlSkel !== undefined) controlSkeletons.set(config, controlSkel);
+  rememberControlSkeleton(config, t.generation, pose);
   return { config, animations };
 }
 
@@ -1038,17 +1003,6 @@ function checkBlinkStill(c: Check, v: Json, eyes: Json, bones: Set<string>, regi
       );
     }
   }
-}
-
-/**
- * A pose file `generation.control.skeleton` names, as read (issue #198): its
- * 18 body-18 keypoints, in the pixels of the `generation.latent` canvas the
- * file states, drawn as given.
- */
-export interface ControlPose {
-  /** The file, resolved against the config's directory. */
-  file: string;
-  points: PosePoints;
 }
 
 /** The fields every generation block carries; `pose` or `control` is required besides, checked below. */

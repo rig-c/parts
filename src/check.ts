@@ -657,8 +657,8 @@ export {
   windBandLines,
 } from './check-wind.ts';
 
-/** Loop: frame 0 vs the frame at t = duration, largest |d|, exactly this. */
-export const LOOP_MAX_BAR = 0;
+import { JUDGEMENT_LINES, BARS, LOOP_MAX_BAR, readBarStatus, seamStatus } from './check-bars.ts';
+export { JUDGEMENT_LINES, type JudgementName, BARS, ACCEPTABLE_BARS, LOOP_MAX_BAR, requirementsNotPass } from './check-bars.ts';
 
 /** The idle render the reference makes, and the one issue #1's loop is encoded from. Defined beside the blink it has to see (`src/motion.ts`). */
 export { IDLE_FPS };
@@ -1105,10 +1105,6 @@ export function sourceLine(fig: RecompositeFigures, painting: Raster, stage: Sta
 /** One judgement line (issue #11): its status, the figures it measured, and the bars it held them to — or why it measured nothing. */
 export type JudgementLine = { status: 'PASS' | 'FAIL'; [figure: string]: unknown } | { status: 'SKIP'; reason: string; [figure: string]: unknown };
 
-/** The judgement lines, in the order check.json and the console carry them. */
-export const JUDGEMENT_LINES = ['BREATH_VISIBLE', 'BLINK_NO_HOLE', 'CHAIN_LAG', 'TIP_OVER_ROOT', 'STILL_REGIONS_DARK', 'TEXTURE_STRETCH'] as const;
-export type JudgementName = (typeof JUDGEMENT_LINES)[number];
-
 /**
  * A line with no bar (issue #25): it reports figures and can never be a FAIL,
  * so `PASS` does not read it. SKIP, with the reason, when there is nothing to
@@ -1268,18 +1264,6 @@ export interface RequirementsBlock {
   lines: Record<string, RequirementLine>;
 }
 
-/** The base bars: the gate, the reference's two, then the judgement lines. */
-export const BARS = ['gate', 'loop', 'seam', ...JUDGEMENT_LINES] as const;
-
-/**
- * The bars a character's own check may have failed and `compose --accept`
- * still take (issue #203): every bar of {@link BARS} but the gate, which is
- * rig-c's and never accepted, {@link FOLD_LINE} (issue #320) and
- * {@link STRESS_LINE} (issue #347), and the failing body-root bar of
- * {@link MOTION_SEAM_LINE} (issue #686).
- */
-export const ACCEPTABLE_BARS: readonly string[] = [...BARS.filter((b) => b !== 'gate'), FOLD_LINE, LEVEL_LINE, STRESS_LINE, LIMB_LINE, SWEEP_LINE, MOTION_SEAM_LINE];
-
 function checkBarIds() {
   return [...BARS, FOLD_LINE, LEVEL_LINE, STRESS_LINE, LIMB_LINE, SWEEP_LINE, ART_JOINT_LINE, CUT_MATERIAL_LINE, SETUP_PAINTING_LINE, BOUNDARY_COLOUR_LINE, BEHIND_SEAM_LINE, MOTION_SEAM_LINE] as const;
 }
@@ -1302,46 +1286,8 @@ export type CheckBarSkipReason = NonNullable<CheckBarSkipReasons[keyof CheckBarS
 export type CheckBarOutcome = { status: 'PASS' | 'FAIL' } | { status: 'SKIP'; reason: CheckBarSkipReason };
 export type CheckBarOutcomes = Record<CheckBarId, CheckBarOutcome>;
 
-function lineStatus(line: unknown): unknown {
-  return typeof line === 'object' && line !== null ? (line as { status?: unknown }).status : undefined;
-}
-
-function seamFigureFailed(fig: Readonly<Record<string, unknown>>): boolean {
-  // A check.json written before issue #216 used frame pixels, so absent scale means 1.
-  return typeof fig.seam_mean === 'number' && typeof fig.seam_px_over_40 === 'number'
-    && seamFails(fig.seam_mean, fig.seam_px_over_40, typeof fig.seam_frame_scale === 'number' ? fig.seam_frame_scale : 1);
-}
-
-/** Classify the legacy figures once for both the legacy and versioned views. */
 function checkBarStatus(fig: Readonly<Record<string, unknown>>, id: CheckBarId): CheckBarOutcome['status'] {
-  switch (id) {
-    case 'gate':
-      return fig.gate_spine_html_green === true ? 'PASS' : 'FAIL';
-    case 'loop': {
-      const seam = fig.loop_seam;
-      if (seam !== undefined) {
-        return fig.loop_max_diff === LOOP_MAX_BAR && isRecord(seam) && seam.spec === LOOP_SEAM_SPEC && seam.status === 'met' ? 'PASS' : 'FAIL';
-      }
-      if (typeof fig.loop_max_diff !== 'number') return 'SKIP';
-      if (fig.loop_max_diff !== LOOP_MAX_BAR) return 'FAIL';
-      return Array.isArray(fig.loop_physics) && fig.loop_physics.length > 0 ? 'SKIP' : 'PASS';
-    }
-    case 'seam':
-      if (seamFigureFailed(fig) || (isRecord(fig.sets) && Object.values(fig.sets).some(s => isRecord(s) && seamFigureFailed(s)))) return 'FAIL';
-      return typeof fig.seam_mean === 'number' ? 'PASS' : 'SKIP';
-    case MOTION_SEAM_LINE: {
-      const motion = fig[id];
-      if (!isRecord(motion)) return 'SKIP';
-      const root = isRecord(motion.roots) ? motion.roots.status : undefined;
-      const required = isRecord(motion.required) ? motion.required.status : undefined;
-      if (root === 'FAIL' || required === 'FAIL') return 'FAIL';
-      return required === 'PASS' || (motion.required === undefined && root === 'PASS') ? 'PASS' : 'SKIP';
-    }
-    default: {
-      const status = lineStatus(fig[id]);
-      return status === 'PASS' || status === 'FAIL' ? status : 'SKIP';
-    }
-  }
+  return readBarStatus(LOOP_SEAM_SPEC, fig, id);
 }
 
 function checkBarSkipReason(fig: Readonly<Record<string, unknown>>, id: Exclude<CheckBarId, 'gate'>, readings: CheckBarSkipReasons): CheckBarSkipReason {
@@ -1412,17 +1358,6 @@ export function checkBarOutcomes(fig: Readonly<Record<string, unknown>>, skipRea
  */
 export function barsNotMet(fig: Readonly<Record<string, unknown>>): string[] {
   return checkBarIds().filter(id => id !== SETUP_PAINTING_LINE && checkBarStatus(fig, id) === 'FAIL');
-}
-
-/** The declared requirements a `check.json` says were not PASS (FAIL or NOT MEASURABLE), by name, in the file's order; none without a `requirements` block. */
-export function requirementsNotPass(fig: Readonly<Record<string, unknown>>): string[] {
-  const block = fig.requirements;
-  if (typeof block !== 'object' || block === null) return [];
-  const lines = (block as { lines?: unknown }).lines;
-  if (typeof lines !== 'object' || lines === null) return [];
-  return Object.entries(lines as Record<string, unknown>)
-    .filter(([, l]) => typeof l !== 'object' || l === null || (l as { status?: unknown }).status !== 'PASS')
-    .map(([n]) => n);
 }
 
 export interface CheckReport {
@@ -2833,7 +2768,7 @@ export function runCheck(
       detail: `max |d| ${loop.max}/255, first at pixel ${loop.x},${loop.y} of ${loopSet.viewport.pixelWidth}x${loopSet.viewport.pixelHeight}; ${LOOP_MAX_BAR} is required — the idle's last key must equal its first`,
     });
   }
-  if (composedList.length === 0 && readings.seam_mean !== null && readings.seam_px_over_40 !== null && readings.seam_frame_scale !== null && seamFigureFailed(readings)) {
+  if (composedList.length === 0 && readings.seam_mean !== null && readings.seam_px_over_40 !== null && readings.seam_frame_scale !== null && seamStatus(readings) === 'FAIL') {
     const worst = seamPairs === null || seamPairs.length === 0 ? null : seamPairs[0];
     barProblems.push({
       code: 'CHECK_SEAM_WITHIN_BAR',

@@ -16,6 +16,7 @@ import { layerRaster, minimalConfig, WRAPPER_LAYERS } from '../../fixtures/synth
 import { artistConfig, writeArtistFixture } from '../../fixtures/artist.ts';
 import { armRig, base, baseWith } from '../../fixtures/structure.ts';
 import { clothConfigEdits, writtenClothConfig } from '../../src/clothconfig.ts';
+import { PartsError } from '../../src/errors.ts';
 import { writeReqRig } from '../../fixtures/reqrig.ts';
 import { loadClothConfig, loadConfig } from '../../src/config.ts';
 import { GUIDE_DOC, guideRule, guideSection, nearestNames, NEAREST_LISTED } from '../../src/guide.ts';
@@ -1192,8 +1193,16 @@ function runWriteConfigCases(say: (name: string, ok: boolean, detail: string, wh
   writeFileSync(nothingCfg, JSON.stringify({ key: 'fixture', cloth: { bottomwear: clothRecipe().bottomwear } }));
   const nothing = refusal(['propose', '--parts', bare, '--source', join(bare, 'painting.png'), '--out', join(dir, 'wc-r5'), '--cloth', nothingCfg, '--write-config', join(dir, 'wc-r5.json')], join(dir, 'wc-r5.json'));
   const twice = join(dir, 'wc-twice.json');
-  writeFileSync(twice, inputText.replace('\n  "bones": ', `\n  "bones": ${JSON.stringify(plain.bones)},\n  "bones": `));
+  const twiceText = inputText.replace('\n  "bones": ', `\n  "bones": ${JSON.stringify(plain.bones)},\n  "bones": `);
+  writeFileSync(twice, twiceText);
   const dup = refusal([...base, twice, '--out', join(dir, 'wc-r6'), '--write-config', join(dir, 'wc-r6.json')], join(dir, 'wc-r6.json'));
+  let spliceRefusal = '';
+  try {
+    writtenClothConfig(twice, twiceText, [{ path: ['bones'], value: [] }]);
+  } catch (err) {
+    if (err instanceof PartsError) spliceRefusal = err.problems.map((p) => `${p.code}: ${p.detail}`).join('; ');
+    else throw err;
+  }
   const grows = join(dir, 'wc-grows.json');
   writeFileSync(grows, JSON.stringify({ ...inObj, cloth: { ...clothRecipe(), bottomwear: { ...clothRecipe().bottomwear, wind: [5, 1] } } }, null, 2));
   const cf = refusal([...base, grows, '--out', join(dir, 'wc-r7'), '--write-config', join(dir, 'wc-r7.json')], join(dir, 'wc-r7.json'));
@@ -1210,11 +1219,12 @@ function runWriteConfigCases(say: (name: string, ok: boolean, detail: string, wh
       fresh.status === 1 && failed(fresh, 'PROPOSE_WRITE_CONFIG_FRESH') && freshSame && noProposal('wc-r3') &&
       ours.status === 1 && failed(ours, 'PROPOSE_WRITE_CONFIG_FRESH') && !ours.written &&
       nothing.status === 1 && failed(nothing, 'PROPOSE_CLOTH_DRAFTED') && !nothing.written && noProposal('wc-r5') &&
-      dup.status === 1 && failed(dup, 'PROPOSE_WRITE_CONFIG_SPLICE') && dup.out.includes('bones moved') && !dup.written && noProposal('wc-r6') &&
+      dup.status === 1 && failed(dup, 'CONFIG_KEY_UNIQUE') && dup.out.includes('names "bones" 2 times') && !dup.written && noProposal('wc-r6') &&
+      spliceRefusal.includes('PROPOSE_WRITE_CONFIG_SPLICE:') && spliceRefusal.includes('bones moved') &&
       cf.status === 1 && failed(cf, 'CONFIG_CLOTH_RESPONSE_GROWS_TO_TIP') && !cf.written && noProposal('wc-r7') &&
       cp.status === 1 && failed(cp, 'PROPOSE_CLOTH_PART') && !cp.written && noProposal('wc-r8'),
-    `without --cloth: ${noCloth.out.trim().split('\n')[0].slice(0, 90)} (exit ${noCloth.status}); with --from-config: exit ${fromCfg.status}; over the input: ${line(fresh)}, input ${freshSame ? 'unchanged' : 'CHANGED'}; over its own proposal.json: ${line(ours)}; a bottomwear recipe on parts with no bottomwear: ${line(nothing)}; "bones" stated twice: ${line(dup)}; planted CF wind tip below root: ${line(cf)}; planted bottomwear.part "nowhere": ${line(cp)}`,
-    'issue #537 bars 2 and 3: with --cloth the flag draws its meaning from the recipe and writes a new file; without it #356 requires an existing config, a recipe that drafts nothing and the existing cloth refusals stop the run before anything is written, and a text whose splice would not parse to the intended config is refused by the key that moved',
+    `without --cloth: ${noCloth.out.trim().split('\n')[0].slice(0, 90)} (exit ${noCloth.status}); with --from-config: exit ${fromCfg.status}; over the input: ${line(fresh)}, input ${freshSame ? 'unchanged' : 'CHANGED'}; over its own proposal.json: ${line(ours)}; a bottomwear recipe on parts with no bottomwear: ${line(nothing)}; "bones" stated twice: ${line(dup)}; direct writtenClothConfig splice: ${spliceRefusal.slice(0, 110)}; planted CF wind tip below root: ${line(cf)}; planted bottomwear.part "nowhere": ${line(cp)}`,
+    'issue #537 bars 2 and 3 (and #1793): with --cloth the flag draws its meaning from the recipe and writes a new file; without it #356 requires an existing config, duplicate keys stop at readConfigBytes with CONFIG_KEY_UNIQUE before parsing drops an earlier value, direct writtenClothConfig still refuses a splice that would not parse to the intended config by the key that moved, and a recipe that drafts nothing and the existing cloth refusals stop the run before anything is written',
   );
   runEntrySpliceCases(say, dir);
   runWriteConfigFromCases(say, dir, painting);
