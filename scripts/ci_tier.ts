@@ -294,6 +294,10 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   // Phase B addition: src/rig.ts and the turn sources also select `build` (catches #958 and #889)
   { pattern: 'src/{rig,rig-frames,rig-inputs,rig-mesh,rig-model,rig-sets,rig-turn,rig-flatten}.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
+  { pattern: 'src/rig-declarations.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
+  { pattern: 'src/rig-replay.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
+  { pattern: 'src/rig-turn-diagnostics.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
+  { pattern: 'src/rig-waist.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
   { pattern: 'src/waist.ts', suites: ['waist', 'tree'], why: 'waist bone logic owned by waist suite' },
   { pattern: 'src/waistmesh.ts', suites: ['waist', 'tree'], why: 'waist mesh solver owned by waist suite' },
   { pattern: 'src/weights.ts', suites: ['rig', 'contour-wiring', 'winding', 'influence', 'waist', 'tree'], why: 'bone weight solver' },
@@ -336,6 +340,11 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/build-check.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-lines.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-loop.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-assembly-lines.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-inputs.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-requirements.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-sources.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-subsets.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/apng.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'APNG encoder owned by loop suite' },
   { pattern: 'src/gif.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'GIF encoder owned by loop suite' },
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },

@@ -43,12 +43,12 @@
  */
 import { changedAssemblyFields, effectiveAssemblyRules, projectAssemblyConfig, readProjectedAssemblyConfig, type AssemblyLimb, refuseStaleAssembly, type AssemblyRules } from './assembly-reading.ts';
 import { editedPartFrontColourLines, readEditedParts } from './editedparts.ts';
-import { SOURCE_COVER_FILE, sourceCoverReport, type SourceCoverSet } from './sourcecover.ts';
+import { SOURCE_COVER_FILE, sourceCoverReport } from './sourcecover.ts';
 import { ownershipLines, provenanceLines, STAGE_MAP_FILE } from './provenance.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
 import { EDGE_RESIDUAL_FILE, edgeResidualLines } from './edgeresidual.ts';
 import { SUPPORT_DOMAINS_FILE, writeSupportDomains } from './supportdomains.ts';
-import { type PaintingAllocationReading, type PaintingAllocationEvent, EDGE_CONTRAST, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
+import { type PaintingAllocationReading, EDGE_CONTRAST, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
 import { writeMaterialSources } from './cutmaterialio.ts';
 import { CUT_MATERIAL_SOURCES, materialLines } from './cutmaterial.ts';
 import { applyTakenLayers } from './takelayers.ts';
@@ -61,30 +61,27 @@ import { alternateLayerSources, alternateLayerIslands, alternateLayerOthers } fr
 import { setFocusProblems } from './setfocus.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { makeOutDir } from './outputpaths.ts';
-import { assemble, type AssembleResult, boxOf, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, type OtherLimbs, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, type SeamRule, sourceInRig, projectedStageFields, stageFields, uncoveredLine, underBox } from './assemble.ts';
-import { allocationClause, type Reducer, stageBClause, unboundedClause } from './automesh.ts';
+import { assemble, type AssembleResult, boxOf, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, sourceInRig, projectedStageFields, stageFields, uncoveredLine, underBox } from './assemble.ts';
+import { allocationClause, stageBClause, unboundedClause } from './automesh.ts';
 import { residualClause } from './autoenvelope.ts';
 import { type AutoMotionCase, motionClause } from './automotion.ts';
 import { finalVerdict, type MultiIntervalRow, readingText, type ReplayRow, roleReadings, rolesProblem, splitSchedule } from './autoreplay.ts';
-import { inputFileRecord, type InputFileRecord, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, type PackShape, type PageEdges, rigcRanClause, type RigcRunner } from './check.ts';
-import { type BoneEntry, type Cut, type Extend, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig, type Patch, type PlanEntry } from './config.ts';
+import { inputFileRecord, type InputFileRecord, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, rigcRanClause, type RigcRunner } from './check.ts';
+import { type Cut, type Extend, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig, type Patch, type PlanEntry } from './config.ts';
 import { failLine, foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { editedConfigImages, editedRunImages, missingReceipts, readEditorReceipts } from './editreceipt.ts';
 import { untracedPartSources } from './partsource.ts';
 import { withAnimations } from './motion.ts';
 import { type PaletteError } from './palette.ts';
-import { PartVisibility } from './partvisibility.ts';
-import { readRunVisibility } from './visibility.ts';
-import { type LayerSet, OPAQUE_ALPHA_ABOVE, readLayers, type WrapperReadings } from './layers.ts';
 import { placeBoneEntriesForSkeleton, poseBoneEntriesForDrawn, REGISTER_OFFSET_BAR, REGISTER_SCALE_BAR, registeredWithinBar, registerSkeleton, SKELETON_LIMB_BONES, skeletonDrawnLength, skeletonLimbJoints } from './limbs.ts';
-import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, type SingleRunPad, tagOf, writeParts } from './parts.ts';
+import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, tagOf, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
 import { verifyReplacementRecord } from './replaceparts.ts';
-import { type Mask, newMask, type Raster } from './raster/types.ts';
+import { type Mask, type Raster } from './raster/types.ts';
 import { pinholesRequired, readRequirements } from './requirements.ts';
-import { buildRig, DEFAULT_IDLE_KEYS, type IdleKeys, rebindRigMotion, type RigCommand, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
+import { buildRig, DEFAULT_IDLE_KEYS, rebindRigMotion, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
 import { KEYPOINT_NAMES, type KeypointName, type PosePoints } from './skeleton.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
 import { BODY_TURN_ANIM } from './turn.ts';
@@ -94,11 +91,21 @@ import { type GateRun, gateThroughRigc, ctlRemedies, contourBodyTurnRemedies, ty
 import { checkStage } from './build-check.ts';
 import { strayClause, packLines, faceAxisLine, turnLine } from './build-lines.ts';
 import { leadInFrames, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, runLoopStage } from './build-loop.ts';
+import { type AssembleWrapperReadings, measuredPartsRoute, readCaps, readRuns, readSource, sourceCoverSet, verifyUnderPlateMasks } from './build-sources.ts';
+import { frontOrdered, otherLimbsOf } from './build-subsets.ts';
+import { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
+import type { AlternateCliInput, AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, RigStageInput } from './build-inputs.ts';
+import { type BuildRequirements, buildRequirements, refuseUnnamedAssemblyRequirements } from './build-requirements.ts';
 
 export { type GateRun, REFERENCE_BUILD_ARGS, REFERENCE_BUILD_LABEL, gateThroughRigc, ctlRemedies, RIG_CONTOUR_BODY_TURN_WINDING, contourBodyTurnRemedies, type MotionGateRun, stimulusTexts, motionGates, withMotion, type ReplaySearchRun, replaySearch, RIGC_MODEL_DOCUMENT } from './build-gates.ts';
 export { type CheckStageInput, checkStage } from './build-check.ts';
 export { strayClause, packLines, faceAxisLine, turnLine, judgementLine, foldsLines, levelLines, limbCheckLines, sweepCheckLines, motionSeamLines, clothLines, requirementText, checkWrote } from './build-lines.ts';
 export { type LoopFormat, type LoopResult, LEAD_IN_ANIMATION, type LoopWindow, repeatIdle, leadInFrames, loopCheckLine, loopJumpLine, loopStage } from './build-loop.ts';
+export { type AssembleWrapperReadings, type BuildWrapperRole, readCaps, readRuns, readSource } from './build-sources.ts';
+export { frontOrdered } from './build-subsets.ts';
+export { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
+export { type AlternateCliInput, type AssembleOutputs, type AssembleStageInput, type BuildInput, type EmitFillMasksInput, type RigStageInput, type CheckFlagInBuild, CHECK_FLAGS_IN_BUILD, suppliedCheckFlag } from './build-inputs.ts';
+export { type BuildRequirements, buildRequirements, refuseUnnamedAssemblyRequirements } from './build-requirements.ts';
 
 /** Where a stage's lines go. The commands hand it `console.log`; `build` hands it a prefixing wrapper. */
 export type Log = (line: string) => void;
@@ -107,171 +114,9 @@ export type Log = (line: string) => void;
 // assemble
 // ---------------------------------------------------------------------------
 
-/** The painting, refused by name when it is missing or is not a PNG. */
-export function readSource(path: string): Raster {
-  if (!existsSync(path)) {
-    throw new PartsError([{ code: 'ASSEMBLE_SOURCE_PRESENT', object: path, detail: 'no such file; the painting the two runs were made from is required' }]);
-  }
-  try {
-    return readPng(path);
-  } catch (err) {
-    throw new PartsError([{ code: 'ASSEMBLE_SOURCE_DECODES', object: path, detail: `${(err as Error).message}; a PNG is required` }]);
-  }
-}
-
-export type BuildWrapperRole = 'full' | 'head' | `alt[${number}].full` | `alt[${number}].head`;
-
-export interface AssembleWrapperReadings {
-  full: WrapperReadings;
-  head: WrapperReadings;
-  alts?: Array<{ full: WrapperReadings; head: WrapperReadings }>;
-  route?: import('./runstamp.ts').PartsRoute;
-}
-
-/** Use the stage's actual inputs. Single-run wrappers without a PSD export declaration remain ambiguous. */
-function measuredPartsRoute(runs: ReturnType<typeof readRuns>, full?: WrapperReadings): AssembleWrapperReadings['route'] {
-  if (runs.single) return runs.full.form === 'psd' || full?.exportedFromPsd === true ? 'layered-file' : undefined;
-  const numericWrapper = (set: LayerSet): boolean =>
-    set.form === 'wrapper' && set.layers.some(layer => layer.depth !== null);
-  if (runs.visibility !== undefined || numericWrapper(runs.full) || numericWrapper(runs.head)) return 'see-through';
-}
-
-/**
- * Read both runs, collecting the refusals of both before throwing. With no
- * head run (`head` null, issue #359) the full run is read once and stands for
- * both, and `single` says so: the stage then holds it to `checkSingleRun`.
- */
-export function readRuns(full: string, head: string | null, recordVisibility = false, wrapperReadings?: Record<'full' | 'head', WrapperReadings>): {
-  full: LayerSet; head: LayerSet; single: boolean; visibility?: PartVisibility;
-} {
-  const problems: Problem[] = [];
-  let recorded: ReturnType<typeof readRunVisibility>;
-  const one = (path: string, verify: boolean, readings?: WrapperReadings): LayerSet | null => {
-    try {
-      if (verify && !/\.psd$/i.test(path) && existsSync(path)) {
-        const isDirectory = statSync(path).isDirectory();
-        const wrapperDir = isDirectory ? path : basename(path) === 'layers.json' ? dirname(path) : undefined;
-        if (wrapperDir !== undefined) {
-          recorded = readRunVisibility(wrapperDir, readings);
-          if (recorded !== undefined) {
-            // Visibility takes the wrapper directory even when the CLI names its manifest.
-            if (readings?.manifest !== undefined) readings.manifest.givenAsDirectory = isDirectory;
-            return recorded.set;
-          }
-        }
-      }
-      return readLayers(path, undefined, readings);
-    } catch (err) {
-      if (err instanceof PartsError) {
-        problems.push(...err.problems);
-        return null;
-      }
-      throw err;
-    }
-  };
-  const f = one(full, recordVisibility, wrapperReadings?.full);
-  const h = head === null ? f : one(head, false, wrapperReadings?.head);
-  if (problems.length > 0) throw new PartsError(problems);
-  const runs = { full: f as LayerSet, head: h as LayerSet, single: head === null };
-  if (recorded === undefined) return runs;
-  const visibility = new PartVisibility();
-  const { manifest, masks } = recorded;
-  const byTag = new Map(manifest.layers.map((layer, i) => [layer.tag, masks[i]]));
-  for (const layer of [...runs.full.layers, ...runs.full.hidden]) {
-    visibility.layer(layer.pixels, `full:${layer.name}`, byTag.get(layer.name));
-  }
-  if (!runs.single) for (const layer of [...runs.head.layers, ...runs.head.hidden]) visibility.layer(layer.pixels, `head:${layer.name}`);
-  return { ...runs, visibility };
-}
-
-/** One `--alt <name>=<source>:<full>[:<head>]` argument (issue #454). */
-export interface AlternateCliInput {
-  name: string;
-  source: string;
-  full: string;
-  head?: string;
-}
-
-export interface AssembleStageInput {
-  /** Internal build protocol: reset owned outputs only after assembly is green. */
-  resetBuildOutput?: boolean;
-  /** A null set identifies the primary assembly evaluation. */
-  allocationEvent?: (event: PaintingAllocationEvent, set: string | null) => void;
-  /** Write source-edge evidence only when cut_material is explicitly declared. */
-  requirements?: string;
-  source: string;
-  full: string;
-  /** The head run, or null for one run that holds the face (issue #359). */
-  head: string | null;
-  config: string;
-  seam?: SeamRule;
-  /** `--project`; absent, `config.assemble.project`, then {@link DEFAULT_PROJECT_RULE} (issue #953). */
-  project?: ProjectRule;
-  /** `--alt` entries, merged with `config.assemble.alternates` by set name (issue #454). */
-  alts?: readonly AlternateCliInput[];
-  /**
-   * How an alternate set with a `skeleton` is cut (issue #539): `"skeleton"`
-   * (the default, the only one the CLI runs) at the skeleton's own joint
-   * positions, registered on the base's torso; `"angles"` at the base's joints
-   * posed to the skeleton's angles, the rule before #539 — kept for the
-   * selftest's control that shows a foreshortened segment refused under it.
-   */
-  altPlacement?: 'skeleton' | 'angles';
-  /**
-   * What a subset set's limb parts take under a base part the set does not replace (issue #587): `"base"` (the
-   * default, the only one the CLI runs) excludes the pixels that base part covers at setup ({@link setExclusions});
-   * `"none"` takes them, the rule before #587 — kept for the selftest's control that shows the count go red under it.
-   */
-  setExclusion?: 'base' | 'none';
-  /** Issue #637: the CLI protects assigned source/cap art under covers; painting is the unprotected test mutant only. */
-  setCover?: 'layer' | 'painting';
-  /** Issue #637: source is the skipped-cap ownership test mutant, never a CLI/config option. */
-  setCapOwnership?: 'target' | 'source';
-  /**
-   * What a subset set's limb parts keep of a layer of more than one island when the set names one limb side (issue
-   * #588): `"joints"` (the default, the only one the CLI runs) the island the segment's joints fall on
-   * ({@link setIslandSources}); `"all"` every island, the rule before #588 — kept for the selftest's control that
-   * shows the island count go red under it.
-   */
-  setIslands?: 'joints' | 'all';
-  /**
-   * How a subset set's limb parts share a layer of one island with a limb the set does not carry (issue #609):
-   * `"nearest"` (the default, the only one the CLI runs) by the nearest segment line in the set's pose, the other limb
-   * placed by the set's skeleton ({@link OtherLimbs}); `"connectivity"` every pixel on the set's limb, the rule before
-   * #609 — kept for the selftest's control that shows the second-limb share go red under it. Issue #638's
-   * `"whole-limb"` mutant uses the pre-fix line, including segments taking other sources, to reproduce its measured
-   * default-cap case. Neither mutant is a CLI/config option or bypasses the rig-c gate.
-   */
-  setSplit?: 'nearest' | 'connectivity' | 'whole-limb';
-}
-
-/** Where the assemble stage writes: `parts.json`, the directory of part PNGs, the recomposite, and its error map. */
-export interface AssembleOutputs {
-  partsJson: string;
-  partsDir: string;
-  recomposite: string;
-  errorMap: string;
-}
-
 /** The error map's file name beside a recomposite: `recomposite_rig.png` -> `recomposite_error_rig.png`. */
 export const ERROR_MAP_FILE = 'recomposite_error_rig.png';
 const ASSEMBLE_YIELD_NOTHING = 'ASSEMBLE_YIELD_NOTHING';
-
-/**
- * One line per part whose fringe `pushBackFringe` cleared (issue #119), in
- * draw order: `  fringe pushed back: "topwear" 723 px, where the painting
- * shows "handwear_l" 460 px, "bottomwear" 257 px`. No line when no part had
- * one, so a stack the rule did not touch prints what it printed before.
- */
-export function fringeLines(parts: readonly PartRecord[]): string[] {
-  return parts
-    .filter((p) => p.fringe_pushed_back !== undefined && p.fringe_pushed_back.length > 0)
-    .map((p) => {
-      const list = p.fringe_pushed_back ?? [];
-      const n = list.reduce((a, q) => a + q.px, 0);
-      return `  fringe pushed back: "${p.name}" ${n} px, where the painting shows ${list.map((q) => `"${q.part}" ${q.px} px`).join(', ')}`;
-    });
-}
 
 /**
  * One line per part whose layer the author made (issue #256), in draw order:
@@ -371,45 +216,6 @@ export function readUnders(
   return out;
 }
 
-function verifyUnderPlateMasks(
-  result: AssembleResult,
-  cuts: readonly Cut[],
-  plates: ReadonlyArray<OccluderPlateRecord | null>,
-  cutsAt = 'config.assemble.cuts',
-): Problem[] {
-  const problems: Problem[] = [];
-  const masks = result.cutFillMasks ?? [];
-  cuts.forEach((q, i) => {
-    const plate = plates[i] ?? null;
-    if (plate === null) return;
-    const entry = masks[i];
-    const maskBytes = encodePngBytes(entry.mask);
-    const maskSha = createHash('sha256').update(maskBytes).digest('hex');
-    if (plate.occluder_sha256 !== maskSha) {
-      problems.push({
-        code: 'ASSEMBLE_UNDER_PLATE_MASK',
-        object: `${cutsAt}[${i}].under (part "${q.into}")`,
-        detail: `cut ${i} ("${q.into}") receipt ${plate.receipt} records occluder.sha256 ${plate.occluder_sha256}, while the fill mask derived from the current cut is ${maskSha}; re-run rig-parts assemble --emit-fill-masks then rig-parts comfy plate --mode occluder`,
-      });
-      return;
-    }
-    const row = result.parts.cut_ownership?.find((r) => r.into === q.into);
-    if (row !== undefined) row.under_plate = plate;
-  });
-  return problems;
-}
-
-export interface EmitFillMasksInput {
-  requirements?: string;
-  source: string;
-  full: string;
-  head: string | null;
-  config: string;
-  outDir: string;
-  seam?: SeamRule;
-  project?: ProjectRule;
-}
-
 function resolveAssemblyRequirements(
   input: { requirements?: string; config: string },
   cfg: Pick<ReturnType<typeof loadEarlyConfig>, 'requirements' | 'assemble'>,
@@ -474,75 +280,6 @@ export function emitFillMasksStage(input: EmitFillMasksInput, log: Log): Array<{
     out.push({ into: entry.into, path: file, sha256: sha, opaquePx });
   }
   return out;
-}
-
-/**
- * Each limb segment's `cap` image (issue #349), read from its path relative to
- * the config's directory and keyed `<limb>/<segment index>`. Every one is read
- * before one refusal names them all: no such file
- * (`ASSEMBLE_LIMB_CAP_PRESENT`), or a file that does not decode as a PNG
- * (`ASSEMBLE_LIMB_CAP_DECODES`). The stage holds the image to the cap's box.
- */
-export function readCaps(configPath: string, limbs: Readonly<Record<string, AssemblyLimb>>): Map<string, Raster> {
-  const problems: Problem[] = [];
-  const out = new Map<string, Raster>();
-  for (const [l, limb] of Object.entries(limbs)) {
-    limb.segments.forEach((sg, k) => {
-      if (sg.cap === undefined) return;
-      const file = resolve(dirname(resolve(configPath)), sg.cap);
-      const object = `config.limbs.${l}.segments[${k}].cap (part "${sg.part}")`;
-      if (!existsSync(file) || !statSync(file).isFile()) {
-        problems.push({ code: 'ASSEMBLE_LIMB_CAP_PRESENT', object, detail: `names ${file}, which is no such file; a PNG of the cap, its path relative to the config's directory, is required` });
-        return;
-      }
-      try {
-        out.set(`${l}/${k}`, readPng(file));
-      } catch (err) {
-        problems.push({ code: 'ASSEMBLE_LIMB_CAP_DECODES', object, detail: `${file}: ${(err as Error).message.split('\n')[0]}; a PNG is required` });
-      }
-    });
-  }
-  refuseIfAny(problems);
-  return out;
-}
-
-/**
- * Issue #664: `items` (in parts.json's order) with each part named in `front`
- * moved to just after the part `after` maps it to — where its front slot draws
- * it. Several front parts after one target keep `items`' order. A part whose
- * target is not among `items` stays where it is. With `front` empty, `items`.
- */
-export function frontOrdered<T extends { record: { name: string } }>(items: readonly T[], front: ReadonlySet<string>, after: ReadonlyMap<string, string>): T[] {
-  if (front.size === 0) return [...items];
-  const names = new Set(items.map((x) => x.record.name));
-  const moving = items.filter((x) => front.has(x.record.name) && names.has(after.get(x.record.name) ?? '') && after.get(x.record.name) !== x.record.name);
-  const out: T[] = [];
-  const place = (x: T): void => {
-    if (out.includes(x)) return;
-    out.push(x);
-    for (const m of moving) if (after.get(m.record.name) === x.record.name) place(m);
-  };
-  for (const x of items) if (!moving.includes(x)) place(x);
-  // Front parts whose targets form a cycle have no anchor: they are appended at the end, in items' order.
-  for (const x of items) place(x);
-  return out;
-}
-
-/** Bind the pure owner reading to the exact stage inputs. */
-function sourceCoverSet(result: AssembleResult, set: string | null, painting: string,
-  runs: ReturnType<typeof readRuns>, wrapperReadings?: Record<'full' | 'head', WrapperReadings>): SourceCoverSet {
-  const inputs: SourceCoverSet['inputs'] = [];
-  for (const run of (runs.single ? ['full'] : ['full', 'head']) as Array<'full' | 'head'>) {
-    const layers = runs[run];
-    inputs.push({ run, file: basename(layers.source),
-      sha256: wrapperReadings?.[run].manifest?.sha256 ?? createHash('sha256').update(readFileSync(layers.source)).digest('hex'),
-      layers: layers.layers.map(layer => ({ layer: layer.name,
-        image: layer.file === null ? null : relative(dirname(layers.source), layer.file).split(sep).join('/') })) });
-  }
-  return { set, painting_sha256: createHash('sha256').update(readFileSync(painting)).digest('hex'),
-    grid: result.parts.rig_size, inputs, ...result.sourceCover,
-    inherited_parts: [], hidden_parts: [],
-    output_assets: result.parts.parts.map(part => ({ part: part.name, image: `${part.name}.png` })) };
 }
 
 /** Read, assemble, and write only after every refusal has had its chance. Throws a PartsError on a refusal, having written nothing. */
@@ -1331,101 +1068,9 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   return result;
 }
 
-/**
- * Issue #609: what a subset set says of the limbs of its shared layers it does not carry ({@link OtherLimbs}). A bone
- * is placed by the set when the set places it (`setPlaced`: its skeleton's table bones, its drawn bones) or an
- * ancestor of it — the rule `placeBoneEntriesForSkeleton` and `poseBoneEntriesForDrawn` move a child by; any other
- * bone keeps the base's place, which is not the set's, so a limb with one is `unposed`. The base art is each limb's
- * base parts at alpha above `OPAQUE_ALPHA_ABOVE`, at their `parts.json` x, y.
- */
-function otherLimbsOf(
-  limbs: Readonly<Record<string, AssemblyLimb>>,
-  setPlaced: ReadonlySet<string>,
-  bones: readonly BoneEntry[],
-  base: ReadonlyArray<{ record: PartRecord; image: Raster }>,
-  rigSize: readonly [number, number],
-  pose: OtherLimbs['pose'],
-): OtherLimbs {
-  const parent = new Map<string, string>();
-  for (const b of bones) {
-    if ('chain' in b) b.points.forEach((_, k) => parent.set(`${b.chain}${k}`, k === 0 ? b.parent : `${b.chain}${k - 1}`));
-    else parent.set(b.name, b.parent);
-  }
-  const placed = (b: string): boolean => {
-    for (let at: string | undefined = b, n = 0; at !== undefined && n <= parent.size; at = parent.get(at), n++) if (setPlaced.has(at)) return true;
-    return false;
-  };
-  const [W, H] = rigSize;
-  const unposed: Record<string, string[]> = {};
-  const baseArt: Record<string, Mask> = {};
-  for (const [ln, l] of Object.entries(limbs)) {
-    unposed[ln] = l.segments.map((sg) => sg.bone).filter((b) => !placed(b));
-    const names = new Set(l.segments.map((sg) => sg.part));
-    const m = newMask(W, H);
-    for (const { record, image } of base) {
-      if (!names.has(record.name)) continue;
-      for (let y = 0; y < image.height; y++) {
-        for (let x = 0; x < image.width; x++) {
-          const rx = record.x + x;
-          const ry = record.y + y;
-          if (rx >= 0 && ry >= 0 && rx < W && ry < H && image.data[(y * image.width + x) * 4 + 3] > OPAQUE_ALPHA_ABOVE) m.data[ry * W + rx] = 1;
-        }
-      }
-    }
-    baseArt[ln] = m;
-  }
-  return { limbs, unposed, baseArt, drawOrder: base.map((q) => q.record.name), pose };
-}
-
-/**
- * The line `assemble` prints under `one run:` when the file was padded (issue
- * #366): its size, the square and the four margins, and that `parts.json`'s
- * `single_run_pad` records them.
- */
-export function singleRunPadLine(file: string, pad: SingleRunPad): string {
-  const [w, h] = pad.file_size;
-  return `  padded: ${file} is ${w}x${h}, centred on the ${pad.side}x${pad.side} run square (left ${pad.left}, right ${pad.side - w - pad.left}, top ${pad.top}, bottom ${pad.side - h - pad.top}); parts.json single_run_pad records it, and every part's box is in the file's pixels times scale_rig_per_source`;
-}
-
-/**
- * The scale the per-part line prints `drift=` with (issue #314): `refused_drift_px` counts the part's projection
- * candidates (`projected_core_px`, the `src=` column's second figure) refused because See-through's colour sits more
- * than the drift limit off the painting's, so it is read against them — `(<p>% of core)`, one decimal; a part with no
- * candidate has nothing to refuse and says so. No bar reads either figure (AUTHORING §5, `assemble`).
- */
-export function driftShare(refused: number, core: number): string {
-  return core === 0 ? '(no core)' : `(${((100 * refused) / core).toFixed(1)}% of core)`;
-}
-
 // ---------------------------------------------------------------------------
 // rig
 // ---------------------------------------------------------------------------
-
-export interface RigStageInput {
-  assemblyRules?: AssemblyRules;
-  config: string;
-  /** The directory holding parts.json and parts/<name>.png. */
-  parts: string;
-  out: string;
-  /** Where the idle's keys on mesh-driving bones go; `ctl` when absent. See `IDLE_KEYS` in `src/rig.ts`. */
-  idleKeys?: IdleKeys;
-  /** The gate build's `--page-edges`; {@link DEFAULT_PAGE_EDGES} when absent. The pack is scratch here; the gate is what it is for. */
-  pageEdges?: PageEdges;
-  /** The gate build's `--pack-shape`; {@link DEFAULT_PACK_SHAPE} when absent. */
-  packShape?: PackShape;
-  /** The gate build's `--page-size`; rigc's default when absent (issue #1273). */
-  pageSize?: number;
-  /** The command running the stage, which {@link ctlRemedies} names beside the flag; `rig` when absent. It moves no byte written. */
-  command?: RigCommand;
-  /**
-   * How `buildRig` runs each automatic part's reduction (`src/automesh.ts`);
-   * `runReduction` when absent. A caller that already ran the reduction on the
-   * same input hands `reuseReductions` over it (`tools/auto_matrix.ts`), so the
-   * same `reduceMesh` call is not run twice (issue #135). It moves no byte
-   * written: the same input is the same result.
-   */
-  reduce?: Reducer;
-}
 
 /**
  * Author the rig, gate it through rigc in `scratch`, and write `out` only when
@@ -1670,154 +1315,6 @@ export function rigStage(input: RigStageInput, rigc: RigcRunner, scratch: string
 // build
 // ---------------------------------------------------------------------------
 
-export interface BuildInput {
-  config: string;
-  source: string;
-  full: string;
-  /** The head run, or null for one run that holds the face (issue #359). */
-  head: string | null;
-  out: string;
-  seam?: SeamRule;
-  /** `--project`; absent, `config.assemble.project`, then {@link DEFAULT_PROJECT_RULE} (issue #953). */
-  project?: ProjectRule;
-  loop: boolean;
-  /** `--page-edges` for both packed builds, the rig stage's gate and the check's artifact. */
-  pageEdges: PageEdges;
-  /** `--pack-shape` for both packed builds, as `pageEdges`; {@link DEFAULT_PACK_SHAPE} when absent. */
-  packShape?: PackShape;
-  /** `--page-size` for both packed builds, as `pageEdges`; rigc's default when absent (issue #1273). */
-  pageSize?: number;
-  /** `--requirements`, forwarded to the check (issue #93): read before assemble runs, so a file check would refuse is refused first; absent, `config.requirements` is read in its place (issue #556, {@link buildRequirements}), and with neither nothing moves. */
-  requirements?: string;
-  /** `--idle-keys`, forwarded to the rig stage as `rig` takes it (issue #95); {@link DEFAULT_IDLE_KEYS} when absent. */
-  idleKeys?: IdleKeys;
-  /**
-   * `--lead-in <n>`, with `loop` only: the loop is encoded from the last of n + 1
-   * idle periods played back to back ({@link leadInFrames}) instead of from
-   * `check/idle_frames/`; absent, the loop is as before.
-   */
-  leadIn?: number;
-  /** `--seam-pairs`, forwarded to the check as `check` takes it (issue #257): the seam split by pair on a pass too; absent, nothing moves. */
-  seamPairs?: boolean;
-  /** `--keep-stills`, forwarded to the check as `check` takes it (issue #257): the setup-pose still under `check/setup_still/`; absent, nothing moves. */
-  keepStills?: boolean;
-  /** Skip the extra extremes renders and remove stale extremes outputs (issue #829). */
-  noExtremes?: boolean;
-  /** `--alt`, forwarded to the assemble stage as `assemble` takes it (issue #454). */
-  alts?: readonly AlternateCliInput[];
-  /** `--set <name>`, forwarded to the check as `check` takes it (issue #454). */
-  set?: string;
-  /** `--all-sets`, forwarded to the check as `check` takes it (issue #454). */
-  allSets?: boolean;
-  /** `--environment <file>`, forwarded to the check as `check` takes it (issue #538): read before assemble runs, so a schedule check would refuse is refused first; absent, nothing moves. */
-  environment?: string;
-  /** `--wind-band <spec.json>`, forwarded to the check as `check` takes it (issue #590): read before assemble runs, so a spec check would refuse is refused first; absent, nothing moves. */
-  windBand?: string;
-}
-
-/** What `build` does with a flag `check` takes: forwards it, takes it as its own, or refuses it by name. */
-export type CheckFlagInBuild =
-  | { as: 'forwarded' }
-  | { as: 'own'; why: string }
-  | { as: 'supplied'; why: string };
-
-/**
- * Every flag `check` takes and what `build` does with it (issue #257). `cli.ts`
- * refuses a `supplied` flag on `build` with its `why`; the selftest holds the
- * table's keys to the flags `check`'s own refusal lists, so a flag added to
- * `check` without a line here is a named failure, not a flag `build` drops.
- */
-export const CHECK_FLAGS_IN_BUILD: Readonly<Record<string, CheckFlagInBuild>> = {
-  '--rig': { as: 'supplied', why: 'its check reads the rig its rig stage writes, <out>/rig; run check --rig to measure another rig' },
-  '--out': { as: 'own', why: 'build\'s own --out; its check writes under <out>/check' },
-  '--parts': { as: 'supplied', why: 'its check reads the parts its assemble stage writes, <out>; run check --parts to measure against others' },
-  '--source': { as: 'own', why: 'the painting assemble reads; it is handed to the check only when the requirements file declares setup_painting (issue #978), so check.json otherwise carries no SETUP_POSE_VS_SOURCE — run check --rig <out>/rig --parts <out> --source <painting> for that line' },
-  '--page-edges': { as: 'forwarded' },
-  '--pack-shape': { as: 'forwarded' },
-  '--page-size': { as: 'forwarded' },
-  '--requirements': { as: 'forwarded' },
-  '--set': { as: 'forwarded' },
-  '--all-sets': { as: 'forwarded' },
-  '--seam-pairs': { as: 'forwarded' },
-  '--keep-stills': { as: 'forwarded' },
-  '--no-extremes': { as: 'forwarded' },
-  '--environment': { as: 'forwarded' },
-  '--wind-band': { as: 'forwarded' },
-  '--loop-seam-bar': { as: 'supplied', why: 'run check or compose with --loop-seam-bar and --loop-seam-cap to measure the shipped idle' },
-  '--loop-seam-cap': { as: 'supplied', why: 'run check or compose with --loop-seam-bar and --loop-seam-cap to measure the shipped idle' },
-  '--clip-stretch': { as: 'supplied', why: 'run check --clip-stretch <scene.json> to measure the scene declaration' },
-  '--json': { as: 'supplied', why: 'build supplies its multi-stage text report; run check --rig <out>/rig --parts <out> --out <dir> --json for the completed check object' },
-};
-
-/** The requirements file build's check reads (issue #556): `read` is where it is opened, `recorded` what `check.json` names it by. */
-export interface BuildRequirements {
-  read: string;
-  recorded: string;
-}
-
-/**
- * Which requirements file a build reads (issue #556): the `--requirements`
- * flag as typed, else `config.requirements` resolved against the config's
- * directory and recorded as declared, else none. Both given, they must name
- * one file — the same path once resolved, or a file of the same bytes — and the
- * declaration is the one read and recorded, so the build writes what a rebuild
- * from the config alone writes; two files of different bytes are
- * `BUILD_REQUIREMENTS_CONFLICT`, naming both.
- */
-export function buildRequirements(flag: string | undefined, declared: string | undefined, configPath: string): BuildRequirements | null {
-  if (declared === undefined) return flag === undefined ? null : { read: flag, recorded: flag };
-  const fromConfig = resolve(dirname(resolve(configPath)), declared);
-  if (flag === undefined || resolve(flag) === fromConfig) return { read: fromConfig, recorded: declared };
-  const digestOf = (path: string): string | null => (existsSync(path) && statSync(path).isFile() ? createHash('sha256').update(readFileSync(path)).digest('hex') : null);
-  const flagDigest = digestOf(resolve(flag));
-  const configDigest = digestOf(fromConfig);
-  if (flagDigest !== null && flagDigest === configDigest) return { read: fromConfig, recorded: declared };
-  const shown = (d: string | null): string => (d === null ? 'no such file' : `sha256 ${d.slice(0, 16)}`);
-  throw new PartsError([
-    {
-      code: 'BUILD_REQUIREMENTS_CONFLICT',
-      object: `--requirements ${flag} and config.requirements "${declared}"`,
-      detail: `the flag names ${resolve(flag)} (${shown(flagDigest)}) and the config declares ${fromConfig} (${shown(configDigest)}). assemble and build read one requirements file, the one config.requirements names, so the flag must name the same file (the same resolved file, or a file of the same bytes) — drop the flag to read the config's file, or point config.requirements at the flag's`,
-    },
-  ]);
-}
-
-/**
- * Issue #1418: `assemble` and `build` read a region take's tolerance and the
- * busy-visible figure mask from the `--requirements` file, while
- * `assembly_config` reads `config.requirements` only. So when `reaching` names
- * a field of that file that assembly uses, the flag must name the file the
- * config declares: the same file once resolved (the flag against the current
- * directory, the declaration against the config's directory), or a file of the
- * same bytes, the rule {@link buildRequirements} holds. With no declaration it
- * is `ASSEMBLE_REQUIREMENTS_UNDECLARED`; two different files are
- * `BUILD_REQUIREMENTS_CONFLICT`, naming the fields. A flag none of whose
- * content reaches assembly is not judged here.
- */
-export function refuseUnnamedAssemblyRequirements(flag: string | undefined, declared: string | undefined, configPath: string, reaching: readonly string[]): void {
-  if (flag === undefined || reaching.length === 0) return;
-  const fields = reaching.join(' and ');
-  if (declared === undefined) {
-    const path = resolve(flag);
-    const digest = existsSync(path) && statSync(path).isFile() ? `sha256 ${createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 16)}` : 'no such file';
-    throw new PartsError([{
-      code: 'ASSEMBLE_REQUIREMENTS_UNDECLARED',
-      object: `--requirements ${flag}`,
-      detail: `${path} (${digest}) gives assembly ${fields}, and config.requirements is absent; assembly_config reads only config.requirements, so a file that reaches assembly must be named there — add "requirements": ${JSON.stringify(relative(dirname(resolve(configPath)), path).split(sep).join('/'))} to ${configPath}`,
-    }]);
-  }
-  try { buildRequirements(flag, declared, configPath); } catch (error) {
-    if (!(error instanceof PartsError)) throw error;
-    throw new PartsError(error.problems.map(problem => ({ ...problem, detail: `${problem.detail}; the flag's file gives assembly ${fields}` })));
-  }
-}
-
-/** The `build` refusal of a check-only flag ({@link CHECK_FLAGS_IN_BUILD}), or null for any other flag. */
-export function suppliedCheckFlag(flag: string): string | null {
-  const row = Object.hasOwn(CHECK_FLAGS_IN_BUILD, flag) ? CHECK_FLAGS_IN_BUILD[flag] : undefined;
-  return row?.as === 'supplied' ? `build does not take "${flag}"; ${row.why}` : null;
-}
-
 /**
  * The rigc process for each stage: `rig` gates through one, `check` measures
  * through the other. `cli.ts` hands both the same runner, the `rigc` binary
@@ -1887,7 +1384,9 @@ export const RIGC_RUN_STAMP = 'run.json';
 /** The three artifact files of a packed build, each refused by name when absent. */
 export function artifactPaths(buildDir: string, pack: readonly PackLine[]): string[] {
   const problems: Problem[] = [];
-  const names = existsSync(buildDir) ? readdirSync(buildDir).sort() : [];
+  const names = statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()
+    ? readdirSync(buildDir).filter(name => statSync(join(buildDir, name), { throwIfNoEntry: false })?.isFile()).sort()
+    : [];
   const json = names.filter((n) => n.endsWith('.json') && n !== RIGC_MODEL_DOCUMENT && n !== RIGC_RUN_STAMP);
   const atlas = names.filter((n) => n.endsWith('.atlas'));
   if (json.length !== 1) problems.push({ code: 'BUILD_ARTIFACT_PRESENT', object: `${buildDir} skeleton JSON`, detail: `holds ${json.length} .json file(s) [${json.join(', ')}]; the packed build writes exactly one besides rigc's ${RIGC_MODEL_DOCUMENT} and ${RIGC_RUN_STAMP}` });

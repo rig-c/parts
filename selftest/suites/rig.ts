@@ -1,3 +1,4 @@
+import { explicitFixture } from '../../fixtures/explicitmesh.ts';
 import { boundaryDepthSamplers, type BoundaryDepths } from '../../src/boundarydepth.ts';
 import { writePng } from '../../src/raster/png.ts';
 import { abuttingSurfaceFixture, sleeveSurfaceFixture } from '../../fixtures/turn_surface.ts';
@@ -823,6 +824,35 @@ export function runRigSuite(dependencies: RigSuiteDependencies): number {
       `body under root, then ${name} -> ${codes(error)}`,
       'direct calls must reject invalid bone declarations before posing or serializing them',
     );
+  }
+
+  const directPlants: Array<[string, (cfg: CharacterConfig) => void, string, string]> = [
+    ['EMPTY_NAME', cfg => { cfg.bones.push({ name: '', parent: 'root', at: [1, 2] }); }, 'CONFIG_FIELD_TYPE', 'config.bones[3].name'],
+    ['INHERITED_REGION', cfg => { cfg.regions = Object.create(cfg.regions); }, 'RIG_PART_ATTACHED', 'part "eye"'],
+    ['IK_BONES', cfg => { Object.assign(cfg, { constraints: [{ type: 'ik', name: 'follow', bones: 'eye', target: 'body' }] }); }, 'CONFIG_FIELD_TYPE', 'config.constraints[0].bones'],
+  ];
+  for (const [name, plant, code, field] of directPlants) {
+    const cfg = rigCfg();
+    plant(cfg);
+    const error = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    say(`RG1799_DIRECT_${name}`, r.rig.slots.some(s => s.name === 'eye') &&
+      error?.problems.some(p => p.code === code && p.object === field) === true,
+      `${field} -> ${codes(error)}`, 'a direct call must refuse malformed declarations even after loading');
+  }
+  for (const [name, suffix] of [['EMPTY', ''], ['NAN', '[0].weight'], ['INFINITE', '[0].x']]) {
+    const cfg = parseConfig(explicitFixture().config);
+    const mesh = cfg.meshes.cloth;
+    if (!('explicit' in mesh) || !mesh.explicit.weights) throw new Error('expected explicit cloth bindings');
+    const valid = buildRig(cfg, rigParts(), rigImages());
+    const rows = mesh.explicit.weights;
+    if (name === 'EMPTY') rows[0] = [];
+    else if (name === 'NAN') rows[0][0].weight = NaN;
+    else rows[0][0].x = -Infinity;
+    const error = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    const field = `config.meshes.cloth.explicit.weights[0]${suffix}`;
+    say(`RG1799_DIRECT_WEIGHT_${name}`, valid.rig.slots.some(s => s.name === 'cloth') &&
+      error?.problems.some(p => p.code === 'CONFIG_FIELD_TYPE' && p.object === field) === true,
+      `${field} -> ${codes(error)}`, 'bindings copied directly into the rig need a nonempty row of finite values');
   }
 
   const flat = refusals(() =>
