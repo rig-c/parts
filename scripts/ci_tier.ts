@@ -286,7 +286,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/neckdraft.ts', suites: ['layers-wrapper', 'rig', 'propose', 'tree'], why: 'sampled neck draft owned by layers-wrapper, rig, propose' },
 
   // Phase B addition: src/rig.ts and the turn sources also select `build` (catches #958 and #889)
-  { pattern: 'src/rig.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
+  { pattern: 'src/{rig,rig-frames,rig-inputs,rig-mesh,rig-model,rig-sets,rig-turn,rig-flatten}.ts', suites: ['rig', 'build', 'mesh-draft', 'waist', 'chain-inherit', 'front-slot', 'limb-slots', 'limb-layout', 'hybrid-limb', 'arm-split-upgrade', 'alternate-tips', 'alternate-layers', 'depth-maps', 'tree'], why: 'rig compiler stage, including the Core-gated recorded depth chain' },
   { pattern: 'src/waist.ts', suites: ['waist', 'tree'], why: 'waist bone logic owned by waist suite' },
   { pattern: 'src/waistmesh.ts', suites: ['waist', 'tree'], why: 'waist mesh solver owned by waist suite' },
   { pattern: 'src/weights.ts', suites: ['rig', 'contour-wiring', 'winding', 'influence', 'waist', 'tree'], why: 'bone weight solver' },

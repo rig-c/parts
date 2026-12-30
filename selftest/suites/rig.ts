@@ -1355,6 +1355,31 @@ export function runRigSuite(dependencies: RigSuiteDependencies): number {
     'a patch has no tag and no bone segments of its own; it rides one bone as a region, and a mesh over it is a config that disagrees with parts.json about what the part is',
   );
 
+  // Mutate after parsing so a loader refusal cannot stand in for the compiler.
+  const bonePlants: Array<[string, (bones: CharacterConfig['bones']) => void, string, string]> = [
+    ['SELF', b => { b[0].parent = 'body'; }, 'RIG_BONE_PARENT', '[0].parent'],
+    ['CYCLE', b => { b[0].parent = 'eye'; }, 'RIG_BONE_PARENT', '[0].parent'],
+    ['MISSING', b => { b[0].parent = 'absent'; }, 'RIG_BONE_PARENT', '[0].parent'],
+    ['PROTOTYPE', b => { b[0].parent = 'constructor'; }, 'RIG_BONE_PARENT', '[0].parent'],
+    ['DUPLICATE', b => { b.push({ ...b[0] }); }, 'RIG_BONE_UNIQUE', '[3].name'],
+    ['LINK', b => { b.push({ name: 'hem0', parent: 'root', at: [1, 2] }); }, 'RIG_BONE_UNIQUE', '[3].name'],
+    ['ORIGIN', b => { if ('at' in b[0]) b[0].at = [NaN, 30]; }, 'RIG_BONE_FINITE', '[0].at'],
+    ['POINT', b => { if ('points' in b[1]) b[1].points[0] = [14, Infinity]; }, 'RIG_BONE_FINITE', '[1].points[0]'],
+    ['TIP', b => { b[1].tip = [-Infinity, 14]; }, 'RIG_BONE_FINITE', '[1].tip'],
+  ];
+  for (const [name, plant, code, field] of bonePlants) {
+    const cfg = rigCfg();
+    plant(cfg.bones);
+    const error = refusals(() => buildRig(cfg, rigParts(), rigImages()));
+    say(
+      `RG1769_DIRECT_BONE_${name}`,
+      r.rig.bones.some(b => b.name === 'body' && b.parent === 'root') &&
+        error !== null && error.problems.some(p => p.code === code && p.object === `config.bones${field}`),
+      `body under root, then ${name} -> ${codes(error)}`,
+      'direct calls must reject invalid bone declarations before posing or serializing them',
+    );
+  }
+
   const flat = refusals(() =>
     buildRig(
       rigCfg((c) => {
