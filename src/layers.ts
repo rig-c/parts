@@ -277,10 +277,8 @@ export function readWrapperLayers(
     if (typeof e.filename !== 'string' || e.filename === '') {
       refuse('LAYERS_FIELD_PRESENT', `layer "${name}" field "filename"`, `is ${describe(e.filename)}; a file name is required`);
       ok = false;
-    } else if (/^(?:[a-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(e.filename)) {
-      refuse('LAYERS_FIELD_PRESENT', `layer "${name}" field "filename"`, `is ${describe(e.filename)}; a relative file inside the wrapper without parent segments is required`);
-      ok = false;
     }
+    // Escaping or non-canonical wrapper PNG paths are refused at receipt binding as ASSEMBLE_WRAPPER_PNG_PATH (src/runstamp.ts, issue #1669).
     if (!ok || (tag === null && hiddenOf === null)) return;
     const left = e.left as number;
     const top = e.top as number;
