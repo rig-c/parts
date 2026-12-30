@@ -477,6 +477,22 @@ export function runMeshDraftSuite(
 
     // MD07 — the figure's rules by hand, and the candidate's fields.
     const rules7 = figureRules(draftParts());
+    const box = draftParts().parts[0];
+    const invalid = [{ ...box, y: NaN }, { ...box, h: Infinity }].map(part => figureRules({ parts: [part] }));
+    say('MD1809_FINITE_FIGURE', !('code' in rules7) && invalid.every(r => 'code' in r && r.code === 'MESH_DRAFT_FIGURE' && r.detail.includes('finite height')),
+      JSON.stringify(invalid), 'A non-finite extent cannot define a figure grid or a tolerance.');
+
+    const finite: PartReadings = { bars: [], idle: 1, bend: null, triangles: { lattice: 1, candidate: 1 } };
+    const plants: Array<[Reading, PartReadings]> = [
+      ['idle', { ...finite, idle: -Infinity }],
+      ['triangles', { ...finite, triangles: { lattice: Infinity, candidate: 1 } }],
+      ['bend inverted', { ...finite, bend: { links: ['a'], lattice: { inverted: Infinity, worst: 0 }, candidate: { inverted: 0, worst: 0 } } }],
+      ['bend worst', { ...finite, bend: { links: ['a'], lattice: { inverted: 0, worst: Infinity }, candidate: { inverted: 0, worst: 0 } } }],
+    ];
+    const failures = plants.map(([reading, input]) => gateVerdict(input, true).lines.find(line => line.reading === reading));
+    say('MD1809_FINITE_COMPARISONS', gateVerdict(finite).pass && failures.every(line =>
+      line?.pass === false && line.margin === null && line.text.includes('finite')),
+    JSON.stringify(failures), 'An infinite comparison operand cannot justify a pass, even when the triangle limit is lifted.');
     const small7 = figureRules(rigParts());
     const lat7: LatticeMeshSpec = { grid: 9, r: 4, segments: ['tail', ['body', [0, 0], [0, 9]]], exponent: 3, rule: 'distance', influences: { maxInfluences: null, floor: 'continuous' } };
     const cand7 = candidateMesh(lat7, { tolerance: 2, spacing: 30 }, 7);
