@@ -29,7 +29,7 @@ import { block, constraintConfig, rigConfig, rigImages, rigParts } from '../../f
 import { type MeshAttachment, type RegionAttachment, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { readEditorReceipts } from '../../src/editreceipt.ts';
 import {
-  type ComposedScene, checkBarsFailed, composeFromFiles, composeStage, PLATE, PLATE_IMAGE,
+  type ComposedScene, checkBarsFailed, composeFromFiles, composeStage, readCharacterBuild, PLATE, PLATE_IMAGE,
   SCENE_REPORT_FILE, SCENE_SPEC, scaledConstraint, scaledStop, unprefixedNames, plateImageName,
 } from '../../src/scene.ts';
 import {
@@ -1992,6 +1992,30 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         has(versionedGate.err, 'SCENE_BUILD_GREEN', 'gate is not accepted (the gate never is)'),
       JSON.stringify({ accepted: rowOf(versionedLoop.ok, 'plain')?.accepted, gate: codes(versionedGate.err), requirement: codes(versionedRequirement.err) }),
       'On a rig-parts-check/1 report declaring loop FAIL, compose accepts the named loop failure and refuses a failed gate or a named requirement.');
+
+    // Call the reader directly so SCENE_ACCEPT_KNOWN cannot mask a gate bypass.
+    const gateProbe = (gate: unknown, row: 'PASS' | 'FAIL' | 'absent' | 'legacy', accept: string[], own: string[] = []) => {
+      const build = 'gate-probe';
+      const buildDir = join(dir, build);
+      const bar_outcomes = { loop: { status: 'FAIL' }, ...(row === 'absent' ? {} : { gate: { status: row } }) };
+      writeSceneBuild(buildDir, 'plain', redOn({
+        loop_max_diff: 7, gate_spine_html_green: gate,
+        ...(row === 'legacy' ? {} : { spec: 'rig-parts-check/1', bar_outcomes }),
+      }));
+      const problems: Problem[] = [];
+      const result = readCharacterBuild({ id: 'plain', build, buildDir, offset: [0, 20], scale: 1, accept: own }, problems, accept);
+      return result === null ? problems.map(p => p.code).join(',') : result.accepted.join(',');
+    };
+    const bothBars = ['gate', 'loop'];
+    for (const row of ['PASS', 'absent', 'FAIL', 'legacy'] as const) {
+      const control = gateProbe(true, row, ['loop']);
+      const probes = [false, undefined, 'true', 1].map(value => gateProbe(value, row, ['loop']));
+      probes.push(gateProbe(false, row, bothBars), gateProbe(false, row, [], bothBars));
+      say(`SC1779_GATE_${row.toUpperCase()}_REQUIRES_TRUE`,
+        control === (row === 'FAIL' ? 'SCENE_BUILD_GREEN' : 'loop') && probes.every(code => code === 'SCENE_BUILD_GREEN'),
+        JSON.stringify({ control, probes }),
+        'Only a green gate permits accepting loop. Neither accept list can waive the gate.');
+    }
 
     // Issue #1373: compose reads bar_outcomes on rig-parts-check/1 reports and keeps barsNotMet on unversioned reports.
     const setupFailBlock = { status: 'FAIL', rgb_tolerance: 0, regions: [{ name: 'face', box: [0, 0, 10, 10], pixels: 100, diff_pixels: 5, max_pixels: 0, status: 'FAIL' }] };
