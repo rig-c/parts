@@ -78,6 +78,17 @@ import type { Raster } from './raster/types.ts';
 import { buildRig, type IdleKeys, type MeshAttachment, rigJsonText, type RigSpec } from './rig.ts';
 import { pyRound } from './round.ts';
 import { FIGURE_GRID_DIVISOR, figureGrid } from './propose.ts';
+import {
+  type BendFigure, BEND_WORST_SHARE, type GateLine, gateVerdict, IDLE_BOUND_PX, MORE_TRIANGLES_FLAG,
+  type PartReadings, type Reading,
+} from './meshdraft-gate.ts';
+import { splicedConfig } from './meshdraft-splice.ts';
+
+export {
+  type BendFigure, BEND_WORST_SHARE, type GateLine, gateVerdict, IDLE_BOUND_PX, marginTo, MORE_TRIANGLES_FLAG,
+  type PartReadings, type Reading, READINGS,
+} from './meshdraft-gate.ts';
+export { type ConfigEdit, jsonValueSpan, splicedConfig, splicedEdits } from './meshdraft-splice.ts';
 
 /** The report's spec. */
 export const MESH_DRAFT_SPEC = 'rig-parts-mesh-draft/1';
@@ -101,17 +112,8 @@ export { DUST_MAX_PX, DUST_MAX_SHARE } from './mesh.ts';
 /** The bend set's turn per link, degrees: the fallback Stage C stated, a physics constraint's reach not being derivable from it. */
 export const BEND_DEGREES = 15;
 
-/** Reading 2's line: the candidate within this many rig px of the lattice over the idle. */
-export const IDLE_BOUND_PX = 1;
-
-/** Reading 4's line: the candidate's worst bend sample at most this share above the lattice's. */
-export const BEND_WORST_SHARE = 0.1;
-
 /** The dense reference's sample budget: Stage C's point reference took at most this many samples per part. */
 export const DENSE_MAX_SAMPLES = 20000;
-
-/** The author's flag that takes reading 5 off the gate: a candidate holding the four motion readings is drafted whatever its triangles. */
-export const MORE_TRIANGLES_FLAG = '--more-triangles';
 
 /**
  * What every note and the docs say of the gate's reference: the judgment is relative to the lattice the config states
@@ -147,10 +149,6 @@ export function notCompared(meshes: CharacterConfig['meshes']): NotCompared[] {
   return out;
 }
 
-/** The five readings, in the order the gate reads them. */
-export const READINGS = ['bars', 'idle', 'bend inverted', 'bend worst', 'triangles'] as const;
-export type Reading = (typeof READINGS)[number];
-
 /** What every drafted mesh's note says it was and was not measured against. */
 export const MEASURED_SENTENCE = `measured against the idle and the ${BEND_DEGREES}°-per-link bend set only — nothing larger was measured, so a chain an animation or a physics constraint bends further than that has not been read at that bend`;
 
@@ -178,6 +176,10 @@ export function figureRules(parts: Pick<PartsFile, 'parts'>): FigureRules | Prob
   const top = Math.min(...parts.parts.map((p) => p.y));
   const bottom = Math.max(...parts.parts.map((p) => p.y + p.h));
   const height = bottom - top;
+  if (!Number.isFinite(height)) return {
+    code: 'MESH_DRAFT_FIGURE', object: 'parts.json',
+    detail: `the figure spans rows ${top} to ${bottom}; the spacing rule requires a finite height, got ${height}`,
+  };
   // S is propose's figure spacing (issue #265 half 1), the one definition of the rule: its divisor and its rounding.
   const spacing = figureGrid(parts.parts).grid;
   const tolerance = Math.max(1, Math.round(height / TOLERANCE_FIGURE_DIVISOR));
@@ -316,71 +318,6 @@ export function bendAnimations(sets: ReadonlyArray<{ part: string; links: readon
 // the readings and the gate
 // ---------------------------------------------------------------------------
 
-/** A bend reading: the worst sample against the dense reference, rig px, and the inverted triangles summed over both poses. */
-export interface BendFigure {
-  worst: number;
-  inverted: number;
-}
-
-export interface PartReadings {
-  /** Every `check` problem laid on the part by {@link partsNamed}: empty when every bar reading it passed. Null when not read. */
-  bars: string[] | null;
-  /** The candidate's worst idle sample against the lattice, rig px; a string says why it was not measured. */
-  idle: number | string;
-  /** Null when the part's segments name no chain link (an empty bend set); a string says why it was not measured. */
-  bend: { links: string[]; lattice: BendFigure; candidate: BendFigure } | string | null;
-  /** Reading 5 (HQ's ruling on #295): the two meshes' triangle counts; a string says why they were not read. */
-  triangles: { lattice: number; candidate: number } | string;
-}
-
-export interface GateLine {
-  reading: Reading;
-  pass: boolean;
-  text: string;
-  /**
-   * How far the reading sits from its line: the value read, the line, and `percent` = 100 · (line − value) / line —
-   * positive inside the line, negative past it; null when the line is 0. Null for a reading with no number (bars, an
-   * empty bend set, a reading not measured).
-   */
-  margin: { value: number; line: number; percent: number | null } | null;
-}
-
-const fx = (v: number): string => String(pyRound(v, 3));
-
-/** A reading's margin to its line ({@link GateLine.margin}), 6 decimals. */
-export function marginTo(value: number, line: number): { value: number; line: number; percent: number | null } {
-  return { value: pyRound(value, 6), line: pyRound(line, 6), percent: line === 0 ? null : pyRound((100 * (line - value)) / line, 6) };
-}
-
-/** The five readings against their lines; `pass` only when every line passes. A reading that was not measured fails: missing is not a pass. */
-export function gateVerdict(r: PartReadings, moreTriangles = false): { pass: boolean; lines: GateLine[] } {
-  const lines: GateLine[] = [];
-  if (r.bars === null) lines.push({ reading: 'bars', pass: false, text: 'not read: the drafted rig was not checked', margin: null });
-  else lines.push({ reading: 'bars', pass: r.bars.length === 0, text: r.bars.length === 0 ? 'every check bar reading the part passed' : `${r.bars.length} check problem(s) name the part: ${r.bars.join('; ')}`, margin: null });
-  if (typeof r.idle === 'string') lines.push({ reading: 'idle', pass: false, text: `not measured: ${r.idle}`, margin: null });
-  else lines.push({ reading: 'idle', pass: r.idle <= IDLE_BOUND_PX, text: `${fx(r.idle)} rig px from the lattice over the idle; at most ${IDLE_BOUND_PX} is required`, margin: marginTo(r.idle, IDLE_BOUND_PX) });
-  if (r.bend === null) {
-    const none = 'the part\'s segments name no chain link, so its bend set is empty and there is nothing to read';
-    lines.push({ reading: 'bend inverted', pass: true, text: none, margin: null });
-    lines.push({ reading: 'bend worst', pass: true, text: none, margin: null });
-  } else if (typeof r.bend === 'string') {
-    lines.push({ reading: 'bend inverted', pass: false, text: `not measured: ${r.bend}`, margin: null });
-    lines.push({ reading: 'bend worst', pass: false, text: `not measured: ${r.bend}`, margin: null });
-  } else {
-    const { lattice: l, candidate: c } = r.bend;
-    lines.push({ reading: 'bend inverted', pass: c.inverted <= l.inverted, text: `${c.inverted} inverted triangle(s) at the bend set against the lattice's ${l.inverted}; no more than the lattice's is required`, margin: marginTo(c.inverted, l.inverted) });
-    const line = l.worst * (1 + BEND_WORST_SHARE);
-    const share = l.worst > 0 ? ` (${c.worst >= l.worst ? '+' : ''}${fx((100 * (c.worst - l.worst)) / l.worst)} %)` : '';
-    lines.push({ reading: 'bend worst', pass: c.worst <= line, text: `worst sample ${fx(c.worst)} rig px from the dense reference at the bend set against the lattice's ${fx(l.worst)}${share}; at most ${fx(line)} (the lattice's + ${BEND_WORST_SHARE * 100} %) is required`, margin: marginTo(c.worst, line) });
-  }
-  if (typeof r.triangles === 'string') lines.push({ reading: 'triangles', pass: false, text: `not read: ${r.triangles}`, margin: null });
-  else if (moreTriangles) {
-    const d = r.triangles.candidate - r.triangles.lattice;
-    lines.push({ reading: 'triangles', pass: true, text: `${r.triangles.candidate} triangle(s) against the lattice's ${r.triangles.lattice} (${d >= 0 ? '+' : ''}${d}); not a line under ${MORE_TRIANGLES_FLAG}, which accepts a candidate holding the four motion readings whatever its triangles`, margin: marginTo(r.triangles.candidate, r.triangles.lattice) });
-  } else lines.push({ reading: 'triangles', pass: r.triangles.candidate <= r.triangles.lattice, text: `${r.triangles.candidate} triangle(s) against the lattice's ${r.triangles.lattice}; no more than the lattice's is required (${MORE_TRIANGLES_FLAG} lifts this line)`, margin: marginTo(r.triangles.candidate, r.triangles.lattice) });
-  return { pass: lines.every((x) => x.pass), lines };
-}
-
 /** The attachment-level row of `code` for one attachment in a compare report's candidate (by index), or null. */
 function rowOf(report: MeshQualityReport, candidate: number, part: string, code: string): MeasureRow | null {
   return report.candidates[candidate]?.motion?.rows.find((r) => r.code === code && r.object.region === null && r.object.attachment.slot === part) ?? null;
@@ -452,270 +389,6 @@ export function partsNamed(p: Problem, among: readonly string[], seams: { draft:
   const quoted = (text: string): string[] => among.filter((n) => text.includes(`"${n}"`) || text.includes(`config.meshes.${n}.`) || text.endsWith(`config.meshes.${n}`) || text.includes(`config.meshes.${n} `));
   const inObject = quoted(p.object);
   return inObject.length > 0 ? inObject : quoted(p.detail);
-}
-
-// ---------------------------------------------------------------------------
-// the config written: the input's own text, with the drafted entries spliced in
-// ---------------------------------------------------------------------------
-
-/**
- * Where a JSON value starts and ends in a text, by a path of object keys and array indices (a number steps to that
- * element of an array, issue #552), and (for a non-empty path) where the last step starts (`key`: a member's opening
- * quote, or the element itself). Throws when the path does not resolve.
- */
-export function jsonValueSpan(text: string, path: readonly (string | number)[]): { start: number; end: number; key?: number } {
-  let i = 0;
-  const ws = (): void => {
-    while (i < text.length && /\s/.test(text[i])) i++;
-  };
-  const str = (): string => {
-    const start = i;
-    i++;
-    while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-    i++;
-    return JSON.parse(text.slice(start, i)) as string;
-  };
-  const skip = (): void => {
-    ws();
-    const ch = text[i];
-    if (ch === '"') {
-      str();
-      return;
-    }
-    if (ch === '{' || ch === '[') {
-      const close = ch === '{' ? '}' : ']';
-      i++;
-      ws();
-      if (text[i] === close) {
-        i++;
-        return;
-      }
-      for (;;) {
-        if (ch === '{') {
-          ws();
-          str();
-          ws();
-          i++; // ':'
-        }
-        skip();
-        ws();
-        if (text[i] === ',') {
-          i++;
-          continue;
-        }
-        i++; // the close
-        return;
-      }
-    }
-    while (i < text.length && !/[\s,}\]]/.test(text[i])) i++;
-  };
-  let keyAt: number | undefined;
-  const find = (depth: number): { start: number; end: number; key?: number } => {
-    ws();
-    if (depth === path.length) {
-      const start = i;
-      skip();
-      return keyAt === undefined ? { start, end: i } : { start, end: i, key: keyAt };
-    }
-    const step = path[depth];
-    if (typeof step === 'number') {
-      if (text[i] !== '[') throw new Error(`jsonValueSpan: ${path.slice(0, depth).join('.') || 'the document'} is not an array`);
-      i++;
-      for (let n = 0; ; n++) {
-        ws();
-        if (text[i] === ']') throw new Error(`jsonValueSpan: no element ${step} at ${path.slice(0, depth).join('.') || 'the top'}`);
-        if (n === step) {
-          keyAt = i;
-          return find(depth + 1);
-        }
-        skip();
-        ws();
-        if (text[i] === ',') i++;
-      }
-    }
-    if (text[i] !== '{') throw new Error(`jsonValueSpan: ${path.slice(0, depth).join('.') || 'the document'} is not an object`);
-    i++;
-    for (;;) {
-      ws();
-      if (text[i] === '}') throw new Error(`jsonValueSpan: no key "${path[depth]}" at ${path.slice(0, depth).join('.') || 'the top'}`);
-      const at = i;
-      const key = str();
-      ws();
-      i++; // ':'
-      if (key === path[depth]) {
-        keyAt = at;
-        return find(depth + 1);
-      }
-      skip();
-      ws();
-      if (text[i] === ',') i++;
-    }
-  };
-  return find(0);
-}
-
-/**
- * One edit {@link splicedEdits} makes: the value at `path` set (replaced, or inserted when absent), or, `undefined`,
- * removed. A path whose last step is an index (issue #552) addresses an array element: set replaces it, `undefined`
- * removes it, and `insert` puts `value` before it (at the array's length: after its last element), every later
- * element moving up one.
- */
-export interface ConfigEdit {
-  path: readonly (string | number)[];
-  value: unknown;
-  insert?: boolean;
-  /**
-   * With `insert` (issue #671): in an array written on one line, the element goes in as `JSON.stringify(value)`
-   * beside its neighbours on that line, so a one-line plan stays one line; elsewhere it changes nothing.
-   */
-  inline?: boolean;
-}
-
-/** The span at `path`, or null where the path does not resolve (a key absent, or a step that is not an object). */
-function spanOrNull(text: string, path: readonly (string | number)[]): { start: number; end: number; key?: number } | null {
-  try {
-    return jsonValueSpan(text, path);
-  } catch {
-    return null;
-  }
-}
-
-/** The white space a line starts with, for the line `at` lies on. */
-function indentAt(text: string, at: number): string {
-  const lineStart = text.lastIndexOf('\n', at) + 1;
-  return /^[ \t]*/.exec(text.slice(lineStart))?.[0] ?? '';
-}
-
-/** An element inserted into the array at `arrayPath` before its element `index` (at its length: after the last). */
-function insertElement(text: string, arrayPath: readonly (string | number)[], index: number, value: unknown, inline = false): string {
-  const arr = spanOrNull(text, arrayPath);
-  if (arr === null || text[arr.start] !== '[') throw new Error(`splicedEdits: ${arrayPath.join('.') || 'the document'} is not an array`);
-  const next = spanOrNull(text, [...arrayPath, index]);
-  if (inline && !text.slice(arr.start, arr.end).includes('\n')) {
-    const body = JSON.stringify(value);
-    if (next !== null) return `${text.slice(0, next.start)}${body},${text.slice(next.start)}`;
-    const last = index > 0 ? spanOrNull(text, [...arrayPath, index - 1]) : null;
-    if (index > 0 && last === null) throw new Error(`splicedEdits: ${arrayPath.join('.')} has no element ${index - 1}`);
-    if (last === null) return `${text.slice(0, arr.start + 1)}${body}${text.slice(arr.end - 1)}`;
-    return `${text.slice(0, last.end)},${body}${text.slice(last.end)}`;
-  }
-  if (next !== null) {
-    // Before the element: the new one takes its line, and the old one follows on a line of its own at the same indent.
-    const indent = indentAt(text, next.start);
-    const body = JSON.stringify(value, null, 2).split('\n').join(`\n${indent}`);
-    return `${text.slice(0, next.start)}${body},\n${indent}${text.slice(next.start)}`;
-  }
-  const prev = index > 0 ? spanOrNull(text, [...arrayPath, index - 1]) : null;
-  if (index > 0 && prev === null) throw new Error(`splicedEdits: ${arrayPath.join('.')} has no element ${index - 1}`);
-  const indent = prev !== null ? indentAt(text, prev.start) : `${indentAt(text, arr.start)}  `;
-  const body = JSON.stringify(value, null, 2).split('\n').join(`\n${indent}`);
-  if (prev === null) return `${text.slice(0, arr.start + 1)}\n${indent}${body}\n${indentAt(text, arr.start)}${text.slice(arr.end - 1)}`;
-  return `${text.slice(0, prev.end)},\n${indent}${body}${text.slice(prev.end)}`;
-}
-
-/** One edit on `text`; every byte it does not name is the input's. */
-function spliceOne(text: string, path: readonly (string | number)[], value: unknown, insert = false, inline = false): string {
-  const step = path[path.length - 1];
-  if (insert) {
-    if (typeof step !== 'number') throw new Error(`splicedEdits: an insert names an array index; ${path.join('.')} does not`);
-    return insertElement(text, path.slice(0, -1), step, value, inline);
-  }
-  const at = spanOrNull(text, path);
-  if (value === undefined) {
-    if (at === null || at.key === undefined) return text;
-    // The member and one comma beside it: the one before it, or (the first member) the one after it.
-    let before = at.key - 1;
-    while (before >= 0 && /\s/.test(text[before])) before--;
-    if (text[before] === ',') return `${text.slice(0, before)}${text.slice(at.end)}`;
-    let after = at.end;
-    while (after < text.length && /\s/.test(text[after])) after++;
-    // An array's only element: the brackets close on each other.
-    if (typeof step === 'number' && text[before] === '[' && text[after] === ']') return `${text.slice(0, before + 1)}${text.slice(after)}`;
-    if (text[after] === ',') {
-      after++;
-      while (after < text.length && /\s/.test(text[after])) after++;
-      return `${text.slice(0, at.key)}${text.slice(after)}`;
-    }
-    return `${text.slice(0, at.key)}${text.slice(at.end)}`;
-  }
-  if (at !== null) {
-    const body = JSON.stringify(value, null, 2).split('\n').join(`\n${indentAt(text, at.start)}`);
-    return `${text.slice(0, at.start)}${body}${text.slice(at.end)}`;
-  }
-  if (typeof step === 'number') throw new Error(`splicedEdits: ${path.join('.')} names no element; an element is added by an insert`);
-  const parentPath = path.slice(0, -1);
-  const parent = spanOrNull(text, parentPath);
-  // A parent the text lacks is inserted whole, holding this one member.
-  if (parent === null) return spliceOne(text, parentPath, { [step]: value });
-  if (text[parent.start] !== '{') throw new Error(`splicedEdits: ${parentPath.join('.') || 'the document'} is not an object`);
-  const indent = `${indentAt(text, parent.start)}  `;
-  const member = `"${step}": ${JSON.stringify(value, null, 2).split('\n').join(`\n${indent}`)}`;
-  let last = parent.end - 2;
-  while (last > parent.start && /\s/.test(text[last])) last--;
-  if (last === parent.start) return `${text.slice(0, parent.start + 1)}\n${indent}${member}\n${indentAt(text, parent.start)}${text.slice(parent.end - 1)}`;
-  return `${text.slice(0, last + 1)},\n${indent}${member}${text.slice(last + 1)}`;
-}
-
-/** The first path, depth first in the intended document's key order, where `got` and `want` differ. */
-function firstMoved(got: unknown, want: unknown, path: readonly string[]): string | null {
-  const plain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-  if (plain(got) && plain(want)) {
-    for (const k of [...Object.keys(want), ...Object.keys(got).filter((k) => !(k in want))]) {
-      const m = firstMoved(got[k], want[k], [...path, k]);
-      if (m !== null) return m;
-    }
-    return null;
-  }
-  return JSON.stringify(got) === JSON.stringify(want) ? null : path.join('.') || 'the document';
-}
-
-/**
- * The input's own text with each edit made in order: a value present is replaced, as `JSON.stringify(value, null, 2)`
- * indented to the line it starts on; one absent is inserted as the last member of its object (an absent parent
- * inserted with it); `undefined` removes the member. An index step addresses an array element (issue #552): replaced
- * or removed in place, or, `insert`, put before that element on a line of its own at the neighbours' indent (after
- * the last element at the array's length), and a removed element takes one comma beside it. Every other byte is the
- * input's. The result is parsed and held
- * to the intended document — the input parsed with the same edits made on it — and `moved` names the first path
- * where it is not (a key the text states twice is the way it is not: the edit lands on the first, the parse keeps the
- * last); null when it is.
- */
-export function splicedEdits(text: string, edits: readonly ConfigEdit[]): { text: string; moved: string | null } {
-  let out = text;
-  for (const e of edits) out = spliceOne(out, e.path, e.value, e.insert === true, e.inline === true);
-  const want = JSON.parse(text) as Record<string, unknown>;
-  for (const e of edits) {
-    let o: Record<string | number, unknown> | unknown[] = want;
-    for (const k of e.path.slice(0, -1)) {
-      const rec = o as Record<string | number, unknown>;
-      if (typeof rec[k] !== 'object' || rec[k] === null) rec[k] = {};
-      o = rec[k] as Record<string | number, unknown> | unknown[];
-    }
-    const last = e.path[e.path.length - 1];
-    if (Array.isArray(o) && typeof last === 'number') {
-      if (e.insert === true) o.splice(last, 0, e.value);
-      else if (e.value === undefined) o.splice(last, 1);
-      else o[last] = e.value;
-    } else {
-      const rec = o as Record<string | number, unknown>;
-      if (e.value === undefined) delete rec[last];
-      else rec[last] = e.value;
-    }
-  }
-  return { text: out, moved: firstMoved(JSON.parse(out), want, []) };
-}
-
-/**
- * The config written: `text` with `meshes.<part>` replaced for every part in `drafted`, each entry as
- * `JSON.stringify(entry, null, 2)` indented to the line its key starts on ({@link splicedEdits}). Every other byte is
- * the input's, so a config with nothing drafted is written byte for byte as read, and a part that keeps its lattice
- * keeps its text. The result is parsed and held to the intended document before it is returned.
- */
-export function splicedConfig(text: string, drafted: ReadonlyMap<string, unknown>): string {
-  for (const part of drafted.keys()) jsonValueSpan(text, ['meshes', part]);
-  const r = splicedEdits(text, [...drafted].map(([part, entry]) => ({ path: ['meshes', part], value: entry })));
-  if (r.moved !== null) throw new Error('splicedConfig: the spliced text does not parse to the intended config');
-  return r.text;
 }
 
 /** A config-relative file reference supplied by the loader. */
@@ -1182,4 +855,3 @@ function problemBar(p: Problem): string {
   if (p.code === 'CHECK_SEAM_WITHIN_BAR') return 'seam';
   return p.code.replace(/^CHECK_/, '');
 }
-
