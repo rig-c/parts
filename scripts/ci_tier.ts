@@ -320,6 +320,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   // Phase B addition: src/check.ts also selects `chain` (catches #1317 and #938)
   { pattern: 'src/check.ts', suites: ['check', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
+  { pattern: 'src/check-motion.ts', suites: ['check', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
   { pattern: 'src/checkrow.ts', suites: ['check', 'behind-seams', 'joint-contact', 'setup-painting', 'retune', 'tree'], why: 'check row builder (TY823/TY830/TY831 in tree)' },
   { pattern: 'src/behindseams.ts', suites: ['behind-seams', 'scene', 'tree'], why: 'BEHIND_PART_SEAMS owned by behind-seams and scene' },
   { pattern: 'src/boundarycolour.ts', suites: ['boundary-colour', 'scene', 'tree'], why: 'BOUNDARY_COLOUR owned by boundary-colour and scene' },
