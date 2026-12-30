@@ -397,6 +397,7 @@ console.log(JSON.stringify(outcomes));
     'module:build.ts': [...baseParts, ...stageParts],
     'module:depthsheets.ts': [...own(fixture, ['face-depth', 'side-depth']), ...own(stageFixture, ['face-depth', 'robe-depth'])],
     'module:check.ts': [...baseParts, ...checkPaths],
+    'module:check-pixels.ts': [...baseParts, ...checkPaths],
     'module:diffcomponents.ts': [...basePart, join(fixture, 'painting_in_rig.png'), join(fixture, 'figure_rig.png')],
     'module:meshdraft.ts': stageParts,
     'module:depthworkflow.ts': own(stageFixture, ['face', 'robe', 'robe-depth']),
