@@ -39,7 +39,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { sourceInRig } from './assemble.ts';
 import { PartsError, type Problem } from './errors.ts';
-import type { Graph } from './graphs.ts';
+import { CORE_DEFAULTS } from './plate-graphs.ts';
+import { CORE_GRID_TRANSFORM_KEYS, type CoreGridTransform, type FigureMask, coreGridTransform, isCoreGridTransform } from './plate-grid.ts';
 import { makeInputs, type SquarePad } from './inputs.ts';
 import { type LayerSet, OPAQUE_ALPHA_ABOVE, readWrapperLayers } from './layers.ts';
 import { FIGURE_MASK_FILE, PAINTING_IN_RIG_FILE } from './parts.ts';
@@ -47,6 +48,9 @@ import { readClassifiedPlateMask } from './platecomponents.ts';
 import { decodePngBytes, encodePngBytes } from './raster/png.ts';
 import { fillHoles } from './raster/morph.ts';
 import { newMask, newRaster, type Raster } from './raster/types.ts';
+
+export { CORE_DEFAULTS, type CoreParams, type LamaParams, corePlateGraph, lamaPlateGraph } from './plate-graphs.ts';
+export { CORE_GRID_TRANSFORM_KEYS, type CoreGridTransform, type FigureMask, coreGridTransform, cropCoreGrid, isCoreGridTransform, prepareCoreGrid } from './plate-grid.ts';
 
 export const PLATE_RECEIPT_SPEC = 'rig-parts-plate-receipt/1';
 export const PLATE_RECEIPT_FILE = 'receipt.json';
@@ -61,8 +65,6 @@ export const PLATE_RECEIPT_GRID_TRANSFORM_KEYS = ['spec', 'mode', 'painting', 'm
 export const PLATE_RECEIPT_OCCLUDER_KEYS = ['spec', 'mode', 'painting', 'occluder', 'mask', 'model', 'params', 'graph', 'gpu', 'output'] as const;
 /** `--mode occluder` with `grid_transform` (off-grid `core`). */
 export const PLATE_RECEIPT_OCCLUDER_GRID_TRANSFORM_KEYS = ['spec', 'mode', 'painting', 'occluder', 'mask', 'model', 'params', 'graph', 'gpu', 'grid_transform', 'output'] as const;
-/** The `grid_transform` object's keys, in the order they are written. */
-export const CORE_GRID_TRANSFORM_KEYS = ['source', 'padded', 'pad', 'pad_fill', 'mask_pad_fill', 'inverse'] as const;
 
 export type PlateMode = 'background' | 'foreground' | 'occluder';
 export type PlateGraph = 'lama' | 'core';
@@ -71,15 +73,6 @@ export type MaskSource = 'seethrough' | 'figure-mask' | 'matte' | 'classified' |
 interface PlateMaskClassification {
   manifest_sha256: string;
   prop_clips: Array<{ id: string; clipped_px: number }>;
-}
-
-export interface CoreGridTransform {
-  source: [number, number];
-  padded: [number, number];
-  pad: [0, 0];
-  pad_fill: 'edge-replicate';
-  mask_pad_fill: 'zero';
-  inverse: 'crop';
 }
 
 /** The graph ids a receipt names: one per background graph, and the fixed local id of the foreground derivation. */
@@ -151,14 +144,6 @@ export function parseMaskFrom(value: string | undefined): { source: MaskSource; 
   const m = /^(seethrough|figure-mask|matte|classified):(.+)$/.exec(value);
   if (m === null) fail('PLATE_MASK_SOURCE', '--mask-from', `is ${JSON.stringify(value)}; seethrough:<dir>, figure-mask:<dir>, matte:<dir> or classified:<manifest.json> is required`);
   return { source: m[1] as MaskSource, dir: m[2] };
-}
-
-/** One byte per painting pixel, 1 inside the figure. */
-export interface FigureMask {
-  width: number;
-  height: number;
-  inside: Uint8Array;
-  classification?: ReturnType<typeof readClassifiedPlateMask>['classification'];
 }
 
 function maskRecord(path: string, code: string, remedy = 're-run assemble'): { record: Record<string, unknown>; bytes: Uint8Array } {
@@ -465,142 +450,6 @@ export function pasteInside(painting: Raster, inpainted: Raster, mask: FigureMas
 export function foregroundMatte(painting: Raster, mask: FigureMask): Raster {
   const out = newRaster(painting.width, painting.height);
   for (let p = 0; p < mask.inside.length; p++) if (mask.inside[p] === 1) out.data.set(painting.data.subarray(p * 4, p * 4 + 4), p * 4);
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// the two background graphs
-// ---------------------------------------------------------------------------
-
-export interface LamaParams {
-  seed: number;
-  grow_px: number;
-}
-
-export interface CoreParams {
-  seed: number;
-  grow_px: number;
-  steps: number;
-  cfg: number;
-  sampler: string;
-  scheduler: string;
-  denoise: number;
-  prompt: string;
-  negative: string;
-}
-
-export const CORE_DEFAULTS = { steps: 30, cfg: 6.0, sampler: 'euler_ancestral', scheduler: 'normal', denoise: 1.0, prompt: 'scenery, background, no humans', negative: 'person, figure, human, character, text, watermark' } as const;
-
-/**
- * `lama`: LoadImage + LoadImageMask -> INPAINT_LoadInpaintModel ->
- * INPAINT_InpaintWithModel -> SaveImage (the comfyui-inpaint-nodes pack and
- * its LaMa model).
- */
-export function lamaPlateGraph(painting: string, mask: string, model: string, p: LamaParams, prefix: string): Graph {
-  return {
-    '1': { class_type: 'LoadImage', inputs: { image: painting } },
-    '2': { class_type: 'LoadImageMask', inputs: { image: mask, channel: 'red' } },
-    '3': { class_type: 'INPAINT_LoadInpaintModel', inputs: { model_name: model } },
-    '4': { class_type: 'INPAINT_InpaintWithModel', inputs: { inpaint_model: ['3', 0], image: ['1', 0], mask: ['2', 0], seed: p.seed } },
-    '5': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: prefix } },
-  };
-}
-
-/**
- * `core`: ComfyUI's own nodes only — the checkpoint, the two text encoders,
- * InpaintModelConditioning over the painting and the mask (noise masked),
- * KSampler, VAEDecode, SaveImage. The paste-back is `pasteInside`.
- */
-export function corePlateGraph(painting: string, mask: string, checkpoint: string, p: CoreParams, prefix: string): Graph {
-  return {
-    '1': { class_type: 'LoadImage', inputs: { image: painting } },
-    '2': { class_type: 'LoadImageMask', inputs: { image: mask, channel: 'red' } },
-    '3': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: checkpoint } },
-    '4': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt, clip: ['3', 1] } },
-    '5': { class_type: 'CLIPTextEncode', inputs: { text: p.negative, clip: ['3', 1] } },
-    '6': { class_type: 'InpaintModelConditioning', inputs: { positive: ['4', 0], negative: ['5', 0], vae: ['3', 2], pixels: ['1', 0], mask: ['2', 0], noise_mask: true } },
-    '7': {
-      class_type: 'KSampler',
-      inputs: { model: ['3', 0], seed: p.seed, steps: p.steps, cfg: p.cfg, sampler_name: p.sampler, scheduler: p.scheduler, denoise: p.denoise, positive: ['6', 0], negative: ['6', 1], latent_image: ['6', 2] },
-    },
-    '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 2] } },
-    '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: prefix } },
-  };
-}
-
-/** The pad-to-8 transform for an off-grid painting on the `core` background graph; `undefined` when already a multiple of 8. */
-export function coreGridTransform(width: number, height: number): CoreGridTransform | undefined {
-  if (width % 8 === 0 && height % 8 === 0) return undefined;
-  return {
-    source: [width, height],
-    padded: [Math.ceil(width / 8) * 8, Math.ceil(height / 8) * 8],
-    pad: [0, 0],
-    pad_fill: 'edge-replicate',
-    mask_pad_fill: 'zero',
-    inverse: 'crop',
-  };
-}
-
-/** Validate a recorded `grid_transform` against the bound painting's `width`x`height` and key order. */
-export function isCoreGridTransform(value: unknown, width: number, height: number): value is CoreGridTransform {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const v = value as Record<string, unknown>;
-  if (Object.keys(v).join(',') !== CORE_GRID_TRANSFORM_KEYS.join(',')) return false;
-  const pair = (p: unknown): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isSafeInteger(n));
-  if (!pair(v.source) || !pair(v.padded) || !pair(v.pad)) return false;
-  const expected = coreGridTransform(width, height);
-  if (expected === undefined) return false;
-  return (
-    v.source[0] === expected.source[0] &&
-    v.source[1] === expected.source[1] &&
-    v.padded[0] === expected.padded[0] &&
-    v.padded[1] === expected.padded[1] &&
-    v.pad[0] === 0 &&
-    v.pad[1] === 0 &&
-    v.pad_fill === 'edge-replicate' &&
-    v.mask_pad_fill === 'zero' &&
-    v.inverse === 'crop'
-  );
-}
-
-/**
- * Pad an off-grid painting and its grown mask to the next multiple of 8 on
- * the right and bottom (`pad: [0, 0]`): the painting replicates its right and
- * bottom edges (`edge-replicate`), and the mask pads with `0` (kept as
- * context, never inside the hole). On-grid paintings return unchanged with no
- * transform.
- */
-export function prepareCoreGrid(painting: Raster, mask: FigureMask): { painting: Raster; mask: FigureMask; transform?: CoreGridTransform } {
-  const transform = coreGridTransform(painting.width, painting.height);
-  if (transform === undefined) return { painting, mask };
-  const [W, H] = transform.source;
-  const [paddedW, paddedH] = transform.padded;
-  const paddedPainting = newRaster(paddedW, paddedH);
-  for (let y = 0; y < paddedH; y++) {
-    const sy = Math.min(y, H - 1);
-    for (let x = 0; x < paddedW; x++) {
-      const sx = Math.min(x, W - 1);
-      const src = (sy * W + sx) * 4;
-      const dst = (y * paddedW + x) * 4;
-      paddedPainting.data.set(painting.data.subarray(src, src + 4), dst);
-    }
-  }
-  const paddedMask: FigureMask = { width: paddedW, height: paddedH, inside: new Uint8Array(paddedW * paddedH) };
-  for (let y = 0; y < H; y++) {
-    paddedMask.inside.set(mask.inside.subarray(y * W, (y + 1) * W), y * paddedW);
-  }
-  return { painting: paddedPainting, mask: paddedMask, transform };
-}
-
-/** Crop a padded `core` output back to the painting's exact `source` grid at `transform.pad` (`[0, 0]`). */
-export function cropCoreGrid(padded: Raster, transform: CoreGridTransform): Raster {
-  const [W, H] = transform.source;
-  const [padX, padY] = transform.pad;
-  const out = newRaster(W, H);
-  for (let y = 0; y < H; y++) {
-    const src = ((y + padY) * padded.width + padX) * 4;
-    out.data.set(padded.data.subarray(src, src + W * 4), y * W * 4);
-  }
   return out;
 }
 

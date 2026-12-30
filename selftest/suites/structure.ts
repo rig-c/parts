@@ -149,6 +149,20 @@ export function runStructureSuite({
   const { say, bad } = counter();
   const why = (s: string): string => `issue #85: ${s}`;
 
+  const rig1819 = armRig();
+  const bones1819 = rig1819.bones as object[];
+  const inheritedBone = { ...rig1819, bones: bones1819.map((b, i) => i === 1 ? Object.create(b) : b) };
+  const formCodes1819 = [Object.create(rig1819), inheritedBone].map(raw => refusals(() => skelOf(raw))?.problems[0]?.code);
+  say('ST1819_OWN_BONES', skelOf(rig1819).bones.length === bones1819.length && formCodes1819.every(code => code === 'STRUCTURE_FORM'),
+    `inherited rig and bone: ${formCodes1819.join(', ')}`, 'A JSON skeleton declares its own bones and each bone declares its own fields.');
+
+  const map1819 = { spec: BONEMAP_SPEC, pairs: [['hip', 'hip']], required: ['hip'], frame: { scale: 1, offset: [0, 0] } };
+  const readMap = (raw: unknown) => parseBoneMap(raw, 'map', null, null);
+  const sparse = [Object.create(map1819), { ...map1819, pairs: Array(1) }, { ...map1819, required: Array(1) },
+    { ...map1819, frame: { scale: 1, offset: Array(2) } }].map(raw => refusals(() => readMap(raw))?.problems[0]?.code);
+  say('ST1819_DENSE_MAP', readMap(map1819).required[0] === 'hip' && sparse.every(code => code === 'STRUCTURE_MAP_FIELD'),
+    `inherited map and sparse arrays: ${sparse.join(', ')}`, 'A missing array element cannot drop a pairing, a required bone or an offset coordinate.');
+
   // ST01 — the positive control every other one is read against.
   const same = structureOf(base(), base());
   const kinds = same.rows.map((r) => r.parent.kind).join(',');
