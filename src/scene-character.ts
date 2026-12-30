@@ -199,8 +199,10 @@ export function readCharacterBuild(c: SceneCharacter, problems: Problem[], accep
     }
     if ((ck.PASS !== true || ck.gate_spine_html_green !== true) && joined.size > 0) {
       const failed = checkBarsFailed(ck);
+      // A versioned report can omit the gate row or contradict the gate flag.
+      if (ck.gate_spine_html_green !== true && !failed.includes('gate')) failed.unshift('gate');
       const reqs = requirementsNotPass(ck);
-      const not = failed.filter((b) => !joined.has(b));
+      const not = failed.filter((b) => b === 'gate' || !joined.has(b));
       if (not.length === 0 && reqs.length === 0 && failed.length > 0) accepted = failed;
       else {
         const why = [
