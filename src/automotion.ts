@@ -202,7 +202,41 @@ export function stimulusAnimations(stimulus: readonly StimulusPose[]): Record<st
  */
 export function stimulusMotion(c: AutoMotionCase, written: Record<string, unknown>): { motion: Record<string, unknown> } | { problem: Problem } {
   if (c.stimulus === null) return { motion: written };
+  // A programmatic case can arrive past the config loader. Check before
+  // building the animation map, where duplicate names overwrite a pose.
+  const invalid = (field: string, detail: string): { problem: Problem } => ({
+    problem: { code: 'AUTO_MESH_MOTION_INPUT', object: `${c.object}.stimulus${field}`, detail },
+  });
+  if (!Array.isArray(c.stimulus) || c.stimulus.length === 0) return invalid('', 'requires a non-empty pose list or null for no stimulus');
+  const chains = new Set<string>();
+  for (let i = 0; i < c.stimulus.length; i++) {
+    const pose = c.stimulus[i];
+    const at = `[${i}]`;
+    if (!Object.hasOwn(c.stimulus, i) || !pose || !['chain', 'degrees', 'links'].every(k => Object.hasOwn(pose, k))) {
+      return invalid(at, 'requires a pose with its own chain, degrees and links');
+    }
+    if (typeof pose.chain !== 'string' || !pose.chain.length || chains.has(pose.chain)) {
+      return invalid(`${at}.chain`, `expected a distinct non-empty chain name, got "${pose.chain}"`);
+    }
+    chains.add(pose.chain);
+    if (!Number.isFinite(pose.degrees) || pose.degrees <= 0) return invalid(`${at}.degrees`, `expected a finite positive bend, got ${pose.degrees}`);
+    if (!Array.isArray(pose.links) || !pose.links.length) return invalid(`${at}.links`, 'requires at least one bone name');
+    const seen = new Set<string>();
+    for (let j = 0; j < pose.links.length; j++) {
+      const bone = pose.links[j];
+      if (!Object.hasOwn(pose.links, j) || typeof bone !== 'string' || !bone.length || seen.has(bone)) {
+        return invalid(`${at}.links[${j}]`, `expected a distinct bone name, got "${bone}"`);
+      }
+      seen.add(bone);
+    }
+  }
+  if (!Object.hasOwn(written, 'animations') && 'animations' in written) return invalid('', 'motion.animations is inherited. Declare it directly on the motion');
   const animations = (written.animations ?? {}) as Record<string, unknown>;
+  for (const [name, animation] of Object.entries(animations)) {
+    if (typeof animation === 'object' && animation !== null && 'duration' in animation && !Number.isFinite(animation.duration)) {
+      return invalid('', `motion.animations.${name}.duration is ${animation.duration}. A finite duration is required`);
+    }
+  }
   const added = stimulusAnimations(c.stimulus);
   const taken = Object.keys(added).filter((n) => n in animations);
   if (taken.length > 0) {

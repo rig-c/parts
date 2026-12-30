@@ -19,7 +19,7 @@ import {
 import { AUTO_CASES, syntheticPolicy } from '../../fixtures/automesh.ts';
 import {
   type AutoMotionCase, idleSchedule, localRow, motionInput, motionStimulus, motionVerdict, prepareComparison,
-  runComparison, runPreparedComparison,
+  runComparison, runPreparedComparison, stimulusMotion, type StimulusPose,
 } from '../../src/automotion.ts';
 import {
   bisectAccepted, type CountedProbe, fewestVertices, finalVerdict, gridFrameIds, maxReplays,
@@ -177,6 +177,22 @@ export function runAutoMotionSuite(dependencies: AutoMotionSuiteDependencies): n
     const cand = pos.builds[0]?.model ?? '';
     const ref = pos.builds[1]?.model ?? '';
     const case9 = pos.e === null ? motionCaseOf(autoRigConfig()) : null;
+    const bend: StimulusPose = { chain: 'hem', degrees: 5, links: ['hem0', 'hem1'] };
+    const written = { animations: { idle: { duration: 1, tracks: [] } } };
+    const addBends = (stimulus: StimulusPose[], motion: Record<string, unknown> = written) =>
+      case9 === null ? null : stimulusMotion({ ...case9, stimulus }, motion);
+    const added = addBends([bend]);
+    const invalidBends = [
+      addBends([]), addBends([bend, bend]), addBends([{ ...bend, degrees: Infinity }]),
+      addBends([{ ...bend, links: ['hem0', 'hem0'] }]), addBends([{ ...bend, links: [''] }]),
+      addBends([Object.create(bend) as StimulusPose]), addBends([bend], Object.create(written) as Record<string, unknown>),
+      addBends([bend], { animations: { idle: { duration: Infinity } } }),
+    ];
+    say('MO1791_STIMULUS_MUST_SURVIVE_THE_COMPARISON_BUILD',
+      added !== null && 'motion' in added && Object.keys(added.motion.animations as object).join() === 'idle,stimulus hem +5,stimulus hem -5' &&
+      invalidBends.every(r => r !== null && 'problem' in r && r.problem.code === 'AUTO_MESH_MOTION_INPUT'),
+      JSON.stringify(invalidBends), 'a malformed bend must never disappear or overwrite another bend when the animation map is written');
+
     const sent = pos.rows.length > 0 ? ((auto(pos.rows[0])?.motion_report as { effective?: { schedule?: { physics?: { warmupSteps?: unknown } } } } | undefined)?.effective?.schedule?.physics?.warmupSteps ?? 'absent') : 'absent';
     const planted9 =
       case9 === null
