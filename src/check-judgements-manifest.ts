@@ -5,8 +5,11 @@ import type { RequirementsFile } from './requirements.ts';
 import type { Problem } from './errors.ts';
 import { boxText } from './check-pixels.ts';
 
-type Dependencies = Pick<typeof import('./assemble.ts'), 'scenePhrase'>
-  & Pick<typeof import('./instruments.ts'), 'FEET_TAGS' | 'SWING_TAGS' | 'partsTagged'>;
+type Dependencies = {
+  FEET_TAGS: typeof import('./instruments.ts').FEET_TAGS;
+  SWING_TAGS: typeof import('./instruments.ts').SWING_TAGS;
+} & Pick<typeof import('./assemble.ts'), 'scenePhrase'>
+  & Pick<typeof import('./instruments.ts'), 'partsTagged'>;
 
 /** Read hole reports and resolve declared exceptions against the manifest. */
 export function bindManifestLines({ FEET_TAGS, SWING_TAGS, partsTagged, scenePhrase }: Dependencies) {

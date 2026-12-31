@@ -8,7 +8,10 @@ import { round3 } from './check-motion.ts';
 import type { JudgementLine } from './check.ts';
 import { type Problem, refuseIfAny } from './errors.ts';
 
-type Dependencies = Pick<typeof import('./instruments.ts'), 'FEET_TAGS' | 'TORSO_TAGS' | 'boxLabel' | 'breathHeat' | 'frameBox' | 'heatField' | 'partsTagged' | 'regionHeat'>
+type Dependencies = {
+  FEET_TAGS: typeof import('./instruments.ts').FEET_TAGS;
+  TORSO_TAGS: typeof import('./instruments.ts').TORSO_TAGS;
+} & Pick<typeof import('./instruments.ts'), 'boxLabel' | 'breathHeat' | 'frameBox' | 'heatField' | 'partsTagged' | 'regionHeat'>
   & Pick<ReturnType<typeof import('./check-judgements-manifest.ts').bindManifestLines>, 'plantedFeet'>;
 
 /** Measure torso and foot motion from the paired breath renders. */
