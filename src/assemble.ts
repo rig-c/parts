@@ -106,7 +106,8 @@ import { replaceEditedParts, type EditedPartContext } from './editedparts.ts';
 import { paintingReceivers, rawPaintingOwner, type PaintingOwner } from './paintingowner.ts';
 import { hiddenExtentProblems, type HiddenExtentSource } from './hiddenextent.ts';
 import { edgePairResiduals } from './edgeresidual.ts';
-import { type SupportDomain } from './coincide.ts';
+import { checkCuts, checkPatchPixels, showCutUnder } from './assemble-cut-checks.ts';
+import { rigCounters } from './assemble-counts.ts';
 import { paintingEdges, type PaintingAllocationReading } from './paintingedges.ts';
 import { materialSource, type MaterialSource, materialRows, polygonMaterialEdges, type MaterialRow, type PlacedArt } from './cutmaterial.ts';
 import { unionTakenSources } from './takesource.ts';
@@ -194,7 +195,7 @@ import {
   recompositeRecord,
 } from './assemble-recomposite.ts';
 import { cropClippedLines, type DriftBodies, driftBodies, bodyMinPx, uncoveredErrorLayers } from './assemble-bodies.ts';
-import { type DrawSlot, drawOrder, pixelsInPolygon, type CutCount, underBox, cutFillMask, fillUnder, cutBand } from './assemble-cuts.ts';
+import { type DrawSlot, drawOrder, type CutCount, underBox, cutFillMask, fillUnder, cutBand } from './assemble-cuts.ts';
 import { limbOrder, limbBands, cutLimbs, boxOf } from './assemble-limbs.ts';
 import {
   type AssembleInput,
@@ -457,6 +458,7 @@ export function figureMaskLines(m: FigureMaskReading, scene: string | null = nul
  * `seamOverride`, as for every part.
  */
 export function cutPatch(patch: Patch, srcr: Raster, silhouette: Mask | null): { record: PartRecord; image: Raster } | null {
+  checkPatchPixels(patch, srcr, silhouette);
   const { width: W, height: H } = srcr;
   const [bx0, by0, bx1, by1] = patch.box;
   const r = newRaster(W, H);
@@ -657,7 +659,6 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const hiddenUses = new Map<string, string[]>();
   for (const [run, set] of single ? ([['full', full]] as const) : ([['full', full], ['head', head]] as const)) for (const h of set.hidden) hiddenUses.set(`${run}:${h.name}`, []);
   const hiddenProblems: Problem[] = [];
-  const showCutUnder = (u: Cut['under']): string => typeof u === 'object' && u !== null ? `{"plate": ${JSON.stringify(u.plate)}}` : String(u);
   const unders = input.cuts.map((q, i) => {
     const art = hiddenArt.get(q.from);
     if (art === undefined) return input.under?.[i] ?? null;
@@ -887,123 +888,10 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
     });
   }
 
-  // Patches are checked against the rig before any pixel work, like the plan.
-  const patchProblems: Problem[] = [];
-  patches.forEach((q, i) => {
-    const [, , bx1, by1] = q.box;
-    if (bx1 > W || by1 > H) {
-      patchProblems.push({
-        code: 'ASSEMBLE_PATCH_BOX_INSIDE',
-        object: `config.assemble.patches[${i}] (patch "${q.name}")`,
-        detail: `box is [${q.box.join(', ')}]; the rig is ${W}x${H} (the painting times rig_scale ${frame.S}), so x1 <= ${W} and y1 <= ${H} are required — the box is in rig pixels, x1 and y1 exclusive`,
-      });
-    }
-  });
-  // Cuts too: a polygon past the rig is in some other space (source pixels,
-  // most likely), and two cuts of one part that share a pixel would give it
-  // to both. Every pair is named.
-  const cutMasks = cuts.map((q) => pixelsInPolygon(q.polygon, W, H));
-  const supportDomains: SupportDomain[] = cuts.map((cut, i) => ({ part: cut.into,
-    mask: { width: W, height: H, data: cutMasks[i].data.slice() },
-    provenance: { kind: 'cut-polygon', entry: `config.assemble.cuts[${i}].polygon` } }));
-  cuts.forEach((q, i) => {
-    const out = q.polygon.filter(([x, y]) => x > W || y > H);
-    if (out.length > 0) {
-      patchProblems.push({
-        code: 'ASSEMBLE_CUT_INSIDE',
-        object: `config.assemble.cuts[${i}] (part "${q.into}")`,
-        detail: `polygon point(s) ${out.map(([x, y]) => `[${x}, ${y}]`).join(', ')} lie past the ${W}x${H} rig (the painting times rig_scale ${frame.S}); x <= ${W} and y <= ${H} are required — the polygon is in rig pixels, the space of parts.json`,
-      });
-    }
-    for (let j = 0; j < i; j++) {
-      if (cuts[j].from !== q.from) continue;
-      let shared = 0;
-      let first = -1;
-      for (let p = 0; p < W * H; p++) {
-        if (cutMasks[i].data[p] === 1 && cutMasks[j].data[p] === 1) {
-          shared++;
-          if (first < 0) first = p;
-        }
-      }
-      if (shared > 0) {
-        patchProblems.push({
-          code: 'ASSEMBLE_CUT_OVERLAP',
-          object: `config.assemble.cuts[${i}] (part "${q.into}")`,
-          detail: `shares ${shared} rig pixel(s) with cuts[${j}] (part "${cuts[j].into}"), the first at ${first % W},${Math.floor(first / W)}; both cut "${q.from}", and a pixel goes to one part — polygons of one part that do not overlap are required`,
-        });
-      }
-    }
-  });
-  // A cut's under image (issue #193), before any pixel work too: it must have
-  // been read, be exactly the polygon's bounding box, and the piece must be
-  // drawn in front of the part it fills — drawn behind, the fill would hide
-  // the piece where it was painted.
-  const order0 = drawOrder(
-    plan.map((e) => e[0]),
-    patches,
-    cuts,
-  );
-  cuts.forEach((q, i) => {
-    if (q.under === undefined) {
-      // Issue #360: under_fill says how an under fills; a cut with no under (no file, no hidden-art layer) has nothing it could say it of.
-      if (q.under_fill !== undefined) {
-        patchProblems.push({
-          code: 'ASSEMBLE_UNDER_FILL_SOURCE',
-          object: `config.assemble.cuts[${i}].under_fill (part "${q.into}")`,
-          detail: `is "${q.under_fill}", and the cut has no under: it names no under file and "${q.from}" has no hidden-art layer; under_fill says how an under fills the pixels the cut removed, so one is required — name under, or drop under_fill`,
-        });
-      }
-      return;
-    }
-    const object = `config.assemble.cuts[${i}].under (part "${q.into}")`;
-    const u = unders[i];
-    if (u === null) {
-      patchProblems.push({ code: 'ASSEMBLE_UNDER_PRESENT', object, detail: `names ${showCutUnder(q.under)}, and no image was handed to the stage for it; the decoded PNG is required (a caller of assemble() reads the file)` });
-      return;
-    }
-    const box = underBox(q.polygon);
-    if (u.width !== box.w || u.height !== box.h) {
-      patchProblems.push({
-        code: 'ASSEMBLE_UNDER_SIZE',
-        object,
-        detail: `${showCutUnder(q.under)} is ${u.width}x${u.height}; the polygon's bounding box is ${box.w}x${box.h} at ${box.x0},${box.y0} (least and greatest polygon x and y, in rig pixels), and an image of exactly that size is required — its pixel (i, j) is rig pixel (${box.x0} + i, ${box.y0} + j)`,
-      });
-    }
-    const at = order0.findIndex((d) => 'cut' in d && d.cut === i);
-    const base = order0.findIndex((d) => 'plan' in d && plan[d.plan][0] === q.from);
-    if (at < base) {
-      patchProblems.push({
-        code: 'ASSEMBLE_UNDER_DRAW',
-        object: `config.assemble.cuts[${i}].draw (part "${q.into}")`,
-        detail: `is ${JSON.stringify(q.draw)}, which draws "${q.into}" behind "${q.from}"; with under, "${q.from}" is filled where the piece was painted and would hide it, so a draw in front of "${q.from}" is required — "front", or {"before": "<the plan part after ${q.from}>"} to keep the setup pose`,
-      });
-    }
-  });
-  refuseIfAny(patchProblems);
-
+  const { cutMasks, supportDomains, order0 } = checkCuts(frame, plan, patches, cuts, unders);
+  const { measureBox, count, opaqueOf } = rigCounters(W, H);
   const built: Array<Built | null> = plan.map(() => null);
   const empty: Problem[] = [];
-  /** The part's alpha box and its `alpha > 8` count, over the whole rig. */
-  const measureBox = (r: Raster): { x0: number; y0: number; x1: number; y1: number; opaque: number } => {
-    let x0 = W;
-    let y0 = H;
-    let x1 = -1;
-    let y1 = -1;
-    let opaque = 0;
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const a = r.data[(y * W + x) * 4 + 3];
-        if (a > OPAQUE_ALPHA_ABOVE) opaque++;
-        if (a > 0) {
-          if (x < x0) x0 = x;
-          if (x > x1) x1 = x;
-          if (y < y0) y0 = y;
-          if (y > y1) y1 = y;
-        }
-      }
-    }
-    return { x0, y0, x1, y1, opaque };
-  };
   const buildSource = (name: string, run: Run, tag: string, pi: number): Built | null => {
     const key = `${run}:${tag}`;
     const src = rig.get(key) as Raster;
@@ -1073,17 +961,6 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   // in the part. The polygons of one part are disjoint (refused above), so
   // each pixel goes to exactly one piece, and the counts printed are taken
   // here, before steps 4b and 5.
-  const count = (m: Mask | null, region: Mask): number => {
-    if (m === null) return 0;
-    let n = 0;
-    for (let p = 0; p < W * H; p++) if (m.data[p] === 1 && region.data[p] === 1) n++;
-    return n;
-  };
-  const opaqueOf = (r: Raster): number => {
-    let n = 0;
-    for (let p = 0; p < W * H; p++) if (r.data[p * 4 + 3] > OPAQUE_ALPHA_ABOVE) n++;
-    return n;
-  };
   const mergedIn = (b: Built, region: Mask): number => count(b.trace.lastSel ?? null, region) + count(b.trace.lastRing ?? null, region);
   const pieces: Array<Built | null> = cuts.map(() => null);
   const cutCounts: CutCount[] = [];
