@@ -3,6 +3,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { writeProposeFixture as writeFixture } from '../../fixtures/propose.ts';
+import { parseDepthRecipe } from '../../src/depthworkflow.ts';
+import { PartsError } from '../../src/errors.ts';
 import { readParts } from '../../src/parts.ts';
 import { readPng } from '../../src/raster/index.ts';
 import { runDepthMapChecks } from '../../tools/check_depthmaps.ts';
@@ -232,6 +234,31 @@ function runDepthArrayChecks(
 function runDepthMapSuite(runCli: RunCli, failLine: FailLine, writeProposeFixture: typeof writeFixture): number {
   section('depth-maps: numeric provider maps and analytic normals');
   const { say, bad } = counter();
+  const part = { map: 'a.json', source: 'depth', frame: 'part', group: 'head', median: 0, relief: 1 };
+  const recipe = {
+    spec: 'rig-parts-depth/1', prepare: { longSide: 1, paddingFraction: 0, padding: 0 },
+    groups: { head: { near: 'white', zScale: 1, pivot: 0, unitDepths: { ['__proto__']: 2 } } },
+    parts: { a: part, ['__proto__']: part }, clear: [],
+  };
+  const parsed = parseDepthRecipe(recipe);
+  function refusal(raw: unknown): string {
+    try { parseDepthRecipe(raw); }
+    catch (err) {
+      if (!(err instanceof PartsError)) throw err;
+      return err.problems[0].code;
+    }
+    return 'accepted';
+  }
+  const observed = [
+    refusal(Object.create(recipe)),
+    refusal({ ...recipe, clear: Array(1) }),
+    refusal({ ...recipe, place: { map: 'a.json', near: 'white', anchor: 'a', scale: 1, round: Array(1) } }),
+    refusal({ ...recipe, parts: { a: { ...part, median: { toString: 0 } } } }),
+  ];
+  say('DMP1821_RECIPE_OWN_FIELDS',
+    Object.hasOwn(parsed.parts, '__proto__') && parsed.groups.head.unitDepths?.['__proto__'] === 2 &&
+      observed.join() === 'DEPTH_RECIPE,DEPTH_RECIPE,DEPTH_PLACE_ROUND,DEPTH_RECIPE_NUMBER',
+    observed.join(), 'Own names survive, inherited fields, sparse lists and a non-coercible median each get a named refusal.');
   const dir = temp('depth-maps');
   try {
     runDepthMapChecks(dir, (name, ok, detail) => say(name, ok, detail, 'Independent synthetic controls; private reproduction and visual acceptance are separate.'));

@@ -239,6 +239,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/cloth-targets.json', suites: ['tree', 'propose'], why: 'cloth targets JSON owned by check_cloth_targets in tree' },
   { pattern: 'src/clothconfig.ts', suites: ['propose', 'config', 'tree'], why: 'cloth recipe config parser' },
   { pattern: 'src/cloth.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
+  { pattern: 'src/cloth-geometry.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
+  { pattern: 'src/cloth-hair.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
+  { pattern: 'src/cloth-tail.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
 
   { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
   { pattern: 'src/parts-records.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'limb, pad and recomposite record validation and key order' },
@@ -360,6 +363,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/modelarray.ts', suites: ['depth-maps', 'tree'], why: 'depth-map NumPy decoder and pooling owned by depth-maps' },
   { pattern: 'src/depthsheets.ts', suites: ['depth-maps', 'layers-wrapper', 'rig', 'comfy', 'tree'], why: 'depth contact sheet generator owned by depth-maps, layers-wrapper, rig, comfy' },
   { pattern: 'src/depthworkflow.ts', suites: ['depth-maps', 'rig', 'tree'], jobs: ['expected-files'], why: 'depth authoring workflows and the public recorded depth-apply chain' },
+  { pattern: 'src/depthworkflow-recipe.ts', suites: ['depth-maps', 'rig', 'tree'], jobs: ['expected-files'], why: 'depth authoring workflows and the public recorded depth-apply chain' },
+  { pattern: 'src/depthworkflow-placement.ts', suites: ['depth-maps', 'rig', 'tree'], jobs: ['expected-files'], why: 'depth authoring workflows and the public recorded depth-apply chain' },
   { pattern: 'src/setfocus.ts', suites: ['alternate-tips', 'rig', 'config', 'parts', 'tree'], why: 'set focus metadata owned by alternate-tips' },
 
   { pattern: 'src/remesh-api.ts', suites: ['remesh', 'tree'], why: 'public Bun remesh API subpath (TY41 in tree, remesh suite)' },
