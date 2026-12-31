@@ -1,5 +1,5 @@
 import fs, {
-  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync,
+  cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync,
   symlinkSync, writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -18,10 +18,12 @@ import {
   HEM_PLAN, hemPainting, HEAD_LAYERS, LANDSCAPE_EXPECTED_PARTS, LANDSCAPE_FULL_LAYERS,
   landscapePainting, PLAN, writeAssembleFixture,
 } from '../../fixtures/assemble_fixture.ts';
-import { artifactPaths, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT } from '../../src/build.ts';
+import { scaleAlternateSkeleton } from '../../src/build-alternate-pose.ts';
+import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
+import { artifactPaths, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP } from '../../src/build.ts';
 import { assemble, sourceInRig } from '../../src/assemble.ts';
 import {
-  BUILD_REPORT_FILE, findRigc, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, rigcRunnerAt,
+  BUILD_REPORT_FILE, findRigc, type PackLine, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, rigcRunnerAt,
   SEAM_DIR, SOURCE_LINE, STILL_DIR,
 } from '../../src/check.ts';
 import { buildHeaderProblem } from '../../tools/atlas_population.ts';
@@ -661,6 +663,23 @@ export function runBuildSuite({
       'issue #28 item 3: two attempts passed parts/ itself before the tool said anything useful; the refusal and the help now say the same sentence, and the refusal points at the parent that holds parts.json',
     );
 
+    const points = Object.fromEntries(KEYPOINT_NAMES.map(key => [key, [1, 2]]));
+    const skeleton = { width: 4, height: 4, points };
+    const key = KEYPOINT_NAMES[0];
+    const scaled = scaleAlternateSkeleton(skeleton, [8, 12]);
+    const badSkeletons = [
+      { ...skeleton, width: JSON.parse('1e999') },
+      { ...skeleton, height: Number.MIN_VALUE },
+      { ...skeleton, points: Object.create(points) },
+      ...[null, '1', NaN, Infinity, -Infinity, Number.MAX_VALUE].map(x => ({ ...skeleton, points: { ...points, [key]: [x, 2] } })),
+    ];
+    say(
+      'BU1829_ALTERNATE_SKELETON_FINITE_COORDINATES',
+      scaled?.[key][0] === 2 && scaled[key][1] === 6 && badSkeletons.every(raw => scaleAlternateSkeleton(raw, [8, 12]) === null),
+      `scaled first point ${JSON.stringify(scaled?.[key])}, ${badSkeletons.length} invalid skeletons`,
+      'alternate points must be declared finite numbers and remain finite when scaled to the rig',
+    );
+
     // The artifact beside rigc's model document (rig-c writes skeleton.model.json since 1.6): three paths, the
     // document not counted as a second skeleton; a second skeleton JSON beside it is still refused naming both.
     const art = join(dir, 'artifact');
@@ -668,7 +687,11 @@ export function runBuildSuite({
     for (const f of ['skeleton.json', 'skeleton.atlas', 'skeleton.png', RIGC_MODEL_DOCUMENT]) writeFileSync(join(art, f), '');
     const artPack = parsePackLines(['  ..    pack: skeleton.png 4x4, 1 region(s), 50.0% covered, padding 2, page edges free']);
     const withModel = artifactPaths(art, artPack).map((a) => relative(art, a));
-    for (const [file, role] of [['skeleton.json', 'skeleton JSON'], ['skeleton.atlas', 'atlas'], ['skeleton.png', 'packed page']]) {
+    for (const [file, role, detail] of [
+      ['skeleton.json', 'skeleton JSON', `holds 0 .json file(s) []; the packed build writes exactly one besides rigc's ${RIGC_MODEL_DOCUMENT} and ${RIGC_RUN_STAMP}`],
+      ['skeleton.atlas', 'atlas', 'holds 0 .atlas file(s) []; the packed build writes exactly one'],
+      ['skeleton.png', 'packed page', 'the pack line names skeleton.png, which is not on disk'],
+    ]) {
       const path = join(art, file);
       rmSync(path);
       mkdirSync(path);
@@ -679,7 +702,8 @@ export function runBuildSuite({
       say(
         `BU1799_DIRECTORY_CANNOT_REPLACE_${file.split('.')[1].toUpperCase()}`,
         refused?.problems.length === 1 && refused.problems[0].code === 'BUILD_ARTIFACT_PRESENT' &&
-          refused.problems[0].object === `${art} ${role}` && restored.join(',') === 'skeleton.json,skeleton.atlas,skeleton.png',
+          refused.problems[0].object === `${art} ${role}` && refused.problems[0].detail === detail &&
+          restored.join(',') === 'skeleton.json,skeleton.atlas,skeleton.png',
         `${file} as a directory -> ${codes(refused)}; restored files -> ${restored.join(', ')}`,
         'an entry with the expected spelling must also be a file before build reports the packed artifact',
       );
@@ -695,6 +719,79 @@ export function runBuildSuite({
         twoJson.problems[0].detail.startsWith('holds 2 .json file(s) [other.json, skeleton.json]'),
       `with ${RIGC_MODEL_DOCUMENT} beside: ${withModel.join(', ')}; with other.json beside too: ${codes(twoJson)} — ${twoJson?.problems[0]?.detail ?? ''}`,
       `rig-c writes ${RIGC_MODEL_DOCUMENT} after the same gate as the pair, and the artifact stage refused every green build as holding two skeleton JSON files; the document is named and set aside, and nothing else is`,
+    );
+    rmSync(join(art, 'other.json'));
+    const firstPage = artPack[0];
+    const secondPage = { ...firstPage, page: 'z-page.png' };
+    writeFileSync(join(art, secondPage.page), '');
+    const multiPage = artifactPaths(art, [secondPage, firstPage]).map(path => relative(art, path));
+    const sparsePack = [firstPage];
+    sparsePack.length = 2;
+    const inheritedIndex = [firstPage];
+    inheritedIndex.length = 2;
+    Object.setPrototypeOf(inheritedIndex, Object.assign(Object.create(Array.prototype), { 1: secondPage }));
+    const inheritedPage: unknown = Object.create({ page: secondPage.page });
+    const malformedPacks: ReadonlyArray<readonly [string, readonly unknown[], number]> = [
+      ['SPARSE_ROW', sparsePack, 1],
+      ['NULL_ROW', [firstPage, null], 1],
+      ['NULL_PAGE', [{ ...firstPage, page: null }], 0],
+      ['INHERITED_ROW', inheritedIndex, 1],
+      ['INHERITED_PAGE', [inheritedPage], 0],
+    ];
+    for (const [kind, pack, index] of malformedPacks) {
+      const refused = refusals(() => artifactPaths(art, pack as readonly PackLine[]));
+      const problem = refused?.problems[0];
+      say(
+        `BU1829_PACK_${kind}_IS_REFUSED`,
+        refused?.problems.length === 1 && problem?.code === 'BUILD_ARTIFACT_PRESENT' &&
+          problem.object === `${art} packed page` && problem.detail.includes(`pack[${index}].page`),
+        `${kind}: ${codes(refused)} — ${problem?.detail ?? ''}`,
+        'every row must exist in the pack array itself and carry its own page filename',
+      );
+    }
+    const missingPage = refusals(() => artifactPaths(art, [{ ...firstPage, page: 'missing.png' }]));
+    say(
+      'BU1829_PACK_PAGE_ORDER_AND_MISSING_FILE_DETAIL',
+      multiPage.join(',') === 'skeleton.json,skeleton.atlas,z-page.png,skeleton.png' &&
+        missingPage?.problems.length === 1 && missingPage.problems[0].code === 'BUILD_ARTIFACT_PRESENT' &&
+        missingPage.problems[0].object === `${art} packed page` &&
+        missingPage.problems[0].detail === 'the pack line names missing.png, which is not on disk',
+      `two pages: ${multiPage.join(', ')}; missing page: ${missingPage?.problems[0]?.detail ?? ''}`,
+      'distinct pages keep pack order and an absent filename keeps its artifact refusal detail',
+    );
+    const pageAlias = 'page-alias.png';
+    const atlasAlias = 'atlas-alias.png';
+    linkSync(join(art, firstPage.page), join(art, pageAlias));
+    linkSync(join(art, 'skeleton.atlas'), join(art, atlasAlias));
+    const aliasedPacks: ReadonlyArray<readonly [string, readonly PackLine[], string]> = [
+      ['REPEATED_PAGE', [firstPage, firstPage], `pack[0] "${firstPage.page}"`],
+      ['SKELETON_AS_PAGE', [{ ...firstPage, page: 'skeleton.json' }], 'the skeleton JSON "skeleton.json"'],
+      ['ATLAS_AS_PAGE', [{ ...firstPage, page: 'skeleton.atlas' }], 'the atlas "skeleton.atlas"'],
+      ['LINK_TO_PAGE', [firstPage, { ...firstPage, page: pageAlias }], `pack[0] "${firstPage.page}"`],
+      ['LINK_TO_ATLAS', [{ ...firstPage, page: atlasAlias }], 'the atlas "skeleton.atlas"'],
+    ];
+    for (const [kind, pack, owner] of aliasedPacks) {
+      const refused = refusals(() => artifactPaths(art, pack));
+      const problem = refused?.problems[0];
+      say(
+        `BU1829_PACK_${kind}_IS_REFUSED`,
+        refused?.problems.length === 1 && problem?.code === 'BUILD_ARTIFACT_PRESENT' &&
+          problem.object === `${art} packed page` && problem.detail.includes(`shares the same file as ${owner}`),
+        `${kind}: ${codes(refused)} — ${problem?.detail ?? ''}`,
+        'each reported artifact must identify a different file on disk',
+      );
+    }
+    rmSync(join(art, 'skeleton.atlas'));
+    linkSync(join(art, 'skeleton.json'), join(art, 'skeleton.atlas'));
+    const sharedAtlas = refusals(() => artifactPaths(art, artPack));
+    const sharedAtlasProblem = sharedAtlas?.problems[0];
+    say(
+      'BU1829_PACK_ATLAS_SHARING_SKELETON_FILE_IS_REFUSED',
+      sharedAtlas?.problems.length === 1 && sharedAtlasProblem?.code === 'BUILD_ARTIFACT_PRESENT' &&
+        sharedAtlasProblem.object === `${art} atlas` &&
+        sharedAtlasProblem.detail.includes('shares the same file as the skeleton JSON "skeleton.json"'),
+      `linked atlas: ${codes(sharedAtlas)} — ${sharedAtlasProblem?.detail ?? ''}`,
+      'the atlas and skeleton are separate artifacts even when their names use different extensions',
     );
 
     const { skirtBox, reqFile, hang } = runBuildRequirementsCases({
