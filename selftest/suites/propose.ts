@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CLOTH_PARTS, CLOTH_RIG, clothRecipe } from '../../fixtures/cloth.ts';
 import { C, writeRun } from '../../fixtures/assemble_fixture.ts';
 import { runHeadCropPreflightChecks } from '../../fixtures/head_crop_preflight_checks.ts';
 import {
@@ -234,6 +235,40 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
     writeProposeFixture(dir);
     const P = readPartSet(dir);
     const prop = propose(P);
+    const clothDir = join(dir, 'draft-input');
+    writeProposeFixture(clothDir, CLOTH_PARTS, CLOTH_RIG);
+    const clothSet = readPartSet(clothDir);
+    const draftClothInput = (recipes: ReturnType<typeof clothRecipe>, parts = clothSet) => propose(parts, undefined, null, DEFAULT_GRID_RULE, recipes);
+    const positive = draftClothInput(clothRecipe());
+    for (const [tag, name] of [['bottomwear', 'skirt'], ['back hair', 'hair_back']] as const) {
+      const results: string[] = [];
+      for (const patch of [
+        { wind: [NaN, 1] }, { gravity: [0, Infinity] }, { wind: [-Infinity, 2] }, { wind: [0, JSON.parse('1e999')] },
+        { gravity: new Array<number>(2) }, { wind: undefined }, { parts: 4 }, { parts: [name, name] }, { part: [name], parts: [name] },
+      ]) {
+        const recipes = clothRecipe();
+        Object.assign(recipes[tag]!, patch);
+        results.push(refusals(() => draftClothInput(recipes))?.problems[0].code ?? 'returned');
+      }
+      const inherited = clothRecipe();
+      const { wind, ...fields } = inherited[tag]!;
+      inherited[tag] = Object.assign(Object.create({ wind }), fields);
+      const error = refusals(() => draftClothInput(inherited));
+      say(tag === 'bottomwear' ? 'PR1837_SKIRT_RECIPE_INPUTS' : 'PR1837_HAIR_RECIPE_INPUTS',
+        positive.meshes[name] !== undefined && results.slice(0, 7).every(code => code === 'CONFIG_FIELD_TYPE') &&
+        results.slice(7).every(code => code === 'CONFIG_CLOTH_PARTS_UNIQUE') &&
+        error?.problems[0].object === `config.cloth."${tag}".wind` && error.problems[0].code === 'CONFIG_FIELD_TYPE',
+        `${tag}: ${results.join(', ')}, inherited wind ${codes(error)}`,
+        'direct recipes need own finite response pairs and a single list of distinct part names');
+    }
+    const boxes = [{ h: 0 }, { x: 1000000 }].map(patch => {
+      const parts = readPartSet(clothDir);
+      Object.assign(parts.recs.find(p => p.name === 'skirt')!, patch);
+      return refusals(() => draftClothInput(clothRecipe(), parts))?.problems[0];
+    });
+    say('PR1837_SKIRT_BOX_BEFORE_COLUMN_WALK',
+      positive.meshes.skirt !== undefined && boxes.every(p => p?.code === 'PARTS_BOX_INSIDE_RIG' && p.object === 'part "skirt"'),
+      boxes.map(p => p?.code ?? 'returned').join(', '), 'a skirt needs a non-empty box inside the rig before walking its columns');
     const { bones: inheritedBones, ...ownSections } = prop;
     const inheritedProposal = Object.assign(Object.create({ bones: inheritedBones }) as Proposal, ownSections);
     const absent = refusals(() => checkProposal(P, inheritedProposal));
