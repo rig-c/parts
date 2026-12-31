@@ -478,6 +478,15 @@ export function runMeshDraftSuite(
     // MD07 — the figure's rules by hand, and the candidate's fields.
     const rules7 = figureRules(draftParts());
     const box = draftParts().parts[0];
+    const malformed = [
+      new Array<typeof box>(1), [Object.create(box) as typeof box],
+      [Object.assign({}, box, { y: '0' }) as unknown as typeof box], [box, { ...box, h: 0 }],
+    ].map(parts => figureRules({ parts }));
+    const missingParts = figureRules({} as ReturnType<typeof draftParts>);
+    say('MD1835_BOX_FIELDS', !('code' in rules7) && 'code' in missingParts && missingParts.code === 'MESH_DRAFT_FIGURE' && malformed.every(r =>
+      'code' in r && r.code === 'MESH_DRAFT_FIGURE' && r.object.startsWith('parts.json')),
+    JSON.stringify(malformed), 'The figure union requires a dense list of boxes with their own numeric extents.');
+
     const invalid = [{ ...box, y: NaN }, { ...box, h: Infinity }].map(part => figureRules({ parts: [part] }));
     say('MD1809_FINITE_FIGURE', !('code' in rules7) && invalid.every(r => 'code' in r && r.code === 'MESH_DRAFT_FIGURE' && r.detail.includes('finite height')),
       JSON.stringify(invalid), 'A non-finite extent cannot define a figure grid or a tolerance.');
