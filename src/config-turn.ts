@@ -1,3 +1,4 @@
+import { checkFaceFractions } from './turn-face-fractions.ts';
 import {
   BODYSHIFT_BONE,
   BODY_TURN_ROLES,
@@ -5,11 +6,8 @@ import {
   BODY_YAW_DIAL_BONE,
   EAR_DEPTH_RANGE,
   FACESHIFT_BONE,
-  FACE_DEFORM_FRACTIONS,
-  FACE_DEFORM_RANGES,
   FACE_RATED_PITCH_BAND,
   FACE_RATED_YAW_BAND,
-  type FaceDeformKey,
   PITCH_DIAL_BONE,
   REAR_SHIFT_BONE,
   TURN_BONE,
@@ -19,7 +17,7 @@ import {
   turnSurfaceBone,
   turnUnitBone,
 } from './turn.ts';
-import { isRecordKey, DOORS, type Json, type Check, show, isPlainObject } from './config-check.ts';
+import { isRecordKey, type Json, type Check, show, isPlainObject } from './config-check.ts';
 import { DEFAULT_BUST_BONE_R, DEFAULT_BUST_BONE_L, type AnimationsFrom } from './config-model.ts';
 
 /** The parts `meshes` and `regions` attach, read off whatever they hold; `turn.depths` may name only these. */
@@ -719,35 +717,7 @@ export function checkTurn(
       c.fail('CONFIG_FIELD_TYPE', `${at}.band`, `is ${show(b)}; a positive yaw number or {yaw, pitch} is required`);
     }
   }
-  if ('deform' in o) {
-    const df = o.deform;
-    if (!isPlainObject(df)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.deform`, `is ${show(df)}; an object of face deform key -> per-degree fraction is required`);
-    } else {
-      const known = Object.keys(FACE_DEFORM_FRACTIONS);
-      for (const [key, val] of Object.entries(df)) {
-        if (isRecordKey(key)) continue;
-        if (key === 'note' || key.endsWith('_note')) {
-          if (typeof val !== 'string') c.fail('CONFIG_FIELD_TYPE', `${at}.deform.${key}`, `is ${show(val)}; an annotation is a string`);
-          continue;
-        }
-        if (!Object.hasOwn(FACE_DEFORM_FRACTIONS, key)) {
-          c.fail('CONFIG_KEY_KNOWN', `${at}.deform.${key}`, `is not a known face deform fraction; expected one of ${known.join(', ')} — ${DOORS}`);
-          continue;
-        }
-        if (c.number(`${at}.deform.${key}`, val)) {
-          const [lo, hi] = FACE_DEFORM_RANGES[key as FaceDeformKey];
-          if (val < lo || val > hi) {
-            c.fail(
-              'CONFIG_TURN_DEFORM_RANGE',
-              `${at}.deform.${key}`,
-              `is ${val}; a per-degree fraction in [${lo}, ${hi}] is required (default ${FACE_DEFORM_FRACTIONS[key as FaceDeformKey]})`,
-            );
-          }
-        }
-      }
-    }
-  }
+  if ('deform' in o) checkFaceFractions(c, o.deform, at);
   if (!hasRoles && pivot !== null && depthsOk) {
     const nearest = turnNearest(depths);
     if (nearest !== null && !(pivot > nearest.depth)) {
