@@ -57,10 +57,10 @@ import { bindOccluderPlates, occluderStageWarnings, readOccluderInputs } from '.
 import { PLATE_RECEIPT_FILE, type PlateReceipt, verifyPlateReceipt } from './plate.ts';
 import { readSourceDepth } from './depthsheets.ts';
 import { orderedBaseAnchor } from './baseanchor.ts';
-import { alternateLayerSources, alternateLayerIslands, alternateLayerOthers } from './alternatelayers.ts';
+import { alternateLayerIslands, alternateLayerOthers } from './alternatelayers.ts';
 import { setFocusProblems } from './setfocus.ts';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { makeOutDir } from './outputpaths.ts';
 import { assemble, type AssembleResult, boxOf, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, sourceInRig, projectedStageFields, stageFields, uncoveredLine, underBox } from './assemble.ts';
@@ -69,23 +69,21 @@ import { residualClause } from './autoenvelope.ts';
 import { type AutoMotionCase, motionClause } from './automotion.ts';
 import { finalVerdict, type MultiIntervalRow, readingText, type ReplayRow, roleReadings, rolesProblem, splitSchedule } from './autoreplay.ts';
 import { inputFileRecord, type InputFileRecord, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, rigcRanClause, type RigcRunner } from './check.ts';
-import { type Cut, type Extend, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig, type Patch, type PlanEntry } from './config.ts';
+import { type Cut, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig } from './config.ts';
 import { failLine, foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { editedConfigImages, editedRunImages, missingReceipts, readEditorReceipts } from './editreceipt.ts';
 import { untracedPartSources } from './partsource.ts';
 import { withAnimations } from './motion.ts';
 import { type PaletteError } from './palette.ts';
-import { placeBoneEntriesForSkeleton, poseBoneEntriesForDrawn, REGISTER_OFFSET_BAR, REGISTER_SCALE_BAR, registeredWithinBar, registerSkeleton, SKELETON_LIMB_BONES, skeletonDrawnLength, skeletonLimbJoints } from './limbs.ts';
 import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, tagOf, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
 import { verifyReplacementRecord } from './replaceparts.ts';
 import { type Mask, type Raster } from './raster/types.ts';
 import { pinholesRequired, readRequirements } from './requirements.ts';
 import { buildRig, DEFAULT_IDLE_KEYS, rebindRigMotion, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
-import { KEYPOINT_NAMES, type KeypointName, type PosePoints } from './skeleton.ts';
+import type { PosePoints } from './skeleton.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
 import { BODY_TURN_ANIM } from './turn.ts';
-import { pyRound } from './round.ts';
 import { LAYOUT_FILE, layoutCompanion, refreshLimbLayout } from './limblayout.ts';
 import { type GateRun, gateThroughRigc, ctlRemedies, contourBodyTurnRemedies, type MotionGateRun, motionGates, withMotion, replaySearch, RIGC_MODEL_DOCUMENT, modelAt } from './build-gates.ts';
 import { checkStage } from './build-check.ts';
@@ -93,8 +91,11 @@ import { strayClause, packLines, faceAxisLine, turnLine } from './build-lines.ts
 import { leadInFrames, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, runLoopStage } from './build-loop.ts';
 import { type AssembleWrapperReadings, measuredPartsRoute, readCaps, readRuns, readSource, sourceCoverSet, verifyUnderPlateMasks } from './build-sources.ts';
 import { frontOrdered, otherLimbsOf } from './build-subsets.ts';
+import { mergeAlternateInputs, remapAlternateDraw, selectAlternatePlan } from './build-alternate-plan.ts';
+import { placeAlternatePose, scaleAlternateSkeleton, scaleAlternateTips } from './build-alternate-pose.ts';
+import { packedArtifactNames } from './build-artifact-names.ts';
 import { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
-import type { AlternateCliInput, AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, RigStageInput } from './build-inputs.ts';
+import type { AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, RigStageInput } from './build-inputs.ts';
 import { type BuildRequirements, buildRequirements, refuseUnnamedAssemblyRequirements } from './build-requirements.ts';
 
 export { type GateRun, REFERENCE_BUILD_ARGS, REFERENCE_BUILD_LABEL, gateThroughRigc, ctlRemedies, RIG_CONTOUR_BODY_TURN_WINDING, contourBodyTurnRemedies, type MotionGateRun, stimulusTexts, motionGates, withMotion, type ReplaySearchRun, replaySearch, RIGC_MODEL_DOCUMENT } from './build-gates.ts';
@@ -347,66 +348,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
 
   // Issue #454: alternate painting sets, assembled before any file is written.
   const configDir = dirname(resolve(input.config));
-  const cfgAlts = cfg.assemble.alternates ?? [];
-  const cliByName = new Map<string, AlternateCliInput>();
-  const cliIndexByName = new Map<string, number>();
-  cliAlts.forEach((a, idx) => {
-    cliByName.set(a.name, a);
-    cliIndexByName.set(a.name, idx);
-  });
-  const mergedAlts: Array<{
-    name: string;
-    cliIndex?: number;
-    base_anchor?: NonNullable<typeof cfg.assemble.alternates>[number]['base_anchor'];
-    at: string;
-    source?: string;
-    full?: string;
-    head?: string;
-    parts?: string[];
-    layers?: Record<string, string>;
-    hides?: string[];
-    head_box?: [number, number, number, number];
-    cuts?: Cut[];
-    skeleton?: string;
-    anchor?: NonNullable<typeof cfg.assemble.alternates>[number]['anchor'];
-    drawn?: Record<string, number>;
-    tips?: Record<string, [number, number]>;
-    focus?: [number, number];
-    front?: string[];
-  }> = cfgAlts.map((a, i) => {
-    const cli = cliByName.get(a.name);
-    if (cli !== undefined) cliByName.delete(a.name);
-    return {
-      name: a.name,
-      ...(cli === undefined ? {} : { cliIndex: cliIndexByName.get(cli.name) }),
-      base_anchor: a.base_anchor,
-      at: `config.assemble.alternates[${i}] (set "${a.name}")`,
-      source: cli?.source ?? (a.source === undefined ? undefined : resolve(configDir, a.source)),
-      full: cli?.full ?? (a.full === undefined ? undefined : resolve(configDir, a.full)),
-      head: cli !== undefined ? cli.head : a.head === undefined ? undefined : resolve(configDir, a.head),
-      parts: a.parts,
-      layers: a.layers,
-      hides: a.hides,
-      head_box: a.head_box,
-      cuts: a.cuts,
-      skeleton: a.skeleton === undefined ? undefined : resolve(configDir, a.skeleton),
-      anchor: a.anchor,
-      drawn: a.drawn,
-      tips: a.tips,
-      focus: a.focus,
-      front: a.front,
-    };
-  });
-  for (const cli of cliByName.values()) {
-    mergedAlts.push({
-      name: cli.name,
-      cliIndex: cliIndexByName.get(cli.name),
-      at: `--alt ${cli.name}`,
-      source: cli.source,
-      full: cli.full,
-      head: cli.head,
-    });
-  }
+  const mergedAlts = mergeAlternateInputs(cfg.assemble.alternates ?? [], cliAlts, configDir);
 
   const scopedYield = typeof fields.yieldRefused === 'object' ? fields.yieldRefused : [];
   const yieldedParts = new Set(result.yieldReadings?.filter(row => row.yielded > 0).map(row => row.part));
@@ -463,25 +405,14 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       }
       try {
         const rawSkel: unknown = JSON.parse(readFileSync(alt.skeleton, 'utf8'));
-        const skObj = typeof rawSkel === 'object' && rawSkel !== null && !Array.isArray(rawSkel) ? (rawSkel as Record<string, unknown>) : null;
-        const sw = skObj !== null && typeof skObj.width === 'number' && skObj.width > 0 ? skObj.width : null;
-        const sh = skObj !== null && typeof skObj.height === 'number' && skObj.height > 0 ? skObj.height : null;
-        const spts = skObj !== null && typeof skObj.points === 'object' && skObj.points !== null && !Array.isArray(skObj.points) ? (skObj.points as Record<string, unknown>) : null;
-        if (sw === null || sh === null || spts === null || KEYPOINT_NAMES.some((k) => !Array.isArray(spts[k]) || (spts[k] as unknown[]).length !== 2)) {
+        const scaled = scaleAlternateSkeleton(rawSkel, result.parts.rig_size);
+        if (scaled === null) {
           altProblems.push({
             code: 'ASSEMBLE_ALT_SKELETON',
             object: `${alt.skeleton} (alternate set "${alt.name}")`,
             detail: 'must hold {"width": W, "height": H, "points": {…the 18 body-18 keypoints}}',
           });
           continue;
-        }
-        const [rW, rH] = result.parts.rig_size;
-        const sx = rW / sw;
-        const sy = rH / sh;
-        const scaled = {} as Record<KeypointName, readonly [number, number]>;
-        for (const k of KEYPOINT_NAMES) {
-          const [px, py] = spts[k] as [number, number];
-          scaled[k] = [pyRound(px * sx, 6), pyRound(py * sy, 6)];
         }
         altSkeleton = scaled;
       } catch (err) {
@@ -515,46 +446,10 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       delete wrapperReadings.route;
     }
     altProblems.push(...missingReceipts(receipts, [...editedRunImages(altRuns, `alternate set "${alt.name}" `), ...editedConfigImages(input.config, alt.cuts ?? [], undefined, `${alt.at}.cuts`)]));
-    const hidesSet = new Set(alt.hides ?? []);
-    const declaredSlots = alt.parts !== undefined ? alt.parts.filter((p) => !hidesSet.has(p)) : baseSlots.filter((p) => !hidesSet.has(p));
-    const coveredSet = new Set(declaredSlots);
-    const generatedBands: string[] = [];
-    for (const limb of Object.values(fields.limbs ?? {})) if (limb.segments.every((sg) => coveredSet.has(sg.part))) {
-      for (const sg of limb.segments) if (sg.hybrid !== undefined) { coveredSet.add(sg.hybrid.part); generatedBands.push(sg.hybrid.part); }
-    }
-    let rawCuts = alt.cuts !== undefined ? alt.cuts : fields.cuts.filter((c) => coveredSet.has(c.into) && coveredSet.has(c.from)).map((c) => ({ ...c, under: undefined }));
-    let altLimbs: Record<string, AssemblyLimb> = {};
-    if (fields.limbs !== undefined) {
-      for (const [ln, limb] of Object.entries(fields.limbs)) {
-        if (limb.segments.every((sg) => coveredSet.has(sg.part))) {
-          altLimbs[ln] = { ...limb, segments: limb.segments.map((sg) => ({ ...sg, cap: undefined })) };
-        }
-      }
-    }
-    const neededPlan = new Set<string>();
-    for (const [name] of fields.plan) {
-      if (
-        coveredSet.has(name) ||
-        rawCuts.some((c) => c.from === name) ||
-        Object.values(altLimbs).some((l) => l.segments.some((sg) => sg.from === name))
-      ) {
-        neededPlan.add(name);
-      }
-    }
-    let altPlan: PlanEntry[] = fields.plan
-      .filter(([name]) => neededPlan.has(name))
-      .map(([name, run, tag]): PlanEntry => (altRuns.single ? [name, 'full', tag] : [name, run, tag]));
-    const originalAltLimbs = altLimbs;
-    const selectedLayers = alternateLayerSources(altPlan, rawCuts, altLimbs, coveredSet, alt.layers);
-    altPlan = selectedLayers.plan;
-    rawCuts = selectedLayers.cuts;
-    altLimbs = selectedLayers.limbs;
+    const { hidesSet, coveredSet, generatedBands, originalAltLimbs, selectedLayers, selectedCutLayers } =
+      selectAlternatePlan(alt, fields, baseSlots, altRuns.single);
+    const { plan: altPlan, limbs: altLimbs } = selectedLayers;
     let missingLayer = false;
-    const selectedCutLayers: PlanEntry[] = rawCuts.flatMap(c => {
-      const tag = selectedLayers.cutLayers.get(c.into);
-      const parent = altPlan.find(([name]) => name === c.from);
-      return tag === undefined || parent === undefined ? [] : [[c.into, parent[1], tag]];
-    });
     for (const [name, run, tag] of [...altPlan, ...selectedCutLayers]) {
       const l = altRuns[run].layers.find((x) => x.name === tag);
       if (l === undefined || l.opaquePx === 0) {
@@ -567,25 +462,10 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       }
     }
     if (missingLayer) continue;
-    const altPlanNames = new Set(altPlan.map((e) => e[0]));
-    const remapDraw = (d: Patch['draw']): Patch['draw'] => {
-      if (typeof d !== 'object') return d;
-      if (altPlanNames.has(d.before)) return d;
-      const baseIdx = fields.plan.findIndex((e) => e[0] === d.before);
-      for (let i = Math.max(0, baseIdx); i < fields.plan.length; i++) {
-        if (altPlanNames.has(fields.plan[i][0])) return { before: fields.plan[i][0] };
-      }
-      return 'front';
-    };
-    const altExtend: Extend[] = altRuns.single ? [] : fields.extend.filter((e) => altPlanNames.has(e.part));
-    const altPatches: Patch[] = fields.patches.filter((p) => coveredSet.has(p.name)).map((p) => ({ ...p, draw: remapDraw(p.draw) }));
-    const altCuts: Cut[] = rawCuts.map((c) => ({ ...c, draw: remapDraw(c.draw) }));
+    const { altPlanNames, altExtend, altPatches, altCuts } = remapAlternateDraw(fields, altPlan, selectedLayers.cuts, coveredSet, altRuns.single);
     const altUnderPlates: Array<OccluderPlateRecord | null> = [];
     const altUnder = alt.cuts !== undefined ? readUnders(input.config, altCuts, { sourcePath: alt.source, rigSize: result.parts.rig_size, cutsAt: `${alt.at}.cuts`, platesOut: altUnderPlates }) : altCuts.map(() => null);
     const altHeadBox = alt.head_box ?? (altRuns.single ? singleRunHeadBox(altSrc.width, altSrc.height, fields.resolution) : fields.headBox);
-    let altBones = fields.bones;
-    let altDrawnLength: Record<string, number> | undefined;
-    let altRegistration: { offset: [number, number]; scale: number } | undefined;
     // Issue #588: a subset set that names one limb side keeps, of a layer that holds more than one island, the one its joints fall on.
     const originalIslands = alt.parts === undefined || input.setIslands === 'all' ? [] : setIslandSources(fields.limbs ?? {}, originalAltLimbs);
     const altIslands = alternateLayerIslands(originalIslands, selectedLayers.groups);
@@ -594,71 +474,18 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       input.setSplit === 'connectivity'
         ? {}
         : Object.fromEntries(Object.entries(fields.limbs ?? {}).filter(([ln, l]) => !(ln in altLimbs) && l.segments.some((sg) => originalIslands.includes(sg.from))));
-    const otherBones = new Set(Object.values(otherLimbs).flatMap((l) => l.segments.map((sg) => sg.bone)));
-    // The bones the set places: by its skeleton, or by the angles it states; every other bone keeps the base's place unless an ancestor moved.
-    const setPlaced = new Set<string>();
-    if (Object.keys(altLimbs).length > 0 && fields.bones !== undefined && (altSkeleton !== undefined || alt.drawn !== undefined)) {
-      const coveredLimbBones = new Set(Object.values(altLimbs).flatMap((l) => l.segments.map((sg) => sg.bone)));
-      const limbDrawn: Record<string, number> = {};
-      const joints = altSkeleton === undefined ? [] : skeletonLimbJoints(altSkeleton);
-      if (altSkeleton !== undefined) {
-        const deg = (a: readonly [number, number], b: readonly [number, number]): number =>
-          (Math.atan2(-(b[1] - a[1]), b[0] - a[0]) * 180) / Math.PI;
-        for (const [bName, a, b] of joints) {
-          if (alt.parts === undefined || coveredLimbBones.has(bName)) limbDrawn[bName] = deg(a, b);
-        }
-      }
-      if (alt.drawn !== undefined) {
-        for (const [bName, degVal] of Object.entries(alt.drawn)) limbDrawn[bName] = degVal;
-      }
-      const placedBySkeleton = altSkeleton !== undefined && input.altPlacement !== 'angles' && SKELETON_LIMB_BONES.some(([b]) => coveredLimbBones.has(b));
-      if (placedBySkeleton && altSkeleton !== undefined) {
-        // Issue #539: the painting must sit where the base figure sits before its own joints are cut at.
-        const reg = registerSkeleton(fields.bones, altSkeleton, alt.anchor);
-        if (!reg.ok) {
-          const read = reg.anchors.map((a) => `${a.keypoint} on "${a.bone}"`).join(', ') || 'none';
-          altProblems.push({
-            code: 'ASSEMBLE_ALT_SKELETON_REGISTERED',
-            object: `${alt.skeleton} (alternate set "${alt.name}")`,
-            detail:
-              reg.missing.length > 0
-                ? `cannot be registered on the base's torso: config.bones declares no bone rooted at the torso's ${reg.missing.join(' or ')} (the shoulders r_shoulder / l_shoulder root sleeve_r0, arm_r0, sleeve_l0, arm_l0; the hips r_hip / l_hip root leg_r0, leg_l0; read: ${read}); a base that declares a bone at each end of the torso is required, or drawn in place of skeleton`
-                : `cannot be registered on the base's torso: its torso keypoints (${read}) stand on one point, so the torso has no length; a skeleton whose shoulders and hips are apart is required`,
-          });
-          continue;
-        }
-        if (!registeredWithinBar(reg)) {
-          altProblems.push({
-            code: 'ASSEMBLE_ALT_SKELETON_REGISTERED',
-            object: `${alt.skeleton} (alternate set "${alt.name}")`,
-            detail: `puts the set's torso off the base's: the painting would need offset [${reg.offset.join(', ')}] rig px and scale ${reg.scale} (p -> scale * p + offset, about the canvas origin; read on ${reg.anchors.map((a) => `${a.keypoint} = "${a.bone}"`).join(', ')}), over the bar of ${REGISTER_OFFSET_BAR} rig px and ${REGISTER_SCALE_BAR * 100} % in scale; a registered painting is required — the set's figure at the base figure's torso place and scale on the same canvas`,
-          });
-          continue;
-        }
-        altRegistration = { offset: [reg.offset[0], reg.offset[1]], scale: reg.scale };
-        altDrawnLength = skeletonDrawnLength(fields.bones, coveredLimbBones, joints);
-        // Issue #609: the other limb of a shared layer stands at the set's own keypoints too, so its segment line is the
-        // set's; the skeleton file holds them. Only its place widens: drawn and drawnLength stay the covered bones'.
-        const placed = new Set([...coveredLimbBones, ...[...otherBones].filter((b) => SKELETON_LIMB_BONES.some(([t]) => t === b))]);
-        for (const b of placed) if (SKELETON_LIMB_BONES.some(([t]) => t === b)) setPlaced.add(b);
-        altBones = placeBoneEntriesForSkeleton(fields.bones, placed, joints, limbDrawn);
-      } else {
-        altBones = poseBoneEntriesForDrawn(fields.bones, limbDrawn);
-      }
-      for (const b of Object.keys(limbDrawn)) setPlaced.add(b);
-    }
-    // Source-crop endpoints are final evidence, not angles or origin placement.
-    // Resize exactly onto the accepted raster, after skeleton/drawn placement.
-    const altTips: Record<string, [number, number]> | undefined = alt.tips === undefined ? undefined
-      : Object.fromEntries(Object.keys(alt.tips).sort().map((bone) => [bone, [
-          (alt.tips as Record<string, [number, number]>)[bone][0] * (result.parts.rig_size[0] / altSrc.width),
-          (alt.tips as Record<string, [number, number]>)[bone][1] * (result.parts.rig_size[1] / altSrc.height),
-        ] as [number, number]]));
-    const invalidTip = Object.entries(altTips ?? {}).find(([, tip]) => !tip.every(Number.isFinite));
-    if (invalidTip !== undefined) {
-      altProblems.push({ code: 'ASSEMBLE_ALT_TIP_POINT', object: `${alt.at}.tips.${invalidTip[0]}`, detail: 'does not normalize to a finite [x, y] endpoint on the accepted rig canvas' });
+    const pose = placeAlternatePose(alt, fields.bones, altLimbs, otherLimbs, altSkeleton, input.altPlacement);
+    if ('problem' in pose) {
+      altProblems.push(pose.problem);
       continue;
     }
+    const { altBones, altDrawnLength, altRegistration, setPlaced } = pose;
+    const tips = scaleAlternateTips(alt, result.parts.rig_size, [altSrc.width, altSrc.height]);
+    if ('problem' in tips) {
+      altProblems.push(tips.problem);
+      continue;
+    }
+    const { altTips } = tips;
     const altOthers = Object.keys(otherLimbs).length === 0 ? undefined : otherLimbsOf(otherLimbs, setPlaced, fields.bones ?? [], result.images, result.parts.rig_size, altSkeleton !== undefined ? 'skeleton' : alt.drawn !== undefined ? 'drawn' : 'none');
     if (altOthers !== undefined && input.setSplit === 'whole-limb') altOthers.line = 'whole-limb';
     // Issue #587: a subset set's limb part takes nothing a base part it does not replace covers at setup.
@@ -1381,22 +1208,18 @@ export interface BuildResult {
  */
 export const RIGC_RUN_STAMP = 'run.json';
 
-/** The three artifact files of a packed build, each refused by name when absent. */
+/** The skeleton, atlas and packed pages, each refused by name when absent or shared. */
 export function artifactPaths(buildDir: string, pack: readonly PackLine[]): string[] {
-  const problems: Problem[] = [];
-  const names = statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()
-    ? readdirSync(buildDir).filter(name => statSync(join(buildDir, name), { throwIfNoEntry: false })?.isFile()).sort()
-    : [];
-  const json = names.filter((n) => n.endsWith('.json') && n !== RIGC_MODEL_DOCUMENT && n !== RIGC_RUN_STAMP);
-  const atlas = names.filter((n) => n.endsWith('.atlas'));
-  if (json.length !== 1) problems.push({ code: 'BUILD_ARTIFACT_PRESENT', object: `${buildDir} skeleton JSON`, detail: `holds ${json.length} .json file(s) [${json.join(', ')}]; the packed build writes exactly one besides rigc's ${RIGC_MODEL_DOCUMENT} and ${RIGC_RUN_STAMP}` });
-  if (atlas.length !== 1) problems.push({ code: 'BUILD_ARTIFACT_PRESENT', object: `${buildDir} atlas`, detail: `holds ${atlas.length} .atlas file(s) [${atlas.join(', ')}]; the packed build writes exactly one` });
-  if (pack.length === 0) problems.push({ code: 'BUILD_ARTIFACT_PRESENT', object: `${buildDir} packed page`, detail: 'rigc printed no pack line, so no packed page is named; the build runs with --pack and must print one' });
-  for (const p of pack) {
-    if (!names.includes(p.page)) problems.push({ code: 'BUILD_ARTIFACT_PRESENT', object: `${buildDir} packed page`, detail: `the pack line names ${p.page}, which is not on disk` });
+  const files = new Map<string, string>();
+  if (statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const name of readdirSync(buildDir)) {
+      const path = join(buildDir, name);
+      const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+      // stat follows symlinks. The device and inode also identify hard links.
+      if (stat?.isFile()) files.set(name, stat.ino === 0n ? realpathSync.native(path) : `${stat.dev}:${stat.ino}`);
+    }
   }
-  if (problems.length > 0) throw new PartsError(problems);
-  return [join(buildDir, json[0]), join(buildDir, atlas[0]), ...pack.map((p) => join(buildDir, p.page))];
+  return packedArtifactNames(buildDir, files, pack, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP).map(name => join(buildDir, name));
 }
 
 /**

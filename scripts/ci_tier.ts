@@ -244,6 +244,11 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/cloth-tail.ts', suites: ['influence', 'propose', 'rig', 'tree'], why: 'cloth chain and weight generator' },
 
   { pattern: 'src/parts.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-occluders.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-provenance.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-schema.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-serialization.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
+  { pattern: 'src/parts-source-states.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'parts.json reader/writer, including both manifests of a recorded depth derivation' },
   { pattern: 'src/parts-records.ts', suites: ['parts', 'sheet', 'editor-receipts', 'part-sources', 'corpus', 'depth-maps', 'tree'], why: 'limb, pad and recomposite record validation and key order' },
   { pattern: 'src/partscheck.ts', suites: ['assemble', 'parts', 'tree'], why: 'check-parts diagnostics owned by assemble and parts' },
   { pattern: 'src/partsfiles.ts', suites: ['assemble', 'parts', 'editor-receipts', 'rig', 'build', 'check', 'depth-maps', 'tree'], jobs: ['standalone-tools'], why: 'file inventory shared by check-parts, replacement records, and the parts_input digest of run receipts' },
@@ -381,6 +386,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
   { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-alternate-plan.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-alternate-pose.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-artifact-names.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-gates.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-check.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-lines.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },

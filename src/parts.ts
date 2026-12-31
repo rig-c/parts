@@ -1,8 +1,7 @@
 import { assemblyFieldDigest, isSplitTakeMetadataField } from './assembly-reading.ts';
-import { compareRemovedRegions, editedPartReceiptProblem, orderedEditedPartReceipt, type EditedPartRemovedRegion } from './editedparts.ts';
 import { takenSourceProblems, type TakenLayerSource } from './takesource.ts';
-import { AUTOMATIC_WRITERS, provenanceAddsUp, type PixelProvenance, type CutOwnership } from './provenance.ts';
-import { baseAnchorProblems, orderedBaseAnchor, type BaseAnchor } from './baseanchor.ts';
+import type { CutOwnership, PixelProvenance } from './provenance.ts';
+import { baseAnchorProblems, type BaseAnchor } from './baseanchor.ts';
 import { REPLACEMENT_RECORD_PATH } from './replacementrecord.ts';
 import { partDepthProblems, type PartDepthReference } from './depthsheets.ts';
 /**
@@ -98,14 +97,21 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { decodePngBytes } from './raster/png.ts';
 import { foldName, type Problem, refuseIfAny } from './errors.ts';
-import { KEYPOINT_NAMES, type PosePoints } from './skeleton.ts';
-import { readLayerTag } from './tags.ts';
-import { show, LIMB_KEY, LIMB_KEYS, CAP_KEYS, SINGLE_RUN_PAD_KEYS, RECOMPOSITE_KEYS, HOLE_KEYS, checkLimbRecords, checkCap, checkSingleRunPad, checkRecomposite } from './parts-records.ts';
+import { checkOccluderGrow, checkOccluderGuard, checkOccluderPlates, checkOwnership } from './parts-occluders.ts';
+import { checkPaintingExtensionCount, checkProvenance } from './parts-provenance.ts';
+import { show, LIMB_KEY, SINGLE_RUN_PAD_KEYS, RECOMPOSITE_KEYS, HOLE_KEYS, checkLimbRecords, checkCap, checkSingleRunPad, checkRecomposite } from './parts-records.ts';
+import { COUNT_KEYS, CUT_FROM_KEY, FRINGE_KEY, PART_KEYS, readFrom, REQUIRED_KEYS, SCENE_KEYS, tagOf, VISIBILITY_KEYS } from './parts-schema.ts';
+import { serializeParts } from './parts-serialization.ts';
+import { checkSourceOverlaps, checkSourceStateMap, checkSourceVisibility, SOURCE_UNDECIDED_REASONS } from './parts-source-states.ts';
 import { recordedFocusProblems } from './setfocus.ts';
+import type { PosePoints } from './skeleton.ts';
 
+export { OCCLUDER_PLATE_KEYS, OCCLUDER_GROW_KEYS, OCCLUDER_GUARD_KEYS } from './parts-occluders.ts';
 export { SINGLE_RUN_PAD_KEYS, RECOMPOSITE_KEYS, HOLE_KEYS };
-
-export const SOURCE_UNDECIDED_REASONS = ['partial-top', 'depth-tie', 'mixed-source-states'] as const;
+export { PART_KEYS, readFrom, SCENE_KEYS, tagOf, VISIBILITY_KEYS };
+export { serializeParts };
+export { orderedSourceOverlap, orderedSourceVisibility } from './parts-source-states.ts';
+export { SOURCE_UNDECIDED_REASONS };
 
 export interface PartSourceVisibility {
   source_layers: string[];
@@ -292,15 +298,6 @@ export interface CapRecord {
   joint_crossed?: number;
   band_px?: number;
   stroke_luma_max?: number;
-}
-
-/** The limb record with its keys in the fixed order, so two runs write the same bytes. */
-function orderedLimb(l: LimbRecord): Record<string, unknown> {
-  const cap = l.cap === undefined ? undefined : Object.fromEntries(CAP_KEYS.filter((k) => (l.cap as CapRecord)[k] !== undefined).map((k) => [k, (l.cap as CapRecord)[k]]));
-  const band = (value: HybridBandRecord & { part?: string }): Record<string, unknown> => Object.fromEntries(
-    (['part', 'upper', 'width', 'measured_width', 'radius', 'at', 'axis'] as const).filter((k) => value[k] !== undefined).map((k) => [k, value[k]]));
-  const values = { ...l, cap, ...(l.hybrid === undefined ? {} : { hybrid: band(l.hybrid) }), ...(l.band === undefined ? {} : { band: band(l.band) }) };
-  return Object.fromEntries(LIMB_KEYS.filter((k) => values[k] !== undefined).map((k) => [k, values[k]]));
 }
 
 /** One listed hole: its area, its box in rig pixels, and the parts beside it (`src/assemble.ts` `uncoveredHoles`). */
@@ -497,273 +494,12 @@ export interface SceneRecord {
 
 const TOP_KEYS = ['assembly_config', 'painting_in_rig', 'rig_size', 'scale_rig_per_source', 'parts', 'ghost_px', 'recomposite', 'scene', 'occluder_plates', 'occluder_grow', 'occluder_guard', 'single_run_pad', 'alternates', 'motion_seams', 'cut_ownership', 'replacement_record'] as const;
 const REQUIRED_TOP_KEYS = TOP_KEYS.filter((k) => k !== 'assembly_config' && k !== 'painting_in_rig' && k !== 'recomposite' && k !== 'scene' && k !== 'single_run_pad' && k !== 'occluder_plates' && k !== 'occluder_grow' && k !== 'occluder_guard' && k !== 'alternates' && k !== 'motion_seams' && k !== 'cut_ownership' && k !== 'replacement_record');
-export const OCCLUDER_PLATE_KEYS = ['receipt', 'receipt_sha256', 'occluder_sha256', 'painting_sha256', 'output_sha256', 'mask_sha256'] as const;
-export const OCCLUDER_GROW_KEYS = ['occluder', 'image', 'grow', 'covered_px_before', 'covered_px_after'] as const;
-export const OCCLUDER_GUARD_KEYS = ['occluder', 'image', 'guard', 'guarded_px_before', 'guarded_px_after'] as const;
-export const SCENE_KEYS = ['figure_alpha_above', 'figure_px', 'figure_mask'] as const;
-export const PART_KEYS = [
-  'name',
-  'from',
-  'cut_from',
-  'taken_layers',
-  'x',
-  'y',
-  'w',
-  'h',
-  'opaque_px',
-  'assembly_opaque_px',
-  'source_visibility',
-  'source_state_map',
-  'source_overlaps',
-  'provenance',
-  'painting_extension_px',
-  'visible_px',
-  'occluded_px',
-  'projected_core_px',
-  'source_px_taken',
-  'visible_not_projected_px',
-  'refused_drift_px',
-  'merged_px',
-  'seam_override_px',
-  'fringe_pushed_back',
-  'limb',
-  'depth',
-] as const;
-/** The one part field that is not a count: a list of `{part, px}`, written only when it is not empty. */
-const FRINGE_KEY = 'fringe_pushed_back';
-/** The one part field that names another part: a cut's piece names its base, written only on a piece. */
-const CUT_FROM_KEY = 'cut_from';
-const COUNT_KEYS = PART_KEYS.slice(2).filter((k) => k !== FRINGE_KEY && k !== CUT_FROM_KEY && k !== LIMB_KEY && k !== 'depth' && k !== 'provenance' && k !== 'taken_layers' && k !== 'source_visibility' && k !== 'source_state_map' && k !== 'source_overlaps') as ReadonlyArray<(typeof PART_KEYS)[number]>;
-/** The port's own counts: all three or none (none = a record the reference wrote). */
-export const VISIBILITY_KEYS = ['visible_px', 'occluded_px', 'visible_not_projected_px'] as const;
-const REQUIRED_KEYS = PART_KEYS.filter((k) => k !== 'assembly_opaque_px' && k !== 'painting_extension_px' && !(VISIBILITY_KEYS as readonly string[]).includes(k) && k !== FRINGE_KEY && k !== CUT_FROM_KEY && k !== LIMB_KEY && k !== 'depth' && k !== 'provenance' && k !== 'taken_layers' && k !== 'source_visibility' && k !== 'source_state_map' && k !== 'source_overlaps');
 
 /** Where a part came from: a See-through run and a v3 tag or an author-made layer's `author:<label>` (issue #256), or the painting itself for a patch. */
 export type From = { run: 'full' | 'head'; tag: string } | { run: 'painting'; patch: string };
 
 /** The `from` a patch's record carries. */
 export const PAINTING_RUN = 'painting';
-
-/** `<run>:<tag>` with run `full` or `head` and a v3 tag or an `author:<label>` (`full:author:hand`), `painting:<patch name>`, or null. */
-export function readFrom(from: string): From | null {
-  const p = /^painting:(.+)$/.exec(from);
-  if (p !== null) return { run: 'painting', patch: p[1] };
-  const m = /^(full|head):(.+)$/.exec(from);
-  if (m === null || readLayerTag(m[2]) === null) return null;
-  return { run: m[1] as 'full' | 'head', tag: m[2] };
-}
-
-/** The tag a part came from — a See-through tag, or an author-made layer's `author:<label>`, which no role reader matches — or null for a `painting:` patch (or a `from` that is neither). */
-export function tagOf(from: string): string | null {
-  const f = readFrom(from);
-  return f === null || f.run === 'painting' ? null : f.tag;
-}
-
-/**
- * Issue #1383: `removed_opaque_regions`, when present, is a non-empty list of
- * `{box: [x, y, w, h], px}` inside the part box, in the writer's order, whose
- * `px` sum to `removed_opaque_px`. Absent is a manifest written before the
- * field existed, or an edit that removed nothing.
- */
-function editedRemovedRegions(value: unknown, removed: number, w: unknown, h: unknown, object: string, fail: (code: string, object: string, detail: string) => void): void {
-  const int = (n: unknown): n is number => Number.isSafeInteger(n);
-  const rows = Array.isArray(value) ? value as unknown[] : null;
-  const shaped = rows !== null && rows.length > 0 && int(w) && int(h) && rows.every(r => r !== null && typeof r === 'object' && !Array.isArray(r) &&
-    Object.keys(r).sort().join(',') === 'box,px' && Array.isArray((r as EditedPartRemovedRegion).box) && (r as EditedPartRemovedRegion).box.length === 4 &&
-    (r as EditedPartRemovedRegion).box.every(int) && int((r as EditedPartRemovedRegion).px));
-  if (!shaped) {
-    fail('PARTS_FIELD_TYPE', object, `is ${show(value)}; a non-empty list of {box: [x, y, w, h], px} with safe integers is required`);
-    return;
-  }
-  const regions = rows as EditedPartRemovedRegion[];
-  regions.forEach((r, i) => {
-    const [x, y, bw, bh] = r.box;
-    if (x < 0 || y < 0 || bw < 1 || bh < 1 || x + bw > (w as number) || y + bh > (h as number) || r.px < 1 || r.px > bw * bh) {
-      fail('PARTS_COUNTS_ADD_UP', `${object}[${i}]`, `is box [${r.box.join(', ')}] px ${r.px}; a box of at least 1x1 inside the part's ${w as number}x${h as number} pixels and px from 1 to its area ${bw * bh} is required`);
-    }
-    if (i > 0 && compareRemovedRegions(regions[i - 1], r) > 0) fail('PARTS_FIELD_TYPE', `${object}[${i}]`, `box [${r.box.join(', ')}] follows box [${regions[i - 1].box.join(', ')}]; the order y, x, h, w, px is required`);
-  });
-  const sum = regions.reduce((n, r) => n + r.px, 0);
-  if (sum !== removed) fail('PARTS_COUNTS_ADD_UP', object, `px sum to ${sum}; removed_opaque_px ${removed} is required`);
-}
-
-const OWNERSHIP_KEYS = ['edit', 'from', 'into', 'moved_in_opaque_px', 'retained_band_opaque_px', 'cleared_opaque_px', 'under_filled_px', 'under_filled_opaque_px', 'net_cleared_opaque_px', 'under_plate'] as const;
-const REQUIRED_OWNERSHIP_KEYS = OWNERSHIP_KEYS.filter((k) => k !== 'under_plate');
-function orderedOwnership(rows: readonly CutOwnership[]): Array<Record<string, unknown>> {
-  return rows.map((r) => ({
-    ...Object.fromEntries(REQUIRED_OWNERSHIP_KEYS.map((k) => [k, r[k]])),
-    ...(r.under_plate === undefined
-      ? {}
-      : {
-          under_plate: Object.fromEntries(OCCLUDER_PLATE_KEYS.map((k) => [k, r.under_plate![k]])),
-        }),
-  }));
-}
-function checkOccluderPlateEntry(entry: unknown, at: string, fail: (code: string, object: string, detail: string) => void): void {
-  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-    fail('PARTS_FIELD_TYPE', at, `is ${show(entry)}; an object is required`);
-    return;
-  }
-  const r = entry as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!(OCCLUDER_PLATE_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${at} key "${k}"`, `is not an occluder_plates field; known: ${OCCLUDER_PLATE_KEYS.join(', ')}`);
-  for (const k of OCCLUDER_PLATE_KEYS) if (!(k in r)) fail('PARTS_FIELD_PRESENT', `${at} field "${k}"`, 'is absent and required');
-  if ('receipt' in r && (typeof r.receipt !== 'string' || r.receipt.length === 0)) fail('PARTS_FIELD_TYPE', `${at} field "receipt"`, `is ${show(r.receipt)}; a non-empty string path is required`);
-  for (const k of ['receipt_sha256', 'occluder_sha256', 'painting_sha256', 'output_sha256', 'mask_sha256'] as const) {
-    if (k in r && (typeof r[k] !== 'string' || !/^[a-f0-9]{64}$/.test(r[k] as string))) {
-      fail('PARTS_FIELD_TYPE', `${at} field "${k}"`, `is ${show(r[k])}; 64 lowercase hex characters are required`);
-    }
-  }
-}
-function checkOwnership(raw: unknown, object: string, fail: (code: string, object: string, detail: string) => void): void {
-  if (!Array.isArray(raw)) { fail('PARTS_FIELD_TYPE', object, `is ${show(raw)}; an array of indexed cut ownership records is required`); return; }
-  const seen = new Set<string>();
-  raw.forEach((row, i) => {
-    const r = row as CutOwnership | null;
-    const keys = r !== null && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => k !== 'under_plate').sort().join(',') : '';
-    const shape = r !== null && typeof r === 'object' && !Array.isArray(r) && keys === [...REQUIRED_OWNERSHIP_KEYS].sort().join(',') &&
-      typeof r.edit === 'string' && /^cuts\[\d+\]$/.test(r.edit) && !seen.has(r.edit) && typeof r.from === 'string' && r.from !== '' && typeof r.into === 'string' && r.into !== '' &&
-      REQUIRED_OWNERSHIP_KEYS.slice(3).every(k => Number.isSafeInteger(r[k]) && (k === 'net_cleared_opaque_px' || (r[k] as number) >= 0));
-    if (!shape) { fail('PARTS_FIELD_TYPE', `${object}[${i}]`, `is ${show(row)}; a distinct cuts[i] with from/into names, nonnegative move/clear/fill counts and signed net_cleared_opaque_px is required`); return; }
-    const q = r as CutOwnership; seen.add(q.edit);
-    if ('under_plate' in q && q.under_plate !== undefined) checkOccluderPlateEntry(q.under_plate, `${object}[${i}].under_plate`, fail);
-    if (q.moved_in_opaque_px - q.retained_band_opaque_px !== q.cleared_opaque_px || q.cleared_opaque_px - q.under_filled_opaque_px !== q.net_cleared_opaque_px || q.under_filled_opaque_px > q.under_filled_px) {
-      fail('PARTS_COUNTS_ADD_UP', `${object}[${i}]`, `moved ${q.moved_in_opaque_px} - retained ${q.retained_band_opaque_px} = ${q.moved_in_opaque_px - q.retained_band_opaque_px} (gross cleared ${q.cleared_opaque_px} required); cleared - opaque fill ${q.under_filled_opaque_px} = ${q.cleared_opaque_px - q.under_filled_opaque_px} (net ${q.net_cleared_opaque_px} required); opaque fill must be at most total fill ${q.under_filled_px}`);
-    }
-  });
-}
-
-function orderedProvenance(p: PixelProvenance): PixelProvenance {
-  return { unchanged_layer_px: p.unchanged_layer_px, hand_px: p.hand_px, automatic_px: p.automatic_px,
-    edits: p.edits.map(e => ({ edit: e.edit, px: e.px })), automatic: p.automatic.map(e => ({ stage: e.stage, px: e.px })),
-    ...(p.depth === undefined ? {} : { depth: { kind: p.depth.kind, values: p.depth.values.map(v => ({ group: v.group, ...(v.bone === undefined ? {} : { bone: v.bone }), value: v.value })) } }),
-    ...(p.edited_part === undefined ? {} : { edited_part: {
-      edit: p.edited_part.edit, dir: p.edited_part.dir,
-      receipt: orderedEditedPartReceipt(p.edited_part.receipt),
-      changed_px: p.edited_part.changed_px, changed_counted_px: p.edited_part.changed_counted_px,
-      changed_excluded_px: p.edited_part.changed_excluded_px, removed_opaque_px: p.edited_part.removed_opaque_px,
-      ...(p.edited_part.removed_opaque_regions === undefined ? {} : {
-        removed_opaque_regions: p.edited_part.removed_opaque_regions.map(r => ({ box: [r.box[0], r.box[1], r.box[2], r.box[3]] as [number, number, number, number], px: r.px })),
-      }),
-    } }) };
-}
-
-function orderedTakenSource(source: TakenLayerSource): TakenLayerSource {
-  const transport = source.transport;
-  const split = source.split;
-  return {
-    run: source.run, tag: source.tag, run_dir: source.run_dir, st_input: source.st_input,
-    prompt_id: source.prompt_id, seed: source.seed, support_px: source.support_px,
-    checked_px: source.checked_px, differing_px: source.differing_px,
-    ...(transport === undefined ? {} : { transport: {
-      crop: transport.crop, donor_canvas: transport.donor_canvas,
-      target_canvas: transport.target_canvas, scale: transport.scale,
-      translate: transport.translate, filter: transport.filter,
-      input_rgba_sha256: transport.input_rgba_sha256,
-      before_rgba_sha256: transport.before_rgba_sha256,
-      after_rgba_sha256: transport.after_rgba_sha256,
-    } }),
-    ...(split === undefined ? {} : { split: {
-      occluder: split.occluder, image: split.image, sha256: split.sha256,
-      covered_px: split.covered_px, visible_px: split.visible_px,
-    } }),
-  };
-}
-
-export function orderedSourceVisibility(value: PartSourceVisibility): PartSourceVisibility {
-  return {
-    source_layers: [...value.source_layers].sort(),
-    visible_px: value.visible_px,
-    occluded_px: value.occluded_px,
-    undecided_px: {
-      'partial-top': value.undecided_px['partial-top'],
-      'depth-tie': value.undecided_px['depth-tie'],
-      'mixed-source-states': value.undecided_px['mixed-source-states'],
-    },
-    unrecorded_px: value.unrecorded_px,
-  };
-}
-
-export function orderedSourceOverlap(value: PartSourceOverlap): PartSourceOverlap {
-  return {
-    front: value.front,
-    source_layers: [...value.source_layers].sort(),
-    overlap_px: value.overlap_px,
-    inverted_px: value.inverted_px,
-    agreeing_px: value.agreeing_px,
-    unordered_px: value.unordered_px,
-    undecided_px: {
-      'partial-top': value.undecided_px['partial-top'],
-      'depth-tie': value.undecided_px['depth-tie'],
-      'mixed-source-states': value.undecided_px['mixed-source-states'],
-    },
-    unrecorded_px: value.unrecorded_px,
-    ...(value.native_samples === undefined ? {} : { native_samples: {
-      overlap_px: value.native_samples.overlap_px, inverted_px: value.native_samples.inverted_px,
-    } }),
-  };
-}
-
-function serializePartList(parts: readonly PartRecord[]): Array<Record<string, unknown>> {
-  return parts.map((p) =>
-    Object.fromEntries(PART_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, k === FRINGE_KEY ? (p.fringe_pushed_back ?? []).map((q) => ({ part: q.part, px: q.px })) : k === LIMB_KEY ? orderedLimb(p.limb as LimbRecord) : k === 'taken_layers' ? p.taken_layers?.map(orderedTakenSource) : k === 'provenance' ? orderedProvenance(p.provenance as PixelProvenance) : k === 'source_visibility' ? orderedSourceVisibility(p.source_visibility!) : k === 'source_overlaps' ? p.source_overlaps!.map(orderedSourceOverlap) : k === 'source_state_map' ? { image: p.source_state_map!.image, sha256: p.source_state_map!.sha256 } : p[k]])),
-  );
-}
-
-function serializeRecomposite(r: RecompositeRecord): Record<string, unknown> {
-  return {
-    ...Object.fromEntries(RECOMPOSITE_KEYS.filter((k) => k !== 'holes').map((k) => [k, r[k]])),
-    holes: r.holes.map((h) => ({ ...Object.fromEntries(HOLE_KEYS.filter((k) => k !== 'borders').map((k) => [k, h[k]])), borders: h.borders.map((b) => ({ part: b.part, px: b.px })) })),
-  };
-}
-
-export function serializeParts(file: PartsFile): string {
-  const ordered = {
-    rig_size: file.rig_size,
-    scale_rig_per_source: file.scale_rig_per_source,
-    ...(file.painting_in_rig === undefined ? {} : { painting_in_rig: {
-      path: file.painting_in_rig.path, sha256: file.painting_in_rig.sha256, resample: file.painting_in_rig.resample,
-    } }),
-    parts: serializePartList(file.parts),
-    ...(file.assembly_config === undefined ? {} : { assembly_config: { sha256: file.assembly_config.sha256, fields: file.assembly_config.fields.map(({ name, sha256 }) => ({ name, sha256 })) } }),
-    ...(file.replacement_record === undefined ? {} : { replacement_record: file.replacement_record }),
-    ...(file.cut_ownership === undefined ? {} : { cut_ownership: orderedOwnership(file.cut_ownership) }),
-    ...(file.motion_seams === undefined ? {} : { motion_seams: file.motion_seams.map(({ part, neighbour }) => ({ part, neighbour })) }),
-    ghost_px: Object.fromEntries(Object.keys(file.ghost_px).sort().map((k) => [k, file.ghost_px[k]])),
-    ...(file.recomposite === undefined ? {} : { recomposite: serializeRecomposite(file.recomposite) }),
-    ...(file.scene === undefined ? {} : { scene: Object.fromEntries(SCENE_KEYS.map((k) => [k, (file.scene as SceneRecord)[k]])) }),
-    ...(file.occluder_plates === undefined ? {} : { occluder_plates: file.occluder_plates.map((p) => Object.fromEntries(OCCLUDER_PLATE_KEYS.map((k) => [k, p[k]]))) }),
-    ...(file.occluder_grow === undefined ? {} : { occluder_grow: file.occluder_grow.map((g) => Object.fromEntries(OCCLUDER_GROW_KEYS.map((k) => [k, g[k]]))) }),
-    ...(file.occluder_guard === undefined ? {} : { occluder_guard: file.occluder_guard.map((g) => Object.fromEntries(OCCLUDER_GUARD_KEYS.map((k) => [k, g[k]]))) }),
-    ...(file.single_run_pad === undefined ? {} : { single_run_pad: Object.fromEntries(SINGLE_RUN_PAD_KEYS.map((k) => [k, (file.single_run_pad as SingleRunPad)[k]])) }),
-    ...(file.alternates === undefined
-      ? {}
-      : {
-          alternates: file.alternates.map((a) => ({
-            name: a.name,
-            ...(a.base_anchor === undefined ? {} : { base_anchor: orderedBaseAnchor(a.base_anchor) }),
-            ...(a.parts === undefined ? {} : { parts: a.parts }),
-            ...(a.hides === undefined ? {} : { hides: a.hides }),
-            ...(a.front === undefined ? {} : { front: a.front }),
-            slots: a.slots,
-            records: serializePartList(a.records),
-            ...(a.cut_ownership === undefined ? {} : { cut_ownership: orderedOwnership(a.cut_ownership) }),
-            ghost_px: Object.fromEntries(Object.keys(a.ghost_px).sort().map((k) => [k, a.ghost_px[k]])),
-            recomposite: serializeRecomposite(a.recomposite),
-            ...(a.scene === undefined ? {} : { scene: Object.fromEntries(SCENE_KEYS.map((k) => [k, (a.scene as SceneRecord)[k]])) }),
-            ...(a.single_run_pad === undefined ? {} : { single_run_pad: Object.fromEntries(SINGLE_RUN_PAD_KEYS.map((k) => [k, (a.single_run_pad as SingleRunPad)[k]])) }),
-            ...(a.skeleton === undefined ? {} : { skeleton: Object.fromEntries(KEYPOINT_NAMES.map((k) => [k, (a.skeleton as PosePoints)[k]])) }),
-            ...(a.drawn === undefined ? {} : { drawn: a.drawn }),
-            ...(a.focus === undefined ? {} : { focus: a.focus }),
-            ...(a.focus_source_size === undefined ? {} : { focus_source_size: a.focus_source_size }),
-            ...(a.tips_source_size === undefined ? {} : { tips_source_size: a.tips_source_size }),
-            ...(a.tips === undefined ? {} : { tips: Object.fromEntries(Object.keys(a.tips).sort().map((bone) => [bone, (a.tips as Record<string, [number, number]>)[bone]])) }),
-            ...(a.drawnLength === undefined ? {} : { drawnLength: a.drawnLength }),
-            ...(a.registration === undefined ? {} : { registration: { offset: a.registration.offset, scale: a.registration.scale } }),
-          })),
-        }),
-  };
-  return `${JSON.stringify(ordered, null, 2)}\n`;
-}
 
 /** Write `parts.json`. The record is checked first, so nothing unreadable is ever written. */
 export function writeParts(path: string, file: PartsFile): void {
@@ -861,186 +597,12 @@ export function readParts(path: string): PartsFile {
   return file;
 }
 
-/**
- * Pairwise source visibility over overlapping opaque pixels (issue #1474); names resolve within the carrying list.
- * The primary list is the draw order, so a front part comes later in it. An alternate set draws a front-slot part
- * after a target parts.json does not record (`pairs` is given): there a front is another record of the set, and
- * each pair of records is reported once.
- */
-function checkSourceOverlaps(raw: unknown, r: Record<string, unknown>, names: ReadonlyArray<unknown>, index: number, label: string, fail: (code: string, object: string, detail: string) => void, pairs?: Set<string>): void {
-  const at = label + ' source_overlaps';
-  if (!('source_visibility' in r)) fail('PARTS_FIELD_PRESENT', `${label} field "source_visibility"`, 'is absent; source_overlaps is written only beside it');
-  if (!Array.isArray(raw)) {
-    fail('PARTS_FIELD_TYPE', at, `is ${show(raw)}; an array of overlap rows is required`);
-    return;
-  }
-  const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
-  const fields = ['front', 'source_layers', 'overlap_px', 'inverted_px', 'agreeing_px', 'unordered_px', 'undecided_px', 'unrecorded_px'];
-  let previous = index;
-  raw.forEach((row: unknown, i) => {
-    const rowAt = `${at}[${i}]`;
-    const value = row as Record<string, unknown> | null;
-    if (value === null || typeof value !== 'object' || Array.isArray(value) ||
-        !fields.every(k => Object.hasOwn(value, k)) || Object.keys(value).some(k => k !== 'native_samples' && !fields.includes(k))) {
-      fail('PARTS_FIELD_TYPE', rowAt, `is ${show(row)}; requires ${fields.join(', ')} and accepts optional native_samples`);
-      return;
-    }
-    const front = names.indexOf(value.front);
-    if (pairs !== undefined) {
-      const key = JSON.stringify([String(r.name), String(value.front)].sort());
-      if (typeof value.front !== 'string' || front < 0 || front === index || pairs.has(key)) {
-        fail('PARTS_FIELD_TYPE', `${rowAt} front`, `is ${show(value.front)}; another record of the set, each pair of records once, is required`);
-      } else pairs.add(key);
-    } else if (typeof value.front !== 'string' || front <= previous) {
-      const later = names.slice(index + 1).filter(n => typeof n === 'string').map(n => JSON.stringify(n)).join(', ') || 'none';
-      fail('PARTS_FIELD_TYPE', `${rowAt} front`, `is ${show(value.front)}; a part drawn later than this one, once each in draw order, is required (later parts: ${later})`);
-    } else previous = front;
-    const layers = value.source_layers;
-    if (!Array.isArray(layers) || layers.some(k => typeof k !== 'string' || !/^(full|head):.+$/.test(k)) ||
-        new Set(layers).size !== layers.length) {
-      fail('PARTS_FIELD_TYPE', `${rowAt} source_layers`, `is ${show(layers)}; requires unique full: or head: layer names`);
-    }
-    const undecided = value.undecided_px as Record<string, unknown> | null;
-    const counts = ['overlap_px', 'inverted_px', 'agreeing_px', 'unordered_px', 'unrecorded_px'];
-    if (undecided === null || typeof undecided !== 'object' || Array.isArray(undecided) ||
-        Object.keys(undecided).length !== SOURCE_UNDECIDED_REASONS.length || !SOURCE_UNDECIDED_REASONS.every(k => count(undecided[k])) ||
-        !counts.every(k => count(value[k]))) {
-      fail('PARTS_FIELD_TYPE', rowAt, `is ${show(row)}; overlap counts must be non-negative safe integers for each class and undecided reason`);
-      return;
-    }
-    const [overlap, inverted, agreeing, unordered, unrecorded] = counts.map(k => value[k] as number);
-    const total = inverted + agreeing + unordered + unrecorded + SOURCE_UNDECIDED_REASONS.reduce((n, k) => n + Number(undecided[k]), 0);
-    if (overlap === 0 || total !== overlap) fail('PARTS_COUNTS_ADD_UP', rowAt, `classes sum to ${total}; a positive overlap_px equal to that sum is required, found ${overlap}`);
-    if (count(r.opaque_px) && overlap > r.opaque_px) fail('PARTS_COUNTS_ADD_UP', rowAt, `overlap_px ${overlap} is above opaque_px ${r.opaque_px}; at most opaque_px is required`);
-    if (Array.isArray(layers) && (layers.length === 0) !== (inverted === 0)) {
-      fail('PARTS_COUNTS_ADD_UP', `${rowAt} source_layers`, `lists ${layers.length} layer(s) for inverted_px ${inverted}; the layers of the inverted pixels, none exactly when there are none, are required`);
-    }
-    if (Object.hasOwn(value, 'native_samples')) {
-      const native = value.native_samples as Record<string, unknown> | null;
-      const nativeAt = `${rowAt} native_samples`;
-      if (native === null || typeof native !== 'object' || Array.isArray(native) ||
-          Object.keys(native).length !== 2 || !count(native.overlap_px) || !count(native.inverted_px)) {
-        fail('PARTS_FIELD_TYPE', nativeAt, `is ${show(native)}; requires exactly overlap_px and inverted_px as non-negative safe integers`);
-      } else if (native.overlap_px === 0 || native.inverted_px > native.overlap_px) {
-        fail('PARTS_COUNTS_ADD_UP', nativeAt,
-          `has inverted_px ${native.inverted_px} and overlap_px ${native.overlap_px}; a positive overlap_px at least as large as inverted_px is required`);
-      }
-    }
-  });
-}
-
-/** Additive ownership census; not another term in the value partition. */
-function checkSourceVisibility(raw: unknown, opaque: unknown, label: string, fail: (code: string, object: string, detail: string) => void): void {
-  const value = raw as Record<string, unknown> | null;
-  const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
-  const fields = ['source_layers', 'visible_px', 'occluded_px', 'undecided_px', 'unrecorded_px'];
-  const at = label + ' source_visibility';
-  if (value === null || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).length !== fields.length || !fields.every(k => Object.hasOwn(value, k))) {
-    fail('PARTS_FIELD_TYPE', at, `is ${show(raw)}; requires exactly ${fields.join(', ')}`);
-    return;
-  }
-  const layers = value.source_layers;
-  if (!Array.isArray(layers) || layers.some(k => typeof k !== 'string' || !/^(full|head):.+$/.test(k)) ||
-      new Set(layers).size !== layers.length) {
-    fail('PARTS_FIELD_TYPE', at, `source_layers is ${show(layers)}; requires unique full: or head: layer names`);
-  }
-  const undecided = value.undecided_px as Record<string, unknown> | null;
-  if (undecided === null || typeof undecided !== 'object' || Array.isArray(undecided) ||
-      Object.keys(undecided).length !== SOURCE_UNDECIDED_REASONS.length || !SOURCE_UNDECIDED_REASONS.every(k => count(undecided[k])) ||
-      !count(value.visible_px) || !count(value.occluded_px) || !count(value.unrecorded_px)) {
-    fail('PARTS_FIELD_TYPE', at, `is ${show(raw)}; visibility counts must be non-negative safe integers for each state and undecided reason`);
-    return;
-  }
-  const total = value.visible_px + value.occluded_px + value.unrecorded_px +
-    SOURCE_UNDECIDED_REASONS.reduce((n, k) => n + Number(undecided[k]), 0);
-  if (!count(opaque)) fail('PARTS_FIELD_TYPE', at, `opaque_px is ${show(opaque)}; a non-negative safe integer is required`);
-  else if (total !== opaque) fail('PARTS_COUNTS_ADD_UP', at, `state counts sum to ${total}; opaque_px ${opaque} is required`);
-}
-
-/** The map's reference only; `readSourceStateMap` (src/sourcestates.ts) reads the file it names. */
-function checkSourceStateMap(r: Record<string, unknown>, label: string, fail: (code: string, object: string, detail: string) => void): void {
-  const at = label + ' source_state_map';
-  const v = r.source_state_map as Record<string, unknown> | null;
-  if (!('source_visibility' in r)) fail('PARTS_FIELD_TYPE', at, 'is present without source_visibility; the map locates source_visibility\'s counts, and a record without them has nothing for it to locate');
-  if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== 'image,sha256' ||
-      typeof v.image !== 'string' || !/^[^/\\]+\.png$/.test(v.image) || v.image.startsWith('.') ||
-      typeof v.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(v.sha256)) {
-    fail('PARTS_FIELD_TYPE', at, `is ${show(v)}; exactly image (one PNG filename in parts/) and sha256 (lowercase 64-hex) are required`);
-  }
-}
-
-function checkPaintingExtensionCount(r: Record<string, unknown>, label: string, fail: (code: string, object: string, detail: string) => void): void {
-  if (!('painting_extension_px' in r)) return;
-  const n = r.painting_extension_px;
-  if (!Number.isSafeInteger(n) || (n as number) < 0) fail('PARTS_FIELD_TYPE', label + ' painting_extension_px', `is ${show(n)}; a nonnegative safe integer is required`);
-  else if (!Number.isSafeInteger(r.opaque_px) || (n as number) > (r.opaque_px as number)) fail('PARTS_COUNTS_ADD_UP', label + ' painting_extension_px', `is ${show(n)}; at most opaque_px ${show(r.opaque_px)} is required`);
-}
-
 function checkFigureMask(value: unknown, object: string, fail: (code: string, object: string, detail: string) => void): void {
   if (value !== FIGURE_MASK_FILE) fail('PARTS_FIELD_TYPE', object, `is ${show(value)}; exactly "${FIGURE_MASK_FILE}" is required`);
 }
 
 function isPartName(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && !/[\\/]/.test(value) && !value.startsWith('.');
-}
-
-/** The same optional measurement contract for base and alternate records. */
-function checkProvenance(raw: unknown, opaque: unknown, object: string, fail: (code: string, object: string, detail: string) => void, hasScalar = false, identity?: { name: unknown; w: unknown; h: unknown }): void {
-  const v = raw as PixelProvenance | null;
-  const count = (n: unknown): boolean => Number.isSafeInteger(n) && (n as number) >= 0;
-  const edit = (name: string): boolean => /^(cuts\[\d+\]|patches\[\d+\])$/.test(name) ||
-    (/^edited_parts\[\d+\]$/.test(name) && name === v?.edited_part?.edit) ||
-    (/^(full|head):author:/.test(name) && readFrom(name) !== null);
-  const shape = v !== null && typeof v === 'object' && !Array.isArray(v) &&
-    Object.keys(v).filter(k => k !== 'depth' && k !== 'edited_part').sort().join(',') === 'automatic,automatic_px,edits,hand_px,unchanged_layer_px' &&
-    [v.unchanged_layer_px, v.hand_px, v.automatic_px].every(count) && Array.isArray(v.edits) && Array.isArray(v.automatic) &&
-    v.edits.every(e => e !== null && typeof e === 'object' && Object.keys(e).sort().join(',') === 'edit,px' && typeof e.edit === 'string' && edit(e.edit) && count(e.px) && e.px > 0) &&
-    v.automatic.every(e => e !== null && typeof e === 'object' && Object.keys(e).sort().join(',') === 'px,stage' && typeof e.stage === 'string' && Object.hasOwn(AUTOMATIC_WRITERS, e.stage) && count(e.px) && e.px > 0) &&
-    new Set(v.edits.map(e => e.edit)).size === v.edits.length && new Set(v.automatic.map(e => e.stage)).size === v.automatic.length;
-  if (!shape) {
-    fail('PARTS_FIELD_TYPE', object, `is ${show(raw)}; unchanged_layer_px, hand_px and automatic_px as nonnegative safe integers, edits as distinct cuts[i]/patches[i]/<run>:author:<label> entries, and automatic as distinct known stage entries, each with a positive integer px, are required`);
-  } else if (!count(opaque)) {
-    fail('PARTS_FIELD_TYPE', object, `opaque_px is ${show(opaque)}; a nonnegative safe integer opaque_px is required beside provenance`);
-  } else if (!provenanceAddsUp(v as PixelProvenance, opaque as number)) {
-    const p = v as PixelProvenance;
-    const total = p.unchanged_layer_px + p.hand_px + p.automatic_px;
-    const hand = p.edits.reduce((n, e) => n + e.px, 0), automatic = p.automatic.reduce((n, e) => n + e.px, 0);
-    fail('PARTS_COUNTS_ADD_UP', object, `unchanged_layer_px ${p.unchanged_layer_px} + hand_px ${p.hand_px} + automatic_px ${p.automatic_px} = ${total}; opaque_px ${opaque} is required; edit subtotal ${hand} (hand_px ${p.hand_px} required), stage subtotal ${automatic} (automatic_px ${p.automatic_px} required)`);
-  }
-  if (v !== null && typeof v === 'object' && 'edited_part' in v) {
-    const e = v.edited_part;
-    const keys = 'changed_counted_px,changed_excluded_px,changed_px,dir,edit,receipt,removed_opaque_px';
-    const withRegions = 'changed_counted_px,changed_excluded_px,changed_px,dir,edit,receipt,removed_opaque_px,removed_opaque_regions';
-    const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
-    const relativePath = (value: unknown): boolean => nonempty(value) && !/^(?:[\\/]|[A-Za-z]:[\\/])/.test(value);
-    const valid = e !== null && e !== undefined && typeof e === 'object' && !Array.isArray(e) && [keys, withRegions].includes(Object.keys(e).sort().join(',')) &&
-      typeof e.edit === 'string' && /^edited_parts\[\d+\]$/.test(e.edit) && relativePath(e.dir) &&
-      [e.changed_px, e.changed_counted_px, e.changed_excluded_px, e.removed_opaque_px].every(count) &&
-      editedPartReceiptProblem(e.receipt) === undefined && e.receipt.part === identity?.name;
-    if (!valid) fail('PARTS_FIELD_TYPE', object + ' edited_part', 'requires edited_parts[i], a config-relative dir, a receipt with the enclosing part name, dir-relative file, two lowercase sha256 hashes and either editor or producer, and four nonnegative safe integer change counts');
-    else {
-      const area = typeof identity?.w === 'number' && typeof identity.h === 'number' ? identity.w * identity.h : NaN;
-      if (!Number.isSafeInteger(area) || !count(opaque) || e.changed_px !== e.changed_counted_px + e.changed_excluded_px ||
-          e.changed_px > area || e.changed_counted_px > (opaque as number) || e.changed_excluded_px > area - (opaque as number) ||
-          e.removed_opaque_px > e.changed_excluded_px) {
-        fail('PARTS_COUNTS_ADD_UP', object + ' edited_part', `changed_px ${e.changed_px} must equal counted ${e.changed_counted_px} + excluded ${e.changed_excluded_px}; counted must fit opaque_px ${show(opaque)}, excluded must fit the remaining box pixels (area ${area}), and removed_opaque_px ${e.removed_opaque_px} must be at most changed_excluded_px`);
-      }
-      if ('removed_opaque_regions' in e) editedRemovedRegions(e.removed_opaque_regions, e.removed_opaque_px, identity?.w, identity?.h, object + ' edited_part.removed_opaque_regions', fail);
-    }
-  }
-  if (v !== null && typeof v === 'object' && 'depth' in v) {
-    const d = v.depth;
-    const valid = !hasScalar && d !== null && typeof d === 'object' && !Array.isArray(d) &&
-      Object.keys(d).sort().join(',') === 'kind,values' && d.kind === 'authored-unit' && Array.isArray(d.values) && d.values.length > 0 &&
-      d.values.every(q => q !== null && typeof q === 'object' && !Array.isArray(q) &&
-        Object.keys(q).sort().join(',') === (Object.hasOwn(q, 'bone') ? 'bone,group,value' : 'group,value') &&
-        (q.group === 'head' || q.group === 'body') && typeof q.value === 'number' && Number.isFinite(q.value) &&
-        (!Object.hasOwn(q, 'bone') || (typeof q.bone === 'string' && q.bone.length > 0))) &&
-      new Set(d.values.map(q => `${q.group}:${q.bone ?? ''}`)).size === d.values.length &&
-      d.values.every(q => q.bone !== undefined || d.values.filter(r => r.group === q.group).length === 1);
-    if (!valid) fail('PARTS_FIELD_TYPE', object + ' depth', 'requires authored-unit with nonempty distinct head/body finite values, optional nonempty bone names, and no transported scalar reference');
-  }
 }
 
 function checkParts(raw: unknown, path: string): PartsFile {
@@ -1242,73 +804,9 @@ function checkParts(raw: unknown, path: string): PartsFile {
   }
   if (Object.hasOwn(o, 'cut_ownership')) checkOwnership(o.cut_ownership, `${path} cut_ownership`, fail);
   if (Object.hasOwn(o, 'single_run_pad')) checkSingleRunPad(o.single_run_pad, path, sizeOk ? (size as [number, number]) : null, typeof scale === 'number' ? scale : null, fail);
-  if (Object.hasOwn(o, 'occluder_plates')) {
-    if (!Array.isArray(o.occluder_plates) || o.occluder_plates.length === 0) {
-      fail('PARTS_FIELD_TYPE', `${path} field "occluder_plates"`, `is ${show(o.occluder_plates)}; a non-empty array of occluder plate records is required`);
-    } else {
-      o.occluder_plates.forEach((entry, i) => checkOccluderPlateEntry(entry, `${path} occluder_plates[${i}]`, fail));
-    }
-  }
-  if (Object.hasOwn(o, 'occluder_grow')) {
-    if (!Array.isArray(o.occluder_grow) || o.occluder_grow.length === 0) {
-      fail('PARTS_FIELD_TYPE', `${path} field "occluder_grow"`, `is ${show(o.occluder_grow)}; a non-empty array of occluder grow records is required`);
-    } else {
-      o.occluder_grow.forEach((entry, i) => {
-        const at = `${path} occluder_grow[${i}]`;
-        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-          fail('PARTS_FIELD_TYPE', at, `is ${show(entry)}; an object is required`);
-          return;
-        }
-        const r = entry as Record<string, unknown>;
-        for (const k of Object.keys(r)) if (!(OCCLUDER_GROW_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${at} key "${k}"`, `is not an occluder_grow field; known: ${OCCLUDER_GROW_KEYS.join(', ')}`);
-        for (const k of OCCLUDER_GROW_KEYS) if (!(k in r)) fail('PARTS_FIELD_PRESENT', `${at} field "${k}"`, 'is absent and required');
-        if ('occluder' in r && !(typeof r.occluder === 'number' && Number.isInteger(r.occluder) && r.occluder >= 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "occluder"`, `is ${show(r.occluder)}; a non-negative integer index is required`);
-        }
-        if ('image' in r && (typeof r.image !== 'string' || r.image.length === 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "image"`, `is ${show(r.image)}; a non-empty string path is required`);
-        }
-        if ('grow' in r && !(typeof r.grow === 'number' && Number.isInteger(r.grow) && r.grow > 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "grow"`, `is ${show(r.grow)}; a positive integer is required`);
-        }
-        for (const k of ['covered_px_before', 'covered_px_after'] as const) {
-          if (k in r && !(typeof r[k] === 'number' && Number.isInteger(r[k]) && (r[k] as number) >= 0)) {
-            fail('PARTS_FIELD_TYPE', `${at} field "${k}"`, `is ${show(r[k])}; a non-negative integer is required`);
-          }
-        }
-      });
-    }
-  }
-  if (Object.hasOwn(o, 'occluder_guard')) {
-    if (!Array.isArray(o.occluder_guard) || o.occluder_guard.length === 0) {
-      fail('PARTS_FIELD_TYPE', `${path} field "occluder_guard"`, `is ${show(o.occluder_guard)}; a non-empty array of occluder guard records is required`);
-    } else {
-      o.occluder_guard.forEach((entry, i) => {
-        const at = `${path} occluder_guard[${i}]`;
-        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-          fail('PARTS_FIELD_TYPE', at, `is ${show(entry)}; an object is required`);
-          return;
-        }
-        const r = entry as Record<string, unknown>;
-        for (const k of Object.keys(r)) if (!(OCCLUDER_GUARD_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${at} key "${k}"`, `is not an occluder_guard field; known: ${OCCLUDER_GUARD_KEYS.join(', ')}`);
-        for (const k of OCCLUDER_GUARD_KEYS) if (!(k in r)) fail('PARTS_FIELD_PRESENT', `${at} field "${k}"`, 'is absent and required');
-        if ('occluder' in r && !(typeof r.occluder === 'number' && Number.isInteger(r.occluder) && r.occluder >= 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "occluder"`, `is ${show(r.occluder)}; a non-negative integer index is required`);
-        }
-        if ('image' in r && (typeof r.image !== 'string' || r.image.length === 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "image"`, `is ${show(r.image)}; a non-empty string path is required`);
-        }
-        if ('guard' in r && !(typeof r.guard === 'number' && Number.isInteger(r.guard) && r.guard > 0)) {
-          fail('PARTS_FIELD_TYPE', `${at} field "guard"`, `is ${show(r.guard)}; a positive integer is required`);
-        }
-        for (const k of ['guarded_px_before', 'guarded_px_after'] as const) {
-          if (k in r && !(typeof r[k] === 'number' && Number.isInteger(r[k]) && (r[k] as number) >= 0)) {
-            fail('PARTS_FIELD_TYPE', `${at} field "${k}"`, `is ${show(r[k])}; a non-negative integer is required`);
-          }
-        }
-      });
-    }
-  }
+  if (Object.hasOwn(o, 'occluder_plates')) checkOccluderPlates(o.occluder_plates, path, fail);
+  if (Object.hasOwn(o, 'occluder_grow')) checkOccluderGrow(o.occluder_grow, path, fail);
+  if (Object.hasOwn(o, 'occluder_guard')) checkOccluderGuard(o.occluder_guard, path, fail);
   if (Object.hasOwn(o, 'recomposite') && sizeOk) {
     const names = Array.isArray(o.parts) ? new Set(o.parts.map((p) => (typeof p === 'object' && p !== null ? (p as Record<string, unknown>).name : undefined)).filter((n): n is string => typeof n === 'string')) : new Set<string>();
     checkRecomposite(o.recomposite, path, size as [number, number], names, fail);
