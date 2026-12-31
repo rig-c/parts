@@ -105,6 +105,12 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   // 3. cli.ts, the selftest entry, and extracted selftest modules
   { pattern: 'cli.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'CLI dispatcher and flags tested by cli and TY13/TY15/TY16/TY40 in tree; depth-map conversion exercised by depth-maps' },
   { pattern: 'src/cli-help.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-inputs.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-propose.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-rig.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-check.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-build.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
+  { pattern: 'src/cli-help-compose.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
   { pattern: CASE_GROUP_PATHS.cli, suites: ['cli'], why: 'CLI suite body and case-group replay order' },
   { pattern: CASE_GROUP_PATHS.check, suites: ['check'], why: 'check suite body and case-group replay order' },
@@ -207,6 +213,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/receiptproducer.ts', suites: ['editor-receipts', 'config', 'parts', 'tree'], why: 'receipt producer validation' },
 
   { pattern: 'src/layers.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layer reader owned by layers-wrapper, layers-psd, corpus' },
+  { pattern: 'src/layers-common.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layer reader owned by layers-wrapper, layers-psd, corpus' },
+  { pattern: 'src/layers-psd.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layer reader owned by layers-wrapper, layers-psd, corpus' },
+  { pattern: 'src/layers-wrapper.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layer reader owned by layers-wrapper, layers-psd, corpus' },
   { pattern: 'src/layers-model.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'tree'], why: 'layers model dependencies' },
   { pattern: 'src/layers-plausibility.ts', suites: ['layers-wrapper', 'layers-psd', 'corpus', 'plausibility', 'propose', 'tree'], why: 'Layer figures and plan plausibility rules' },
   { pattern: 'src/tags.ts', suites: ['layers-wrapper', 'layers-psd', 'plausibility', 'tree'], why: 'tag vocabulary owned by layers-* and plausibility' },

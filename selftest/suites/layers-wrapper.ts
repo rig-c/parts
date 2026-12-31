@@ -75,6 +75,31 @@ function runWrapperSuite(
         `valid ${normal.layers.length}, inherited width ${codes(inheritedWidth)}, inherited filename ${codes(inheritedFilename)}`,
         'same width or filename on Object.prototype cannot supply missing manifest fields');
     }
+    {
+      const input = fresh('wrapper-bounds');
+      writeWrapperFixture(input);
+      const path = join(input, 'layers.json');
+      const original = readFileSync(path, 'utf8');
+      const manifest = JSON.parse(original) as { width: number; height: number; layers: { filename: string }[] };
+      const good = readWrapperLayers(input);
+      writeFileSync(path, JSON.stringify({ ...manifest, width: 2 ** 53, height: 2 ** 53 }));
+      const unsafe = refusals(() => readWrapperLayers(input));
+      writeFileSync(path, JSON.stringify({ ...manifest, width: 'overflow' }).replace('"overflow"', '1e999'));
+      const overflow = refusals(() => readWrapperLayers(input));
+      say('LW1839_CANVAS_DIMENSIONS_ARE_EXACT',
+        good.canvas.w === manifest.width && good.canvas.h === manifest.height &&
+          ['width', 'height'].every(key => unsafe?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith(`field "${key}"`) && p.detail.includes(String(Number.MAX_SAFE_INTEGER)))) &&
+          overflow?.problems.some(p => p.code === 'LAYERS_FIELD_PRESENT' && p.object.endsWith('field "width"')) === true,
+        `unsafe ${codes(unsafe)}, overflow ${codes(overflow)}`,
+        'adjacent integers above the safe range can read as the same dimension; JSON numeric overflow is not a dimension');
+      manifest.layers[0].filename = '.';
+      writeFileSync(path, JSON.stringify(manifest));
+      const directory = refusals(() => readWrapperLayers(input));
+      say('LW1839_UNREADABLE_PNG_NAMES_THE_LAYER',
+        good.layers.length === WRAPPER_LAYERS.length &&
+          directory?.problems.some(p => p.code === 'LAYERS_PNG_DECODES' && p.object === `layer "${WRAPPER_LAYERS[0].name}"` && p.detail.includes(input)) === true,
+        codes(directory), 'a directory exists but cannot supply PNG bytes');
+    }
     const order = set.layers.map((l) => l.name).join(' < ');
     const opaque = set.layers.map((l) => `${l.name}=${l.opaquePx}`).join(', ');
     const counts = WRAPPER_LAYERS.every((f) => set.layers.find((l) => l.name === f.name)?.opaquePx === f.painted);
