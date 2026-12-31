@@ -1,15 +1,6 @@
-import { type Check, type Json, show } from './config-check.ts';
+import { eachDeclared, type Check, type Json, show } from './config-check.ts';
 
-/** Array.forEach skips holes and can read inherited entries. Neither is a declared track or stop. */
-export function eachMotionEntry(c: Check, path: string, list: Json[], visit: (entry: Json, index: number) => void): void {
-  for (let i = 0; i < list.length; i++) {
-    if (!Object.hasOwn(list, i)) {
-      c.fail('CONFIG_FIELD_PRESENT', `${path}[${i}]`, 'is absent and required');
-      continue;
-    }
-    visit(list[i], i);
-  }
-}
+export { eachDeclared as eachMotionEntry } from './config-check.ts';
 
 /** What an empty blink group is told: the tags whose parts make its bones, and what to write instead. */
 const BLINK_GROUP_EMPTY: Readonly<Record<'eyes' | 'brows', string>> = {
@@ -49,7 +40,7 @@ export function checkBlinkGroups(
       // wrong is this one.
       if (list.length === 0) c.fail('CONFIG_BLINK_GROUP_MEMBERS', `${p}.blink.${key}`, BLINK_GROUP_EMPTY[key]);
       const at = new Map<string, number[]>();
-      eachMotionEntry(c, `${p}.blink.${key}`, list, (name, k) => {
+      eachDeclared(c, `${p}.blink.${key}`, list, (name, k) => {
         if (typeof name !== 'string' || !bones.has(name)) c.fail('CONFIG_NAME_RESOLVES', `${p}.blink.${key}[${k}]`, `is ${show(name)}; a declared bone is required`);
         if (typeof name === 'string') at.set(name, [...(at.get(name) ?? []), k]);
       });

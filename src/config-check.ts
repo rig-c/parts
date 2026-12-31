@@ -90,7 +90,7 @@ export class Check {
   }
 
   point(path: string, v: Json): v is Point {
-    if (Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n))) return true;
+    if (Array.isArray(v) && v.length === 2 && Object.hasOwn(v, 0) && Object.hasOwn(v, 1) && v.every((n) => typeof n === 'number' && Number.isFinite(n))) return true;
     this.fail('CONFIG_FIELD_TYPE', path, `is ${show(v)}; a point [x, y] in rig pixels is required`);
     return false;
   }
@@ -115,4 +115,15 @@ export function partNameOk(name: string): boolean {
 
 export function isPlainObject(v: Json): v is Record<string, Json> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Array.forEach skips holes and can read inherited entries. Neither is a declared list entry. */
+export function eachDeclared(c: Check, path: string, list: Json[], visit: (entry: Json, index: number) => void): void {
+  for (let i = 0; i < list.length; i++) {
+    if (!Object.hasOwn(list, i)) {
+      c.fail('CONFIG_FIELD_PRESENT', `${path}[${i}]`, 'is absent and required');
+      continue;
+    }
+    visit(list[i], i);
+  }
 }

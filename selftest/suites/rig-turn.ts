@@ -199,6 +199,35 @@ export function runTurnRigCases(
   >,
 ): void {
   // Direct producer calls have no config or parts reader in front of them.
+  {
+    const key = { t: 0, derive: { kind: 'yaw', degrees: 1, depth: 0 } };
+    const run = (input: unknown, keys: unknown[] = [key], extra: unknown[] = []): string => {
+      const rig = { bones: [], skins: { default: {} } };
+      const turn = { duration: 1, tracks: [{ bone: 'ear_r', property: 'translate', keys }, ...extra] };
+      const motion = { animations: { turn } };
+      const error = refusals(() => applyFaceSurfaceDeform(rig, motion, input as Parameters<typeof applyFaceSurfaceDeform>[2]));
+      return error && motion.animations.turn !== turn ? 'mutated before refusal' : codes(error);
+    };
+    const at = 'animations.turn.tracks[0].keys';
+    const results = [
+      run({ overrides: Object.create({ turn_mid_x: -0.01 }) }),
+      run({ overrides: { turn_mid_x: -0.01 }, turn_mid_x: 0 }),
+      run({ turn_mid_x: 1e300 }),
+      run({}, [key, ,]),
+      run({}, [key], [{}]),
+      ...[NaN, Infinity, -Infinity, 'bad'].map(turn_mid_x => run({ overrides: { turn_mid_x } })),
+      ...[null, NaN, { ear_r: Infinity }].map(depth => run({}, [{ ...key, derive: { ...key.derive, depth } }])),
+    ];
+    say('RG1831_SURFACE_INPUTS', run({ turn_mid_x: -0.02 }) === 'nothing' &&
+      results[0] === 'CONFIG_FIELD_PRESENT config.turn.deform.turn_mid_x' &&
+      results[1] === 'CONFIG_KEY_KNOWN options.turn_mid_x' &&
+      results[2] === 'CONFIG_TURN_DEFORM_RANGE config.turn.deform.turn_mid_x' &&
+      results[3] === `CONFIG_FIELD_PRESENT ${at}[1]` &&
+      results[4] === 'CONFIG_FIELD_TYPE animations.turn.tracks[1].keys' &&
+      results.slice(5, 9).every(code => code === 'CONFIG_FIELD_TYPE config.turn.deform.turn_mid_x') &&
+      results.slice(9).every(code => code.startsWith(`CONFIG_TURN_EAR_DEPTH_RANGE ${at}[0].derive.depth`)),
+      results.join('; '), 'direct slider and recipe failures name their source before motion is replaced');
+  }
   const pixel = newRaster(1, 1);
   pixel.data.set([120, 120, 120, 255]);
   const face = { name: 'face', x: 0, y: 0, w: 1, h: 1, depth: { image: 'd', near: 'white' as const, zScale: 40, sources: [] } };

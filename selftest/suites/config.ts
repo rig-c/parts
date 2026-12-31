@@ -63,6 +63,35 @@ function runConfigSuite(
   section('config: the character config loader');
   const { say, bad } = counter();
   {
+    const raw = minimalConfig();
+    const bones = raw.bones as Record<string, unknown>[];
+    const recipe = { links: 2, wind: [0, 1], gravity: [0, 1] };
+    const cloth = { 'back hair': recipe };
+    const inherited = Object.assign(Object.create({ bottomwear: { ...recipe, chains: 1 } }), cloth);
+    const wind = { 'back hair': { ...recipe, wind: new Array<number>(2) } };
+    const clothCodes = [inherited, wind].map(value => codes(refusals(() => parseConfig({ ...raw, cloth: value }))));
+    say('CF1831_CLOTH_ENTRIES', parseConfig({ ...raw, cloth }).key === raw.key &&
+      clothCodes[0] === 'CONFIG_FIELD_PRESENT config.cloth."bottomwear"' &&
+      clothCodes[1] === 'CONFIG_FIELD_TYPE config.cloth."back hair".wind',
+      clothCodes.join('; '), 'only declared recipes and dense response pairs survive serialization');
+    const sparse = [...bones];
+    sparse.length++;
+    const point = new Array<number>(2);
+    const chain = new Array<unknown>(2);
+    chain[0] = [28, 40];
+    const read = (entries: unknown[]) => codes(refusals(() => parseConfig({ ...raw, bones: entries })));
+    const results = [
+      read(sparse),
+      read([{ ...bones[0], at: point }, ...bones.slice(1)]),
+      read([...bones.slice(0, 3), { ...bones[3], points: chain }]),
+    ];
+    say('CF1831_BONE_ENTRIES', parseConfig(raw).key === raw.key &&
+      results[0] === 'CONFIG_FIELD_PRESENT config.bones[4]' &&
+      results[1] === 'CONFIG_FIELD_TYPE config.bones[0].at' &&
+      results[2].startsWith('CONFIG_FIELD_PRESENT config.bones[3].points[1]'),
+      results.join('; '), 'a declared bone, coordinate or link cannot disappear during iteration');
+  }
+  {
     const clean = minimalConfig();
     const motion = clean.motion as Record<string, unknown>;
     const holes = new Array<unknown>(1);

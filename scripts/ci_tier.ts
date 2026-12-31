@@ -222,6 +222,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/runstamp.ts', suites: ['rig', 'assemble', 'scene', 'build', 'check', 'tree'], jobs: ['standalone-tools'], why: 'rig-run/1 stamp and rig-run/2 record writer/reader tested by check_run_clock.ts, rig, assemble, scene, build' },
 
   { pattern: 'src/config.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config loader owned by config, TY14 in tree, and relocation in depth-maps' },
+  { pattern: 'src/config-bones.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config loader owned by config, TY14 in tree, and relocation in depth-maps' },
+  { pattern: 'src/config-cloth.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config loader owned by config, TY14 in tree, and relocation in depth-maps' },
   { pattern: 'src/config-check.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config check dependency of the loader' },
   { pattern: 'src/config-model.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config model dependency of the loader' },
   { pattern: 'src/config-binding.ts', suites: ['config', 'config-write', 'depth-maps', 'tree'], why: 'config binding dependency of the loader' },
@@ -363,6 +365,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/turn-dials.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'turn dials dependencies' },
   { pattern: 'src/turn-group.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'turn group dependencies' },
   { pattern: 'src/{turn-face,turn-setup}.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Face surface deformation fields and timelines' },
+  { pattern: 'src/turn-face-field.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Face surface deformation fields and timelines' },
+  { pattern: 'src/turn-face-fractions.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Face surface deformation fields and timelines' },
+  { pattern: 'src/turn-face-slider.ts', suites: ['rig', 'build', 'config', 'propose', 'tree'], why: 'Face surface deformation fields and timelines' },
   { pattern: 'src/turnband.ts', suites: ['rig', 'build', 'tree'], why: 'coupled turn-band deformation and report' },
   { pattern: 'src/turncoverage.ts', suites: ['rig', 'build', 'tree'], why: 'turn surface coverage owned by rig and build' },
   { pattern: 'src/turnfield.ts', suites: ['rig', 'build', 'tree'], why: 'turn displacement field owned by rig and build' },
