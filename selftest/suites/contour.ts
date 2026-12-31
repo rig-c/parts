@@ -492,6 +492,26 @@ export function runContourSuite(deps: ContourSuiteDependencies): number {
     'never invent a value: a threshold of 255 leaves nothing above it, a spacing whose keep radius snaps to 0 grid units keeps nothing apart, one of 2^20 px has a keep radius whose square is not exact in a double, a bow-tie is no region — each is named, all at once',
   );
 
+  const malformed: Array<[string, unknown, unknown]> = [
+    ['threshold', Object.create(BASE), CONVEX.mask],
+    ['regions', { ...BASE, regions: undefined }, CONVEX.mask],
+    ['regions[0]', { ...BASE, regions: Array(1) }, CONVEX.mask],
+    ['regions[0]', { ...BASE, regions: [null] }, CONVEX.mask],
+    ['regions[0].points[0]', { ...BASE, regions: [{ shape: 'polygon', points: Array(3) }] }, CONVEX.mask],
+    ['ribs[0]', { ...BASE, ribs: Array(1) }, CONVEX.mask],
+    ['ribs[0].points[0]', { ...BASE, ribs: [{ points: [Array(2), [1, 1]] }] }, CONVEX.mask],
+    ['mask.alpha', BASE, { ...CONVEX.mask, alpha: null }],
+  ];
+  say(
+    'CT1825_CONTOUR_REQUIRES_OWN_FIELDS_AND_DENSE_GEOMETRY',
+    convex !== null && malformed.every(([field, params, mask]) => {
+      const result = contourMesh('shape', mask as typeof CONVEX.mask, params as ContourParams);
+      return Array.isArray(result) && result.some(p => p.code === 'CONTOUR_PARAMETER' && p.object === `contour mesh "shape", ${field}`);
+    }),
+    `checked ${malformed.length} malformed inputs beside the convex mesh`,
+    'array iteration skips holes that indexed geometry reads would consume',
+  );
+
   // CT26 — a part with no transparent pixel is outlined by its window.
   const full = built(contourOf(FULL));
   say(

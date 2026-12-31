@@ -273,6 +273,53 @@ export function keepRadius(spacing: number): number {
   return Math.round(KEEP_FRACTION * spacing * GRID);
 }
 
+/** Check the containers before parameterProblems iterates them. Array methods skip
+ * holes, but the geometry readers address each vertex and region by index. */
+export function contourInputProblems(part: string, mask: AlphaMask, params: ContourParams): Problem[] {
+  const out: Problem[] = [];
+  const bad = (field: string, detail: string): void => {
+    out.push({ code: 'CONTOUR_PARAMETER', object: `contour mesh "${part}", ${field}`, detail });
+  };
+  const record = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const own = (value: object, path: string, keys: string[]): void => {
+    for (const key of keys) if (key in value && !Object.hasOwn(value, key)) {
+      bad(path + key, 'is inherited; an own field is required');
+    }
+  };
+  if (!record(mask)) bad('mask', 'requires a record with width, height and alpha bytes');
+  else {
+    own(mask, 'mask.', ['width', 'height', 'alpha']);
+    if (!(mask.alpha instanceof Uint8Array)) bad('mask.alpha', 'requires a Uint8Array of alpha bytes');
+  }
+  if (!record(params)) {
+    bad('params', 'requires a contour parameter record');
+    return out;
+  }
+  own(params, '', ['threshold', 'tolerance', 'margin', 'spacing', 'maxEdge', 'budget', 'stray', 'bridges', 'regions', 'fitConnectivity', 'ribs']);
+  for (const field of ['regions', 'ribs'] as const) {
+    const rows = params[field];
+    if (field === 'ribs' && rows === undefined) continue;
+    if (!Array.isArray(rows)) { bad(field, 'requires an array of records'); continue; }
+    for (let i = 0; i < rows.length; i++) {
+      const at = `${field}[${i}]`;
+      if (!Object.hasOwn(rows, i) || !record(rows[i])) { bad(at, 'requires an own record at this index'); continue; }
+      const row = rows[i];
+      own(row, at + '.', field === 'ribs' ? ['chain', 'stations', 'points'] : ['name', 'shape', 'spacing', 'band', 'cx', 'cy', 'r', 'points']);
+      if (field === 'regions' && row.shape !== 'polygon') continue;
+      const points = row.points;
+      if (!Array.isArray(points)) continue; // parameterProblems names a missing or malformed point list.
+      for (let j = 0; j < points.length; j++) {
+        const point = points[j];
+        if (!Object.hasOwn(points, j) || (Array.isArray(point) && point.length === 2 && (!Object.hasOwn(point, 0) || !Object.hasOwn(point, 1)))) {
+          bad(`${at}.points[${j}]`, 'requires an own [x, y] pair with both coordinates present');
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** Every problem with the mask and the parameters, before anything is traced. */
 export function parameterProblems(part: string, mask: AlphaMask, p: ContourParams): Problem[] {
   const out: Problem[] = [];
