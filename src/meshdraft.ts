@@ -66,7 +66,7 @@ import { compareMeshesInMotion, type MotionComparisonInput } from '@rig-c/core/m
 import { explicitFrameId, idleSchedule } from './automotion.ts';
 import { checkStage, gateThroughRigc, type Log, RIGC_MODEL_DOCUMENT, rigStage } from './build.ts';
 import { BARS, type CheckReport, type PackShape, type PageEdges, parsePageSize, type RigcRunner } from './check.ts';
-import { type CharacterConfig, configFileReferences, type ConfigFileReference, type ContourMeshSpec, type LatticeMeshSpec, loadConfigAndAnimations, type Segment } from './config.ts';
+import { type CharacterConfig, configFileReferences, type ConfigFileReference, type ContourMeshSpec, type LatticeMeshSpec, loadConfigAndAnimations } from './config.ts';
 import { relocateConfigReferences } from './configrelocation.ts';
 import { PartsError, type Problem, problemLine } from './errors.ts';
 import { IDLE_FPS } from './motion.ts';
@@ -83,7 +83,9 @@ import {
   type PartReadings, type Reading,
 } from './meshdraft-gate.ts';
 import { splicedConfig } from './meshdraft-splice.ts';
+import { BEND_DEGREES, bendAnimationNames, bendAnimations, bendLinks } from './meshdraft-bend.ts';
 
+export { BEND_DEGREES, BEND_NOTE, bendAnimationNames, bendAnimations, bendLinks } from './meshdraft-bend.ts';
 export {
   type BendFigure, BEND_WORST_SHARE, type GateLine, gateVerdict, IDLE_BOUND_PX, marginTo, MORE_TRIANGLES_FLAG,
   type PartReadings, type Reading, READINGS,
@@ -108,9 +110,6 @@ export const CALIBRATION_HEIGHTS: readonly number[] = [1106, 1108, 1185];
  * stage's heat refusal reads too; re-exported here, where it was first written.
  */
 export { DUST_MAX_PX, DUST_MAX_SHARE } from './mesh.ts';
-
-/** The bend set's turn per link, degrees: the fallback Stage C stated, a physics constraint's reach not being derivable from it. */
-export const BEND_DEGREES = 15;
 
 /** The dense reference's sample budget: Stage C's point reference took at most this many samples per part. */
 export const DENSE_MAX_SAMPLES = 20000;
@@ -172,14 +171,26 @@ export interface FigureRules {
 
 /** H, T and S off parts.json's boxes, or the problem that refuses a figure the spacing rule gives no spacing for. */
 export function figureRules(parts: Pick<PartsFile, 'parts'>): FigureRules | Problem {
+  if (!parts || !Object.hasOwn(parts, 'parts') || !Array.isArray(parts.parts)) return { code: 'MESH_DRAFT_FIGURE', object: 'parts.json', detail: 'requires a parts array to measure the figure' };
   if (parts.parts.length === 0) return { code: 'MESH_DRAFT_FIGURE', object: 'parts.json', detail: 'holds no part, so the figure has no height; the rules are read off the union of the parts\' boxes' };
-  const top = Math.min(...parts.parts.map((p) => p.y));
-  const bottom = Math.max(...parts.parts.map((p) => p.y + p.h));
+  // Keep the finite-height diagnostic for holes and missing coordinates. Never coerce strings.
+  const top = Math.min(...parts.parts.map(p => typeof p?.y === 'number' ? p.y : NaN));
+  const bottom = Math.max(...parts.parts.map(p => typeof p?.y === 'number' && typeof p.h === 'number' ? p.y + p.h : NaN));
   const height = bottom - top;
   if (!Number.isFinite(height)) return {
     code: 'MESH_DRAFT_FIGURE', object: 'parts.json',
     detail: `the figure spans rows ${top} to ${bottom}; the spacing rule requires a finite height, got ${height}`,
   };
+  // A finite union can still hide an inherited box or a flat part.
+  for (let i = 0; i < parts.parts.length; i++) {
+    const p = parts.parts[i];
+    if (!Object.hasOwn(parts.parts, i) || !Object.hasOwn(p, 'y') || !Object.hasOwn(p, 'h') || p.h <= 0) {
+      return {
+        code: 'MESH_DRAFT_FIGURE', object: `parts.json parts[${i}]`,
+        detail: `found y=${p.y}, h=${p.h}; requires an own entry with its own y and positive h`,
+      };
+    }
+  }
   // S is propose's figure spacing (issue #265 half 1), the one definition of the rule: its divisor and its rounding.
   const spacing = figureGrid(parts.parts).grid;
   const tolerance = Math.max(1, Math.round(height / TOLERANCE_FIGURE_DIVISOR));
@@ -270,48 +281,6 @@ export function artPixels(image: Raster): number {
   let n = 0;
   for (let i = 0; i < image.width * image.height; i++) if (image.data[i * 4 + 3] > ART_ALPHA) n++;
   return n;
-}
-
-// ---------------------------------------------------------------------------
-// the bend set
-// ---------------------------------------------------------------------------
-
-/** The chain links a mesh's segments name — every link of a named chain, a named link, the bone of an explicit segment that is a link — in config order. */
-export function bendLinks(cfg: Pick<CharacterConfig, 'bones'>, segments: readonly Segment[]): string[] {
-  const chains = new Map<string, string[]>();
-  for (const b of cfg.bones) if ('chain' in b) chains.set(b.chain, b.points.map((_p, k) => `${b.chain}${k}`));
-  const links = new Set([...chains.values()].flat());
-  const out: string[] = [];
-  const add = (n: string): void => {
-    if (!out.includes(n)) out.push(n);
-  };
-  for (const s of segments) {
-    const name = typeof s === 'string' ? s : s[0];
-    if (typeof s === 'string' && chains.has(s)) for (const l of chains.get(s) as string[]) add(l);
-    else if (links.has(name)) add(name);
-  }
-  return out;
-}
-
-/** The two animations one part's bend set is walked as. */
-export function bendAnimationNames(part: string): [string, string] {
-  return [`mesh-draft ${part} +${BEND_DEGREES}`, `mesh-draft ${part} -${BEND_DEGREES}`];
-}
-
-/** What every bend animation says of itself in the comparison builds' `motion.json`. */
-export const BEND_NOTE = `rig-parts mesh-draft: the bend set — every chain link the part's segments name turned by the stated degrees about its joint, walked at time 0 by the gate's comparison only; never written`;
-
-/** Each part's two bend animations: one key at time 0 on every link, `rotate` by +θ or −θ, duration 0. */
-export function bendAnimations(sets: ReadonlyArray<{ part: string; links: readonly string[] }>): Record<string, { duration: number; note: string; tracks: Array<{ bone: string; property: string; keys: Array<{ t: number; v: number[] }> }> }> {
-  const out: ReturnType<typeof bendAnimations> = {};
-  for (const s of sets) {
-    if (s.links.length === 0) continue;
-    const [plus, minus] = bendAnimationNames(s.part);
-    for (const [name, v] of [[plus, BEND_DEGREES], [minus, -BEND_DEGREES]] as const) {
-      out[name] = { duration: 0, note: BEND_NOTE, tracks: s.links.map((bone) => ({ bone, property: 'rotate', keys: [{ t: 0, v: [v] }] })) };
-    }
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +478,37 @@ type Json = Record<string, unknown>;
 /** A part's mesh attachment in a rig spec. */
 function attachmentOf(rig: RigSpec, part: string): MeshAttachment {
   return (rig.skins.default[part] as Record<string, MeshAttachment>)[part];
+}
+
+/**
+ * The figure's overdraw over its lattice parts: Σ mesh area over Σ art px, for the lattices as the config states them
+ * and for the meshes the written config holds (a part's overdraw times its art px is its mesh area, to the overdraw's
+ * 4 decimals).
+ */
+export function figureOverdraw(rows: readonly PartRow[]): { lattice: number; written: number; art_px: number } {
+  const art = rows.reduce((a, r) => a + r.lattice.art_px, 0);
+  const area = (pick: (r: PartRow) => number): number => rows.reduce((a, r) => a + pick(r) * r.lattice.art_px, 0);
+  const lattice = area((r) => r.lattice.overdraw);
+  const written = area((r) => (r.mode === 'contour' && r.candidate !== null ? r.candidate.overdraw : r.lattice.overdraw));
+  return { lattice: art === 0 ? 0 : pyRound(lattice / art, 4), written: art === 0 ? 0 : pyRound(written / art, 4), art_px: art };
+}
+
+/** No art-fit bound: the comparison's setup measurement is reported, never gated (`ArtFitBounds`, rig-c). */
+const NO_ART_FIT = { minCoverage: 0, maxOvershoot: null, maxUndercut: null };
+
+/** A check report's bars as the mesh-draft report holds them: PASS, and each bar's status. */
+function barsOf(r: CheckReport): { PASS: boolean; bars: Record<string, string>; problems: string[] } {
+  const bars: Record<string, string> = {};
+  for (const b of BARS) bars[b] = r.bars.skipped.some((s) => s.bar === b) ? 'SKIP' : r.problems.some((p) => problemBar(p) === b) ? 'FAIL' : 'PASS';
+  return { PASS: r.figures.PASS, bars, problems: r.problems.map(problemLine) };
+}
+
+/** The bar a check problem belongs to, by its code. */
+function problemBar(p: Problem): string {
+  if (p.code === 'CHECK_RIGC_GREEN') return 'gate';
+  if (p.code === 'CHECK_LOOP_CLOSES') return 'loop';
+  if (p.code === 'CHECK_SEAM_WITHIN_BAR') return 'seam';
+  return p.code.replace(/^CHECK_/, '');
 }
 
 /**
@@ -823,35 +823,4 @@ export function meshDraftStage(input: MeshDraftInput, rigc: RigcRunner, checkBin
   }
   log(`rig-parts mesh-draft: wrote ${written.join(' and ')}`);
   return { rules, rows: rowsOut, notCompared: others, written };
-}
-
-/**
- * The figure's overdraw over its lattice parts: Σ mesh area over Σ art px, for the lattices as the config states them
- * and for the meshes the written config holds (a part's overdraw times its art px is its mesh area, to the overdraw's
- * 4 decimals).
- */
-export function figureOverdraw(rows: readonly PartRow[]): { lattice: number; written: number; art_px: number } {
-  const art = rows.reduce((a, r) => a + r.lattice.art_px, 0);
-  const area = (pick: (r: PartRow) => number): number => rows.reduce((a, r) => a + pick(r) * r.lattice.art_px, 0);
-  const lattice = area((r) => r.lattice.overdraw);
-  const written = area((r) => (r.mode === 'contour' && r.candidate !== null ? r.candidate.overdraw : r.lattice.overdraw));
-  return { lattice: art === 0 ? 0 : pyRound(lattice / art, 4), written: art === 0 ? 0 : pyRound(written / art, 4), art_px: art };
-}
-
-/** No art-fit bound: the comparison's setup measurement is reported, never gated (`ArtFitBounds`, rig-c). */
-const NO_ART_FIT = { minCoverage: 0, maxOvershoot: null, maxUndercut: null };
-
-/** A check report's bars as the mesh-draft report holds them: PASS, and each bar's status. */
-function barsOf(r: CheckReport): { PASS: boolean; bars: Record<string, string>; problems: string[] } {
-  const bars: Record<string, string> = {};
-  for (const b of BARS) bars[b] = r.bars.skipped.some((s) => s.bar === b) ? 'SKIP' : r.problems.some((p) => problemBar(p) === b) ? 'FAIL' : 'PASS';
-  return { PASS: r.figures.PASS, bars, problems: r.problems.map(problemLine) };
-}
-
-/** The bar a check problem belongs to, by its code. */
-function problemBar(p: Problem): string {
-  if (p.code === 'CHECK_RIGC_GREEN') return 'gate';
-  if (p.code === 'CHECK_LOOP_CLOSES') return 'loop';
-  if (p.code === 'CHECK_SEAM_WITHIN_BAR') return 'seam';
-  return p.code.replace(/^CHECK_/, '');
 }

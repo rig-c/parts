@@ -346,6 +346,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/mesh.ts', suites: ['rig', 'auto-mesh', 'winding', 'contour', 'contour-wiring', 'waist', 'tree'], why: 'lattice and contour mesh builder' },
   { pattern: 'src/explicitmesh.ts', suites: ['config', 'rig', 'tree'], why: 'explicit mesh reader owned by config and rig' },
   { pattern: 'src/meshdraft.ts', suites: ['mesh-draft', 'influence', 'auto-motion', 'readme-loop', 'arm-split-upgrade', 'editor-receipts', 'depth-maps', 'tree'], why: 'mesh-draft stage' },
+  { pattern: 'src/meshdraft-bend.ts', suites: ['mesh-draft', 'influence', 'auto-motion', 'readme-loop', 'arm-split-upgrade', 'editor-receipts', 'depth-maps', 'tree'], why: 'mesh-draft stage' },
   { pattern: 'src/meshdraft-gate.ts', suites: ['mesh-draft', 'influence', 'auto-motion', 'readme-loop', 'arm-split-upgrade', 'editor-receipts', 'depth-maps', 'tree'], why: 'mesh-draft stage' },
   { pattern: 'src/meshdraft-splice.ts', suites: ['mesh-draft', 'influence', 'auto-motion', 'readme-loop', 'arm-split-upgrade', 'editor-receipts', 'depth-maps', 'tree'], why: 'mesh-draft stage' },
   { pattern: 'src/meshstats.ts', suites: ['mesh-stats', 'config', 'tree'], why: 'mesh-stats triangle counter owned by mesh-stats' },
@@ -390,6 +391,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/remesh-checks.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
   { pattern: 'src/remesh-requests.ts', suites: ['remesh', 'retune', 'hybrid-limb', 'tree'], why: 'remesh stage owned by remesh and retune' },
   { pattern: 'src/remeshdelta.ts', suites: ['remesh', 'retune', 'tree'], why: 'remesh geometry delta helper' },
+  { pattern: 'src/remeshdelta-document.ts', suites: ['remesh', 'retune', 'tree'], why: 'remesh geometry delta helper' },
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
   { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },

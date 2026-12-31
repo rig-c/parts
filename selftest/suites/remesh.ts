@@ -24,6 +24,7 @@ import {
   meshEditPayloadSha256, modelAttachmentHash, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
   type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetAttachment, targetProblems,
 } from '../../src/remesh.ts';
+import { meshEditPositionProblems, type Vec } from '../../src/remeshdelta.ts';
 import { retuneStage } from '../../src/retune.ts';
 import { type MeshAttachment, PAD, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { runRemeshGateCopyChecks } from '../../tools/check_revision_chain.ts';
@@ -522,6 +523,16 @@ function runRemeshCases(
       8 + 24 * a.uvs[2 * i], 6 + 408 * a.uvs[2 * i + 1],
     ]);
     const positions = stripPositions(inStrip);
+    const sourcePosition = (pairs: Vec[], uvs = inStrip.uvs) => meshEditPositionProblems({
+      attachment: { ...JSON.parse(strip(input)) as MeshAttachment, uvs }, box: [8 + PAD, 6 + PAD],
+    }, pairs, 'strip');
+    const badPositions = [
+      sourcePosition(new Array<Vec>(1)), sourcePosition([[NaN, positions[0][1]]]),
+      sourcePosition(positions, [NaN, 0]), sourcePosition([[String(positions[0][0]), positions[0][1]] as unknown as Vec]),
+    ];
+    say('RM1835_SOURCE_COORDINATES', sourcePosition(positions).length === 0 && badPositions.every(p =>
+      p.length === 1 && p[0].code === 'REMESH_DELTA_SOURCE' && p[0].object === 'strip source.positions[0]'),
+    JSON.stringify(badPositions), 'A missing or non-finite coordinate cannot establish a match within the position tolerance.');
     // An unrounded positive reading within 1e-3 px exercises the tolerance as well as exact positions.
     positions[0][0] += 0.0005;
     const edit: ApplyMeshEditActInput['edit'] = {
