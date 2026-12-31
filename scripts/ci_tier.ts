@@ -261,6 +261,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/assembly-reading.ts', suites: ['assemble', 'config', 'depth-maps', 'hybrid-limb', 'take-layers', 'tree'], why: 'assembly config digest binding' },
 
   { pattern: 'src/assemble.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-cut-checks.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-counts.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-limbs.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-cuts.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-pixels.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
@@ -475,6 +477,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/coincide.ts', suites: ['tree', 'build', 'check'], why: 'COINCIDE check owned by tree (runCoincideMutants), build, check' },
   { pattern: 'src/coincideio.ts', suites: ['tree', 'parts', 'check'], why: 'coincide I/O helper' },
   { pattern: 'src/instruments.ts', suites: ['parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
+  { pattern: 'src/instruments-world.ts', suites: ['parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
+  { pattern: 'src/instruments-travel.ts', suites: ['parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
   { pattern: 'src/instruments-heat.ts', suites: ['assemble', 'check', 'parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
   { pattern: 'src/instruments-tracks.ts', suites: ['assemble', 'check', 'parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },
   { pattern: 'src/instruments-stretch.ts', suites: ['assemble', 'check', 'parts', 'rig', 'propose', 'requirements', 'readme-loop', 'tree'], why: 'geometric and raster check instruments' },

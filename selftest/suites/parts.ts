@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { singleRunPadRecord, sourceInRig } from '../../src/assemble.ts';
 import { PartsError } from '../../src/errors.ts';
-import { baseTagOf } from '../../src/instruments.ts';
+import { baseTagOf, topmostIndex } from '../../src/instruments.ts';
 import { PAINTING_REFERENCE_FILE, PAINTING_REFERENCE_SCHEMA, parsePaintingReference, type PaintingReferenceInput, writePaintingReference } from '../../src/painting-reference.ts';
 import { type PartRecord, type PartsFile, type readFrom as originalReadFrom, readParts, type RecompositeRecord, serializeParts, tagOf, writeParts } from '../../src/parts.ts';
 import type { readPartSet as originalReadPartSet } from '../../src/propose.ts';
@@ -37,6 +37,21 @@ function runPartsSuite(
       ],
       ghost_px: { 'head:face': 2, 'full:topwear': 0 },
     };
+    {
+      const part = file.parts[0];
+      const image = newRaster(part.w, part.h);
+      image.data[3] = 255;
+      const top = topmostIndex(file, () => image);
+      const malformed: unknown[] = [[Object.create(part)], Array(1), [part, { ...part, name: 'FACE' }],
+        ...[undefined, '1', -1, 32, NaN, Infinity, -Infinity].map(x => [{ ...part, x }]), [{ ...part, w: 0 }]];
+      const errors = malformed.map(parts => refusals(() => topmostIndex({ ...file, parts } as PartsFile, () => image)));
+      const short = refusals(() => topmostIndex(file, () => ({ ...image, data: image.data.slice(1) })));
+      say('PT1833_TOPMOST_PIXEL_INPUTS',
+        top[4 * 32 + 10] === 0 && top.filter(i => i === -1).length === 32 * 24 - 1 &&
+        errors.every((e, i) => e?.problems[0].code === (i < 2 ? 'PARTS_FIELD_TYPE' : i === 2 ? 'PARTS_NAME_UNIQUE' : 'PARTS_BOX_INSIDE_RIG')) &&
+        short?.problems[0].code === 'PARTS_FIELD_TYPE',
+        [short, ...errors].map(codes).join('; '), 'One opaque pixel at the part origin owns exactly one rig index.');
+    }
     const referenceDir = join(dir, 'references');
     mkdirSync(referenceDir);
     runPartsFileReferenceChecks(referenceDir, file, minimalConfig(), (name, pass, detail) => say(name, pass, detail, 'issue #1163: manifest references against real PNG reads'));

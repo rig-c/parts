@@ -55,7 +55,7 @@ import { assembleStage, driftShare, fringeLines, readRigInputs } from '../../src
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { writeArtistFixture } from '../../fixtures/artist.ts';
 import {
-  assemble, type AssembleInput, belowCrop, checkGeometry, cleanGhosts, DEFAULT_PROJECT_RULE, drawOrder,
+  assemble, cutPatch, type AssembleInput, belowCrop, checkGeometry, cleanGhosts, DEFAULT_PROJECT_RULE, drawOrder,
   driftLine, ERROR_LIMIT as ASSEMBLE_ERROR_LIMIT, FIGURE_MASK_FILE, figureMaskLines, figureSilhouette,
   figuresLine, growRim, holeLines, HOLES_LISTED, layerToRig, placeLayer, MAP_MISMATCHED, MAP_UNCOVERED,
   measureRecomposite, type PlacedPart, PROJECT_RULES, planRanks, projectSource, proposeFields, proposePlan,
@@ -557,6 +557,24 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
 
   section('assemble: the stage, on generated runs');
   const { say, bad } = counter();
+  {
+    const patch: Patch = { name: 'ink', box: [0, 0, 1, 1], alpha: 'box', draw: 'front' };
+    const image = newRaster(1, 1);
+    image.data.set([11, 22, 33, 0]);
+    const good = cutPatch(patch, image, null);
+    const malformed: unknown[] = [Object.create(patch), { ...patch, alpha: true }, ...[
+      undefined, [, 0, 1, 1], [0, 0, 1, 1, 2], [0, 0, 0, 1], [0, 0, 2, 1],
+      [NaN, 0, 1, 1], [Infinity, 0, 1, 1], [0, 0, -Infinity, 1],
+    ].map(box => ({ ...patch, box }))];
+    const errors = malformed.map(q => refusals(() => cutPatch(q as Patch, image, null)));
+    const short = refusals(() => cutPatch(patch, { ...image, data: image.data.slice(0, 2) }, null));
+    const mask = refusals(() => cutPatch({ ...patch, alpha: 'silhouette' }, image, newMask(2, 1)));
+    say('AS1833_PATCH_PIXEL_INPUTS',
+      good?.image.data.join(',') === '11,22,33,255' && cutPatch({ ...patch, alpha: 'silhouette' }, image, newMask(1, 1)) === null &&
+      errors.every((e, i) => e?.problems[0].code === (i < 2 ? 'CONFIG_FIELD_TYPE' : 'ASSEMBLE_PATCH_BOX_INSIDE')) &&
+      [short, mask].every(e => e?.problems[0].code === 'ASSEMBLE_RIG_SIZE'),
+      [short, mask, ...errors].map(codes).join('; '), 'A one-pixel patch copies RGB. A valid empty silhouette yields no patch.');
+  }
   {
     const refused = (code: string, run: () => unknown): boolean => {
       try { run(); } catch (error) {
