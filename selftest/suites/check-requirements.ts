@@ -1,3 +1,4 @@
+import { bindCharacterScope } from '../../src/check-composed-scope.ts';
 import { BOUNDARY_COLOUR_LINE, UNDECLARED_BOUNDARY_COLOUR_REASON } from '../../src/boundarycolour.ts';
 import { BEHIND_SEAM_LINE, UNDECLARED_BEHIND_SEAM_REASON } from '../../src/behindseams.ts';
 import { counter } from '../support.ts';
@@ -447,6 +448,36 @@ function runVisibleSwayCases(dir: string, say: ReturnType<typeof counter>['say']
     && refused(() => resolveVisibleSwaySubject(inp, request, []), 'CHECK_VISIBLE_SWAY_SUBJECT')
     && refused(() => resolveVisibleSwaySubject(inp, { ...request, character: 'right', attachment: 'missing' }, []), 'CHECK_VISIBLE_SWAY_SUBJECT'),
     JSON.stringify({ left, right }), 'two manifests share a local part name; an explicit instance maps it to one posed slot and supports the rises swap');
+  const { prefixCharacterParts } = bindCharacterScope('root', () => []);
+  const manifest = rigParts();
+  const [cloth] = manifest.parts;
+  const malformed: [string, unknown[], string][] = [
+    ['inherited name', [Object.create(cloth)], 'PARTS_FIELD_TYPE'],
+    ['missing record', [null], 'PARTS_FIELD_TYPE'],
+    ['sparse records', Array(1).concat(cloth), 'PARTS_FIELD_TYPE'],
+    ['NaN origin', [{ ...cloth, x: NaN }], 'PARTS_FIELD_TYPE'],
+    ['negative infinity', [{ ...cloth, y: -Infinity }], 'PARTS_FIELD_TYPE'],
+    ['infinite width', [{ ...cloth, w: Infinity }], 'PARTS_FIELD_TYPE'],
+    ['overflow', [{ ...cloth, h: JSON.parse('1e999') }], 'PARTS_FIELD_TYPE'],
+    ['string height', [{ ...cloth, h: '4' }], 'PARTS_FIELD_TYPE'],
+    ['missing width', [{ ...cloth, w: undefined }], 'PARTS_FIELD_TYPE'],
+    ['empty box', [{ ...cloth, w: 0 }], 'PARTS_BOX_INSIDE_RIG'],
+    ['outside rig', [{ ...cloth, x: Number.MAX_VALUE }], 'PARTS_BOX_INSIDE_RIG'],
+    ['duplicate', [cloth, cloth], 'PARTS_NAME_UNIQUE'],
+  ];
+  const missed: string[] = [];
+  for (const [label, records, code] of malformed) {
+    const bad = { ...manifest, parts: records as typeof manifest.parts };
+    const subject = { ...inp, composedCharacters: [{ ...chars[0], parts: bad }] };
+    if (!refused(() => resolveVisibleSwaySubject(subject, { ...request, character: 'left' }, []), 'CHECK_VISIBLE_SWAY_SUBJECT')) missed.push('sway ' + label);
+    if (!refused(() => prefixCharacterParts(bad, 'left', rig), code)) missed.push('prefix ' + label);
+  }
+  const inherited = { ...rig, skins: { default: Object.create(rig.skins.default) } };
+  const good = prefixCharacterParts(manifest, 'left', rig);
+  say('VS1827_MANIFEST_BOXES_BEFORE_PROJECTION', left.slot === 'left:sleeve' && missed.length === 0
+    && good.parts[0].name === 'left:cloth' && good.parts[0].w === cloth.w
+    && refused(() => resolveVisibleSwaySubject({ ...inp, rig: inherited }, { ...request, character: 'left' }, []), 'CHECK_VISIBLE_SWAY_SUBJECT'),
+    JSON.stringify({ prefixed: good.parts[0].name, missed }), 'both readers require dense, distinct named records with non-empty boxes inside the rig');
   const digest = (take: string) => createHash('sha256').update(take).digest('hex');
   const original = digest('idle first take');
   requireVisibleSwayModel(original, original);
