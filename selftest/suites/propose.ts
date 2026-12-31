@@ -938,6 +938,27 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
     const TP = readPartSet(tdir);
     const tprop = propose(TP, undefined, undefined, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' });
     const draft = draftTurn(TP, { full: depthRun('full'), head: depthRun('head') });
+    {
+      const full = depthRun('full');
+      const head = depthRun('head');
+      const sparse = depthRun('full');
+      delete sparse.layers[0];
+      const duplicate = depthRun('full');
+      duplicate.layers.push({ ...full.layers[0], depth: 0.125 });
+      const cases: Array<[Parameters<typeof draftTurn>[1], string]> = [
+        [Object.create({ full }), 'full'],
+        [{ full: sparse, head }, 'full.layers[0]'],
+        [{ full: duplicate, head }, 'full.layers[3]'],
+        [{ full: depthRun('full', null, Number.MAX_VALUE), head }, 'turn.pivot'],
+      ];
+      for (const value of [NaN, Infinity, -Infinity, '1' as unknown as number]) {
+        cases.push([{ full: depthRun('full', null, value), head }, 'full.layers[0].depth']);
+      }
+      const missed = cases.filter(([runs, object]) =>
+        !refusals(() => draftTurn(TP, runs))?.problems.some(p => p.code === 'PROPOSE_TURN_INPUT' && p.object === object));
+      say('PR1823_DIRECT_TURN_DEPTHS', draft.turn?.pivot === 0.657258 && missed.length === 0,
+        `${missed.length} missed of ${cases.length}`, 'One explicit depth per tag must yield a finite area-weighted pivot.');
+    }
     const turned = withTurn(tprop, draft);
     const tNote = draft.notes.find((n) => n.startsWith('turn: control')) ?? '';
     const tLoad = refusals(() => checkProposal(TP, turned));

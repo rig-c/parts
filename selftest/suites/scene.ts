@@ -26,7 +26,7 @@ import { constraintConfig, rigImages, rigParts } from '../../fixtures/rig.ts';
 import { type MeshAttachment, type RegionAttachment, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { readEditorReceipts } from '../../src/editreceipt.ts';
 import {
-  type ComposedScene, checkBarsFailed, composeFromFiles, composeStage, readCharacterBuild, PLATE, PLATE_IMAGE,
+  type ComposedScene, checkBarsFailed, composeFromFiles, composeScene, loadScene, composeStage, readCharacterBuild, PLATE, PLATE_IMAGE,
   SCENE_REPORT_FILE, SCENE_SPEC, scaledConstraint, scaledStop, unprefixedNames,
 } from '../../src/scene.ts';
 import { compareSceneBytes } from '../../scripts/scene_parity.ts';
@@ -91,6 +91,30 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       writeFileSync(p, sceneText(body));
       return p;
     };
+    {
+      const direct = loadScene(scene({
+        canvas: { width: 100, height: 60 },
+        characters: [{ id: 'plain', build: 'plain', offset: [0, 20] }],
+        order: ['plain'],
+      }));
+      const build = readCharacterBuild(direct.characters[0], []);
+      const run = (over: Partial<typeof direct>) => composeScene({ ...direct, ...over }, [build], null, []);
+      const sparse = [...direct.order];
+      sparse.length++;
+      const cases: Array<[Partial<typeof direct>, string, string]> = [
+        [{ canvas: Object.create(direct.canvas) }, 'SCENE_FIELD_PRESENT', 'scene.canvas.width'],
+        [{ order: sparse }, 'SCENE_FIELD_TYPE', 'scene.order[1]'],
+        // A too-small canvas already fails containment before the extent check.
+        [{ canvas: { ...direct.canvas, width: 1.5 } }, 'SCENE_CHARACTER_INSIDE_CANVAS', 'scene.characters[0] "plain"'],
+      ];
+      for (const width of [NaN, Infinity, 100.5, '100' as unknown as number]) {
+        cases.push([{ canvas: { ...direct.canvas, width } }, 'SCENE_FIELD_TYPE', 'scene.canvas.width']);
+      }
+      const missed = cases.filter(([over, code, object]) =>
+        !refusals(() => run(over))?.problems.some(p => p.code === code && p.object === object));
+      say('SC1823_DIRECT_CANVAS_AND_ORDER', build !== null && run({}).rig.skeleton.width === 100 && missed.length === 0,
+        `${missed.length} missed of ${cases.length}: ${missed.map(([, code, field]) => code + " " + field).join(", ")}`, 'The stage needs explicit dimensions and the order walk needs an entry at every index.');
+    }
     const two = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       canvas: { width: 100, height: 60 },
       plate: { image: 'plate.png', provenance: 'generated' },

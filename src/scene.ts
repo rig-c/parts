@@ -109,8 +109,7 @@ import partsPackage from '../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { documentPageLookup, readModel } from '@rig-c/core/core';
-import { CandidateAtlasError, CandidatePairError, CoreInputError, loadCandidate, PoserChoiceError, projector, renderFrame, SpineRuntimeError, throughPoser, type Piece, type Viewport } from '@rig-c/core/render-shared';
+import { type Viewport } from '@rig-c/core/render-shared';
 import { type RigStop } from '@rig-c/core/rig';
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
 import { barsSummary, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, type RigcRunner } from './check.ts';
@@ -126,13 +125,15 @@ import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun } 
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
 import { pyRound } from './round.ts';
-import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type SceneAnimations, type SceneCameraSample, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
+import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type SceneAnimations, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
 import { repeatSceneKeys, type SceneRepeatSeam } from './scenerepeat.ts';
 import { SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, type Provenance, prefixed, imageName, plateImageName, type SceneFile, acceptProblems, loadScene, PLACEMENT_BONE, isRecord, show, type SceneSource, readSceneSource, parseScene } from './scene-input.ts';
 import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, type SceneAnimation, type SceneDeform, animationsOf } from './scene-character.ts';
 import { rootShift, scaleProblems, scaledConstraint, scaledStop, sceneStage, describePlacement, calculatePlacement, scaledTrack, scaledBy, sliderInputIsLength } from './scene-transform.ts';
-import { type CameraBox, type CameraFrameReport, type SceneCameraReport, cameraViewport, cameraPoint, cameraCorners, backdropQuad, cameraEdgeOverruns, nonopaqueSourceTexel } from './scene-camera.ts';
+import { type SceneCameraReport, cameraViewport } from './scene-camera.ts';
 import { WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, type WithIdleDurationData, compareRepeatDurations, searchIdleRepeats, idleRepeatAdvice } from './scene-idle.ts';
+import { type CameraEvidence, CAMERA_MODEL, cameraProblem, packedFileHash, measureSceneCamera } from './scene-camera-audit.ts';
+import { checkRequirementPrefixes, findUnprefixedNames } from './scene-names.ts';
 
 export { SCENE_SPEC, SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, PROVENANCES, type Provenance, prefixed, imageName, type SceneCharacter, type ScenePlate, type NamedScenePlate, plateImageName, type SceneFile, idProblem, acceptProblems, loadScene } from './scene-input.ts';
 export { type ForwardedCharacterExceptions, type CharacterBuild, checkBarsFailed, readCharacterBuild } from './scene-character.ts';
@@ -221,205 +222,36 @@ export interface PlateImage {
   height: number;
 }
 
-interface CameraEvidence {
-  report: SceneCameraReport;
-  files: ReadonlyMap<string, string>;
-}
-
-const CAMERA_MODEL = 'skeleton.model.json';
-const CAMERA_DRAW = { subset: undefined, unclipped: false, texture: false, regionInfo: true };
-
-function cameraFigureBounds(pieces: readonly Piece[], view: Viewport, ids: readonly string[], owners: ReadonlyMap<string, string>, object: string): CameraFrameReport['figures'] {
-  const project = projector(view);
-  const figures: CameraFrameReport['figures'] = ids.map(id => ({ id, bounds: null, clipped_bounds: null, canvas_clipped: false, clip_slots: [] }));
-  const byId = new Map(figures.map(row => [row.id, row]));
-  for (const piece of pieces) {
-    const id = owners.get(piece.slot);
-    const row = id === undefined ? undefined : byId.get(id);
-    if (row === undefined) continue;
-    if (piece.kind === 'mesh' && piece.source !== undefined) row.clip_slots.push(piece.slot);
-    for (let i = 0; i < piece.world.length; i += 2) {
-      const [x, y] = project(piece.world[i], piece.world[i + 1]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) cameraProblem('SCENE_CAMERA_TRACK', object,
-        `figure slot ${show(piece.slot)} projects to [${x}, ${y}]; finite output coordinates are required`);
-      const b = row.bounds;
-      row.bounds = b === null ? [x, y, x, y] : [Math.min(x, b[0]), Math.min(y, b[1]), Math.max(x, b[2]), Math.max(y, b[3])];
-    }
-  }
-  for (const row of figures) if (row.bounds !== null) {
-    const [x0, y0, x1, y1] = row.bounds;
-    row.canvas_clipped = x0 < 0 || y0 < 0 || x1 > view.width || y1 > view.height;
-    const clipped: CameraBox = [Math.max(0, x0), Math.max(0, y0), Math.min(view.width, x1), Math.min(view.height, y1)];
-    if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) row.clipped_bounds = clipped;
-  }
-  return figures;
-}
-
-function cameraProblem(code: string, object: string, detail: string): never {
-  throw new PartsError([{ code, object, detail }]);
-}
-
-function packedFileHash(build: string, file: string): string {
-  const path = join(build, file);
-  if (!existsSync(path)) cameraProblem('SCENE_CAMERA_BACKDROP', 'check/build', `${show(file)} is absent; the camera requires the complete green packed artifact`);
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
-}
-
-function measureSceneCamera(build: string, composed: ComposedScene, camera: ResolvedSceneCamera): CameraEvidence {
-  const stage = composed.rig.skeleton;
-  const ids = composed.report.characters.map(c => c.id);
-  const layerNames = new Set([PLATE, ...(composed.report.plates ?? []).map(p => p.slot)]);
-  const owners = new Map(composed.rig.slots.filter(s => !layerNames.has(s.name)).map(s => [s.name, s.name.slice(0, s.name.indexOf(PREFIX_SEP))]));
-  const slot = camera.backdrop;
-  const image = slot === PLATE ? PLATE_IMAGE : plateImageName((composed.report.plates ?? []).findIndex(p => p.slot === slot));
-  const bytes = composed.images.find(([file]) => file === image)?.[1];
-  if (bytes === undefined) cameraProblem('SCENE_CAMERA_BACKDROP', 'scene.camera.backdrop', `${show(slot)} has no composed plate image; its exact loose pixels are required`);
-  const art = decodePngBytes(bytes, image);
-  const artHasAlpha = art.data.some((value, i) => i % 4 === 3 && value < 255);
-  const region = image.slice(0, -'.png'.length);
-  const skel = 'skeleton.json';
-  const atlas = 'skeleton.atlas';
-  const files = new Map([CAMERA_MODEL, skel, atlas].map(file => [file, packedFileHash(build, file)]));
-  const skeleton = join(build, skel);
-  const atlasPath = join(build, atlas);
-  const trackReports: Array<[string, SceneCameraReport['tracks'][string]]> = [];
-  const problems: Problem[] = [];
-  let object = 'scene.camera.backdrop';
-  try {
-    const modelPath = join(build, CAMERA_MODEL);
-    const packedModel = readModel(readFileSync(modelPath, 'utf8'), modelPath);
-    const binding = documentPageLookup(packedModel.pages ?? [])(region);
-    if (binding === null || binding.region.originalWidth !== art.width || binding.region.originalHeight !== art.height) {
-      cameraProblem('SCENE_CAMERA_BACKDROP', object, `slot ${show(slot)} needs packed region ${show(region)} over its ${art.width}x${art.height} source image`);
-    }
-    const candidate = loadCandidate({ skeletonText: readFileSync(skeleton, 'utf8'), atlasText: readFileSync(atlasPath, 'utf8'), atlasDir: build, label: 'scene camera' }, { skeleton, atlas: atlasPath }, 'core');
-    if (candidate.choice.core === null) cameraProblem('SCENE_CAMERA_BACKDROP', object, `the packed artifact cannot be read by the Core poser: ${candidate.choice.why}`);
-    for (const page of candidate.pages.keys()) files.set(page, packedFileHash(build, page));
-    throughPoser(candidate.choice, poser => {
-      for (const [name, track] of camera.tracks) {
-        const field = `scene.camera.tracks[${show(name)}]`;
-        object = field;
-        const compiledDuration = poser.animations.find(animation => animation.name === name)?.duration;
-        if (compiledDuration === undefined || !Number.isFinite(compiledDuration) || compiledDuration < 0 || (compiledDuration === 0) !== (track.duration === 0)) {
-          problems.push({ code: 'SCENE_CAMERA_TRACK', object: field, detail: `compiled duration ${String(compiledDuration)} s cannot map to the authored ${track.duration} s take` });
-          continue;
-        }
-        const ticks = Math.ceil(track.duration * IDLE_FPS);
-        // The poser takes a JavaScript array of times, including the closing pose.
-        if (ticks >= 0xffffffff) {
-          problems.push({ code: 'SCENE_CAMERA_TRACK', object: field, detail: `authored duration ${track.duration} s cannot fit a ${IDLE_FPS} fps pose schedule with its endpoint` });
-          continue;
-        }
-        const authoredTimes = [0];
-        for (let i = 1; i < ticks && i / IDLE_FPS < track.duration; i++) authoredTimes.push(i / IDLE_FPS);
-        if (track.duration > 0) authoredTimes.push(track.duration);
-        // Keep authored ticks exact, including keys on that grid. Both the camera
-        // and the packed pose read the same phase at their own clock precision.
-        const times = authoredTimes.map(time => time === track.duration ? compiledDuration : time / track.duration * compiledDuration);
-        const { period } = track;
-        const periodTicks = period === undefined ? 0 : Math.round(period * IDLE_FPS);
-        const totalTicks = Math.round(track.duration * IDLE_FPS);
-        const samplePeriod = periodTicks > 0 && periodTicks / IDLE_FPS === period && totalTicks / IDLE_FPS === track.duration &&
-          totalTicks % periodTicks === 0 ? track.samplePeriod : undefined;
-        const frames: CameraFrameReport[] = [];
-        // The track remains unwrapped through the closing pose, with one
-        // physics clock stepping the entire schedule, including a short end step.
-        poser.animation(name, undefined, IDLE_FPS, times.length - 1, (index, posed) => {
-          const time = times[index];
-          const authored = authoredTimes[index];
-          object = `${field} frame ${index} (t=${time} s, authored ${authored} s)`;
-          const fail = (code: string, detail: string): void => { problems.push({ code, object, detail }); };
-          let sample: SceneCameraSample;
-          try {
-            // The player still reads the global i/fps grid. Exact frame phase
-            // avoids subtracting two rounded global times on each tiled copy.
-            sample = samplePeriod === undefined ? track.sample(authored) :
-              samplePeriod(index === times.length - 1 ? periodTicks / IDLE_FPS : (index % periodTicks) / IDLE_FPS);
-          }
-          catch (err) {
-            if (!(err instanceof PartsError)) throw err;
-            for (const problem of err.problems) fail(problem.code, problem.detail);
-            return;
-          }
-          const view = cameraViewport(stage, sample);
-          if (view === null) {
-            fail('SCENE_CAMERA_TRACK', `evaluated pan ${show(sample.pan)} and zoom ${sample.zoom}; a finite, positive, noncollapsed view is required`);
-            return;
-          }
-          const pieces = posed.pieces(CAMERA_DRAW);
-          const at = pieces.findIndex(piece => piece.slot === slot);
-          const plate = pieces[at];
-          const name = show(slot);
-          if (plate === undefined) {
-            fail('SCENE_CAMERA_BACKDROP', `slot ${name} is absent; its bound region must draw behind the figure`);
-            return;
-          }
-          if (plate.kind !== 'region') {
-            fail('SCENE_CAMERA_BACKDROP', `slot ${name} ${plate.source === undefined ? 'draws a mesh' : 'is cut by clipping'}; an uncut bound region is required`);
-            return;
-          }
-          const info = plate.regionInfo;
-          if (info === undefined || info.attachment !== slot || info.region !== region || plate.page !== binding.page.name) {
-            fail('SCENE_CAMERA_BACKDROP', `slot ${name} draws ${show(info)}; attachment ${name} and packed region ${show(region)} on ${show(binding.page.name)} are required`);
-            return;
-          }
-          const front = pieces.slice(0, at).find(piece => owners.has(piece.slot) && piece.world.length > 0);
-          if (front !== undefined) {
-            fail('SCENE_CAMERA_BACKDROP', `slot ${name} draws after figure slot ${show(front.slot)}; it must draw behind the figure`);
-            return;
-          }
-          const quad = backdropQuad(plate, binding.region);
-          if (quad === null) {
-            fail('SCENE_CAMERA_BACKDROP', `slot ${name} has nonfinite or degenerate posed corners; a finite drawable quad is required`);
-            return;
-          }
-          const window = cameraCorners(view);
-          const over = cameraEdgeOverruns(window, quad.corners, quad.determinant).filter(edge => edge.overrun !== 0);
-          if (over.length > 0) {
-            for (const edge of over) fail('SCENE_CAMERA_PLATE_EDGE', `slot ${name} ${edge.side} edge overrun ${edge.overrun} scene px; 0 is required`);
-            return;
-          }
-          const source = artHasAlpha ? nonopaqueSourceTexel(art, view, window, quad.corners, quad.determinant) : null;
-          if (source !== null) fail('SCENE_CAMERA_PLATE_ALPHA', `slot ${name} samples source texel [${source.x}, ${source.y}] with alpha ${source.alpha}; 255 is required throughout the view footprint`);
-          const backdrop = renderFrame({ index, time, pieces: [plate] }, candidate.pages, view, [0, 0, 0, 0]);
-          let nonopaque = 0;
-          let minAlpha = 255;
-          for (let i = 3; i < backdrop.data.length; i += 4) {
-            const alpha = backdrop.data[i];
-            if (alpha < 255) nonopaque++;
-            minAlpha = Math.min(minAlpha, alpha);
-          }
-          if (plate.tint[3] !== 1 || nonopaque > 0) {
-            fail('SCENE_CAMERA_PLATE_ALPHA', `slot ${name} tint alpha ${plate.tint[3]}, ${nonopaque} nonopaque packed output pixel(s), minimum alpha ${minAlpha}; tint 1 and every pixel 255 are required`);
-          }
-          const [x0, y0] = cameraPoint(view.minX, view.maxY, stage);
-          const [x1, y1] = cameraPoint(view.maxX, view.minY, stage);
-          frames.push({
-            frame: index, compiled_time: time, authored_time: authored, pan: sample.pan, zoom: sample.zoom,
-            view: [x0, y0, x1, y1], backdrop_quad: quad.corners.map(([x, y]) => cameraPoint(x, y, stage)),
-            figures: cameraFigureBounds(pieces, view, ids, owners, object),
-          });
-        }, undefined, undefined, times);
-        trackReports.push([name, { keys: track.keys, duration: track.duration, compiled_duration: compiledDuration, loop: track.loop, frames }]);
-      }
-    });
-  } catch (err) {
-    if (!(err instanceof CandidateAtlasError || err instanceof CandidatePairError || err instanceof CoreInputError || err instanceof PoserChoiceError || err instanceof SpineRuntimeError)) throw err;
-    problems.push({ code: 'SCENE_CAMERA_BACKDROP', object, detail: `the packed pose could not be read: ${err.message}` });
-  }
-  refuseIfAny(problems);
-  const modelSha256 = files.get(CAMERA_MODEL)!;
-  return {
-    files,
-    report: {
-      backdrop: slot, model_sha256: modelSha256, fps: IDLE_FPS,
-      coverage: { status: 'PASS', max_edge_overrun_px: 0, nonopaque_source_texels: 0, nonopaque_output_pixels: 0 },
-      tracks: Object.fromEntries(trackReports),
-    },
-  };
-}
-
 type Attachment = Record<string, unknown>;
+
+/**
+ * Direct callers can supply holes and inherited dimensions that a JSON
+ * scene cannot express. Check indices explicitly before the slot walk.
+ */
+function compositionFields(scene: SceneFile): Problem[] {
+  const problems: Problem[] = [];
+  const invalid = (object: string, detail: string): void => {
+    problems.push({ code: 'SCENE_FIELD_TYPE', object, detail });
+  };
+  if (!Object.hasOwn(scene, 'canvas') || !isRecord(scene.canvas)) {
+    invalid('scene.canvas', 'requires its own canvas with width and height in pixels');
+  } else for (const key of ['width', 'height'] as const) {
+    const value = scene.canvas[key];
+    if (!Object.hasOwn(scene.canvas, key)) {
+      problems.push({ code: 'SCENE_FIELD_PRESENT', object: `scene.canvas.${key}`, detail: 'is absent or inherited; a positive integer of canvas px is required' });
+    } else if (typeof value !== 'number') {
+      invalid(`scene.canvas.${key}`, `is ${String(value)}; a positive integer of canvas px is required`);
+    }
+  }
+  if (!Object.hasOwn(scene, 'order') || !Array.isArray(scene.order)) {
+    invalid('scene.order', 'requires its own list of character ids and prefixed slots');
+  } else for (let i = 0; i < scene.order.length; i++) {
+    if (!Object.hasOwn(scene.order, i) || typeof scene.order[i] !== 'string' || scene.order[i] === '') {
+      invalid(`scene.order[${i}]`, 'requires an explicit character id or prefixed slot name');
+    }
+  }
+  return problems;
+}
 
 /**
  * Compose the scene from its characters' builds. `builds` holds every
@@ -443,6 +275,8 @@ export function composeScene(
   const fail = (code: string, object: string, detail: string): void => {
     problems.push({ code, object, detail });
   };
+  const fields = compositionFields(scene);
+  if (fields.length > 0) refuseIfAny([...problems, ...fields]);
   const { canvas } = scene;
   const stage = sceneStage(canvas);
   const ready = builds.filter((b): b is CharacterBuild => b !== null);
@@ -898,6 +732,14 @@ export function composeScene(
   if (requirements !== null) problems.push(...requirementPrefixProblems(requirements, ready, scene.plate !== null, [...layerNames]));
   refuseIfAny(problems);
 
+  // Preserve placement refusals for undersized canvases. A numeric extent
+  // can still escape those comparisons (notably NaN and positive infinity).
+  for (const key of ['width', 'height'] as const) {
+    const value = canvas[key];
+    if (!Number.isInteger(value) || value < 1) fail('SCENE_FIELD_TYPE', `scene.canvas.${key}`, `is ${value}; a positive integer of canvas px is required`);
+  }
+  refuseIfAny(problems);
+
   // ---- the rig ----------------------------------------------------------------
   const P = (id: string, n: string): string => (n === ROOT_BONE ? n : prefixed(id, n));
   // A first-level bone's x or y plus its character's shift, at the places the rig stage writes an offset to
@@ -1225,10 +1067,6 @@ export function composeScene(
   };
 }
 
-// ---------------------------------------------------------------------------
-// requirements across characters
-// ---------------------------------------------------------------------------
-
 /**
  * `SCENE_NAME_PREFIXED` for a `--requirements` file read against the composed
  * rig: a bone, constraint, slot or attachment the file names that the composed
@@ -1237,52 +1075,8 @@ export function composeScene(
  * left to `check`'s own `REQUIREMENTS_RESOLVES`, which names it in its words.
  */
 export function requirementPrefixProblems(file: RequirementsFile, builds: readonly CharacterBuild[], plate: boolean, plates: readonly string[] = []): Problem[] {
-  const out: Problem[] = [];
-  const bare = {
-    bone: (b: CharacterBuild) => b.rig.bones.map((x) => x.name).filter((n) => n !== ROOT_BONE),
-    constraint: (b: CharacterBuild) => (b.rig.constraints ?? []).map((c) => String(c.name)),
-    slot: (b: CharacterBuild) => b.rig.slots.map((s) => s.name),
-    attachment: (b: CharacterBuild) => Object.values(b.rig.skins.default).flatMap((a) => Object.keys(a)),
-  } as const;
-  // What the composed rig will hold, by kind: each character's names under its prefix, and the shared root and plate.
-  const own = (kind: keyof typeof bare): Set<string> => new Set([...builds.flatMap((b) => bare[kind](b).map((n) => prefixed(b.id, n))), ...(kind === 'bone' ? [ROOT_BONE] : []), ...(plate && kind !== 'constraint' ? [PLATE] : []), ...(kind !== 'constraint' ? plates : [])]);
-  const kinds = {
-    bone: { have: own('bone'), bare: bare.bone },
-    constraint: { have: own('constraint'), bare: bare.constraint },
-    slot: { have: own('slot'), bare: bare.slot },
-    attachment: { have: own('attachment'), bare: bare.attachment },
-  } as const;
-  const look = (kind: keyof typeof kinds, name: unknown, where: string): void => {
-    if (typeof name !== 'string' || kinds[kind].have.has(name)) return;
-    const who = builds.filter((b) => kinds[kind].bare(b).includes(name)).map((b) => b.id);
-    if (who.length === 0) return;
-    out.push({
-      code: 'SCENE_NAME_PREFIXED',
-      object: `${file.path} ${where}`,
-      detail: `names the ${kind} "${name}", which the composed rig holds only with a character's prefix: ${who.map((x) => `"${prefixed(x, name)}"`).join(' or ')}; a name crosses characters only with its prefix`,
-    });
-  };
-  file.targets.forEach((t, i) => look('bone', t.bone, `targets[${i}].bone`));
-  for (const r of file.requirements) {
-    const at = `requirement "${r.name}"`;
-    if ('bone' in r) look('bone', r.bone, `${at} bone`);
-    if ('target' in r && 'bone' in r.target) look('bone', r.target.bone, `${at} target.bone`);
-    if (r.kind === 'follow') look('constraint', r.constraint, `${at} constraint`);
-    if (r.kind === 'stretch') {
-      look('slot', r.slot, `${at} slot`);
-      look('attachment', r.attachment, `${at} attachment`);
-    }
-    if (r.kind === 'seam') {
-      look('slot', r.part, `${at} part`);
-      look('slot', r.neighbour, `${at} neighbour`);
-    }
-  }
-  return out;
+  return checkRequirementPrefixes({ ROOT_BONE, PLATE, prefixed }, file, builds, plate, plates);
 }
-
-// ---------------------------------------------------------------------------
-// what is left unprefixed
-// ---------------------------------------------------------------------------
 
 /**
  * Every name in a composed rig and motion that is neither `root`, the plate's
@@ -1291,88 +1085,7 @@ export function requirementPrefixProblems(file: RequirementsFile, builds: readon
  * Images are held to `<id>.` the same way.
  */
 export function unprefixedNames(rig: RigSpec, motion: MotionSpec, ids: readonly string[], plate: boolean, plates: readonly string[] = [], sceneAnimations: readonly string[] = []): string[] {
-  const bad: string[] = [];
-  const hasPrefix = (n: unknown): boolean => typeof n === 'string' && ids.some((id) => n.startsWith(`${id}${PREFIX_SEP}`) && n.length > id.length + 1);
-  const ok = (n: string, allowPlate: boolean): boolean => n === ROOT_BONE || (allowPlate && ((plate && n === PLATE) || plates.includes(n))) || hasPrefix(n);
-  const name = (where: string, n: unknown, allowPlate = true): void => {
-    if (typeof n !== 'string' || !ok(n, allowPlate)) bad.push(`${where} ${show(n)}`);
-  };
-  for (const b of rig.bones) {
-    name('bone', b.name);
-    if (b.parent !== undefined) name(`bone ${b.name} parent`, b.parent);
-  }
-  for (const s of rig.slots) {
-    name('slot', s.name);
-    name(`slot ${s.name} bone`, s.bone);
-    // Issue #664: a front slot shows nothing at setup; null names nothing.
-    if (s.attachment !== null) name(`slot ${s.name} attachment`, s.attachment);
-  }
-  for (const [slot, atts] of Object.entries(rig.skins.default)) {
-    name('skin slot', slot);
-    for (const [a, att] of Object.entries(atts)) {
-      name(`skin ${slot} attachment`, a);
-      const img = (att as unknown as Attachment).image;
-      if (typeof img !== 'string' || !((plate && img === PLATE_IMAGE) || plates.some((_, i) => img === plateImageName(i)) || ids.some((id) => img.startsWith(`${id}${IMAGE_SEP}`)))) bad.push(`skin ${slot} ${a} image ${show(img)}`);
-      const generator = (att as unknown as Attachment).generator;
-      if (isRecord(generator) && isRecord(generator.depth)) {
-        const image = generator.depth.image;
-        if (typeof image !== 'string' || !ids.some(id => image.startsWith(`${id}${IMAGE_SEP}`))) bad.push(`skin ${slot} ${a} depth image ${show(image)}`);
-      }
-      const w = (att as unknown as Attachment).weights;
-      if (Array.isArray(w)) for (const v of w as Array<Array<{ bone: string }>>) for (const e of v) name(`skin ${slot} ${a} weight bone`, e.bone, false);
-    }
-  }
-  for (const c of rig.constraints ?? []) {
-    name('constraint', c.name, false);
-    for (const [field, arity] of CONSTRAINT_BONE_FIELDS[c.type as keyof typeof CONSTRAINT_BONE_FIELDS] ?? []) {
-      const v = c[field];
-      if (arity === 'one') name(`constraint ${String(c.name)} ${field}`, v, false);
-      else if (Array.isArray(v)) for (const n of v) name(`constraint ${String(c.name)} ${field}`, n, false);
-    }
-    if (c.type === 'path') name(`constraint ${String(c.name)} slot`, c.slot, false);
-    if (c.type === 'slider' && c.animation !== 'idle') name(`constraint ${String(c.name)} animation`, c.animation, false);
-  }
-  for (const s of rig.stops ?? []) {
-    name('stop chain', s.chain, false);
-    for (const l of s.links) name(`stop ${s.chain} link`, l, false);
-    name(`stop ${s.chain} against`, s.against, false);
-  }
-  for (const entry of rig.invariants?.deformMayFold ?? []) name('invariants.deformMayFold slot', entry.slot, false);
-  for (const { inputs } of rig.invariants?.deformSliderCombinations ?? []) {
-    for (const { slider } of inputs) if (!hasPrefix(slider)) bad.push(`invariants.deformSliderCombinations slider ${show(slider)}`);
-  }
-  for (const d of rig.invariants?.detached ?? []) {
-    name('invariants.detached bone', d.bone, false);
-    name('invariants.detached notUnder', d.notUnder, false);
-  }
-  for (const ax of rig.invariants?.axes ?? []) {
-    name('invariants.axes name', ax.name, false);
-    for (const n of [...ax.through, ...ax.bones]) name(`invariants.axes ${ax.name} bone`, n, false);
-  }
-  for (const k of Object.keys(motion.easings)) name('easing', k, false);
-  for (const [g, members] of Object.entries(motion.groups)) {
-    name('group', g, false);
-    for (const m of members) name(`group ${g} member`, m, false);
-  }
-  for (const [animation, a] of Object.entries(animationsOf(motion))) for (const t of a.tracks) {
-    const tr = t as unknown as Record<string, unknown>;
-    if ('bone' in tr) name('track bone', tr.bone, sceneAnimations.includes(animation));
-    if ('group' in tr) name('track group', tr.group, false);
-    if ('physics' in tr) name('track physics', tr.physics, false);
-    for (const k of (tr.keys as Array<Record<string, unknown>>) ?? []) {
-      if (typeof k.ease === 'string') name('key ease', k.ease, false);
-      for (const map of [k.v, isRecord(k.derive) ? k.derive.depth : undefined]) if (isRecord(map)) for (const member of Object.keys(map)) name('key member', member, false);
-    }
-  }
-  for (const [animation, a] of Object.entries(animationsOf(motion))) {
-    if (animation !== 'idle' && !sceneAnimations.includes(animation)) name('animation', animation, false);
-    for (const d of a.deform ?? []) {
-      name('deform slot', d.slot, false);
-      name('deform attachment', d.attachment, false);
-      if (d.skin !== undefined && d.skin !== 'default') bad.push(`deform skin ${show(d.skin)}`);
-    }
-  }
-  return bad;
+  return findUnprefixedNames({ ROOT_BONE, CONSTRAINT_BONE_FIELDS, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, plateImageName, isRecord, show, animationsOf }, rig, motion, ids, plate, plates, sceneAnimations);
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,7 +1371,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewR
         const packed: RigcRunner = args => run.rig(args.map((arg, i) => args[i - 1] === '--out' ? build : arg));
         gate = gateThroughRigc(composed.images, texts, packed, scratch, mode, () => {
           checkMotion(build);
-          gated.camera = measureSceneCamera(build, composed, camera);
+          gated.camera = measureSceneCamera({ IDLE_FPS, PREFIX_SEP, PLATE, PLATE_IMAGE, plateImageName, show }, build, composed, camera);
         });
       } finally {
         rmSync(run.scratch, { recursive: true, force: true });
@@ -1715,7 +1428,7 @@ export function composeStage(input: ComposeInput, run: ComposeRunners | PreviewR
       if (result.status !== 0 || args[0] !== 'build' || args[args.indexOf('--out') + 1] !== build) return result;
       cameraBindingFailed = true;
       for (const [file, expected] of evidence.files) {
-        const found = packedFileHash(build, file);
+        const found = packedFileHash(show, build, file);
         if (found !== expected) cameraProblem('SCENE_CAMERA_BACKDROP', 'check/build', `${show(file)} has SHA-256 ${found}; expected ${expected} from the green camera audit`);
       }
       cameraBindingFailed = false;
