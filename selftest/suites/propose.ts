@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -269,6 +270,24 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
     say('PR1837_SKIRT_BOX_BEFORE_COLUMN_WALK',
       positive.meshes.skirt !== undefined && boxes.every(p => p?.code === 'PARTS_BOX_INSIDE_RIG' && p.object === 'part "skirt"'),
       boxes.map(p => p?.code ?? 'returned').join(', '), 'a skirt needs a non-empty box inside the rig before walking its columns');
+    // Keep the unsafe column increment in a child so a regression cannot hang the suite.
+    const extremeBox = spawnSync(process.execPath, ['-e', `
+      import { propose, readPartSet } from './src/propose.ts';
+      import { clothRecipe } from './fixtures/cloth.ts';
+      const parts = readPartSet(${JSON.stringify(clothDir)});
+      parts.recs.find(p => p.name === 'skirt').x = Number.MAX_SAFE_INTEGER;
+      try {
+        propose(parts, undefined, null, undefined, clothRecipe());
+      } catch (error) {
+        const problem = error.problems?.[0];
+        if (problem?.code !== 'PARTS_BOX_INSIDE_RIG' || problem.object !== 'part "skirt"') throw error;
+        console.log(problem.code);
+      }
+    `], { cwd: dependencies.ROOT, encoding: 'utf8', timeout: 10000 });
+    say('PR1837_EXTREME_SKIRT_COLUMN_CANNOT_STALL_TORSO_ROWS',
+      positive.meshes.skirt !== undefined && extremeBox.status === 0 && extremeBox.stdout.trim() === 'PARTS_BOX_INSIDE_RIG',
+      `exit ${extremeBox.status}, ${extremeBox.error?.message ?? (extremeBox.stdout || extremeBox.stderr || 'no refusal').trim()}`,
+      'at 2**53 the column increment stops advancing, so the box must be refused before torsoRows');
     const { bones: inheritedBones, ...ownSections } = prop;
     const inheritedProposal = Object.assign(Object.create({ bones: inheritedBones }) as Proposal, ownSections);
     const absent = refusals(() => checkProposal(P, inheritedProposal));

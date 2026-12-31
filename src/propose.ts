@@ -158,6 +158,7 @@ import { headFrameNotes, lashStills } from './propose-head.ts';
 import { type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintResult, lintGeometry } from './propose-lint.ts';
 import { type BustDraft, bustCleavage, readBustLandmarks } from './propose-bust.ts';
 import { lintCoverageWith } from './propose-coverage.ts';
+import { checkDraftBoxes } from './propose-garments-input.ts';
 import { draftGarments } from './propose-garments.ts';
 import { draftHairAndAccessories } from './propose-hair.ts';
 import { type BasisJoint, type BoneBasis, type FrameBasis, type FrameKey, type Placement, type ProposalBasis, placement, konst } from './propose-basis.ts';
@@ -550,6 +551,8 @@ export function proposeWithBasis(
           },
         ],
   );
+  // Reject unsafe pixel bounds before limb reconstruction or the torso row walk.
+  checkDraftBoxes(P);
   P = P.beforeLimbs();
   const bones: BoneEntry[] = [];
   const records: BoneBasis[] = [];

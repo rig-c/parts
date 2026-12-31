@@ -1,4 +1,4 @@
-import { checkDraftBoxes, checkDraftRecipe } from './propose-garments-input.ts';
+import { checkDraftRecipe } from './propose-garments-input.ts';
 import { type Limb, type Segment } from './config.ts';
 import { PartsError } from './errors.ts';
 import type { PartRecord } from './parts.ts';
@@ -40,7 +40,6 @@ export function draftGarments(context: GarmentsContext) {
     PAINTING_RUN, recipeOf, P, cloth, hip, chest, notes, axis, gridR, meshes,
     C, tracks, declaredPartsOf, bw, fh, tw, multiPartClaimed, trunk,
   } = context;
-  checkDraftBoxes(P);
   checkDraftRecipe('bottomwear', recipeOf('bottomwear'));
   checkDraftRecipe('handwear-r', recipeOf('handwear-r'));
   checkDraftRecipe('handwear-l', recipeOf('handwear-l'));
