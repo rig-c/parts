@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CLOTH_PARTS, CLOTH_RIG, clothRecipe } from '../../fixtures/cloth.ts';
+import { CLOTH_PARTS, CLOTH_RIG, clothRecipe, dressHipJoints } from '../../fixtures/cloth.ts';
 import { C, writeRun } from '../../fixtures/assemble_fixture.ts';
 import { runHeadCropPreflightChecks } from '../../fixtures/head_crop_preflight_checks.ts';
 import {
@@ -17,7 +17,7 @@ import { type LayerSet, readLayers } from '../../src/layers.ts';
 import { type PartsFile, readParts } from '../../src/parts.ts';
 import { torsoRows } from '../../src/propose-measure.ts';
 import {
-  BREATH_FRACTION, checkProposal, compare, compareLines, DEFAULT_GRID_RULE, draftTurn, lint, lintLine,
+  BREATH_FRACTION, checkProposal, compare, compareLines, DEFAULT_GRID_RULE, draftTurn, type GridRule, lint, lintLine,
   PartSet, type Proposal, propose, readBustLandmarks, serializeProposal, TURN_DEPTH_CAVEAT, withTurn,
 } from '../../src/propose.ts';
 import { decodePngBytes, newRaster, type Raster, readPng } from '../../src/raster/index.ts';
@@ -254,6 +254,105 @@ function runTorsoRowControls(say: ReturnType<typeof counter>['say']): void {
     'hair and painting patches leave the empty-row sentinel even when they span the canvas');
 }
 
+function runProposeBoundaryControls(
+  say: ReturnType<typeof counter>['say'],
+  P: PartSet,
+  bustSet: PartSet,
+  clothSet: PartSet,
+): void {
+  const bad = (f: () => unknown): string => {
+    try {
+      f();
+      return 'returned';
+    } catch (error) {
+      if (!(error instanceof PartsError)) throw error;
+      const { code, object } = error.problems[0];
+      return `${code} ${object}`;
+    }
+  };
+  const positive = propose(P);
+  checkProposal(P, positive);
+  const image = P.images.get('skirt')!;
+  const replaceImage = (replacement: Raster | undefined): PartSet => {
+    const images = new Map(P.images);
+    if (replacement === undefined) images.delete('skirt');
+    else images.set('skirt', replacement);
+    return new PartSet(P.manifest, images);
+  };
+  const rasters = [
+    undefined,
+    { ...image, width: image.height, height: image.width },
+    { ...image, data: image.data.subarray(0, 4) },
+  ].map(raster => bad(() => propose(replaceImage(raster))));
+  say('PR1886_PROPOSE_DIRECT_RASTER_MATCHES_DECLARED_BOX',
+    positive.meshes.skirt !== undefined && rasters[0] === 'PROPOSE_PNG_PRESENT part "skirt"' &&
+      rasters.slice(1).every(result => result === 'PROPOSE_PNG_MATCHES_BOX part "skirt"'),
+    rasters.join(' | '), 'a part needs its crop dimensions and the complete RGBA buffer');
+
+  const sparse = [...P.recs];
+  delete sparse[1];
+  const inherited = [...sparse];
+  delete inherited[1];
+  Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), { 1: P.recs[1] }));
+  const withName = (name: string): PartSet => {
+    const parts = P.recs.map(record => record.name === 'skirt' ? { ...record, name } : record);
+    return new PartSet({ ...P.manifest, parts }, new Map(P.images).set(name, image));
+  };
+  const sparseResults = [sparse, inherited].map(parts => bad(() => propose(new PartSet({ ...P.manifest, parts }, P.images))));
+  const unsafeNames = ['skirt\0', 'skirt\ud800', '../skirt'].map(name => bad(() => propose(withName(name))));
+  const prototypeName = propose(withName('__proto__'));
+  say('PR1886_PROPOSE_DIRECT_RECORDS_OWN_SAFE_NAMES_AND_SLOTS',
+    sparseResults.every(result => result === 'PARTS_FIELD_TYPE parts[1]') &&
+      unsafeNames.every(result => result === 'PARTS_FIELD_TYPE parts[0].name') &&
+      Object.hasOwn(prototypeName.meshes, '__proto__'),
+    [...sparseResults, ...unsafeNames].join(' | '), 'holes and prototype-supplied records are absent; file-safe names remain valid own keys');
+
+  const transparentImages = new Map([...P.images].map(([name, raster]) => [name, newRaster(raster.width, raster.height)] as const));
+  const empty = bad(() => propose(new PartSet(P.manifest, transparentImages)));
+  const sparseSize = new Array<number>(2) as [number, number];
+  sparseSize[1] = P.H;
+  const badSize = bad(() => propose(new PartSet({ ...P.manifest, rig_size: sparseSize }, P.images)));
+  const badScale = bad(() => propose(new PartSet({ ...P.manifest, scale_rig_per_source: NaN }, P.images)));
+  say('PR1886_PROPOSE_DIRECT_FIGURE_NEEDS_ART_AND_FINITE_FRAME',
+    positive.bones.length > 0 && empty === 'PARTS_FIELD_TYPE layered figure' &&
+      badSize === 'PARTS_FIELD_TYPE parts.json field "rig_size"' &&
+      badScale === 'PARTS_FIELD_TYPE parts.json field "scale_rig_per_source"',
+    [empty, badSize, badScale].join(' | '), 'placement needs occupied figure rows and declared finite frame dimensions and scale');
+
+  const plainParts = P.recs.filter(record => !record.from.startsWith('full:handwear'));
+  const plain = new PartSet({ ...P.manifest, parts: plainParts }, P.images);
+  const joints = dressHipJoints();
+  const at = Object.assign(new Array<number>(2), { 1: 100 }) as [number, number];
+  const badJoints = { ...joints, joints: { ...joints.joints, neck: { ...joints.joints.neck, at } } };
+  const bust = { noBust: 'rigid breastplate' };
+  const withBust = propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, bust);
+  const invalidOptions = [
+    bad(() => propose(plain, joints, Infinity)),
+    bad(() => propose(plain, badJoints)),
+    bad(() => propose(P, undefined, null, 'typo' as GridRule)),
+    bad(() => propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, Object.create(bust))),
+  ];
+  say('PR1886_PROPOSE_DIRECT_OPTIONS_REQUIRE_DECLARED_VALUES',
+    propose(plain, joints, 21).meshes.skirt !== undefined &&
+      withBust.notes.some(note => note.includes(bust.noBust)) &&
+      invalidOptions.join(' | ') === 'PROPOSE_WRIST_SNAP --wrist-snap | PROPOSE_JOINT_POINT keypoints.joints.neck.at | CONFIG_FIELD_TYPE --grid-rule | PROPOSE_BUST_INPUT bust.noBust',
+    invalidOptions.join(' | '), 'a declaration needs valid own data even when some drafting routes are absent');
+
+  const recipes = clothRecipe();
+  const clothPositive = propose(clothSet, undefined, null, DEFAULT_GRID_RULE, recipes);
+  const oversizedSplit = clothRecipe();
+  const skirt = oversizedSplit.bottomwear!;
+  skirt.split = { at: skirt.links, into: 2 };
+  const invalidCloth = [
+    bad(() => propose(clothSet, undefined, null, DEFAULT_GRID_RULE, Object.create(recipes))),
+    bad(() => propose(clothSet, undefined, null, DEFAULT_GRID_RULE, oversizedSplit)),
+  ];
+  say('PR1886_PROPOSE_DIRECT_CLOTH_REQUIRES_OWN_RECIPES_AND_FORK_BEFORE_TIP',
+    clothPositive.meshes.skirt !== undefined &&
+      invalidCloth.join(' | ') === 'CONFIG_FIELD_PRESENT config.cloth."bottomwear" | CONFIG_CLOTH_SPLIT_BEFORE_TIP config.cloth."bottomwear".split.at',
+    invalidCloth.join(' | '), 'a prototype cannot supply a recipe, and a split must leave a link for its branches');
+}
+
 function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
   const {
     boneAt,
@@ -344,6 +443,7 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
     const bustDir = join(dir, 'bust');
     writeProposeFixture(bustDir, bustParts);
     const bustSet = readPartSet(bustDir);
+    runProposeBoundaryControls(say, P, bustSet, clothSet);
     const historicalBust = propose(bustSet, undefined, undefined, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' });
     const declaredBust = propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, { landmarks: { apex_r: [75, 125], apex_l: [125, 125] } });
     const omittedBust = propose(bustSet, undefined, null, DEFAULT_GRID_RULE, null, true, { noBust: 'rigid breastplate' });

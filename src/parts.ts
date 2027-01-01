@@ -1,9 +1,9 @@
 import { assemblyFieldDigest, isSplitTakeMetadataField } from './assembly-reading.ts';
 import { takenSourceProblems, type TakenLayerSource } from './takesource.ts';
 import type { CutOwnership, PixelProvenance } from './provenance.ts';
-import { baseAnchorProblems, type BaseAnchor } from './baseanchor.ts';
+import type { BaseAnchor } from './baseanchor.ts';
 import { REPLACEMENT_RECORD_PATH } from './replacementrecord.ts';
-import { partDepthProblems, type PartDepthReference } from './depthsheets.ts';
+import type { PartDepthReference } from './depthsheets.ts';
 /**
  * The output contract of the assemble stage: `parts.json`, one record per
  * part, beside `parts/<name>.png`.
@@ -96,14 +96,19 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { decodePngBytes } from './raster/png.ts';
-import { foldName, type Problem, refuseIfAny } from './errors.ts';
+import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { checkOccluderGrow, checkOccluderGuard, checkOccluderPlates, checkOwnership } from './parts-occluders.ts';
 import { checkPaintingExtensionCount, checkProvenance } from './parts-provenance.ts';
 import { show, LIMB_KEY, SINGLE_RUN_PAD_KEYS, RECOMPOSITE_KEYS, HOLE_KEYS, checkLimbRecords, checkCap, checkSingleRunPad, checkRecomposite } from './parts-records.ts';
-import { COUNT_KEYS, CUT_FROM_KEY, FRINGE_KEY, PART_KEYS, readFrom, REQUIRED_KEYS, SCENE_KEYS, tagOf, VISIBILITY_KEYS } from './parts-schema.ts';
+import { PART_KEYS, readFrom, REQUIRED_KEYS, SCENE_KEYS, tagOf, VISIBILITY_KEYS } from './parts-schema.ts';
 import { serializeParts } from './parts-serialization.ts';
-import { checkSourceOverlaps, checkSourceStateMap, checkSourceVisibility, SOURCE_UNDECIDED_REASONS } from './parts-source-states.ts';
-import { recordedFocusProblems } from './setfocus.ts';
+import { checkSourceOverlaps, checkSourceVisibility, SOURCE_UNDECIDED_REASONS } from './parts-source-states.ts';
+import { checkAlternateMetadata } from './parts-alternate-validation.ts';
+import { checkBasePart, checkPartRelationships, checkVisibilityFields } from './parts-part-validation.ts';
+import {
+  checkAlternatePartBox, checkInheritedFields, checkInventoryShape, checkPartSourceStateMap,
+  isPartName, isPngFileName, partDepthProblems,
+} from './parts-boundary.ts';
 import type { PosePoints } from './skeleton.ts';
 
 export { OCCLUDER_PLATE_KEYS, OCCLUDER_GROW_KEYS, OCCLUDER_GUARD_KEYS } from './parts-occluders.ts';
@@ -494,6 +499,7 @@ export interface SceneRecord {
 
 const TOP_KEYS = ['assembly_config', 'painting_in_rig', 'rig_size', 'scale_rig_per_source', 'parts', 'ghost_px', 'recomposite', 'scene', 'occluder_plates', 'occluder_grow', 'occluder_guard', 'single_run_pad', 'alternates', 'motion_seams', 'cut_ownership', 'replacement_record'] as const;
 const REQUIRED_TOP_KEYS = TOP_KEYS.filter((k) => k !== 'assembly_config' && k !== 'painting_in_rig' && k !== 'recomposite' && k !== 'scene' && k !== 'single_run_pad' && k !== 'occluder_plates' && k !== 'occluder_grow' && k !== 'occluder_guard' && k !== 'alternates' && k !== 'motion_seams' && k !== 'cut_ownership' && k !== 'replacement_record');
+const OPTIONAL_PART_KEYS = PART_KEYS.filter(k => !REQUIRED_KEYS.some(required => required === k));
 
 /** Where a part came from: a See-through run and a v3 tag or an author-made layer's `author:<label>` (issue #256), or the painting itself for a patch. */
 export type From = { run: 'full' | 'head'; tag: string } | { run: 'painting'; patch: string };
@@ -503,6 +509,7 @@ export const PAINTING_RUN = 'painting';
 
 /** Write `parts.json`. The record is checked first, so nothing unreadable is ever written. */
 export function writeParts(path: string, file: PartsFile): void {
+  checkInventoryShape(file, path, TOP_KEYS);
   const text = serializeParts(file);
   checkParts(JSON.parse(text), path);
   writeFileSync(path, text);
@@ -516,16 +523,28 @@ export interface PartsFileReference {
 
 /** Shared with the PNG readers, including their alternate attachment names. */
 export function partImageReference(part: PartRecord, set?: string): PartsFileReference {
+  if (!isPartName(part?.name) || !Object.hasOwn(part, 'name')) {
+    throw new PartsError([{ code: 'PARTS_FIELD_TYPE', object: 'part field "name"', detail: `is ${show(part?.name)}; a file-name-safe declared part name is required` }]);
+  }
+  if (set !== undefined && !isPartName(set)) {
+    throw new PartsError([{ code: 'PARTS_FIELD_TYPE', object: 'alternate field "name"', detail: `is ${show(set)}; a file-name-safe set name is required` }]);
+  }
   const colon = part.name.indexOf(':');
   const stem = colon < 0 ? part.name : part.name.slice(colon + 1);
   return { path: `parts/${set === undefined ? stem : `${set}_${stem}`}.png`, role: set === undefined ? 'part' : 'alternate' };
 }
 
 export function depthImageReference(depth: PartDepthReference): PartsFileReference {
+  if (!isPngFileName(depth?.image) || !Object.hasOwn(depth, 'image')) {
+    throw new PartsError([{ code: 'PARTS_DEPTH_REFERENCE', object: 'part depth.image', detail: `is ${show(depth?.image)}; a declared PNG filename is required` }]);
+  }
   return { path: `parts/${depth.image}`, role: 'depth' };
 }
 
 export function sourceStateMapReference(map: PartSourceStateMap): PartsFileReference {
+  if (!isPngFileName(map?.image) || map.image.startsWith('.') || !Object.hasOwn(map, 'image')) {
+    throw new PartsError([{ code: 'PARTS_FIELD_TYPE', object: 'part source_state_map.image', detail: `is ${show(map?.image)}; a declared PNG filename is required` }]);
+  }
   return { path: `parts/${map.image}`, role: 'source_state_map' };
 }
 
@@ -535,10 +554,29 @@ function paintingImageReference(painting: PaintingInRig): PartsFileReference {
 
 /** Read the manifest without opening, hashing or decoding its PNG references. */
 export function partsFileReferences(dir: string): PartsFileReference[] {
-  return declaredPartsFiles(readPartsManifest(join(dir, 'parts.json')));
+  return collectPartsFiles(readPartsManifest(join(dir, 'parts.json')));
 }
 
 export function declaredPartsFiles(file: PartsFile): PartsFileReference[] {
+  checkInventoryShape(file, 'parts.json');
+  const checkScene = (scene: SceneRecord | undefined): void => {
+    if (scene === undefined) return;
+    if (scene?.figure_mask !== FIGURE_MASK_FILE || !Object.hasOwn(scene, 'figure_mask')) {
+      throw new PartsError([{ code: 'PARTS_FIELD_TYPE', object: 'scene field "figure_mask"', detail: `is ${show(scene?.figure_mask)}; exactly "${FIGURE_MASK_FILE}" is required` }]);
+    }
+  };
+  checkScene(file.scene);
+  if (file.painting_in_rig !== undefined) {
+    const painting = file.painting_in_rig;
+    if (painting?.path !== PAINTING_IN_RIG_FILE || !Object.hasOwn(painting, 'path')) {
+      throw new PartsError([{ code: 'PARTS_FIELD_TYPE', object: 'painting_in_rig.path', detail: `is ${show(painting?.path)}; exactly "${PAINTING_IN_RIG_FILE}" is required` }]);
+    }
+  }
+  for (const alternate of file.alternates ?? []) checkScene(alternate.scene);
+  return collectPartsFiles(file);
+}
+
+function collectPartsFiles(file: PartsFile): PartsFileReference[] {
   const references: PartsFileReference[] = [];
   const addScene = (scene: SceneRecord | undefined): void => {
     if (scene !== undefined) references.push({ path: scene.figure_mask, role: 'figure_mask' });
@@ -599,10 +637,6 @@ export function readParts(path: string): PartsFile {
 
 function checkFigureMask(value: unknown, object: string, fail: (code: string, object: string, detail: string) => void): void {
   if (value !== FIGURE_MASK_FILE) fail('PARTS_FIELD_TYPE', object, `is ${show(value)}; exactly "${FIGURE_MASK_FILE}" is required`);
-}
-
-function isPartName(value: unknown): value is string {
-  return typeof value === 'string' && value !== '' && !/[\\/]/.test(value) && !value.startsWith('.');
 }
 
 function checkParts(raw: unknown, path: string): PartsFile {
@@ -684,107 +718,16 @@ function checkParts(raw: unknown, path: string): PartsFile {
       const label = typeof r.name === 'string' ? `part "${r.name}"` : at;
       for (const k of Object.keys(r)) if (!(PART_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${label} key "${k}"`, `is not a part field; known: ${PART_KEYS.join(', ')}`);
       for (const k of REQUIRED_KEYS) if (!Object.hasOwn(r, k)) fail('PARTS_FIELD_PRESENT', `${label} field "${k}"`, 'is absent and required');
-      const held = VISIBILITY_KEYS.filter((k) => k in r);
-      if (held.length > 0 && held.length < VISIBILITY_KEYS.length) {
-        fail('PARTS_FIELD_PRESENT', `${label} fields ${VISIBILITY_KEYS.map((k) => `"${k}"`).join(', ')}`, `only ${held.join(', ')} present; all three (assemble writes them) or none (the reference's record) is required`);
-      }
+      checkInheritedFields(r, label, OPTIONAL_PART_KEYS, fail);
+      const held = checkVisibilityFields(r, label, fail);
       if (!isPartName(r.name)) {
         fail('PARTS_FIELD_TYPE', `${label} field "name"`, `is ${show(r.name)}; a file-name-safe part name is required`);
       } else if (seen.has(foldName(r.name))) fail('PARTS_NAME_UNIQUE', label, `appears at parts[${seen.get(foldName(r.name))!.index}] ("${seen.get(foldName(r.name))!.name}") and parts[${i}] ("${r.name}")`);
       else seen.set(foldName(r.name), { index: i, name: r.name });
-      const from = typeof r.from === 'string' ? readFrom(r.from) : null;
-      if (from === null) fail('PARTS_FROM_KNOWN', `${label} field "from"`, `is ${show(r.from)}; "<full|head>:<v3 tag>", "<full|head>:author:<label>" for a layer the author made, or "painting:<the part's own name>" for a patch, is required`);
-      else if (from.run === 'painting' && from.patch !== r.name) {
-        fail('PARTS_FROM_KNOWN', `${label} field "from"`, `is ${show(r.from)}; a patch's provenance names the patch itself, so "painting:${String(r.name)}" is required`);
-      }
-      for (const k of COUNT_KEYS) {
-        if (k in r && !(Number.isInteger(r[k]) && (r[k] as number) >= 0)) fail('PARTS_FIELD_TYPE', `${label} field "${k}"`, `is ${show(r[k])}; a non-negative integer is required`);
-      }
-      const count = (k: string): number | null => (Number.isInteger(r[k]) && (r[k] as number) >= 0 ? (r[k] as number) : null);
-      const assemblyOpaque = count('assembly_opaque_px');
-      if ('assembly_opaque_px' in r && (!Object.hasOwn(o, 'replacement_record') || assemblyOpaque === null || !Number.isSafeInteger(assemblyOpaque) ||
-          (typeof r.w === 'number' && typeof r.h === 'number' && assemblyOpaque > r.w * r.h))) {
-        fail('PARTS_FIELD_TYPE', label + ' assembly_opaque_px', 'requires a replacement record and an original opaque count within the crop');
-      }
-      if ('provenance' in r) checkProvenance(r.provenance, assemblyOpaque ?? r.opaque_px, label + ' provenance', fail, 'depth' in r, { name: r.name, w: r.w, h: r.h });
-      checkPaintingExtensionCount(r, label, fail);
-      if ('source_visibility' in r) checkSourceVisibility(r.source_visibility, r.opaque_px, label, fail);
-      if ('source_state_map' in r) checkSourceStateMap(r, label, fail);
-      if ('source_overlaps' in r) checkSourceOverlaps(r.source_overlaps, r, partNames, i, label, fail);
-      const [op, vis, occ, vnp] = ['opaque_px', 'visible_px', 'occluded_px', 'visible_not_projected_px'].map(count);
-      if (held.length === VISIBILITY_KEYS.length && op !== null && vis !== null && occ !== null && vnp !== null) {
-        if (vis + occ !== op) fail('PARTS_COUNTS_ADD_UP', `${label}`, `visible_px ${vis} + occluded_px ${occ} = ${vis + occ}; opaque_px ${op} is required`);
-        if (vnp > vis) fail('PARTS_COUNTS_ADD_UP', `${label}`, `visible_not_projected_px ${vnp} is above visible_px ${vis}; at most visible_px is required`);
-      }
-      if (from !== null && from.run === 'painting' && op !== null) {
-        // A patch is 100 % source: every count is opaque_px or 0 (module doc).
-        const whole = ['visible_px', 'projected_core_px', 'source_px_taken'].filter((k) => k in r && count(k) !== (k === 'visible_px' ? op : assemblyOpaque ?? op));
-        const none = ['occluded_px', 'visible_not_projected_px', 'refused_drift_px', 'merged_px'].filter((k) => k in r && count(k) !== 0);
-        if (whole.length > 0 || none.length > 0) {
-          const said = [...whole.map((k) => `${k} ${show(r[k])} (${assemblyOpaque === null || k === 'visible_px' ? 'opaque_px' : 'assembly_opaque_px'} ${k === 'visible_px' ? op : assemblyOpaque ?? op} required)`), ...none.map((k) => `${k} ${show(r[k])} (0 required)`)].join(', ');
-          fail('PARTS_COUNTS_ADD_UP', `${label}`, `is a painting patch (${String(r.from)}), which is 100 % source; ${said}`);
-        }
-      }
-      if (FRINGE_KEY in r) {
-        const list = r[FRINGE_KEY];
-        const ok =
-          Array.isArray(list) &&
-          list.length > 0 &&
-          list.every((q) => typeof q === 'object' && q !== null && !Array.isArray(q) && Object.keys(q).join(',') === 'part,px' && typeof q.part === 'string' && q.part !== r.name && Number.isInteger(q.px) && q.px > 0);
-        if (!ok) fail('PARTS_FIELD_TYPE', `${label} field "${FRINGE_KEY}"`, `is ${show(list)}; a non-empty list of {"part": <another part's name>, "px": <a count above 0>} is required (the field is absent when no fringe was pushed back)`);
-      }
-      if (sizeOk && [r.x, r.y, r.w, r.h].every((n) => Number.isInteger(n))) {
-        const [W, H] = size as [number, number];
-        const [x, y, w, h] = [r.x, r.y, r.w, r.h] as number[];
-        if (w < 1 || h < 1 || x + w > W || y + h > H) {
-          fail('PARTS_BOX_INSIDE_RIG', label, `box ${x},${y} ${w}x${h}; a non-empty box inside the ${W}x${H} rig is required`);
-        }
-      }
+      checkBasePart(r, label, partNames, i, sizeOk ? size : null, held, Object.hasOwn(o, 'replacement_record'), fail);
     });
   }
-  if (Object.hasOwn(o, 'parts') && Array.isArray(o.parts)) {
-    const named = new Set(o.parts.map((p) => (typeof p === 'object' && p !== null ? (p as Record<string, unknown>).name : undefined)));
-    o.parts.forEach((p) => {
-      if (typeof p !== 'object' || p === null || !Array.isArray((p as Record<string, unknown>)[FRINGE_KEY])) return;
-      const r = p as Record<string, unknown>;
-      for (const q of r[FRINGE_KEY] as unknown[]) {
-        const held = typeof q === 'object' && q !== null ? (q as Record<string, unknown>).part : undefined;
-        if (typeof held === 'string' && !named.has(held)) fail('PARTS_FROM_KNOWN', `part "${String(r.name)}" field "${FRINGE_KEY}"`, `names "${held}", which is no part of this file; the part that holds a pushed-back pixel is one of its parts`);
-      }
-    });
-  }
-  if (Object.hasOwn(o, 'parts') && Array.isArray(o.parts)) {
-    // A cut's piece (issue #230) names its base: a part of this file, with the
-    // same "<run>:<tag>", that is not itself a piece (a cut of a cut has no
-    // single plan part behind it; the config loader refuses one).
-    const recs = o.parts.filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null && !Array.isArray(p));
-    const byName = new Map<unknown, Record<string, unknown>>(recs.map((r) => [r.name, r]));
-    // Issue #564: a plan part a limb took is not written itself; its segments are, each naming it (`limb.of`) with its layer.
-    const limbOf = new Map<string, Record<string, unknown>>();
-    for (const r of recs) {
-      const l = r[LIMB_KEY];
-      if (typeof l !== 'object' || l === null || Array.isArray(l)) continue;
-      const of = (l as Record<string, unknown>).of;
-      if (typeof of === 'string' && !limbOf.has(of)) limbOf.set(of, r);
-    }
-    for (const r of recs) {
-      if (!(CUT_FROM_KEY in r)) continue;
-      const object = `part "${String(r.name)}" field "${CUT_FROM_KEY}"`;
-      const base = r[CUT_FROM_KEY];
-      if (typeof base !== 'string' || base === '') {
-        fail('PARTS_FIELD_TYPE', object, `is ${show(base)}; the name of the part the cut took it from is required (the field is absent on a part no cut made)`);
-        continue;
-      }
-      const b = byName.get(base);
-      const seg = b === undefined ? limbOf.get(base) : undefined;
-      if (seg !== undefined) {
-        if (seg.from !== r.from) fail('PARTS_CUT_FROM_KNOWN', object, `names "${base}", which limb segment "${String(seg.name)}" was cut from, with from ${show(seg.from)}; this piece's is ${show(r.from)}, and a piece shares its base's layer`);
-      } else if (b === undefined) fail('PARTS_CUT_FROM_KNOWN', object, `names "${base}", which is no part of this file and no limb segment's "of"; the plan part the cut took this piece from is required`);
-      else if (base === r.name) fail('PARTS_CUT_FROM_KNOWN', object, `names the piece itself; the plan part the cut took it from is required`);
-      else if (CUT_FROM_KEY in b) fail('PARTS_CUT_FROM_KNOWN', object, `names "${base}", which is itself a piece (cut from ${show(b[CUT_FROM_KEY])}); a plan part is required, as a cut of a cut has no single layer behind it`);
-      else if (b.from !== r.from) fail('PARTS_CUT_FROM_KNOWN', object, `names "${base}", whose from is ${show(b.from)}; this piece's is ${show(r.from)}, and a piece shares its base's layer`);
-    }
-  }
+  if (Object.hasOwn(o, 'parts') && Array.isArray(o.parts)) checkPartRelationships(o.parts, fail);
   if (Object.hasOwn(o, 'parts') && Array.isArray(o.parts)) checkLimbRecords(o.parts, '', fail);
   if (Object.hasOwn(o, 'motion_seams')) {
     const names = new Set((Array.isArray(o.parts) ? o.parts : []).flatMap(p => typeof p === 'object' && p !== null && typeof p.name === 'string' ? [p.name] : []));
@@ -796,7 +739,7 @@ function checkParts(raw: unknown, path: string): PartsFile {
     else {
       const r = sc as Record<string, unknown>;
       for (const k of Object.keys(r)) if (!(SCENE_KEYS as readonly string[]).includes(k)) fail('PARTS_KEY_KNOWN', `${path} scene key "${k}"`, `is not a scene field; known: ${SCENE_KEYS.join(', ')}`);
-      for (const k of SCENE_KEYS) if (!(k in r)) fail('PARTS_FIELD_PRESENT', `${path} scene field "${k}"`, 'is absent and required');
+      for (const k of SCENE_KEYS) if (!Object.hasOwn(r, k)) fail('PARTS_FIELD_PRESENT', `${path} scene field "${k}"`, 'is absent and required');
       for (const k of ['figure_alpha_above', 'figure_px'] as const) if (k in r && !(Number.isInteger(r[k]) && (r[k] as number) >= 0)) fail('PARTS_FIELD_TYPE', `${path} scene field "${k}"`, `is ${show(r[k])}; a non-negative integer is required`);
       if ('figure_mask' in r) checkFigureMask(r.figure_mask, `${path} scene field "figure_mask"`, fail);
       if (!Object.hasOwn(o, 'recomposite')) fail('PARTS_FIELD_PRESENT', `${path} field "recomposite"`, 'is absent; a scene block says how the recomposite block beside it was measured, so it is required with one');
@@ -823,52 +766,16 @@ function checkParts(raw: unknown, path: string): PartsFile {
       }
       const set = a as Record<string, unknown>;
       const at = `${path} alternates[${i}]${typeof set.name === 'string' ? ` (set "${set.name}")` : ''}`;
+      checkInheritedFields(set, at, ['name', 'records', 'scene'], fail);
       if (!isPartName(set.name)) fail('PARTS_FIELD_TYPE', `${at} field "name"`, `is ${show(set.name)}; a file-name-safe set name is required`);
       if (!Array.isArray(set.records)) fail('PARTS_FIELD_TYPE', `${at} field "records"`, `is ${show(set.records)}; an array of alternate part records is required`);
       if ('scene' in set) {
         const scene = set.scene;
         if (typeof scene !== 'object' || scene === null || Array.isArray(scene)) fail('PARTS_FIELD_TYPE', `${at} field "scene"`, `is ${show(scene)}; an object is required`);
-        else checkFigureMask((scene as Record<string, unknown>).figure_mask, `${at} scene field "figure_mask"`, fail);
+        else checkFigureMask(Object.hasOwn(scene, 'figure_mask') ? (scene as Record<string, unknown>).figure_mask : undefined, `${at} scene field "figure_mask"`, fail);
       }
       if ('cut_ownership' in set) checkOwnership(set.cut_ownership, `${at} cut_ownership`, fail);
-      if ('base_anchor' in set) {
-        const names = new Set(Array.isArray(set.records) ? set.records.flatMap(v => typeof v === 'object' && v !== null && typeof v.name === 'string' ? [v.name] : []) : []);
-        const patches = new Set(Array.isArray(set.records) ? set.records.flatMap(v => typeof v === 'object' && v !== null && typeof v.name === 'string' && typeof v.from === 'string' && v.from.startsWith('painting:') ? [v.name] : []) : []);
-        problems.push(...baseAnchorProblems(set.base_anchor, `${at}.base_anchor`, names, patches, undefined, 'PARTS_ALT_BASE_ANCHOR'));
-      }
-      if (sizeOk && typeof scale === 'number') problems.push(...recordedFocusProblems(set, `${at}.focus`, size as number[], scale));
-      if ('tips' in set || 'tips_source_size' in set) {
-        const sourceSize = set.tips_source_size;
-        if (!('tips' in set) || !Array.isArray(sourceSize) || sourceSize.length !== 2 || !sourceSize.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0)) {
-          fail('PARTS_ALT_TIPS_SOURCE', `${at} tips_source_size`, 'requires the positive integer [source_width, source_height] used to normalize the tips; re-run assemble');
-        } else if (sizeOk && typeof scale === 'number' && (Math.trunc(sourceSize[0] * scale) !== (size as number[])[0] || Math.trunc(sourceSize[1] * scale) !== (size as number[])[1])) {
-          fail('PARTS_ALT_TIPS_SOURCE', `${at} tips_source_size`, 'does not produce rig_size at scale_rig_per_source; re-run assemble rather than guessing the normalization ratio');
-        }
-      }
-      if ('tips' in set) {
-        const t = set.tips;
-        if (typeof t !== 'object' || t === null || Array.isArray(t) || Object.keys(t).length === 0) {
-          fail('PARTS_ALT_TIPS', `${at} tips`, 'requires a non-empty bone-name map of finite [x, y] endpoints in rig-crop pixels');
-        } else for (const [bone, point] of Object.entries(t)) {
-          if (!Array.isArray(point) || point.length !== 2 || !point.every((n) => typeof n === 'number' && Number.isFinite(n))) {
-            fail('PARTS_ALT_TIPS', `${at} tips.${bone}`, 'requires a finite [x, y] endpoint in rig-crop pixels');
-          }
-        }
-      }
-      // Issue #664: each front part is drawn on its front slot and hidden on its base slot, never both.
-      if ('front' in set) {
-        const slots = typeof set.slots === 'object' && set.slots !== null && !Array.isArray(set.slots) ? (set.slots as Record<string, unknown>) : {};
-        const hides = Array.isArray(set.hides) ? set.hides : [];
-        if (!Array.isArray(set.front) || set.front.length === 0 || !set.front.every((p) => typeof p === 'string')) {
-          fail('PARTS_FIELD_TYPE', `${at} front`, `is ${show(set.front)}; a nonempty array of part names is required`);
-        } else {
-          for (const p of set.front as string[]) {
-            if (!Object.hasOwn(slots, `${p}${FRONT_SUFFIX}`) || !hides.includes(p)) {
-              fail('PARTS_FIELD_TYPE', `${at} front "${p}"`, `requires slots."${p}${FRONT_SUFFIX}" and "${p}" in hides; re-run assemble`);
-            }
-          }
-        }
-      }
+      checkAlternateMetadata(set, at, sizeOk ? size : null, scale, FRONT_SUFFIX, problems, fail);
       if (!Array.isArray(set.records)) return;
       if (set.records.some((p) => typeof p === 'object' && p !== null && !Array.isArray(p) && typeof p.limb === 'object' && p.limb !== null && ('hybrid' in p.limb || 'band' in p.limb))) checkLimbRecords(set.records, `${at} `, fail, false);
       const setPairs = new Set<string>();
@@ -879,13 +786,15 @@ function checkParts(raw: unknown, path: string): PartsFile {
         }
         const r = p as Record<string, unknown>;
         const recordAt = `${at} records[${j}]`;
+        checkInheritedFields(r, recordAt, ['name', 'depth', 'source_state_map'], fail);
         if (!isPartName(r.name)) fail('PARTS_FIELD_TYPE', `${recordAt} field "name"`, `is ${show(r.name)}; a file-name-safe part name is required`);
         if ('depth' in r) problems.push(...partDepthProblems(r.depth, `${recordAt} depth`));
+        checkAlternatePartBox(r, recordAt, sizeOk ? size : null, fail);
         const part817 = typeof r.name === 'string' ? `part "${r.name}"` : `records[${j}]`;
         if ('provenance' in r) checkProvenance(r.provenance, r.opaque_px, `${at} ${part817} provenance`, fail, 'depth' in r, { name: r.name, w: r.w, h: r.h });
         checkPaintingExtensionCount(r, `${at} ${part817}`, fail);
         if ('source_visibility' in r) checkSourceVisibility(r.source_visibility, r.opaque_px, `${at} ${part817}`, fail);
-        if ('source_state_map' in r) checkSourceStateMap(r, `${at} ${part817}`, fail);
+        if ('source_state_map' in r) checkPartSourceStateMap(r, `${at} ${part817}`, fail);
         if ('source_overlaps' in r) checkSourceOverlaps(r.source_overlaps, r, (set.records as unknown[]).map(q => (q as Record<string, unknown> | null)?.name), j, `${at} ${part817}`, fail, setPairs);
         const l = r[LIMB_KEY];
         if (typeof l !== 'object' || l === null || Array.isArray(l) || !('cap' in l)) return;

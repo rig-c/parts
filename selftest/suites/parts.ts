@@ -7,7 +7,7 @@ import { singleRunPadRecord, sourceInRig } from '../../src/assemble.ts';
 import { PartsError } from '../../src/errors.ts';
 import { baseTagOf, topmostIndex } from '../../src/instruments.ts';
 import { PAINTING_REFERENCE_FILE, PAINTING_REFERENCE_SCHEMA, parsePaintingReference, type PaintingReferenceInput, writePaintingReference } from '../../src/painting-reference.ts';
-import { type PartRecord, type PartsFile, type readFrom as originalReadFrom, readParts, type RecompositeRecord, serializeParts, tagOf, writeParts } from '../../src/parts.ts';
+import { declaredPartsFiles, depthImageReference, partImageReference, partsFileReferences, type PartRecord, type PartsFile, type readFrom as originalReadFrom, readParts, readPartsManifest, type RecompositeRecord, serializeParts, sourceStateMapReference, tagOf, writeParts } from '../../src/parts.ts';
 import type { readPartSet as originalReadPartSet } from '../../src/propose.ts';
 import { decodePngBytes, encodePngBytes, newRaster } from '../../src/raster/index.ts';
 import { loadScene, SCENE_SPEC } from '../../src/scene-input.ts';
@@ -17,6 +17,113 @@ import { runPartsFileReferenceChecks } from '../../tools/parts_file_references.t
 import { rgba } from '../raster-fixtures.ts';
 import { counter, section } from '../support.ts';
 import { newTemp as temp } from '../temp.ts';
+
+function checkPartsBoundaries(dir: string, say: (name: string, pass: boolean, detail: string) => void): void {
+  const home = join(dir, 'parts-boundaries');
+  mkdirSync(home, { recursive: true });
+  const path = join(home, 'parts.json');
+  const part: PartRecord = { name: 'face', from: 'head:face', x: 0, y: 0, w: 2, h: 2, opaque_px: 4,
+    projected_core_px: 4, source_px_taken: 4, refused_drift_px: 0, merged_px: 0, seam_override_px: 0 };
+  const sha256 = '0'.repeat(64);
+  const depth: NonNullable<PartRecord['depth']> = { image: 'depth.png', near: 'black', zScale: 1, sources: [
+    { from: part.from, image: 'source.png', sha256, crop: [0, 0, 2, 2],
+      reading: { orderingMedian: null, sheetMedian: null, relation: 'indeterminate' } },
+  ] };
+  const alternate: NonNullable<PartsFile['alternates']>[number] = { name: 'side', slots: {}, records: [part], ghost_px: {},
+    recomposite: { mean_abs: 0, within_limit: 0, within_share: 1, error_limit: 0, error_px: 0,
+      covered_alpha: 0, uncovered_error_px: 0, hole_count: 0, holes_listed: 0, holes: [] } };
+  const stateMap = { image: 'state.png', sha256 };
+  const file: PartsFile = {
+    rig_size: [2, 2], scale_rig_per_source: 1, ghost_px: {}, alternates: [alternate],
+    parts: [{ ...part, depth, source_state_map: stateMap,
+      source_visibility: { source_layers: [part.from], visible_px: 4, occluded_px: 0, unrecorded_px: 0,
+        undecided_px: { 'partial-top': 0, 'depth-tie': 0, 'mixed-source-states': 0 } } }],
+  };
+  const problems = (run: () => unknown) => {
+    try { run(); return []; }
+    catch (error) { if (error instanceof PartsError) return error.problems; throw error; }
+  };
+  const matches = (run: () => unknown, code: string, objectTail: string, detail = ''): boolean =>
+    problems(run).some(problem => problem.code === code && problem.object.endsWith(objectTail) && problem.detail.includes(detail));
+  const manifest = (raw: unknown): void => writeFileSync(path, JSON.stringify(raw));
+  const inventory = (): string => partsFileReferences(home).map(row => row.path).join(',');
+  const expected = 'parts/depth.png,parts/face.png,parts/side_face.png,parts/state.png';
+  manifest(file);
+  const positive = inventory() === expected;
+  const names = ['a\0b', 'a\ud800b'];
+  const unsafe = names.flatMap(name => {
+    const fixtures: Array<[PartsFile, string, string]> = [
+      [{ ...file, parts: [{ ...file.parts[0], name }] }, 'PARTS_FIELD_TYPE', 'field "name"'],
+      [{ ...file, alternates: [{ ...alternate, name }] }, 'PARTS_FIELD_TYPE', 'field "name"'],
+      [{ ...file, alternates: [{ ...alternate, records: [{ ...part, name }] }] }, 'PARTS_FIELD_TYPE', 'records[0] field "name"'],
+      [{ ...file, parts: [{ ...file.parts[0], depth: { ...depth, image: name + '.png' } }] }, 'PARTS_DEPTH_REFERENCE', 'part depth.image'],
+      [{ ...file, parts: [{ ...file.parts[0], source_state_map: { ...stateMap, image: name + '.png' } }] }, 'PARTS_FIELD_TYPE', 'source_state_map.image'],
+    ];
+    return fixtures.map(([raw, code, object]) => {
+      manifest(raw);
+      return matches(inventory, code, object) && matches(() => readParts(path), code, object);
+    });
+  });
+  manifest({ ...file, parts: [{ ...file.parts[0], name: '\u00e9' }] });
+  say('PT1886_PARTS_PNG_FILENAMES', positive && unsafe.every(Boolean) && inventory().includes('parts/\u00e9.png'),
+    `valid inventory and Unicode name; ${unsafe.filter(Boolean).length}/${unsafe.length} bad declarations refused by both readers`);
+
+  const geometry: Array<[unknown, string, string]> = [
+    [{ ...part, w: 0 }, 'PARTS_BOX_INSIDE_RIG', 'records[0]'],
+    [{ ...part, x: 1 }, 'PARTS_BOX_INSIDE_RIG', 'records[0]'],
+    [{ ...part, y: -1 }, 'PARTS_FIELD_TYPE', 'field "y"'],
+    [{ ...part, h: undefined }, 'PARTS_FIELD_PRESENT', 'field "h"'],
+  ];
+  const boxes = geometry.map(([record, code, object]) => {
+    manifest({ ...file, alternates: [{ ...alternate, records: [record] }] });
+    return matches(() => readPartsManifest(path), code, object);
+  });
+  const overflow = JSON.stringify({ ...file, alternates: [{ ...alternate, records: [{ ...part, x: 'overflow' }] }] })
+    .replace('"overflow"', '1e999');
+  writeFileSync(path, overflow);
+  const rejectedOverflow = matches(() => readPartsManifest(path), 'PARTS_FIELD_TYPE', 'field "x"', 'Infinity');
+  manifest(file);
+  say('PT1886_PARTS_ALTERNATE_BOXES', boxes.every(Boolean) && rejectedOverflow && inventory() === expected,
+    `valid box and ${boxes.filter(Boolean).length + Number(rejectedOverflow)}/${boxes.length + 1} malformed boxes refused`);
+
+  manifest({ ...file, alternates: [{ ...alternate, name: undefined }] });
+  const previous = Object.getOwnPropertyDescriptor(Object.prototype, 'name');
+  let inherited = false;
+  try {
+    Object.defineProperty(Object.prototype, 'name', { value: 'inherited', configurable: true });
+    inherited = matches(inventory, 'PARTS_FIELD_PRESENT', 'field "name"', 'inherited');
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(Object.prototype, 'name');
+    else Object.defineProperty(Object.prototype, 'name', previous);
+  }
+  writeParts(path, file);
+  const before = readFileSync(path, 'utf8');
+  const inheritedPart: PartRecord = Object.create(part);
+  const sparse: PartRecord[] = Array(1);
+  const inheritedIndex: PartRecord[] = Array(1);
+  Object.setPrototypeOf(inheritedIndex, Object.create(Array.prototype, { 0: { value: part } }));
+  const badFigure = { ...file, scene: { figure_alpha_above: 8, figure_px: 4, figure_mask: '../figure.png' } };
+  const badPainting = { ...file, painting_in_rig: { sha256, path: '../painting.png', resample: 'lanczos3-rgb-opaque' } };
+  const unnamed = structuredClone(alternate);
+  Reflect.deleteProperty(unnamed, 'name');
+  const direct = [
+    matches(() => declaredPartsFiles({ ...file, alternates: [unnamed] }), 'PARTS_FIELD_TYPE', 'alternates[0] field "name"'),
+    matches(() => declaredPartsFiles({ ...file, alternates: [{ ...alternate, name: '../side', records: [] }] }), 'PARTS_FIELD_TYPE', 'alternates[0] field "name"'),
+    matches(() => partImageReference({ ...part, name: '../face' }), 'PARTS_FIELD_TYPE', 'field "name"'),
+    matches(() => partImageReference(part, '../side'), 'PARTS_FIELD_TYPE', 'field "name"'),
+    matches(() => depthImageReference({ ...depth, image: 'depth\0.png' }), 'PARTS_DEPTH_REFERENCE', 'depth.image'),
+    matches(() => sourceStateMapReference({ ...stateMap, image: '../state.png' }), 'PARTS_FIELD_TYPE', 'source_state_map.image'),
+    matches(() => declaredPartsFiles(badFigure as PartsFile), 'PARTS_FIELD_TYPE', 'field "figure_mask"'),
+    matches(() => declaredPartsFiles(badPainting as PartsFile), 'PARTS_FIELD_TYPE', 'painting_in_rig.path'),
+    matches(() => declaredPartsFiles({ ...file, parts: sparse }), 'PARTS_FIELD_TYPE', 'parts[0]'),
+    matches(() => declaredPartsFiles({ ...file, parts: inheritedIndex }), 'PARTS_FIELD_TYPE', 'parts[0]'),
+    matches(() => writeParts(path, { ...file, parts: sparse }), 'PARTS_FIELD_TYPE', 'parts[0]'),
+    matches(() => writeParts(path, { ...file, parts: [inheritedPart] }), 'PARTS_FIELD_PRESENT', 'field "name"', 'inherited'),
+  ];
+  say('PT1886_PARTS_DIRECT_DECLARATIONS', inherited && direct.every(Boolean) && readFileSync(path, 'utf8') === before &&
+    declaredPartsFiles(file).map(row => row.path).join(',') === expected,
+  `inherited manifest name refused; ${direct.filter(Boolean).length}/${direct.length} bad direct inputs refused; valid bytes and inventory retained`);
+}
 
 function runPartsSuite(
   ROOT: string,
@@ -29,6 +136,7 @@ function runPartsSuite(
   const { say, bad } = counter();
   const dir = temp('parts');
   try {
+    checkPartsBoundaries(dir, (name, pass, detail) => say(name, pass, detail, 'issue #1886: parts manifest and direct input boundaries'));
     const file: PartsFile = {
       rig_size: [32, 24],
       scale_rig_per_source: 0.5,

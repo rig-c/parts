@@ -87,11 +87,74 @@ function still(w: BoneWorld, frames: number): { setup: BoneWorld; frames: BoneWo
   return { setup: w, frames: Array.from({ length: frames }, () => w) };
 }
 
+function runResolutionControls(say: ReturnType<typeof counter>['say'], refusals: RequirementsSuiteDependencies['refusals']): void {
+  const animation = 'turn\u{1f310}';
+  const rig = { bones: [{ name: 'root' }, { name: 'mark', parent: 'root' }] };
+  const point = { x: 1, y: 2, t: 0 };
+  const target = { animation, bone: 'mark', points: [point] };
+  const file: RequirementsFile = {
+    path: 'direct', fps: 30, targets: [target], may_fold: [], not_planted: [], not_swinging: [], rises: [], rests: [],
+    requirements: [{ kind: 'range', name: 'TURN', bone: 'root', animation, lo_degrees: -10, hi_degrees: 10 }],
+  };
+  const resolveFile = (input: RequirementsFile, property = 'rotate', members = ['mark']) => refusals(() =>
+    resolveRequirements(input, rig, { groups: { set: members }, animations: {
+      [animation]: { duration: 1, tracks: [{ group: 'set', property, keys: [{ t: 0, v: 1 }] }] },
+    } }, 'root'));
+  const keyed = resolveFile(file, 'rotate', ['root']);
+  say('RQ1886A_ROOT_GROUP_TRACKS_MOVE_THE_TARGET_FRAME',
+    resolveFile(file) === null && resolveFile(file, 'alpha', ['root']) === null &&
+      keyed?.problems.length === 1 && keyed.problems[0].code === 'REQUIREMENTS_TARGET_PARENT' &&
+      keyed.problems[0].detail.includes('keys the root "root"'),
+    keyed?.message ?? 'root rotation accepted',
+    'A group rotating the root changes the frame of a stage point. A slot group of the same name does not.');
+
+  const invalid = ['bad\0name', 'bad\ud800', 'bad\udc00', '..', 'a/b', 'a\\b'];
+  const errors = invalid.map(name => refusals(() => resolveRequirements({
+    ...file, targets: [], requirements: [{ ...file.requirements[0], animation: name }],
+  }, rig, { animations: { [name]: { duration: 1 } } }, 'root')));
+  say('RQ1886B_FRAME_DIRECTORIES_REQUIRE_WELL_FORMED_NAMES',
+    resolveFile(file) === null && errors.every((err, i) => err?.problems.length === 1 &&
+      err.problems[0].code === 'REQUIREMENTS_RESOLVES' && err.problems[0].detail.includes(JSON.stringify(invalid[i]))),
+    errors.map(e => e?.message ?? 'accepted').join(' | '),
+    'A valid surrogate pair survives. Unpaired surrogates alias the replacement character on a UTF-8 file system.');
+
+  const sparse = resolveFile({ ...file, requirements: Array(1), targets: Array(1), may_fold: Array(1) });
+  const points = (values: RequirementsFile['targets'][number]['points']) => resolveFile({ ...file, targets: [{ ...target, points: values }] });
+  const holes = points(Array(1));
+  const bad = [points([]), points([{ ...point, x: Infinity }]), points([{ ...point, t: NaN }]),
+    points([point, point]), points([{ ...point, t: null }, point])];
+  say('RQ1886C_DIRECT_ROWS_AND_PLACEMENT_POINTS_MUST_BE_EXPLICIT',
+    points([{ ...point, t: null }]) === null && points([point, { ...point, t: 1 }]) === null &&
+      sparse?.problems.map(p => p.object).join() === 'requirements[0],may_fold[0],targets[0]' &&
+      sparse.problems.every(p => p.code === 'REQUIREMENTS_FIELD') &&
+      holes?.problems[0].code === 'REQUIREMENTS_FIELD' && holes.problems[0].object === 'targets[0].points[0]' &&
+      bad.every(e => e?.problems.length === 1 && e.problems[0].code === 'REQUIREMENTS_TARGET'),
+    [sparse, holes, ...bad].map(e => e?.problems.map(p => p.object).join() ?? 'accepted').join(' | '),
+    'Direct arrays can have holes. A placement needs one fixed point or a nonempty sequence of finite points in time order.');
+
+  const seam = { part: 'cloth', neighbour: 'belt' };
+  const names = [seam.part, seam.neighbour];
+  const checkNames = (motion_seams: NonNullable<RequirementsFile['motion_seams']>) => {
+    const input = { ...file, motion_seams };
+    return [
+      refusals(() => resolveRequirements(input, { ...rig, slots: names.map(name => ({ name })) }, { animations: { [animation]: { duration: 1 } } }, 'root')),
+      refusals(() => resolveSeams(input, names, null, () => { throw new Error('unexpected distance art'); })),
+    ];
+  };
+  const missing = [...checkNames(Array(1)), ...checkNames([Object.create(seam)])];
+  say('RQ1886D_MOTION_SEAM_ROWS_MUST_DECLARE_THEIR_OWN_NAMES',
+    checkNames([seam]).every(e => e === null) && missing.every(e => e?.problems.some(p =>
+      p.code === 'REQUIREMENTS_RESOLVES' && p.object.startsWith('requirements.motion_seams[0]'))),
+    missing.map(e => e?.problems.map(p => p.object).join() ?? 'accepted').join(' | '),
+    'Both rig slots and parts resolve explicit pairs without reading distance art. Neither accepts a hole or inherited names.');
+}
+
 export function runRequirementsSuite(
   { codes, refusals, reportCheckBarPlant, runCli, spawnRigc, suiteRigc, temp, writeCheckRig }: RequirementsSuiteDependencies,
 ): number {
   section('requirements: the scene file read, resolved against the rig, its copies written and its six kinds measured by hand');
   const { say, bad } = counter();
+  runResolutionControls(say, refusals);
   const dir = temp('requirements');
   try {
     const cutMaterial = join(dir, 'cut-material');

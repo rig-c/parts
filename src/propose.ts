@@ -129,18 +129,15 @@
  *
  * Coordinates are rig pixels, y down, origin top-left — the parts' own space.
  */
-import { ART_ALPHA, dustOf, isDust } from './mesh.ts';
-import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, type ContourBustSpec, type ContourSpec, explicitWeightRows, type Limb, type MeshSpec, parseConfig, type Point, regionBone, type RegionSpec, type Segment, type SkeletonSections, type PartBinding, turnRidersByBone } from './config.ts';
+import { type BoneEntry, type CharacterConfig, type ConfigConstraint, type ConfigStop, explicitWeightRows, type Limb, type MeshSpec, parseConfig, type Point, regionBone, type RegionSpec, type SkeletonSections, type PartBinding, turnRidersByBone } from './config.ts';
 import { OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { PAINTING_RUN, type PartRecord, type PartsFile, partImageReference, readParts } from './parts.ts';
-import { connectedComponents } from './raster/components.ts';
-import { dilate } from './raster/morph.ts';
 import { readPng } from './raster/png.ts';
-import { alphaAbove, type Mask, newMask, type Raster } from './raster/types.ts';
-import { npMean, pyFixed, pyRepr } from './pyfmt.ts';
+import { type Mask, newMask, type Raster } from './raster/types.ts';
+import { pyFixed, pyRepr } from './pyfmt.ts';
 import { type RigJoints } from './keypoints.ts';
 import { draftMotionSeams } from './motionseams.ts';
 import { draftClothHoldRow, FORK_SMOOTH_MAX_INFLUENCES, influenceFarthest } from './rig.ts';
@@ -148,26 +145,29 @@ import { pyRound as roundTo } from './round.ts';
 import { type KeypointName } from './skeleton.ts';
 import { configRoles } from './structure.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
-import { bonePlaces, jointLine, limbPolyline, nearestLimb, offLineFigure, segmentOf } from './limbs.ts';
 import { branchSqueezes, chainSqueezes } from './squeeze.ts';
 import { INFLUENCE_RADIUS_CELLS, RECIPE_BACK_HAIR_CHAINS, RECIPE_LENGTH_RATIO, type ClothRecipe, type ClothRecipes, type ClothTarget, CLOTH_TARGETS, draftTrees, isSleeveCloth, type SleeveClothTarget, type TreeChain, type TreeInput } from './cloth.ts';
 import { TEXTURE_STRETCH_CEILING } from './check.ts';
-import { EYE_GROUP_TAGS, BROW_GROUP_TAGS, type GridRule, DEFAULT_GRID_RULE, figureGrid, partGrid, splitFrom, or, center, rnd, isOn, HIP_MIN_FRACTION, WAIST_MAX_OF_SHOULDERS, TORSO_TAGS, figureExtent, torsoRows, shoulderOf, waistOf, TAG_REGION, faceBoxOf } from './propose-measure.ts';
-import { trunkLineOf, along, WRIST_ON_PART_PX, FOOT_INHERIT, artDistance, anklesOffArt, meshSegmentsOf, legsFromJoints, fmtAt, usedAs, jointNotes } from './propose-joints.ts';
-import { headFrameNotes, lashStills } from './propose-head.ts';
+import { type GridRule, DEFAULT_GRID_RULE, figureGrid, partGrid, splitFrom, or, center, rnd } from './propose-measure.ts';
+import { along, meshSegmentsOf, jointNotes } from './propose-joints.ts';
 import { type LimbJointOffArtFinding, type InfluenceRadiusFinding, type DraftLintFinding, type LintResult, lintGeometry } from './propose-lint.ts';
-import { type BustDraft, bustCleavage, readBustLandmarks } from './propose-bust.ts';
+import type { BustDraft } from './propose-bust.ts';
 import { lintCoverageWith } from './propose-coverage.ts';
 import { checkDraftBoxes } from './propose-garments-input.ts';
 import { draftGarments } from './propose-garments.ts';
 import { draftHairAndAccessories } from './propose-hair.ts';
-import { type BasisJoint, type BoneBasis, type FrameBasis, type FrameKey, type Placement, type ProposalBasis, placement, konst } from './propose-basis.ts';
-import type { Proposal, ProposedBlink, ProposedChainTrack, ProposedSingleTrack } from './propose-output.ts';
+import { type BoneBasis, type Placement, type ProposalBasis, placement, konst } from './propose-basis.ts';
+import type { Proposal, ProposedChainTrack, ProposedSingleTrack } from './propose-output.ts';
 import { breathTrack, IDLE_SECONDS, REFERENCE_IDLE_SECONDS } from './propose-idle.ts';
 import { gridNote } from './propose-report.ts';
 import { reconstructLimbSources } from './propose-parts.ts';
 import { draftTurnFromRuns, type TurnRuns } from './propose-turn.ts';
 import type { TurnSpec } from './turn-model.ts';
+import { draftBodyFrame } from './propose-body-frame.ts';
+import { checkDraftOptions, checkDraftRecords, partRasterProblem } from './propose-draft-input.ts';
+import { draftFace } from './propose-face-draft.ts';
+import { draftLegs } from './propose-leg-draft.ts';
+import { draftContourTorso } from './propose-torso-draft.ts';
 
 export { type TurnRuns, TURN_RUN_APART, TURN_DEPTH_CAVEAT, withTurn } from './propose-turn.ts';
 export * from './propose-bust.ts';
@@ -438,10 +438,13 @@ export class PartSet {
   alpha(p: PartRecord): Mask {
     const cached = this.masks.get(p.name);
     if (cached !== undefined) return cached;
-    const im = this.images.get(p.name) as Raster;
+    const im = this.images.get(p.name);
+    const problem = partRasterProblem(p, im);
+    if (problem !== null) throw new PartsError([problem]);
+    const { data } = im as Raster;
     const m = newMask(this.W, this.H);
     for (let y = 0; y < p.h; y++) {
-      for (let x = 0; x < p.w; x++) m.data[(p.y + y) * this.W + p.x + x] = im.data[(y * p.w + x) * 4 + 3] > OPAQUE_ALPHA_ABOVE ? 1 : 0;
+      for (let x = 0; x < p.w; x++) m.data[(p.y + y) * this.W + p.x + x] = data[(y * p.w + x) * 4 + 3] > OPAQUE_ALPHA_ABOVE ? 1 : 0;
     }
     this.masks.set(p.name, m);
     return m;
@@ -513,10 +516,8 @@ export function proposeWithBasis(
   chainRule = true,
   bust: BustDraft = {},
 ): { proposal: Proposal; basis: ProposalBasis; draftLint: DraftLintFinding[] } {
-  if (bust.noBust !== undefined && (bust.noBust.trim().length === 0 || bust.landmarks !== undefined)) {
-    throw new PartsError([{ code: 'PROPOSE_BUST_INPUT', object: 'bust draft', detail: 'give either landmarks or a non-blank noBust reason, not both' }]);
-  }
-  if (bust.landmarks !== undefined) readBustLandmarks(bust.landmarks);
+  checkDraftOptions(joints, wristSnap, gridRule, cloth, bust);
+  checkDraftRecords(P);
   // Issue #230: a piece is not given its base's rule a second time, which
   // needs to know which part is the piece. A file that cannot say is refused
   // here, and only here: every other reader of parts.json still takes it.
@@ -553,6 +554,10 @@ export function proposeWithBasis(
   );
   // Reject unsafe pixel bounds before limb reconstruction or the torso row walk.
   checkDraftBoxes(P);
+  refuseIfAny(P.recs.flatMap((p) => {
+    const problem = partRasterProblem(p, P.images.get(p.name));
+    return problem === null ? [] : [problem];
+  }));
   P = P.beforeLimbs();
   const bones: BoneEntry[] = [];
   const records: BoneBasis[] = [];
@@ -567,134 +572,15 @@ export function proposeWithBasis(
   const tracks: Array<ProposedSingleTrack | ProposedChainTrack> = [];
   const notes: string[] = [];
 
-  // The face part's box, or with none one derived from the head run's hair
-  // and neck (issue #76), said in the first note.
-  const faceBox = faceBoxOf(P);
-  const [fx0, fy0, fw, fh] = faceBox.box;
-  if (faceBox.note !== null) notes.push(faceBox.note);
-  const ew: Record<'r' | 'l', PartRecord | null> = { r: P.byTag('eyewhite-r')[0] ?? null, l: P.byTag('eyewhite-l')[0] ?? null };
-  const eyes = new Map<'r' | 'l', [number, number]>();
-  for (const s of ['r', 'l'] as const) {
-    const p = ew[s];
-    if (p !== null) eyes.set(s, center(p));
-  }
-  const axis = eyes.size === 2 ? ((eyes.get('r') as [number, number])[0] + (eyes.get('l') as [number, number])[0]) / 2 : fx0 + fw / 2;
-  const eyeY = eyes.size > 0 ? npMean([...eyes.values()].map((e) => e[1])) : fy0 + 0.5 * fh;
-  const eyeParts = (['r', 'l'] as const).flatMap((s) => (ew[s] === null ? [] : [(ew[s] as PartRecord).name]));
-  const torsoParts = P.layered().filter((p) => (TORSO_TAGS as readonly string[]).includes(splitFrom(p.from)[1]));
-  const frame: Record<FrameKey, FrameBasis> = {
-    face_box: { rule: faceBox.note === null ? `the box of ${faceBox.parts[0]}, the face part` : "derived from the head run's hair and neck by the measured ratios (the first note)", parts: faceBox.parts },
-    eye_axis: eyes.size === 2 ? { rule: "half way between the centres of the two eyewhites' boxes", parts: eyeParts } : { rule: 'the centre x of the face box (there are not two eyewhites)', parts: faceBox.parts },
-    eye_line: eyes.size > 0 ? { rule: "the mean y of the eyewhites' box centres", parts: eyeParts } : { rule: 'half way down the face box (no eyewhite)', parts: faceBox.parts },
-    figure: { rule: "the first and last rows holding any layered part's pixel", parts: P.layered().map((p) => p.name) },
-    torso: { rule: `per row, the leftmost and rightmost pixel of the layers tagged ${TORSO_TAGS.join(', ')}`, parts: torsoParts.map((p) => p.name) },
-  };
-  // A joint as the file declared it, for the record.
-  const jointRef = (n: KeypointName): BasisJoint => {
-    const j = (joints as RigJoints).joints[n];
-    return { name: n, state: j.state, listed: j.listed, score: j.score, at: j.at as [number, number] };
-  };
+  const {
+    fx0, fw, fh, ew, eyes, axis, eyeY, frame, jointRef, at, chin, head, neckY, neckAt, neckRule, neckWhy,
+    bw, tw, shoulders, hip, hipRule, hipWhy, chestAlong, chest, trunk,
+  } = draftBodyFrame(P, joints, notes);
   // Python's `v or fallback`, with the stand-in said when it is taken.
   const orSaid = (v: number | null, fallback: number, why: string, sink: { fallback: string | null }): number => {
     if (v === null || v === 0) sink.fallback = why;
     return or(v, fallback);
   };
-  const chin = fy0 + fh;
-  const head: [number, number] = [axis, fy0 + 0.88 * fh];
-  const neckp = P.headFirst('neck');
-  let neckY = neckp.length > 0 ? (chin + neckp[0].y + neckp[0].h) / 2 : chin + 0.12 * fh;
-  // Issue #75: an observed neck joint is the neck bone, used as given; the
-  // rule's y is replaced by the joint's everywhere the rules read the neck.
-  const at = (n: KeypointName): [number, number] | null => (joints === undefined ? null : joints.joints[n].at);
-  const neckRule = neckp.length > 0 ? `half way from the chin to the bottom of ${neckp[0].name}, on the eye axis` : '0.12 face heights below the chin, on the eye axis';
-  const neckJ = at('neck');
-  let neckAt: [number, number] = [axis, neckY];
-  let neckWhy =
-    neckp.length > 0
-      ? placement('ratio', `half way from the chin (the face box's bottom) to the bottom of ${neckp[0].name}, on the eye axis`, { parts: [neckp[0].name], frame: ['face_box', 'eye_axis'], constants: [konst('share_chin_to_neck_bottom', 0.5)] })
-      : placement('ratio', "0.12 face heights below the chin (the face box's bottom), on the eye axis", { frame: ['face_box', 'eye_axis'], constants: [konst('face_heights_below_chin', 0.12)], fallback: 'no neck part' });
-  if (neckJ !== null) {
-    neckAt = neckJ;
-    neckY = neckJ[1];
-    neckWhy = placement('joint', `the neck joint, ${usedAs((joints as RigJoints).joints.neck)}`, { joints: [jointRef('neck')] });
-  }
-  const bw = P.byTag('bottomwear');
-  const tw = P.byTag('topwear');
-  const { top: ftop, bot: fbot } = figureExtent(P);
-  const torso = torsoRows(P);
-  const shoulders = shoulderOf(torso, neckY, fh);
-  let hip: [number, number];
-  let hipRule = '';
-  let hipWhy: Placement;
-  const rHipJ = at('r_hip');
-  const lHipJ = at('l_hip');
-  const hipFromJoints = rHipJ !== null && lHipJ !== null;
-  if (rHipJ !== null && lHipJ !== null) {
-    hip = [(rHipJ[0] + lHipJ[0]) / 2, (rHipJ[1] + lHipJ[1]) / 2];
-    hipWhy = placement('joint', 'the midpoint of the r_hip and l_hip joints — a point between two joints, not a joint', { joints: [jointRef('r_hip'), jointRef('l_hip')] });
-  } else if (bw.length > 0 && bw[0].y + 0.14 * fh >= ftop + HIP_MIN_FRACTION * (fbot - ftop)) {
-    hip = [bw[0].x + bw[0].w / 2, bw[0].y + 0.14 * fh];
-    hipRule = `the top of ${bw[0].name} (bottomwear) + 0.14 face heights`;
-    hipWhy = placement('ratio', `the top of ${bw[0].name} (bottomwear) + 0.14 face heights, at the centre x of its box`, { parts: [bw[0].name], frame: ['face_box'], constants: [konst('face_heights_below_top', 0.14)] });
-  } else {
-    if (bw.length > 0) {
-      // A long under-robe starts at the collar: its top edge is not the waist.
-      const limit = ftop + HIP_MIN_FRACTION * (fbot - ftop);
-      notes.push(
-        `hip: ${bw[0].name} (${bw[0].from}) starts at y=${bw[0].y}, so its top + 0.14 face heights (y=${pyFixed(bw[0].y + 0.14 * fh, 0)}) is above ${HIP_MIN_FRACTION} of the figure height (y=${pyFixed(limit, 0)}, figure y ${ftop}..${fbot}): its top edge is not the waist`,
-      );
-    }
-    const waist = shoulders === null ? null : waistOf(torso, shoulders, ftop + 0.5 * (fbot - ftop));
-    if (shoulders !== null && waist !== null) {
-      hip = [waist.cx, waist.y + 0.14 * fh];
-      hipRule = 'the waist (the narrowest torso row) + 0.14 face heights';
-      hipWhy = placement('ratio', "the waist — the narrowest torso row from the shoulder line (the widest torso row within one face height below the neck) down to the figure's middle — + 0.14 face heights, at that row's centre x", {
-        bones: ['neck'],
-        frame: ['torso', 'figure', 'face_box'],
-        constants: [konst('face_heights_below_waist', 0.14), konst('waist_max_of_shoulders', WAIST_MAX_OF_SHOULDERS)],
-      });
-      notes.push(`hip from the waist: silhouette narrowest at y=${waist.y} (width ${waist.width} px, shoulders ${shoulders.width} px at y=${shoulders.y}), hip 0.14 face heights below it`);
-    } else if (bw.length === 0) {
-      hip = [axis, ftop + 0.32 * (fbot - ftop)];
-      hipRule = '0.32 of the figure height, on the eye axis (no bottomwear; no waist found)';
-      hipWhy = placement('ratio', '0.32 of the figure height below its top row, on the eye axis', { frame: ['figure', 'eye_axis'], constants: [konst('of_figure_height', 0.32)], fallback: 'no bottomwear part' });
-      notes.push('no bottomwear: hip from 0.32 of figure height');
-    } else {
-      hip = [axis, ftop + 0.32 * (fbot - ftop)];
-      hipRule = '0.32 of the figure height, on the eye axis (no waist found)';
-      hipWhy = placement('ratio', '0.32 of the figure height below its top row, on the eye axis', { frame: ['figure', 'eye_axis'], constants: [konst('of_figure_height', 0.32)], fallback: 'no waist found' });
-      const why =
-        shoulders === null
-          ? `no torso layer (${TORSO_TAGS.join(', ')}) in the shoulder band y ${pyFixed(neckY, 0)}..${pyFixed(neckY + fh, 0)}`
-          : `the silhouette never narrows to ${WAIST_MAX_OF_SHOULDERS} of the shoulders (${shoulders.width} px at y=${shoulders.y}) above the figure's middle, y=${pyFixed(ftop + 0.5 * (fbot - ftop), 0)}`;
-      notes.push(`hip from 0.32 of figure height (no waist found: ${why})`);
-    }
-  }
-  // The chest keeps its rule, half way from the neck to the hip; when either
-  // end is a joint the half way is taken along the line between them, not
-  // down the screen, because the torso need not be upright.
-  const chestAlong = neckJ !== null || hipFromJoints;
-  const chest: [number, number] = chestAlong ? [(neckAt[0] + hip[0]) / 2, (neckAt[1] + hip[1]) / 2] : [hip[0], neckY + 0.5 * (hip[1] - neckY)];
-  if (!hipFromJoints && bw.length === 0) {
-    // Lint reads the rounded bone origins in the draft.
-    const hipRow = rnd(hip)[1];
-    const chestRow = rnd(chest)[1];
-    const limit = ftop + HIP_MIN_FRACTION * (fbot - ftop);
-    if (hip[1] <= neckY || hipRow <= chestRow || hipRow < limit) {
-      refuseIfAny([{
-        code: 'PROPOSE_HIP_PLACEMENT',
-        object: 'bone "hip"',
-        detail: `${hipRule} put hip at y=${hip[1]} and neck is at y=${neckY}; the draft rounds hip to y=${hipRow} and chest to y=${chestRow}. The hip must be below the neck and draft chest, with a draft y of at least ${limit} (${HIP_MIN_FRACTION} of the figure height). Give --keypoints with hip joints, or a bottomwear part`,
-      }]);
-    }
-  }
-  // Issue #243: on that same line, neck -> hip, the trunk parts' fixed segments are laid too (neck, topwear,
-  // bottomwear; {@link trunkSegments}), not down the screen through the bones' x. Without a joint at either end,
-  // today's verticals; with the two ends on one point the line has no direction, and a note says the verticals stay.
-  const trunk = chestAlong ? trunkLineOf(neckAt, hip) : null;
-  if (chestAlong && trunk === null) {
-    notes.push(`trunk segments: neck and hip are one point, ${fmtAt(hip)}, so neck -> hip declares no line; the trunk parts' segments are drafted down the screen, as without keypoints`);
-  }
   // Each placement hands its basis with its value: one record per bone, in the order the bones are written.
   const B = (name: string, parent: string, at: readonly [number, number], why: Placement, tip?: readonly [number, number], tipWhy?: Placement): void => {
     bones.push(tip === undefined ? { name, parent, at: rnd(at) } : { name, parent, at: rnd(at), tip: rnd(tip) });
@@ -778,98 +664,7 @@ export function proposeWithBasis(
   );
   B('neck', 'chest', neckAt, neckWhy);
   B('head', 'neck', head, placement('ratio', '0.88 face heights below the top of the face box, on the eye axis', { frame: ['face_box', 'eye_axis'], constants: [konst('face_heights_below_top', 0.88)] }));
-  for (const s of ['r', 'l'] as const) {
-    const e = eyes.get(s);
-    if (e !== undefined) {
-      B(`eye_${s}`, 'head', e, placement('mask', `the centre of ${(ew[s] as PartRecord).name}'s box`, { parts: [(ew[s] as PartRecord).name] }));
-      // The reference keyed this by the literal "eyewhite_<s>"; keyed by the
-      // part's own name it is the same entry whenever that is the name, and
-      // not a region for a part that does not exist when it is not.
-      regions[(ew[s] as PartRecord).name] = `eye_${s}`;
-    }
-  }
-  // Brows by POSITION, not by tag: the head run has swapped the two brow tags
-  // and lost one side, and a tag-bound brow bone then sits on the other eye.
-  const browOf = new Map<string, string>();
-  const bySide = new Map<'r' | 'l', PartRecord[]>();
-  for (const b of [...P.byTag('eyebrow-r'), ...P.byTag('eyebrow-l')]) {
-    const side = center(b)[0] < axis ? 'r' : 'l';
-    if (!bySide.has(side)) bySide.set(side, []);
-    (bySide.get(side) as PartRecord[]).push(b);
-    browOf.set(b.name, `brow_${side}`);
-    if (splitFrom(b.from)[1] !== `eyebrow-${side}`) notes.push(`${b.name} (${b.from}) sits on the ${side} side of the eye axis: bound to brow_${side}`);
-  }
-  for (const s of ['r', 'l'] as const) {
-    const group = bySide.get(s);
-    if (group !== undefined) {
-      const cs = group.map(center);
-      B(
-        `brow_${s}`,
-        'head',
-        [npMean(cs.map((c) => c[0])), npMean(cs.map((c) => c[1]))],
-        placement('mask', `the mean of the box centres of the eyebrow parts on the ${s} side of the eye axis`, { parts: group.map((p) => p.name), frame: ['eye_axis'] }),
-      );
-    }
-  }
-  const mouth = P.headFirst('mouth');
-  if (mouth.length > 0) {
-    // The centroid of the biggest blob: stray pixels inflate the box.
-    const cc = connectedComponents(P.alpha(mouth[0]), 8);
-    if (cc.count > 1) {
-      let best = 1;
-      for (let i = 2; i < cc.count; i++) if (cc.stats[i].area > cc.stats[best].area) best = i;
-      B('mouth', 'head', [cc.stats[best].cx, cc.stats[best].cy], placement('mask', `the centroid of the biggest 8-connected blob of ${mouth[0].name}`, { parts: [mouth[0].name] }));
-    } else B('mouth', 'head', center(mouth[0]), placement('mask', `the centre of ${mouth[0].name}'s box`, { parts: [mouth[0].name], fallback: 'its mask has no opaque pixel, so no blob' }));
-  }
-  // Issue #250: the head's frame, read off the head run once, written as notes. The bar is the line through the eye
-  // bones' origins as written here: the one roll the rig turns the face bones to (src/headframe.ts).
-  notes.push(...headFrameNotes(P, bones));
-  // An eye bone comes only from an eyewhite (EYE_GROUP_TAGS). An iris or a
-  // lash on a side with none has no eye bone to ride, and writing its region
-  // as `eye_<s>` anyway named a bone that does not exist — refused by the
-  // loader as the symptom (`config.regions.<part> — is "eye_r"`), never the
-  // cause (issue #45). Such a part rides `head` — the bone the eye bone would
-  // hang from and the one the face beside it already rides — so no value is
-  // invented, the proposal stays one a person can correct, and the note names
-  // the cause.
-  const eyeless: string[] = [];
-  const eyelessSides = new Set<'r' | 'l'>();
-  for (const p of P.layered()) {
-    // A cut's piece takes no tag's role (issue #230): it falls to the trunk rule below, which says so.
-    if (p.cut_from !== undefined) continue;
-    const t = splitFrom(p.from)[1];
-    let role: string | undefined = TAG_REGION[t];
-    if (browOf.has(p.name)) role = browOf.get(p.name);
-    const side = role === 'eye_r' ? 'r' : role === 'eye_l' ? 'l' : null;
-    if (side !== null && !eyes.has(side)) {
-      role = 'head';
-      eyeless.push(`${p.name} (${p.from})`);
-      eyelessSides.add(side);
-    }
-    if (role !== undefined) regions[p.name] = role;
-  }
-  if (eyeless.length > 0) {
-    const sides = (['r', 'l'] as const).filter((s) => eyelessSides.has(s));
-    notes.push(
-      `no eyewhite part for ${sides.map((s) => `eye_${s}`).join(', ')} (looked for: ${sides.map((s) => `eyewhite-${s}`).join(', ')}): ${eyeless.join(', ')} ${eyeless.length === 1 ? 'is' : 'are'} placed on head as ${eyeless.length === 1 ? 'a region' : 'regions'}, rigid with the head and not blinking — an eye bone comes only from an eyewhite`,
-    );
-  }
-  // A blink group rigc is handed must name a member (rigc refuses `group
-  // "eyes" declares no members`), so a group with none is not written, and a
-  // blink with no eyes is not written at all: a value with nothing to act on
-  // would be invented. Each omission is a note naming the tags looked for.
-  const eyeBonesProposed = (['r', 'l'] as const).filter((s) => eyes.has(s)).map((s) => `eye_${s}`);
-  const browBonesProposed = (['r', 'l'] as const).filter((s) => bySide.has(s)).map((s) => `brow_${s}`);
-  let blink: ProposedBlink | undefined;
-  if (eyeBonesProposed.length === 0) {
-    const brows = browBonesProposed.length === 0 ? '' : `; ${browBonesProposed.join(', ')} ${browBonesProposed.length === 1 ? 'is' : 'are'} placed and nothing drops ${browBonesProposed.length === 1 ? 'it' : 'them'}`;
-    notes.push(`no blink: no eyewhite part (looked for: ${EYE_GROUP_TAGS.join(', ')}), so the blink's eyes group would name no bone${brows}`);
-  } else {
-    blink = browBonesProposed.length === 0 ? { t: 2.3, eyes: eyeBonesProposed, squash: 0.12 } : { t: 2.3, eyes: eyeBonesProposed, brows: browBonesProposed, squash: 0.12, brow_drop: 1.2 };
-    const still = lashStills(P, ew, notes);
-    if (Object.keys(still).length > 0) blink.still = still;
-    if (browBonesProposed.length === 0) notes.push(`blink without brows: no eyebrow part (looked for: ${BROW_GROUP_TAGS.join(', ')}), so the blink has no brows group and no brow_drop`);
-  }
+  const blink = draftFace({ P, B, axis, bones, regions, notes, ew, eyes });
   // Issue #252: the breath's travel is BREATH_FRACTION of the torso, not the reference's fixed 1.3 px amplitude; issue
   // #270: the torso is the neck -> hip run as the two bones are written above, not a garment's height. Its base stays
   // its amplitude (the chest rises from the setup pose and returns). The other three tracks are an angle and a ratio
@@ -919,78 +714,9 @@ export function proposeWithBasis(
     wristSnap, chainRule, at, clothHeld, jointRef, bw, tw, trunk,
   });
 
-  // ---- legs (issue #241)
-  // Only with joints: a legwear part whose art holds the ankle of a leg whose hip, knee and ankle are all given is
-  // meshed on a leg chain hip -> knee, tip at the ankle; without them no line below runs, and the part stays the
-  // region the trunk rule gives it, its note unchanged. No idle track is written for a leg chain: the chain is
-  // drafted whatever the pose, and a standing figure's legs are planted — whether they move is the scene's.
-  const lw = lwTagged;
-  // Issue #577: the figure layer's legs are the leg rule's, on that one part; its note is the figure note above.
-  const legPlan =
-    joints !== undefined && lw.length > 0
-      ? legsFromJoints(P, lw, joints)
-      : figPart !== null && figure !== null && figure.legs
-        ? { chains: legsFromJoints(P, [figPart], joints as RigJoints).chains, notes: [], why: null }
-        : null;
-  if (legPlan !== null && legPlan.chains !== null) {
-    for (const c of legPlan.chains) {
-      const J = (joints as RigJoints).joints;
-      const used = (n: KeypointName): Placement => placement('joint', `the ${n} joint, ${usedAs(J[n])}`, { joints: [jointRef(n)] });
-      C(c.chain, 'hip', [c.hip, c.knee], c.ankle, [used(`${c.side}_hip`), used(`${c.side}_knee`)], used(`${c.side}_ankle`));
-    }
-    // Issue #349: each leg is a limb — the thigh on link 0 and the shin on link 1, cut at the knee, and the foot below
-    // the ankle on a bone of its own that does not take the shin's rotation, so the shoe stays level (issue #348). The
-    // thigh rides its link alone: no hip stub pins it.
-    const fw = P.byTag('footwear', undefined, true).filter((q) => q.opaque_px > 500);
-    const nearFoot = new Map(fw.map((q) => [q, dilate(P.alpha(q), 2 * WRIST_ON_PART_PX + 1)]));
-    // The feet are drafted only when every leg's ankle lies on exactly one footwear part: a shoe layer holding both
-    // shoes split between one leg's foot and no other would hand that leg the other shoe.
-    const legChains = legPlan.chains;
-    const feetOn = legChains.map((c) => fw.filter((q) => isOn(nearFoot.get(q) as Mask, c.ankle[0], c.ankle[1])));
-    // Issue #517: and only when every ankle lies on its leg's art along its joint line, as assemble reads it — or the
-    // config drafted here is one assemble refuses by ASSEMBLE_LIMB_JOINT_ON_ART. An ankle off it is LINTed, not moved.
-    const offArt = fw.length > 0 && feetOn.every((on) => on.length === 1) ? anklesOffArt(P, legChains, feetOn.map((on) => on[0])) : [];
-    jointsOffArt.push(...offArt);
-    const feetBound = fw.length > 0 && feetOn.every((on) => on.length === 1) && offArt.length === 0;
-    legChains.forEach((c, ci) => {
-      const s = c.side as 'r' | 'l';
-      const J = (joints as RigJoints).joints;
-      const segs: Limb['segments'] = [
-        { part: `thigh_${s}`, from: c.part.name, bone: `leg_${s}0` },
-        { part: `shin_${s}`, from: c.part.name, bone: `leg_${s}1`, joint: 'knee' },
-      ];
-      regions[`thigh_${s}`] = `leg_${s}0`;
-      regions[`shin_${s}`] = `leg_${s}1`;
-      consumed.add(c.part.name);
-      const on = feetOn[ci];
-      let foot = '';
-      if (feetBound) {
-        B(`foot_${s}`, `leg_${s}1`, c.ankle, placement('joint', `the ${s}_ankle joint, ${usedAs(J[`${s}_ankle`])}`, { joints: [jointRef(`${s}_ankle`)] }));
-        (bones[bones.length - 1] as { inherit?: string }).inherit = FOOT_INHERIT;
-        segs.push({ part: `foot_${s}`, from: on[0].name, bone: `foot_${s}`, joint: 'ankle' });
-        regions[`foot_${s}`] = `foot_${s}`;
-        consumed.add(on[0].name);
-        foot = `, and foot_${s}, ${on[0].name}'s share below the ankle, on bone foot_${s} at the ${s}_ankle joint under leg_${s}1 with inherit "${FOOT_INHERIT}" — the shoe keeps its setup angle while the leg turns (FEET_STAY_LEVEL)`;
-      } else if (offArt.length > 0) {
-        foot = `; no foot segment: ${offArt.map((f) => `${f.keypoint} at ${fmtAt(f.at)} lies on none of leg_${f.side}'s art within 1 px along its joint line (${offLineFigure(f.nearest)})`).join('; ')}, so assemble could not size the ankle's cap — every leg's ankle must lie on its leg's art for the feet to be drafted, and ${offArt.length === 1 ? 'its' : 'their'} LINT line${offArt.length === 1 ? ' says' : 's say'} how far off; move the ankle keypoint onto the art and re-run propose`;
-      } else if (fw.length > 0) {
-        const where = (k: number): string => {
-          const o = feetOn[k];
-          const g = legChains[k];
-          if (o.length > 1) return `${g.side}_ankle lies on the art of ${o.length} footwear parts (${o.map((q) => q.name).join(', ')})`;
-          if (o.length === 1) return `${g.side}_ankle lies on ${o[0].name}`;
-          const d = fw.map((q) => ({ q, d: artDistance(P.alpha(q), g.ankle) })).sort((a, b) => a.d - b.d)[0];
-          return `${g.side}_ankle at ${fmtAt(g.ankle)} lies on the art of no footwear part over 500 px within ${WRIST_ON_PART_PX} px — the nearest is ${d.q.name}, ${d.d} px from its art by the larger of the x and y gaps`;
-        };
-        foot = `; no foot segment: every leg's ankle must lie on exactly one footwear part for the feet to be drafted, and ${legChains.map((_, k) => where(k)).join('; ')} — move the ankle joint onto the shoe, or write the foot segment and its bone in config by hand`;
-      } else foot = '; no foot segment: no footwear part is over 500 px';
-      limbs[`leg_${s}`] = { segments: segs };
-      notes.push(`limb leg_${s}: ${c.part.name} (${c.part.from}) is cut at the ${s}_knee joint into thigh_${s} on leg_${s}0 and shin_${s} on leg_${s}1, each rigid on its link with weight 1${foot}; the shin carries a cap past the knee`);
-    });
-    notes.push(...legPlan.notes);
-  } else if (legPlan !== null && legPlan.why !== null) {
-    notes.push(`${lw.map((p) => p.name).join(', ')}: no leg chain — ${legPlan.why}; the trunk rule places ${lw.length === 1 ? 'it' : 'them'}`);
-  }
+  const legPlan = draftLegs({
+    P, joints, lwTagged, figPart, figure, jointRef, C, B, bones, regions, consumed, limbs, notes, jointsOffArt,
+  });
 
   // Issue #349: a part a limb takes is not made, so the rule that read its tag first (footwear rides root) gives it nothing.
   for (const name of consumed) {
@@ -1022,119 +748,9 @@ export function proposeWithBasis(
       );
     }
   }
-  // Issue #986: only the chest carrier changes mode. Other garments retain their drafting rules.
-  const chestCarriers = figPart === null
-    ? tw.filter(p => isOn(P.alpha(p), chest[0], chest[1]))
-    : [];
-  if (figPart === null && chestCarriers.length > 1) {
-    throw new PartsError([{ code: 'PROPOSE_BUST_INPUT', object: 'chest carrier', detail: `chest at ${fmtAt(chest)} lies on ${chestCarriers.map(p => p.name).join(', ')}. Separate the chest-holding topwear so exactly one part covers it` }]);
-  }
-  const torsoName = figPart === null ? chestCarriers[0]?.name : 'trunk_chest';
-  if (torsoName !== undefined) {
-    const source = figPart ?? chestCarriers[0];
-    const lattice = meshes[torsoName];
-    const recipeTag = clothMeshed.get(torsoName);
-    if (recipeTag !== undefined && recipeOf(recipeTag)?.influence !== undefined) {
-      throw new PartsError([{
-        code: 'PROPOSE_BUST_INPUT', object: `config.cloth.${JSON.stringify(recipeTag)}.influence`,
-        detail: `declares an influence mesh for chest-holding topwear "${torsoName}". This draft requires a contour torso. Remove influence from this recipe or separate the torso from its cloth part`,
-      }]);
-    }
-    let torsoImage = P.images.get(source.name) as Raster;
-    if (figPart !== null) {
-      // Read the future trunk segment, using the same ownership and joint cuts as assemble.
-      const places = bonePlaces(bones);
-      const sharing = Object.entries(limbs).filter(([, limb]) => limb.segments.some(segment => segment.from === source.name));
-      const trunkIndex = sharing.findIndex(([name]) => name === 'trunk');
-      const polylines = sharing.map(([, limb]) => limbPolyline(limb, places));
-      const trunkPoints = polylines[trunkIndex];
-      const lines = [null, jointLine(trunkPoints[0], trunkPoints[1], trunkPoints[2]), jointLine(trunkPoints[1], trunkPoints[2], null)];
-      const data = new Uint8ClampedArray(torsoImage.data);
-      for (let y = 0; y < torsoImage.height; y++) {
-        for (let x = 0; x < torsoImage.width; x++) {
-          const alpha = (y * torsoImage.width + x) * 4 + 3;
-          if (data[alpha] === 0) continue;
-          const wx = source.x + x;
-          const wy = source.y + y;
-          if (nearestLimb(polylines, wx, wy) !== trunkIndex || segmentOf(lines, 0, 2, wx, wy) !== 1) data[alpha] = 0;
-        }
-      }
-      torsoImage = { ...torsoImage, data };
-    }
-    const dust = dustOf(torsoImage);
-    let torsoStray: number | undefined;
-    if ('keep' in dust) {
-      const cellArea = fig.grid * fig.grid;
-      const components = connectedComponents(alphaAbove(torsoImage, ART_ALPHA), 4);
-      const islands = components.stats.slice(1).sort((a, b) => b.area - a.area || a.label - b.label);
-      const art = islands.reduce((sum, island) => sum + island.area, 0);
-      const extra = islands.slice(1);
-      // One drafted sampling cell supplies the area policy, not a geometric claim that a smaller island
-      // cannot contain a sample point. Dust retains its independent, existing limits.
-      if (islands.length === 0 || islands[0].area === islands[1]?.area ||
-          extra.some(island => !isDust(island.area, art) && island.area >= cellArea)) {
-        throw new PartsError([{ code: 'PROPOSE_TORSO_ISLANDS', object: `chest carrier "${torsoName}"`, detail: `${dust.keep}. Non-dust islands must hold fewer than spacing squared = ${fig.grid} * ${fig.grid} = ${cellArea} art px. Separate the real pieces before drafting a contour torso` }]);
-      }
-      torsoStray = extra[0]?.area;
-      for (const island of extra) {
-        if (isDust(island.area, art)) continue;
-        const code = 'PROPOSE_TORSO_ISLAND_LEFT_OUT';
-        notes.push(`WARN  ${code}: chest carrier "${torsoName}" — ${island.area} art px at box [${source.x + island.left}, ${source.y + island.top}, ${island.width}, ${island.height}] rig px left out of the contour; below spacing squared ${fig.grid} * ${fig.grid} = ${cellArea} art px; contour.stray=${torsoStray}`);
-      }
-      const small = extra.filter(island => isDust(island.area, art));
-      if (small.length > 0) notes.push(`${torsoName}: contour dust rule leaves out ${small.length} island(s), ${small.reduce((sum, island) => sum + island.area, 0)} px; contour.stray=${torsoStray}`);
-    } else {
-      torsoStray = dust.stray;
-      if (dust.stray !== undefined) notes.push(`${torsoName}: contour dust rule leaves out ${dust.dust.length} island(s), ${dust.dust.reduce((sum, pixels) => sum + pixels, 0)} px; contour.stray=${dust.stray}`);
-    }
-    const [, radius] = gridR(source);
-    const segments: Segment[] = lattice !== undefined && 'grid' in lattice ? lattice.segments : [['chest', rnd(neckAt), rnd(hip)]];
-    // Same figure formulas as mesh-draft's figureRules (issue #265). Importing meshdraft here would cycle through propose.
-    const tolerance = Math.max(1, Math.round(fig.height / 554));
-    const contour: ContourSpec = {
-      tolerance,
-      margin: tolerance,
-      spacing: fig.grid,
-      maxEdge: fig.grid,
-      ...(torsoStray === undefined ? {} : { stray: torsoStray }),
-    };
-    if (bust.noBust !== undefined) {
-      notes.push(`${torsoName}: contour bust omitted for the declared reason: ${bust.noBust}`);
-    } else if (bust.landmarks === undefined) {
-      throw new PartsError([{ code: 'PROPOSE_BUST_INPUT', object: `chest-holding torso "${torsoName}"`,
-        detail: 'needs a declared bust: give --bust-landmarks <file> or --no-bust "<reason>"' }]);
-    } else {
-      const { apex_r, apex_l } = bust.landmarks;
-      const cleavage = bust.landmarks.cleavage ?? bustCleavage(apex_r, apex_l, neckAt, hip);
-      const landmarks: ContourBustSpec = { apex_r, apex_l, cleavage };
-      contour.bust = landmarks;
-      for (const side of ['r', 'l'] as const) {
-        const name = `boob_${side}`;
-        const apex = landmarks[`apex_${side}`];
-        // Unlike ratio placements, declared landmarks retain their subpixel coordinates.
-        bones.push({ name, parent: 'chest', at: [apex[0], apex[1]] });
-        records.push({ bone: name, entry: name, origin: placement('derived', `declared bust landmark apex_${side} in rig pixels`, {
-          parts: [source.name], bones: ['chest'],
-        }), tip: null });
-      }
-      notes.push(`${torsoName}: contour.bust from declared apex_r/apex_l. Cleavage ${bust.landmarks.cleavage === undefined ? 'derived at the apex segment crossing of the neck-to-hip midline' : bust.cleavageFrom ?? 'declared'}. Bones boob_r/boob_l are parented to chest`);
-    }
-    const chains = new Set(bones.flatMap(b => 'chain' in b
-      ? [b.chain, ...b.points.map((_, index) => `${b.chain}${index}`)]
-      : []));
-    const onChain = segments.some(segment => chains.has(typeof segment === 'string' ? segment : segment[0]));
-    meshes[torsoName] = {
-      ...(lattice?.fixed_above === undefined ? {} : { fixed_above: lattice.fixed_above }),
-      contour,
-      r: lattice !== undefined && 'grid' in lattice ? lattice.r : radius,
-      segments,
-      ...(onChain ? { influences: { maxInfluences: null, floor: 'continuous' as const } } : {}),
-    };
-    delete regions[torsoName];
-    if (onChain) notes.push(`${torsoName}: contour segments name a chain. Drafted influences.maxInfluences=null and floor=continuous to avoid the influence cut's weight step across short outline edges (issue #991)`);
-  } else if (bust.landmarks !== undefined) {
-    throw new PartsError([{ code: 'PROPOSE_BUST_INPUT', object: 'chest carrier', detail: `no topwear art covers chest at ${fmtAt(chest)}. A chest-holding topwear part is required for the declared bust input` }]);
-  }
+  draftContourTorso({
+    P, figPart, fig, tw, chest, neckAt, hip, recipeOf, clothMeshed, bust, bones, records, meshes, limbs, regions, notes, gridR,
+  });
   if (gridRule === 'figure') {
     const latt = Object.keys(meshes).filter((m) => 'grid' in meshes[m] && ownGrid.has(m));
     if (latt.length > 0) notes.push(gridNote(fig, latt.map((m) => [m, ownGrid.get(m) as number])));
