@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BARE_CROWN_PARTS, CUT_BASE_PARTS, CUT_PARTS, FACELESS_PARTS, IRIS_NO_EYEWHITE_PARTS, LONG_ROBE_PARTS,
@@ -6,7 +7,12 @@ import {
   PROPOSE_RIG, type ProposeFixturePart, STRAND_PARTS, STRAND_RIG,
 } from '../../fixtures/propose.ts';
 import { parseConfig } from '../../src/config.ts';
-import { type Problem } from '../../src/errors.ts';
+import { PartsError, type Problem } from '../../src/errors.ts';
+import {
+  BUST_LANDMARKS_ACT_SCHEMA, BUST_LANDMARKS_PROVENANCE_SPEC, BUST_LANDMARKS_PROVENANCE_SUFFIX,
+  bustLandmarksText, type BustLandmarksFile, bustPointsMoved, readBustSidecar,
+} from '../../src/bustlandmarks.ts';
+import { readAct } from '../../src/bustlandmarks-act.ts';
 import { readParts } from '../../src/parts.ts';
 import {
   checkProposal, faceBoxOf, FACELESS_RATIOS, type FacelessRatios, type Proposal, proposalAssemble,
@@ -14,6 +20,86 @@ import {
 } from '../../src/propose.ts';
 import type { ProposeSuiteDependencies } from './propose-types.ts';
 import { rectPixels, offBone } from './propose-fixtures.ts';
+
+/** Direct Bust file and act controls on a fixture with no painting or subprocess. */
+function runBustBoundaryCases(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const scratch = mkdtempSync(join(dir, 'bust-boundary-'));
+  try {
+    const landmarksPath = join(scratch, 'points.json');
+    const sidecarPath = landmarksPath + BUST_LANDMARKS_PROVENANCE_SUFFIX;
+    const points: BustLandmarksFile = { apex_r: [10, 20], apex_l: [40, 20], cleavage: [25, 20] };
+    const bytes = Buffer.from(bustLandmarksText(points));
+    const digest = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex');
+    const hash = digest(bytes);
+    const frame = { width: 50, height: 30 };
+    const record = JSON.stringify({
+      spec: BUST_LANDMARKS_PROVENANCE_SPEC,
+      act: { schema: BUST_LANDMARKS_ACT_SCHEMA, act_id: 'fixture-act', file_sha256: hash },
+      row_sha256: hash,
+      slot: 'shirt',
+      source: { hash, frame },
+      landmarks_sha256: hash,
+      shape: { status: 'pending', fields: { alpha: 0.25, spacing: 14 } },
+    });
+    const check = (text: string | Buffer) => {
+      writeFileSync(sidecarPath, text);
+      try { return { sidecar: readBustSidecar(landmarksPath, bytes) }; }
+      catch (error) { return { problems: error instanceof PartsError ? error.problems : [] }; }
+    };
+    const good = check(record).sidecar;
+    const expected = (field: string, text: string | Buffer, detail: string): boolean => {
+      const problems = check(text).problems;
+      return problems?.length === 1 && problems[0].code === 'PROPOSE_BUST_SIDECAR' &&
+        problems[0].object === sidecarPath + field && problems[0].detail.includes(detail);
+    };
+    const split = record.indexOf('fixture-act');
+    const invalidUtf8 = Buffer.concat([Buffer.from(record.slice(0, split)), Buffer.from([255]), Buffer.from(record.slice(split))]);
+    const sidecarCases = [
+      expected(' source', record.replace('"width":50', '"width":1e999'), 'Infinity'),
+      expected(' source', record.replace('"height":30', '"height":0'), 'positive finite dimensions'),
+      expected(' shape.fields.spacing', record.replace('"spacing":14', '"spacing":0'), 'above 0'),
+      expected(' shape.fields.alpha', record.replace('"alpha":0.25', '"alpha":1'), 'in (0, 1)'),
+      expected(' act', record.replace('fixture-act', 'fixture\\u0000act'), 'fixture\\u0000act'),
+      expected(' act', record.replace('fixture-act', 'fixture\\ud800act'), 'fixture\\ud800act'),
+      expected('', invalidUtf8, 'invalid UTF-8'),
+    ];
+    say('PR1886_BUST_SIDECAR_BOUNDARIES', good?.pending?.fields.spacing === 14 && good.provenance.source.frame.width === 50 &&
+      good.appliedText?.includes('"status": "applied"') === true && sidecarCases.every(Boolean),
+      JSON.stringify(sidecarCases), 'pending shape and frame must be usable by the config writer, and identifier bytes must decode intact');
+
+    const fromAct = (spacing: number, actId = 'fixture-act') => {
+      const edit = {
+        attachment: 'shirt', basis: 'setup',
+        bust: { apex_l: [40, 20], apex_r: [10, 20], spacing }, skin: 'default', slot: 'shirt',
+        source: { frame: { height: 30, width: 50 }, hash },
+      };
+      const act = { schema: BUST_LANDMARKS_ACT_SCHEMA, actId, value: { chestLandmarks: [{ edit, sha256: digest(JSON.stringify(edit)) }] } };
+      const problems: Problem[] = [];
+      const read = readAct(Buffer.from(JSON.stringify(act)), 'act.json', problems);
+      return { read, problems };
+    };
+    const validAct = fromAct(15);
+    const badSpacing = fromAct(0);
+    const badActId = fromAct(15, 'bad\0id');
+    say('PR1886_BUST_ACT_BOUNDARIES', validAct.read?.rows[0]?.shape.spacing === 15 && validAct.problems.length === 0 &&
+      badSpacing.read === null && badSpacing.problems.length === 1 && badSpacing.problems[0].code === 'BUST_LANDMARKS_ROW' &&
+      badSpacing.problems[0].object === 'value.chestLandmarks[0].edit.bust.spacing' &&
+      badActId.read === null && badActId.problems.length === 1 && badActId.problems[0].code === 'BUST_LANDMARKS_ACT' &&
+      badActId.problems[0].object === 'act.json actId',
+      JSON.stringify([...badSpacing.problems, ...badActId.problems]), 'the act reader refuses invalid spacing and a malformed id before planning any output');
+
+    const sparse = { ...points, apex_r: new Array<number>(2) as BustLandmarksFile['apex_r'] };
+    sparse.apex_r[1] = points.apex_r[1];
+    const declared = { ...points, cleavage: [25, 20] };
+    let problem: Problem | undefined;
+    try { bustLandmarksText(sparse); } catch (error) { if (error instanceof PartsError) [problem] = error.problems; }
+    say('PR1886_BUST_SPARSE_POINT', problem?.code === 'BUST_LANDMARKS_ROW' && problem.object === 'landmarks.apex_r' &&
+      bustPointsMoved(sparse, declared) && !bustPointsMoved(points, declared),
+      problem?.detail ?? 'point serialized', 'a missing coordinate cannot serialize as null or compare equal to a declared coordinate');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
 /**
  * Issue #86 on the rule fixtures: the basis each placement records names the rule that placed the bone. Each want row is
@@ -24,6 +110,7 @@ function runBasisFixtureCases(
   say: (name: string, ok: boolean, detail: string, why: string) => void,
   { basisMismatch, placementRow, readPartSet, writeProposeFixture }: ProposeSuiteDependencies,
 ): void {
+  runBustBoundaryCases(dir, say);
   // The long robe (fixtures/propose.ts, PR08): the hip is the waist rule — the narrowest torso row below the shoulder line
   // found from the neck, + 0.14 face heights — with WAIST_MAX_OF_SHOULDERS 0.8; no neck part, so the neck takes 0.12 face
   // heights below the chin and says so; clasped hands are a region, so no sleeve bone and no sleeve record.

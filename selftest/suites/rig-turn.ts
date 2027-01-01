@@ -351,6 +351,90 @@ function runTurnBandSampleCases(say: (name: string, ok: boolean, detail: string,
  * cloth twin 2 to the left of its link, in every idle frame, while every other
  * bone is where the build without `turn` puts it.
  */
+/** Direct legacy producer controls, with Core compilation and the rig builder outside the fixture. */
+function runLegacyFaceBoundaryCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  type Rig = Parameters<typeof applyFaceSurfaceDeform>[0];
+  type Options = Parameters<typeof applyFaceSurfaceDeform>[2];
+  const rigOf = (): Rig => ({
+    bones: [{ name: 'head', x: 0, y: 0 }, { name: 'nose', parent: 'head', x: 0, y: 0 }],
+    skins: { default: { face: { face: { image: 'face.png', x: 0, y: 1 } } } },
+    constraints: [{ name: 'yaw', type: 'slider', bone: 'head', animation: 'turn' }],
+  });
+  const run = (options?: Options, degrees = 12, group = 'features', rig = rigOf(), groups?: unknown) => {
+    const animation = { duration: 1, tracks: [{ group, property: 'scalex', keys: [{ t: 0, derive: { kind: 'yaw', degrees, depth: 0 } }] }] };
+    const motion: Parameters<typeof applyFaceSurfaceDeform>[1] = {
+      animations: { turn: animation },
+      groups: groups as Parameters<typeof applyFaceSurfaceDeform>[1]['groups'],
+    };
+    const before = JSON.stringify(rig);
+    try { applyFaceSurfaceDeform(rig, motion, options); }
+    catch (error) {
+      return {
+        problem: error instanceof PartsError ? error.problems.map(p => `${p.code} ${p.object}`).join(', ') : String(error),
+        unchanged: JSON.stringify(rig) === before && motion.animations.turn === animation && motion.groups === groups,
+      };
+    }
+    const result = motion.animations.turn as {
+      deform: { keys: { vertices?: number[] }[] }[];
+      tracks: { keys: { v?: Record<string, number[]> }[] }[];
+    };
+    const deltas = result.deform[0]?.keys[0]?.vertices;
+    return { finite: deltas?.length === 50 && deltas.every(Number.isFinite), scale: result.tracks[0]?.keys[0]?.v?.nose?.[0] };
+  };
+  const meshRig = rigOf();
+  meshRig.skins.default.face.face = { type: 'mesh', image: 'face.png', width: 40, height: 40, uvs: [], triangles: [], hull: 0, weights: [] };
+  const sparseRig = rigOf();
+  const sparseWeights: { bone: string; x: number; y: number; weight: number }[][] = [];
+  sparseWeights.length = 1;
+  sparseRig.skins.default.face.face = {
+    type: 'mesh', image: 'face.png', width: 40, height: 40, uvs: [0, 0], triangles: [], hull: 0, weights: sparseWeights,
+  };
+  const good = run({ requireTurn: true, turn: { depths: { face: 0.25 } } });
+  const groupNamedLikePrototype = run({}, 12, 'constructor');
+  const invalid = [
+    [run({ opaqueWidth: 0 }), 'CONFIG_FIELD_TYPE options.opaqueWidth'],
+    [run({}, NaN), 'CONFIG_FIELD_TYPE animations.turn.tracks[0].keys[0].derive.degrees'],
+    [run({ requireTurn: true, turn: { depths: Object.create({ face: 0.25 }) } }), 'CONFIG_TURN_REQUIRED config.turn.depths.face'],
+    [run({}, 12, 'features', meshRig), 'RIG_TURN_LEGACY_FACE_WEIGHTS skins.default.face.face.weights'],
+    [run({}, 12, 'features', sparseRig), 'CONFIG_FIELD_PRESENT skins.default.face.face.weights[0]'],
+    [run({}, 12, 'features', rigOf(), { features: 'nose' }), 'CONFIG_FIELD_TYPE motion.groups.features'],
+    [run({}, 12, 'features', rigOf(), { features: ['nose', ,] }), 'CONFIG_FIELD_PRESENT motion.groups.features[1]'],
+  ] as const;
+  say('RG1886_LEGACY_FACE_BOUNDARIES', good.finite === true && Number.isFinite(good.scale) &&
+    groupNamedLikePrototype.finite === true && groupNamedLikePrototype.scale === undefined &&
+    invalid.every(([result, expected]) => result.unchanged === true && result.problem === expected),
+    JSON.stringify({ good, groupNamedLikePrototype, invalid }),
+    'legacy surfaces sample only finite inputs from declared keys and refuse degenerate meshes before changing the rig or motion');
+
+  const malformed = ['turn', 'keys', 'slot', 'attachment'].map(field => {
+    const rig = rigOf();
+    const keys = [{ t: 0, derive: { kind: 'yaw', degrees: 12, depth: 0 } }];
+    const track = { group: 'features', property: 'scalex', keys };
+    const turn = { duration: 1, tracks: [track] };
+    const motion = { animations: { turn } };
+    if (field === 'turn') {
+      Reflect.deleteProperty(motion.animations, 'turn');
+      Object.setPrototypeOf(motion.animations, { turn });
+    } else if (field === 'keys') {
+      Reflect.deleteProperty(track, 'keys');
+      Object.setPrototypeOf(track, { keys });
+    } else if (field === 'slot') Reflect.set(rig.skins.default, 'face', null);
+    else Reflect.set(rig.skins.default.face, 'face', null);
+    const before = JSON.stringify([rig, motion]);
+    try { applyFaceSurfaceDeform(rig, motion); }
+    catch (error) {
+      if (error instanceof PartsError && before === JSON.stringify([rig, motion]) && motion.animations.turn === turn) {
+        return error.problems.map(p => `${p.code} ${p.object}`).join();
+      }
+    }
+    return 'accepted, mutated or unnamed';
+  });
+  say('RG1886_LEGACY_FACE_REFUSES_BEFORE_CLONING', good.finite === true && malformed.join() === [
+    'CONFIG_FIELD_PRESENT animations.turn', 'CONFIG_FIELD_PRESENT animations.turn.tracks[0].keys',
+    'CONFIG_FIELD_TYPE skins.default.face', 'CONFIG_FIELD_TYPE skins.default.face.face',
+  ].join(), malformed.join(' | '), 'An inherited track field disappears on cloning. Refuse it and malformed attachments before any timeline is replaced.');
+}
+
 export function runTurnRigCases(
   say: (name: string, ok: boolean, detail: string, why: string) => void,
   { buildRig, codes, constraintRender, POSE_BAR, readJsonFile, refusals, temp }: Pick<RigSuiteDependencies,
@@ -359,6 +443,7 @@ export function runTurnRigCases(
 ): void {
   runTurnGroupBoundaryCases(say);
   runTurnBandSampleCases(say);
+  runLegacyFaceBoundaryCases(say);
   // Direct producer calls have no config or parts reader in front of them.
   {
     const key = { t: 0, derive: { kind: 'yaw', degrees: 1, depth: 0 } };

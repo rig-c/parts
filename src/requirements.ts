@@ -17,7 +17,7 @@
  * | not measurable | it reads and the rig builds, and the quantity is undefined in the frames | `NOT MEASURABLE — <why>`, with the figures; the run does not PASS |
  * | measured | otherwise | `PASS` or `FAIL` against the author's bar, with the figures and the worst frame |
  *
- * The five kinds and what each measures, per sampled frame of the named
+ * The six kinds and what each measures, per sampled frame of the named
  * animation at the file's `fps` (Spine world units are stage px: the stage
  * box maps to the world by a translation and the y flip alone, `src/coords.ts`):
  *
@@ -58,13 +58,14 @@ import { type Problem, refuseIfAny } from './errors.ts';
 import { type GeometryPose, type MeshRest, stretchFigures, stretchSeverity } from './instruments.ts';
 import { ART_ALPHA } from './mesh.ts';
 import {
-  REQUIREMENTS_SPEC, REQUIREMENT_KINDS, type RequirementKind, type BonePoint, type TargetRef,
-  type StretchRequirement, type Requirement, requirementAnimations, type TargetPoint, type SceneTarget,
+  REQUIREMENTS_SPEC, REQUIREMENT_KINDS, type RequirementKind,
+  type StretchRequirement, type Requirement, requirementAnimations,
   visibleSwayRequest, type RequirementsFile, type PinholesDeclaration, pinholesProblems,
   type SeamOverMotionDeclaration, seamOverMotionProblems, type MayFold, REQUIREMENTS_SENTENCE, isRecord,
   finite, freeKey,
 } from './requirements-schema.ts';
-import { safeDirName, bonesOf, constraintsOf, animationsOf, transformDrives, TRANSLATE_PROPERTIES, meshAttachmentsOf } from './requirements-poses.ts';
+import { readDeclarations } from './requirements-declarations.ts';
+import { declaredRows, resolveMotionReferences } from './requirements-resolution.ts';
 import { type Poses, type RequirementLine, round6, frameText, notMeasurable } from './requirements-measurements.ts';
 import { type PlacedArt, type SeamPair, seamPairs } from './requirements-seams.ts';
 
@@ -82,18 +83,6 @@ export {
   contactLine, aimLine, rangeLine, followLine,
 } from './requirements-measurements.ts';
 export { type PlacedArt, placedArt, type SeamPair, seamPairs, type PosedAttachment, displacementOf, type SeamFrame, seamLine } from './requirements-seams.ts';
-
-/** The fields each kind declares, in the order they are read; every one is required. */
-const KIND_FIELDS: Record<RequirementKind, readonly string[]> = {
-  contact: ['bone', 'point', 'target', 'within_px'],
-  follow: ['constraint', 'constraint_type', 'bone', 'property', 'fraction', 'tolerance', 'least_drive'],
-  aim: ['bone', 'target', 'within_degrees'],
-  range: ['bone', 'lo_degrees', 'hi_degrees'],
-  stretch: ['slot', 'attachment', 'within_ratio'],
-  seam: ['part', 'neighbour', 'within_px'],
-};
-
-const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 /** The lists of parts a scene excepts from a bar that assumes a standing figure (issues #231, #245), in the order they are read. */
 export const EXCEPTION_LISTS = ['not_planted', 'not_swinging', 'rises', 'rests'] as const;
@@ -140,9 +129,6 @@ export function readRequirements(path: string): RequirementsFile {
   const field = (object: string, detail: string): void => {
     problems.push({ code: 'REQUIREMENTS_FIELD', object, detail });
   };
-  const selfTarget = (label: string, detail: string): void => {
-    problems.push({ code: 'REQUIREMENTS_SELF_TARGET', object: `${label} field "target"`, detail });
-  };
   if (raw.spec !== REQUIREMENTS_SPEC) field(`${at} field "spec"`, `is ${JSON.stringify(raw.spec)}; ${JSON.stringify(REQUIREMENTS_SPEC)} is required`);
   for (const k of Object.keys(raw)) if (!['spec', 'fps', 'targets', 'requirements', ...EXCEPTION_LISTS, 'may_fold', 'fixed_skeleton', 'cut_material', 'setup_painting', 'pinholes', 'seam_over_motion', 'motion_seams', 'boundary_colour', 'behind_seams', 'source_exposure', 'visible_sway'].includes(k) && !freeKey(k, raw[k])) field(`${at} field "${k}"`, 'is not a field this format reads (spec, fps, targets, requirements, source_exposure, not_planted, not_swinging, rises, rests, may_fold, fixed_skeleton, cut_material, setup_painting, pinholes, seam_over_motion, motion_seams, boundary_colour, behind_seams; note or *_note as a string; x-<name> as a record)');
   if ('motion_seams' in raw) {
@@ -163,138 +149,7 @@ export function readRequirements(path: string): RequirementsFile {
   if ('fixed_skeleton' in raw) problems.push(...fixedSkeletonProblems(raw.fixed_skeleton, `${at} fixed_skeleton`));
 
   const visibleSway = raw.visible_sway === undefined ? undefined : visibleSwayRequest(raw.visible_sway, `${at} visible_sway`, problems);
-  const requirements: Requirement[] = [];
-  if (!Array.isArray(raw.requirements)) field(`${at} field "requirements"`, `is ${JSON.stringify(raw.requirements)}; an array of requirements is required (an empty one declares none)`);
-  else {
-    const seen = new Set<string>();
-    raw.requirements.forEach((r, i) => {
-      const where = `requirements[${i}]`;
-      if (!isRecord(r)) {
-        field(where, `is ${JSON.stringify(r)?.slice(0, 40)}; an object is required`);
-        return;
-      }
-      const name = typeof r.name === 'string' && NAME.test(r.name) ? r.name : null;
-      const label = name === null ? where : `${where} "${name}"`;
-      if (name === null) field(`${where} field "name"`, `is ${JSON.stringify(r.name)}; a name of letters, digits and underscores, starting with a letter, is required — it names the line`);
-      else if (seen.has(name)) field(`${where} field "name"`, `"${name}" is used by an earlier requirement; each line is named once`);
-      else seen.add(name);
-      const kind = (REQUIREMENT_KINDS as readonly string[]).includes(r.kind as string) ? (r.kind as RequirementKind) : null;
-      if (kind === null) field(`${label} field "kind"`, `is ${JSON.stringify(r.kind)}; one of ${REQUIREMENT_KINDS.join(', ')} is required`);
-      if (typeof r.animation !== 'string' || r.animation.length === 0) field(`${label} field "animation"`, `is ${JSON.stringify(r.animation)}; the name of the animation it is measured over is required`);
-      if (kind === null) return;
-      const known = ['name', 'kind', 'animation', ...KIND_FIELDS[kind]];
-      for (const k of Object.keys(r)) if (!known.includes(k) && !freeKey(k, r[k])) field(`${label} field "${k}"`, `is not a field a ${kind} requirement reads (${KIND_FIELDS[kind].join(', ')})`);
-      const before = problems.length;
-      const str = (k: string): string => {
-        const v = r[k];
-        if (typeof v !== 'string' || v.length === 0) field(`${label} field "${k}"`, `is ${JSON.stringify(v)}; a name is required`);
-        return typeof v === 'string' ? v : '';
-      };
-      const bar = (k: string, rule: (v: number) => boolean, what: string): number => {
-        const v = r[k];
-        if (!finite(v) || !rule(v)) field(`${label} field "${k}"`, `is ${JSON.stringify(v)}; ${what} is required — the bar is the author's, and there is no default`);
-        return finite(v) ? v : NaN;
-      };
-      const point = (k: string, v: unknown): BonePoint => {
-        if (v !== 'origin' && v !== 'tip') field(`${label} field "${k}"`, `is ${JSON.stringify(v)}; "origin" or "tip" is required`);
-        return v === 'tip' ? 'tip' : 'origin';
-      };
-      const target = (): TargetRef => {
-        const t = r.target;
-        if (isRecord(t) && 'stage' in t && !('bone' in t)) {
-          const s = t.stage;
-          if (!(Array.isArray(s) && s.length === 2 && s.every(finite)) || Object.keys(t).length !== 1) field(`${label} field "target"`, `is ${JSON.stringify(t)}; { "stage": [x, y] } in stage px (y down) is required for a stage point`);
-          return { stage: Array.isArray(s) && s.length === 2 && s.every(finite) ? [s[0] as number, s[1] as number] : [NaN, NaN] };
-        }
-        if (isRecord(t) && typeof t.bone === 'string' && t.bone.length > 0 && Object.keys(t).every((k) => k === 'bone' || k === 'point')) return { bone: t.bone, point: point('target.point', t.point) };
-        field(`${label} field "target"`, `is ${JSON.stringify(t)}; { "bone": <name>, "point": "origin" | "tip" } or { "stage": [x, y] } is required`);
-        return { stage: [NaN, NaN] };
-      };
-      const common = { name: name ?? '', animation: typeof r.animation === 'string' ? r.animation : '' };
-      let req: Requirement;
-      if (kind === 'contact') {
-        req = { ...common, kind, bone: str('bone'), point: point('point', r.point), target: target(), within_px: bar('within_px', (v) => v >= 0, 'a distance in stage px, 0 or more,') };
-        // Issue #540: a point against itself is 0 apart on every frame; the bone's other point is a reading (its length).
-        if ('bone' in req.target && req.bone.length > 0 && req.target.bone === req.bone && req.target.point === req.point) {
-          const other = req.point === 'tip' ? 'origin' : 'tip';
-          selfTarget(label, `contact of bone "${req.bone}" ${req.point} against bone "${req.target.bone}" ${req.target.point}, the same point: it measures 0 by construction, so a PASS says nothing — a different bone is required, or the bone's other point ("${other}")`);
-        }
-      } else if (kind === 'follow') {
-        const type = r.constraint_type;
-        if (type !== 'ik' && type !== 'transform') field(`${label} field "constraint_type"`, `is ${JSON.stringify(type)}; "ik" or "transform" is required — a constraint resolves by name AND type, as in rig-c`);
-        const prop = r.property;
-        if (prop !== 'rotate' && prop !== 'translate') field(`${label} field "property"`, `is ${JSON.stringify(prop)}; "rotate" or "translate" is required`);
-        req = {
-          ...common,
-          kind,
-          constraint: str('constraint'),
-          constraint_type: type === 'transform' ? 'transform' : 'ik',
-          bone: str('bone'),
-          property: prop === 'translate' ? 'translate' : 'rotate',
-          fraction: bar('fraction', () => true, 'a number, the fraction of the drive the bone takes,'),
-          tolerance: bar('tolerance', (v) => v >= 0, 'a number 0 or more'),
-          least_drive: bar('least_drive', (v) => v > 0, 'a number above 0 (degrees for rotate, stage px for translate): at 0 a frame where the constraint asks nothing would count'),
-        };
-      } else if (kind === 'aim') {
-        req = { ...common, kind, bone: str('bone'), target: target(), within_degrees: bar('within_degrees', (v) => v >= 0 && v <= 180, 'an angle in degrees from 0 to 180') };
-        // Issue #540: the aimed bone's own tip lies on its axis (0 degrees on every frame) and its own origin gives no line at all.
-        if ('bone' in req.target && req.bone.length > 0 && req.target.bone === req.bone) {
-          const why = req.target.point === 'tip' ? 'its tip lies on its own axis, so the angle measures 0 by construction and a PASS says nothing' : 'its origin is where the line starts, so there is no line to aim along on any frame and nothing is measured';
-          selfTarget(label, `aim of bone "${req.bone}" axis against bone "${req.target.bone}" ${req.target.point}, a point of the aimed bone itself: ${why} — a different bone or a stage point is required`);
-        }
-      } else if (kind === 'range') {
-        const lo = bar('lo_degrees', () => true, 'an angle in degrees');
-        const hi = bar('hi_degrees', () => true, 'an angle in degrees');
-        if (finite(lo) && finite(hi) && lo > hi) field(`${label} fields "lo_degrees", "hi_degrees"`, `are ${lo} and ${hi}; lo_degrees <= hi_degrees is required`);
-        req = { ...common, kind, bone: str('bone'), lo_degrees: lo, hi_degrees: hi };
-      } else if (kind === 'stretch') {
-        req = { ...common, kind, slot: str('slot'), attachment: str('attachment'), within_ratio: bar('within_ratio', (v) => v >= 1, 'a ratio 1 or more (the figure is max(ratio, 1/ratio), never below 1)') };
-      } else {
-        const part = str('part');
-        const neighbour = str('neighbour');
-        if (part.length > 0 && part === neighbour) field(`${label} fields "part", "neighbour"`, `both name "${part}"; two different parts are required — a seam is where one part's art meets another's`);
-        req = { ...common, kind, part, neighbour, within_px: bar('within_px', (v) => v >= 0, 'a distance in stage px, 0 or more,') };
-      }
-      if (problems.length === before && name !== null) requirements.push(req);
-    });
-  }
-
-  const targets: SceneTarget[] = [];
-  if (raw.targets !== undefined) {
-    if (!Array.isArray(raw.targets)) field(`${at} field "targets"`, `is ${JSON.stringify(raw.targets)}; an array of scene targets is required when the field is given`);
-    else {
-      raw.targets.forEach((t, i) => {
-        const where = `targets[${i}]`;
-        if (!isRecord(t)) {
-          field(where, `is ${JSON.stringify(t)?.slice(0, 40)}; an object is required`);
-          return;
-        }
-        const before = problems.length;
-        for (const k of Object.keys(t)) if (!['bone', 'animation', 'at', 'keys'].includes(k) && !freeKey(k, t[k])) field(`${where} field "${k}"`, 'is not a field a scene target reads (bone, animation, and at or keys)');
-        if (typeof t.bone !== 'string' || t.bone.length === 0) field(`${where} field "bone"`, `is ${JSON.stringify(t.bone)}; the name of a bone whose parent is the root is required`);
-        if (typeof t.animation !== 'string' || t.animation.length === 0) field(`${where} field "animation"`, `is ${JSON.stringify(t.animation)}; the animation it is placed for is required`);
-        const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(finite);
-        const points: TargetPoint[] = [];
-        if (('at' in t) === ('keys' in t)) field(where, `has ${'at' in t ? 'both "at" and "keys"' : 'neither "at" nor "keys"'}; exactly one is required — "at": [x, y], a fixed stage point, or "keys": [{ "t": <s>, "at": [x, y] }, …]`);
-        else if ('at' in t) {
-          if (!pair(t.at)) field(`${where} field "at"`, `is ${JSON.stringify(t.at)}; [x, y] in stage px (y down) is required`);
-          else points.push({ t: null, x: t.at[0], y: t.at[1] });
-        } else if (!Array.isArray(t.keys) || t.keys.length === 0) field(`${where} field "keys"`, `is ${JSON.stringify(t.keys)}; at least one { "t": <s>, "at": [x, y] } is required`);
-        else {
-          t.keys.forEach((k, j) => {
-            if (!isRecord(k) || !finite(k.t) || !pair(k.at) || Object.keys(k).length !== 2) {
-              field(`${where} field "keys[${j}]"`, `is ${JSON.stringify(k)}; { "t": <seconds>, "at": [x, y] } is required`);
-              return;
-            }
-            const prev = points[points.length - 1];
-            if (prev !== undefined && !((k.t as number) > (prev.t as number))) field(`${where} field "keys[${j}].t"`, `is ${k.t}, not after the key before it (${prev.t}); times strictly increasing are required`);
-            points.push({ t: k.t as number, x: k.at[0], y: k.at[1] });
-          });
-        }
-        if (problems.length === before) targets.push({ bone: t.bone as string, animation: t.animation as string, points });
-      });
-    }
-  }
+  const { requirements, targets } = readDeclarations(raw, at, problems);
   const lists = {} as Record<ExceptionList, string[]>;
   for (const key of EXCEPTION_LISTS) {
     const names: string[] = [];
@@ -350,6 +205,16 @@ export function readRequirements(path: string): RequirementsFile {
   return { path: at, fps, targets, requirements, ...(visibleSway === undefined ? {} : { visible_sway: visibleSway }), not_planted: lists.not_planted, not_swinging: lists.not_swinging, rises: lists.rises, rests: lists.rests, may_fold: mayFold, ...(raw.motion_seams === undefined ? {} : { motion_seams: raw.motion_seams as MotionSeamDeclaration[] }), ...(raw.fixed_skeleton === undefined ? {} : { fixed_skeleton: raw.fixed_skeleton as FixedSkeleton }), ...(raw.cut_material === undefined ? {} : { cut_material: raw.cut_material as JointMaterial[] }), ...(raw.setup_painting === undefined ? {} : { setup_painting: raw.setup_painting as SetupPainting }), ...(raw.pinholes === undefined ? {} : { pinholes: { required: (raw.pinholes as PinholesDeclaration).required } }), ...(raw.seam_over_motion === undefined ? {} : { seam_over_motion: { required: (raw.seam_over_motion as SeamOverMotionDeclaration).required } }), ...(raw.boundary_colour === undefined ? {} : { boundary_colour: { max_step_excess: (raw.boundary_colour as BoundaryColour).max_step_excess } }), ...(raw.behind_seams === undefined ? {} : { behind_seams: raw.behind_seams as BehindSeams }), ...(raw.source_exposure === undefined ? {} : { source_exposure: { max_px: (raw.source_exposure as SourceExposure).max_px } }) };
 }
 
+// The shared reader expects JSON rows. Direct callers can supply sparse arrays or inherit names from a prototype.
+function resolveMotionSeams(rows: MotionSeamDeclaration[], names: ReadonlySet<string>): Problem[] {
+  const declared = Array.isArray(rows) ? Array.from({ length: rows.length }, (_, i) => {
+    if (!Object.hasOwn(rows, i)) return undefined;
+    const row = rows[i];
+    return isRecord(row) ? { ...row } : row;
+  }) : rows;
+  return motionSeamProblems(declared, names, 'requirements.motion_seams', 'REQUIREMENTS_RESOLVES');
+}
+
 /**
  * Resolve every name the file uses against the rig spec and its motion,
  * collecting every problem before one refusal — this runs before anything is
@@ -367,147 +232,11 @@ export function readRequirements(path: string): RequirementsFile {
  */
 export function resolveRequirements(file: RequirementsFile, rig: Record<string, unknown>, motion: Record<string, unknown>, rootBone: string): void {
   const problems: Problem[] = [];
-  const unresolved = (object: string, detail: string): void => {
-    problems.push({ code: 'REQUIREMENTS_RESOLVES', object, detail });
-  };
-  const bones = bonesOf(rig);
-  const boneNames = bones.map((b) => b.name).filter((n): n is string => typeof n === 'string');
-  const anims = animationsOf(motion);
-  const animNames = Object.keys(anims);
-  const listed = (xs: readonly string[]): string => (xs.length === 0 ? 'none' : xs.map((x) => `"${x}"`).join(', '));
-  const animation = (object: string, a: string): boolean => {
-    if (!Object.hasOwn(anims, a) || !isRecord(anims[a])) {
-      unresolved(object, `names animation "${a}", which motion.json does not declare; it declares ${listed(animNames)}`);
-      return false;
-    }
-    if (!safeDirName(a)) {
-      unresolved(object, `names animation ${JSON.stringify(a)}, whose name cannot name the directory its frames are written into (no "/", "\\", ".", "..")`);
-      return false;
-    }
-    return true;
-  };
-  const bone = (object: string, b: string): boolean => {
-    if (boneNames.includes(b)) return true;
-    unresolved(object, `names bone "${b}", which rig.json does not declare; it declares ${listed(boneNames)}`);
-    return false;
-  };
-  const target = (object: string, t: TargetRef): void => {
-    if ('bone' in t) bone(`${object} target`, t.bone);
-  };
   if (file.motion_seams !== undefined) {
     const slots = new Set((Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).map(s => s.name).filter((name): name is string => typeof name === 'string'));
-    problems.push(...motionSeamProblems(file.motion_seams, slots, 'requirements.motion_seams', 'REQUIREMENTS_RESOLVES'));
+    problems.push(...resolveMotionSeams(file.motion_seams, slots));
   }
-  for (const j of file.fixed_skeleton?.joints ?? []) bone(`fixed_skeleton joint "${j.name}"`, j.bone);
-  for (const r of file.requirements) {
-    const object = `requirement "${r.name}" (${r.kind})`;
-    animation(object, r.animation);
-    if (r.kind === 'contact') {
-      bone(object, r.bone);
-      target(object, r.target);
-    } else if (r.kind === 'aim') {
-      bone(object, r.bone);
-      target(object, r.target);
-    } else if (r.kind === 'range') bone(object, r.bone);
-    else if (r.kind === 'seam') {
-      const slots = (Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).map((s) => s.name);
-      for (const [field, name] of [['part', r.part], ['neighbour', r.neighbour]] as const) {
-        if (!slots.includes(name)) unresolved(object, `names ${field} "${name}", which rig.json declares no slot for; a part is drawn by the slot of its name`);
-      }
-    } else if (r.kind === 'follow') {
-      bone(object, r.bone);
-      const c = constraintsOf(rig).find((x) => x.name === r.constraint && x.type === r.constraint_type);
-      if (c === undefined) {
-        const declared = constraintsOf(rig)
-          .filter((x) => x.type === 'ik' || x.type === 'transform')
-          .map((x) => `${String(x.type)} "${String(x.name)}"`);
-        unresolved(object, `names ${r.constraint_type} constraint "${r.constraint}", which rig.json does not declare; it declares ${declared.length === 0 ? 'no ik or transform constraint' : declared.join(', ')}`);
-        continue;
-      }
-      const constrained = (Array.isArray(c.bones) ? c.bones : []).filter((b): b is string => typeof b === 'string');
-      if (!constrained.includes(r.bone)) {
-        problems.push({ code: 'REQUIREMENTS_CONSTRAINT_DRIVES', object, detail: `names bone "${r.bone}", which ${r.constraint_type} constraint "${r.constraint}" does not constrain (its bones: ${listed(constrained)}); a follow measures what the constraint asks of one of its own bones` });
-      }
-      if (r.constraint_type === 'ik' && r.property !== 'rotate') {
-        problems.push({ code: 'REQUIREMENTS_CONSTRAINT_DRIVES', object, detail: `names property "${r.property}" of ik constraint "${r.constraint}"; an ik drives rotate only` });
-      }
-      if (r.constraint_type === 'transform') {
-        const drives = transformDrives(c);
-        const ok = r.property === 'rotate' ? drives.has('rotate') : drives.has('x') || drives.has('y');
-        if (!ok) {
-          problems.push({
-            code: 'REQUIREMENTS_CONSTRAINT_DRIVES',
-            object,
-            detail: `names property "${r.property}" of transform constraint "${r.constraint}", whose properties drive ${listed([...drives].sort())}; ${r.property === 'rotate' ? 'a "to" naming rotate' : 'a "to" naming x or y'} is required — a mix is read only for a property the constraint drives`,
-          });
-        }
-      }
-    } else {
-      const slots = (Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).map((s) => s.name);
-      if (!slots.includes(r.slot)) {
-        unresolved(object, `names slot "${r.slot}", which rig.json does not declare`);
-        continue;
-      }
-      const meshes = meshAttachmentsOf(rig, r.slot);
-      if (typeof meshes === 'string') problems.push({ code: 'REQUIREMENTS_RESOLVES', object, detail: meshes });
-      else if (!meshes.includes(r.attachment)) unresolved(object, `names mesh attachment "${r.attachment}" on slot "${r.slot}", which no skin in rig.json declares; its mesh attachments are ${listed(meshes)}`);
-    }
-  }
-
-  // Issues #320, #333: each declared fold names a slot that holds a mesh and an animation motion.json declares — the idle
-  // included, since ANIMATIONS_DO_NOT_FOLD reads every animation.
-  file.may_fold.forEach((m, i) => {
-    const object = `may_fold[${i}] (slot "${m.slot}", animation "${m.animation}")`;
-    if (!Object.hasOwn(anims, m.animation) || !isRecord(anims[m.animation])) unresolved(object, `names animation "${m.animation}", which motion.json does not declare; it declares ${listed(animNames)}`);
-    const slots = (Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).map((s) => s.name);
-    if (!slots.includes(m.slot)) {
-      unresolved(object, `names slot "${m.slot}", which rig.json does not declare`);
-      return;
-    }
-    const meshes = meshAttachmentsOf(rig, m.slot);
-    if (typeof meshes === 'string') problems.push({ code: 'REQUIREMENTS_RESOLVES', object, detail: meshes });
-    else if (meshes.length === 0) problems.push({ code: 'REQUIREMENTS_MAY_FOLD', object, detail: `names slot "${m.slot}", which no skin in rig.json gives a mesh attachment; a region is one quad and cannot fold, so declaring it excepts nothing` });
-  });
-
-  const root = bones.find((b) => b.name === rootBone);
-  const measured = new Set(file.requirements.map((r) => r.animation));
-  const placed = new Set<string>();
-  file.targets.forEach((t, i) => {
-    const object = `targets[${i}] (bone "${t.bone}", animation "${t.animation}")`;
-    const okBone = bone(object, t.bone);
-    const okAnim = animation(object, t.animation);
-    const key = `${t.bone}\u0000${t.animation}`;
-    if (placed.has(key)) problems.push({ code: 'REQUIREMENTS_TARGET', object, detail: 'places the same bone for the same animation as an earlier target; one placement per bone and animation is required' });
-    placed.add(key);
-    if (okAnim && !measured.has(t.animation)) problems.push({ code: 'REQUIREMENTS_TARGET', object, detail: `no requirement is measured over animation "${t.animation}", so the placement would move nothing that is read` });
-    if (!okBone) return;
-    const b = bones.find((x) => x.name === t.bone) as Record<string, unknown>;
-    if (t.bone === rootBone) problems.push({ code: 'REQUIREMENTS_TARGET_PARENT', object, detail: `is the root; a scene target is a bone whose parent is the root "${rootBone}"` });
-    else if (b.parent !== rootBone) {
-      problems.push({ code: 'REQUIREMENTS_TARGET_PARENT', object, detail: `has parent ${JSON.stringify(b.parent)}; the root "${rootBone}" is required — a stage point is not a local offset under a moving parent` });
-    }
-    const rest: Record<string, number> = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, shearX: 0, shearY: 0 };
-    const off = root === undefined ? [] : Object.keys(rest).filter((k) => k in root && root[k] !== rest[k]);
-    if (off.length > 0) {
-      problems.push({ code: 'REQUIREMENTS_TARGET_PARENT', object, detail: `the root "${rootBone}" is not at rest at the origin (${off.map((k) => `${k} ${JSON.stringify(root?.[k])}`).join(', ')}); a stage point is placed as a root-local position only under a root at rest` });
-    }
-    if (!okAnim) return;
-    const a = anims[t.animation] as Record<string, unknown>;
-    const tracks = (Array.isArray(a.tracks) ? a.tracks : []).filter(isRecord);
-    if (tracks.some((tr) => tr.bone === rootBone)) problems.push({ code: 'REQUIREMENTS_TARGET_PARENT', object, detail: `animation "${t.animation}" keys the root "${rootBone}"; a stage point is placed as a root-local position only under a root the animation does not move` });
-    const groups = isRecord(motion.groups) ? motion.groups : {};
-    for (const tr of tracks) {
-      if (typeof tr.group !== 'string' || !TRANSLATE_PROPERTIES.includes(String(tr.property))) continue;
-      const members = groups[tr.group];
-      if (Array.isArray(members) && members.includes(t.bone)) {
-        problems.push({ code: 'REQUIREMENTS_TARGET', object, detail: `animation "${t.animation}" moves it by group "${tr.group}" ${String(tr.property)}; a placed target's translation is the scene's, so a group track over it is required not to key it` });
-      }
-    }
-    const duration = a.duration;
-    for (const p of t.points) {
-      if (p.t !== null && finite(duration) && (p.t < 0 || p.t > duration)) problems.push({ code: 'REQUIREMENTS_TARGET', object, detail: `has a key at t = ${p.t}s; animation "${t.animation}" runs from 0 to ${duration}s, and a key inside it is required` });
-    }
-  });
+  resolveMotionReferences(file, rig, motion, rootBone, problems);
   refuseIfAny(problems);
 }
 
@@ -564,7 +293,7 @@ export function resolveSeams(file: RequirementsFile, partNames: readonly string[
   if (file.motion_seams !== undefined) {
     if (partNames === null && file.motion_seams.length > 0) {
       problems.push({ code: 'REQUIREMENTS_SEAM', object: 'requirements.motion_seams', detail: `requires parts.json to resolve the declared part names; none was read: ${noParts ?? 'no parts.json'}` });
-    } else problems.push(...motionSeamProblems(file.motion_seams, new Set(partNames ?? []), 'requirements.motion_seams', 'REQUIREMENTS_RESOLVES'));
+    } else problems.push(...resolveMotionSeams(file.motion_seams, new Set(partNames ?? [])));
   }
   const cache = new Map<string, PlacedArt>();
   const artOf = (n: string): PlacedArt => {
@@ -574,7 +303,7 @@ export function resolveSeams(file: RequirementsFile, partNames: readonly string[
     cache.set(n, a);
     return a;
   };
-  for (const r of file.requirements) {
+  for (const [, r] of declaredRows(file.requirements, 'requirements', problems)) {
     if (r.kind !== 'seam') continue;
     const object = `requirement "${r.name}" (seam)`;
     if (partNames === null) {
