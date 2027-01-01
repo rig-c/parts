@@ -89,7 +89,7 @@ function asMesh(piece: Piece, clipped: boolean): Piece {
 function contactClippedFixture(where: 'none' | 'setup' | 'frame'): BehindSeamFixture {
   const fx = contactMovedFixture(1);
   const swap = (f: SeamFrame, clipped: boolean): SeamFrame => ({ ...f, pieces: f.pieces.map(p => p.slot === 'b' ? asMesh(p, clipped) : p) });
-  return { ...fx, setup: swap(fx.setup, where === 'setup'), frames: fx.frames.map((f, i) => swap(f, where === 'frame' && i === 1)) };
+  return { ...fx, rest: fx.rest.map(r => r.slot === 'b' ? { ...r, kind: 'mesh' } : r), setup: swap(fx.setup, where === 'setup'), frames: fx.frames.map((f, i) => swap(f, where === 'frame' && i === 1)) };
 }
 
 const HOLE_NO_SUPPORT_IDLE = 'HOLE: stock transported setup-overlap support is unavailable on every idle frame; motion-opened is not measured';

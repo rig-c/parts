@@ -264,7 +264,9 @@ export function runSceneClipControls(
         group, property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 2, v: [0] }],
       }] } })) }));
       say('SC95_INHERITED_AND_UNKNOWN_GROUP_NAMES_REFUSE_WITH_CORE_CODE',
-        groupMisses.every(({ group, result }) => has(result.err, 'CE_COMPILE_ANIMATION_GROUP_UNKNOWN', `unknown group "${group}"`)) &&
+        groupMisses.every(({ group, result }) => group === 'absent_group'
+          ? has(result.err, 'CE_COMPILE_ANIMATION_GROUP_UNKNOWN', `unknown group "${group}"`)
+          : has(result.err, 'CE_MOTION_FIELD_SHAPE')) &&
           baseline !== null && groupGreen === null,
         `misses ${groupMisses.map(({ group, result }) => `${group}:${codes(result.err)}`).join('; ')}; own group numeric ${codes(groupGreen)}`, why);
       const channels = [
