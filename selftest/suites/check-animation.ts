@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { foldsLines, rigStage } from '../../src/build.ts';
 import { CLOTH_PARTS, CLOTH_RIG } from '../../fixtures/cloth.ts';
+import { foldBonesTextWith } from '../../src/check-motion-folds.ts';
 import { ACCEPTABLE_BARS, BARS, barsNotMet, drawingTurn, findRigc, FOLD_GROUPS_SHOWN, FOLD_LINE,
   FOLD_TRIANGLES_SHOWN, foldBonesText, type FoldsLine, foldsLine, LEVEL_BAR_DEGREES, LEVEL_LINE,
   packageRigc, preflightCheckPaths, gateGreen, readFoldSets, RIGC_GEOMETRY_VERSION, rigcRunnerAt, runCheck, STRESS_LINE, STRESS_RIGID,
@@ -298,6 +299,26 @@ function runFeetLevelCases(say: (name: string, ok: boolean, detail: string, why:
   }
 }
 
+function checkSharedFoldVertices(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const rigWith = (weights: unknown[]) => ({
+    bones: [{ name: 'a' }, { name: 'b' }, { name: 'z' }],
+    skins: { default: { cloth: { cloth: { triangles: [0, 1, 2, 0, 2, 3, 0, 3, 4], weights } } } },
+  });
+  const shared = [{ bone: 'a', weight: 0.5 }, { bone: 'z', weight: 0.5 }];
+  const other = [{ bone: 'b', weight: 1 }];
+  const read = (weights: unknown[]) => foldBonesTextWith(() => 'edges', () => '', rigWith(weights), {}, 'cloth', 'cloth', 4, [0, 1, 2]);
+  const control = read([shared, other, other, other, other]);
+  const unmapped = read([shared, other, other, other, [{ bone: 'z', weight: null }]]);
+  const nextMesh = read([[{ bone: 'z', weight: 1 }], other, other, other, other]);
+  const head = 'at worst frame 4 the 3 folded triangle(s) hang on, by the bone each vertex weighs most: ';
+  say('CK1877_SHARED_FOLD_VERTICES_KEEP_WEIGHT_ORDER_AND_MESH_SCOPE',
+    control === head + 'triangles 0, 1, 2 dominated by "a", "b" (triangle 0, vertices 0 1 2: edges)' &&
+      unmapped === head + 'triangles 0, 1 dominated by "a", "b" (triangle 0, vertices 0 1 2: edges); triangle 2 (vertices 0 3 4: edges)' &&
+      nextMesh === head + 'triangles 0, 1, 2 dominated by "b", "z" (triangle 0, vertices 0 1 2: edges)',
+    JSON.stringify({ control, unmapped, nextMesh }),
+    'The first of two equal weights wins on the shared vertex. A vertex with no valid weight leaves its own group, and the next mesh resolves its own weights.');
+}
+
 /**
  * Issue #320: ANIMATIONS_DO_NOT_FOLD, through the CLI on the rig stage's own
  * fixture (fixtures/rig.ts). `cloth` is a 12-triangle mesh weighted to the
@@ -311,6 +332,7 @@ function runFeetLevelCases(say: (name: string, ok: boolean, detail: string, why:
  * folds nothing is.
  */
 function runAnimationFoldCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  checkSharedFoldVertices(say);
   const dir = temp('animation-folds');
   try {
     motionSidecarControls(dir, say);

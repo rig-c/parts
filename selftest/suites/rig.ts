@@ -348,6 +348,29 @@ export function runRigSuite(dependencies: RigSuiteDependencies): number {
   runTurnOverlapChecks((name, ok, detail) => say(name, ok, detail, 'source-alpha seam ownership on a synthetic blended neck, unchanged skin bindings'));
   runTurnBandOverlapChecks((name, ok, detail) => say(name, ok, detail, 'a declared collar band under covers keeps its blended field; undeclared mixing is still owned (#1543)'));
   runDepthSheetStillChecks((name, ok, detail) => say(name, ok, detail, 'actual source-row split and companion, independent synthetic ramp; no broad no-depth verdict'));
+  {
+    const images = lashImages();
+    const lash = images.get('lash') as Raster;
+    const storage = new Uint8ClampedArray(lash.data.length + 8);
+    const data = storage.subarray(4, 4 + lash.data.length);
+    data.set(lash.data);
+    images.set('lash', { ...lash, data });
+    const actual = new Map(buildRig(parseConfig(lashConfig()), lashParts(), images).images);
+    const rowsMatch = (name: string, start: number, rows: number): boolean => {
+      const image = actual.get(name);
+      if (image === undefined || image.width !== lash.width + 8 || image.height !== rows + 8) return false;
+      return image.data.every((byte, i) => {
+        const pixel = Math.floor(i / 4);
+        const x = pixel % image.width - 4;
+        const y = Math.floor(pixel / image.width) - 4;
+        return byte === (x >= 0 && x < lash.width && y >= 0 && y < rows ? data[((start + y) * lash.width + x) * 4 + i % 4] : 0);
+      });
+    };
+    const lower = rowsMatch('lash.png', 3, 6), upper = rowsMatch('lash_still.png', 0, 3), shifted = rowsMatch('lash.png', 2, 6);
+    say('RG1873_STILL_COPIES_EXACT_PADDED_ROWS', lower && upper && !shifted,
+      `lower ${lower}, upper ${upper}, shifted lower ${shifted}`,
+      'the lash starts at row 17 and splits at 20, leaving three rows above the cut and six below, each with four pixels of padding');
+  }
   { const dir = temp('depth-core'); try { runDepthSheetCoreChecks(dir, (name, ok, detail) => say(name, ok, detail, 'actual pinned Core generator, mandatory rig-play gate')); } finally { rmSync(dir, { recursive: true, force: true }); } }
   const r = buildRig(rigCfg(), rigParts(), rigImages());
   const cloth = r.rig.skins.default.cloth.cloth as MeshAttachment;

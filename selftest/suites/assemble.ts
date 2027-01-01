@@ -22,11 +22,14 @@ import { runPartVisibilityChecks, runSourceOverlapChecks } from '../../tools/che
 import { counter, section } from '../support.ts';
 import { runPaintingExtensionChecks } from '../../tools/check_painting_extension.ts';
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
-import { assemble, headGarmentOverlaps } from '../../src/assemble.ts';
+import { assemble, headGarmentOverlaps, paintedFigure, pixelOwners } from '../../src/assemble.ts';
+import { cropClippedLines } from '../../src/assemble-bodies.ts';
 import { checkPartsStage } from '../../src/partscheck.ts';
+import { PartVisibility } from '../../src/partvisibility.ts';
 import { serializeParts, writeParts } from '../../src/parts.ts';
 import { sourceCoverReport, type SourceCoverLayer, type SourceCoverSet } from '../../src/sourcecover.ts';
 import { newMask, newRaster, writePng, type Raster, RasterError } from '../../src/raster/index.ts';
+import { VISIBILITY_STATE } from '../../src/visibility.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
 import { runLimbCases } from './assemble-limbs.ts';
 import { artistControls, authorLayerControls } from './assemble-artist.ts';
@@ -260,6 +263,20 @@ function runPaintingEdgeBoundaryControls(say: FixtureCaseReporter): void {
     'Transparent back layers leave readings unchanged when the front index passes the signed 16-bit range.');
 }
 
+function runCropUnionControl(say: FixtureCaseReporter): void {
+  const full = newRaster(4, 4), head = newRaster(4, 4);
+  for (let p = 0; p < 16; p++) full.data[p * 4 + 3] = 128;
+  full.data[7] = 127;
+  head.data[15 * 4 + 3] = 129;
+  const lines = cropClippedLines([['hair', 'head', 'back hair']], [], run => run === 'head' ? head : full, {
+    W: 4, H: 4, S: 1, fullPad: 0, fullPadTop: 0, fullK: 1, headK: 1, headBottom: 2, headBox: [1.5, 1.5, 2.5, 2.5],
+  });
+  const expected = '  ASSEMBLE_CROP_CLIPPED: part "hair" (full:back hair) has 13 uncovered px at alpha >= 128 outside the head crop; edges left 4, right 7, top 3, bottom 7; legacy extend_below_crop selects 0/13 (bottom seeded components only; side/top require explicit edges)';
+  say('AS1876A_CROP_CORNERS_COUNT_ON_BOTH_EDGES_AND_ONCE_IN_THE_UNION',
+    lines.length === 1 && lines[0] === expected, lines.join('\n'),
+    'A half-open crop on pixel centres excludes one interior pixel, one covered corner, and one below-threshold top pixel.');
+}
+
 export function runAssembleSuite(dependencies: AssembleSuiteDependencies): number {
   const { fixtureInput, temp } = dependencies;
   // Keep static case discovery in its original order.
@@ -274,6 +291,33 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
   try {
     runDensityBoxControls(dir, say);
     runAssemblyProjectionControls(say);
+    {
+      const painting = newRaster(6, 1);
+      painting.data.set([
+        141, 60, 90, 0, 60, 141, 60, 255, 90, 90, 141, 255,
+        110, 110, 110, 255, 59, 59, 59, 255, 140, 140, 140, 255,
+      ]);
+      const painted = paintedFigure(painting).join(',');
+      say('AS1868_PAINTED_FIGURE_CHANNELS_AND_LIMIT', painted === '1,1,1,0,1,0', painted,
+        'The even border medians are 100 in each channel. A difference of 41 in any RGB channel marks art, 40 is ground, and alpha is ignored.');
+    }
+    {
+      const layers = [
+        [249, 250, 250, 255, 255, 0],
+        [249, 249, 250, 250, 255, 255],
+        [249, 250, 249, 250, 255, 250],
+        [249, 249, 249, 249, 255, 249],
+      ].map(alpha => {
+        const layer = newRaster(alpha.length, 1);
+        alpha.forEach((value, p) => { layer.data[p * 4 + 3] = value; });
+        return layer;
+      });
+      const depth = pixelOwners(layers, null).join(',');
+      const planned = pixelOwners(layers, [5, 5, 2, -1]).join(',');
+      say('AS1868_PIXEL_OWNERS_DEPTH_RANK_AND_TIES', depth === '-1,2,1,2,3,2' && planned === '-1,0,0,0,3,1',
+        `depth=${depth}; planned=${planned}`,
+        'At alpha 250 and above, the top unplanned layer keeps ownership. Covered planned layers compete by rank, with the earlier layer winning ties.');
+    }
     runWrapperPngStampChecks(join(dir, 'wrapper-png-stamp'), say);
     runAssemblyConfigControls(join(dir, 'assembly-config'), say, dependencies);
     runRegionToleranceBindingChecks(join(dir, 'region-tolerance'), (name, ok, detail) => say(name, ok, detail, 'issue #1393: generated region take; a changed tolerance and a stamp without the new field'));
@@ -310,8 +354,32 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runPaintingEdgeChecks((name, ok, detail) => say(name, ok, detail, 'issue #953: under visible, a part edge takes the painting\'s line and coverage; every skip reason planted next to a positive strip'));
     runGroundUnitChecks((name, ok, detail) => say(name, ok, detail, 'issue #996: the ring share and its cut-off, and the busy-ground rules on a strip next to the plain mutant that takes the ground'));
     runCropEdgeChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1075: generated two-run crop, exact integer samples, independent outside counts'));
+    runCropUnionControl(say);
     runPartVisibilityChecks(join(dir, 'part-visibility'), say);
     runSourceOverlapChecks(join(dir, 'source-overlaps'), say);
+    // #1877: collect both channels' layer names only from inverted pixels.
+    {
+      const tracker = new PartVisibility();
+      const back = newRaster(4, 1), front = newRaster(4, 1), color = newRaster(4, 1);
+      for (const image of [back, front, color]) image.data.fill(255);
+      const { visible, occluded } = VISIBILITY_STATE;
+      tracker.layer(back, 'z-rear', Uint8Array.of(visible, visible, occluded, visible));
+      tracker.layer(front, 'b-front', Uint8Array.of(occluded, occluded, visible, occluded));
+      tracker.layer(color, 'a-color', Uint8Array.of(visible, visible, occluded, visible));
+      tracker.copy(back, 1, color, 1, 'rgb');
+      front.data[15] = 8;
+      const parts = [{ name: 'rear', x: -2, y: 1, image: back }, { name: 'front', x: -2, y: 1, image: front }];
+      const inverted = tracker.overlaps(parts)[0]?.[0];
+      say('AS1877_01_INVERTED_PIXELS_REPORT_SORTED_UNIQUE_CONTRIBUTOR_LAYERS',
+        inverted?.front === 'front' && inverted.overlap_px === 3 && inverted.inverted_px === 2 &&
+          inverted.agreeing_px === 1 && inverted.source_layers.join(',') === 'a-color,b-front,z-rear',
+        JSON.stringify(inverted), 'Two inverted pixels repeat the front and rear layers. One also contributes colour from another layer.');
+      front.data[3] = front.data[7] = 8;
+      const agreeing = tracker.overlaps(parts)[0]?.[0];
+      say('AS1877_02_AGREEING_AND_ALPHA_CUTOFF_PIXELS_DO_NOT_REPORT_LAYERS',
+        agreeing?.overlap_px === 1 && agreeing.inverted_px === 0 && agreeing.agreeing_px === 1 && agreeing.source_layers.length === 0,
+        JSON.stringify(agreeing), 'Lowering the inverted pixels to the opacity threshold leaves the agreeing pixel and an empty layer list.');
+    }
     runPartsCheckChecks(join(dir, 'parts-check'), (name, ok, detail) => say(name, ok, detail, 'issue #1161: generated input-integrity reports, explicit quality holes and deterministic bindings'));
     runSourceCoverRankControls(join(dir, 'source-cover-ranks'), say);
     runGarmentProjectionReuseControls(say);

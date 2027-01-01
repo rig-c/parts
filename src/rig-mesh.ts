@@ -151,7 +151,11 @@ export function smoothForkShares(raw: ReadonlyArray<readonly Influence[]>, trian
  * every mode; `remesh --delta`'s row (`deltaRow`, `src/remesh.ts`) takes the same function.
  */
 export function meshBoundBones(att: Pick<MeshAttachment, 'weights'>): string[] {
-  return [...new Set((att.weights ?? []).flatMap((w) => w.map((e) => e.bone)))].sort();
+  const bones = new Set<string>();
+  att.weights?.forEach((weights) => {
+    weights.forEach((entry) => bones.add(entry.bone));
+  });
+  return [...bones].sort();
 }
 
 /** One row of `mesh_report.json`: a lattice mesh's row is as it always was; a contour mesh's says so. */

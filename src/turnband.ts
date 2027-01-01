@@ -157,42 +157,54 @@ export function coupleTurnBand(
   }
   if (!rows.some(Boolean)) return [];
 
-  const posesAt = (changes?: ReadonlyMap<TurnBandKey, number[]>): TurnBandPose[] => combinations.map(({ inputs }) => {
-    const fields: Array<{ group: Group; vertices: readonly number[] }> = [];
-    for (const { slider, value } of inputs) {
-      const { dial, keys } = sources.get(slider)!;
-      const time = Math.max(0, (value - Math.fround(-dial.maxDeg)) * Math.fround(dial.scale));
-      const vertices = keys.length === 0 ? undefined : sample(keys, time, size, changes);
-      if (vertices !== undefined) fields.push({ group: dial.group, vertices });
-    }
-    const slopes: Point[] = [];
-    const baseline = points.map(([x, y], i): Point => {
-      let dx = 0, dy = 0, hx = 0, hy = 0, bx = 0, by = 0;
-      for (const { group, vertices } of fields) {
-        let fx = 0, fy = 0;
-        for (const [j, w] of weights[i].entries()) {
-          const frame = frames.get(w.bone)!;
-          const at = offsets[i] + 2 * j;
-          fx += (frame.a * vertices[at] + frame.b * vertices[at + 1]) * w.weight;
-          fy += (frame.c * vertices[at] + frame.d * vertices[at + 1]) * w.weight;
+  const posesAt = (changes?: ReadonlyMap<TurnBandKey, number[]>): TurnBandPose[] => {
+    // Generated combinations reuse the two endpoints and neutral time of each dial.
+    // Keep those samples within this pass, since candidate edits change key values.
+    const samples = new Map<string, Map<number, readonly number[] | null>>();
+    return combinations.map(({ inputs }) => {
+      const fields: Array<{ group: Group; vertices: readonly number[] }> = [];
+      for (const { slider, value } of inputs) {
+        const { dial, keys } = sources.get(slider)!;
+        const time = Math.max(0, (value - Math.fround(-dial.maxDeg)) * Math.fround(dial.scale));
+        if (keys.length === 0) continue;
+        let cache = samples.get(slider);
+        if (cache === undefined) samples.set(slider, cache = new Map());
+        let vertices = cache.get(time);
+        if (vertices === undefined) {
+          vertices = sample(keys, time, size, changes) ?? null;
+          if (cache.size < 3) cache.set(time, vertices);
         }
-        dx += fx;
-        dy += fy;
-        if (group === 'head') { hx += fx; hy += fy; }
-        else { bx += fx; by += fy; }
+        if (vertices !== null) fields.push({ group: dial.group, vertices });
       }
-      const row = rows[i];
-      if (row === undefined) slopes.push(ZERO);
-      else {
-        const g = row.share;
-        slopes.push(bandGroup === 'head'
-          ? [hx / g - bx / (1 - g), hy / g - by / (1 - g)]
-          : [bx / g - hx / (1 - g), by / g - hy / (1 - g)]);
-      }
-      return [x + dx, y + dy];
+      const slopes: Point[] = [];
+      const baseline = points.map(([x, y], i): Point => {
+        let dx = 0, dy = 0, hx = 0, hy = 0, bx = 0, by = 0;
+        for (const { group, vertices } of fields) {
+          let fx = 0, fy = 0;
+          for (const [j, w] of weights[i].entries()) {
+            const frame = frames.get(w.bone)!;
+            const at = offsets[i] + 2 * j;
+            fx += (frame.a * vertices[at] + frame.b * vertices[at + 1]) * w.weight;
+            fy += (frame.c * vertices[at] + frame.d * vertices[at + 1]) * w.weight;
+          }
+          dx += fx;
+          dy += fy;
+          if (group === 'head') { hx += fx; hy += fy; }
+          else { bx += fx; by += fy; }
+        }
+        const row = rows[i];
+        if (row === undefined) slopes.push(ZERO);
+        else {
+          const g = row.share;
+          slopes.push(bandGroup === 'head'
+            ? [hx / g - bx / (1 - g), hy / g - by / (1 - g)]
+            : [bx / g - hx / (1 - g), by / g - hy / (1 - g)]);
+        }
+        return [x + dx, y + dy];
+      });
+      return { tuple: inputs, baseline, slopes };
     });
-    return { tuple: inputs, baseline, slopes };
-  });
+  };
 
   if (combinations.some(({ inputs }) => inputs.some(({ slider }) => !sources.has(slider)))) return [];
   const result = solveTurnBand(points, triangles, points.map((_, i) => rows[i]?.share ?? 0), posesAt());

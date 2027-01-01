@@ -259,9 +259,20 @@ export function autoReductionInput(args: {
   // A density-only region names no bone and guards none (issue #155).
   for (const rg of regions) if (weightsABone(rg) && !guarded.includes(rg.bone)) guarded.push(rg.bone);
   const fit = (f: AutoSpec['sourceBounds']): MeshReductionInput['sourceBounds'] => ({ minCoverage: f.minCoverage, maxOvershoot: f.maxOvershoot, maxUndercut: f.maxUndercut });
+  const uByX = new Map<number, number>();
+  const vByY = new Map<number, number>();
+  const uv = (coordinate: number, extent: number, cache: Map<number, number>): number => {
+    // Grid vertices share coordinates. Map merges signed zeros and NaNs, so divide those directly.
+    if (coordinate === 0 || Number.isNaN(coordinate)) return coordinate / extent;
+    const hit = cache.get(coordinate);
+    if (hit !== undefined) return hit;
+    const rounded = pyRound(coordinate / extent, 6);
+    cache.set(coordinate, rounded);
+    return rounded;
+  };
   const src: SourceMesh = {
     points: source.vertices.map(([x, y]) => [x, y] as [number, number]),
-    uvs: source.vertices.flatMap(([x, y]) => [pyRound(x / w, 6), pyRound(y / h, 6)]),
+    uvs: source.vertices.flatMap(([x, y]) => [uv(x, w, uByX), uv(y, h, vByY)]),
     triangles: [...source.triangles],
     hull: source.hull,
     weights: args.weights === null ? null : args.weights.map((list) => list.map((e) => ({ bone: e.bone, weight: e.weight }))),

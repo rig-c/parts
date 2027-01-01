@@ -4,14 +4,56 @@ import {
   BLOUSE, CLOTH_PARTS, CLOTH_RIG, clothRecipe, DRESS, DRESS_RIG, dressHipJoints, dressParts, HEM,
   HEM_BELOW, SHIFT,
 } from '../../fixtures/cloth.ts';
-import { type ClothRecipes } from '../../src/cloth.ts';
+import { draftTrees, type ClothRecipe, type ClothRecipes, type TreeChain } from '../../src/cloth.ts';
 import { chainsLeftBehind } from '../../src/clothconfig.ts';
 import { PartsError } from '../../src/errors.ts';
+import type { PartRecord } from '../../src/parts.ts';
+import { draftSkirt } from '../../src/propose-garments-skirt.ts';
 import {
   checkProposal, DEFAULT_GRID_RULE, PartSet, type Proposal, proposalAsConfig, proposalAssemble,
   propose,
 } from '../../src/propose.ts';
 import type { ProposeSuiteDependencies } from './propose-types.ts';
+
+function runSkirtBandControl(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const panel: PartRecord = {
+    name: 'panel', from: 'full:bottomwear', x: 8, y: 4, w: 80, h: 106, opaque_px: 6400,
+    projected_core_px: 0, source_px_taken: 0, refused_drift_px: 0, merged_px: 0, seam_override_px: 0,
+  };
+  const data = new Uint8ClampedArray(panel.w * panel.h * 4);
+  for (let y = 0; y < panel.h; y++) {
+    if (y >= 38 && y < 44) continue;
+    const width = y < 66 ? 80 : 40;
+    for (let x = 0; x < width; x++) data[(y * panel.w + x) * 4 + 3] = 255;
+  }
+  const P = new PartSet(
+    { rig_size: [96, 112], scale_rig_per_source: 1, parts: [panel], ghost_px: {} },
+    new Map([['panel', { width: panel.w, height: panel.h, data }]]),
+  );
+  const recipe: ClothRecipe = { chains: 3, links: 4, length_ratio: 0.7, split: { at: 2, into: 2 }, extent: 0.9, wind: [1, 4], gravity: [2, 8] };
+  const trees: TreeChain[] = [];
+  draftSkirt({
+    P, hip: [48, 10.5], chest: [48, 3], bw: [panel], trunk: null, axis: 48, fh: 12,
+    declaredPartsOf: () => null, recipeOf: () => recipe, gridR: () => [12, 4],
+    T: (_p, _tag, r, input) => {
+      const drafted = draftTrees(input, r);
+      trees.push(...drafted);
+      return drafted;
+    },
+    B: () => {}, C: () => {}, orSaid: (v, fallback) => v ?? fallback,
+    bones: [], tracks: [], regions: {}, meshes: {}, notes: [], clothConstraints: [],
+    clothHeld: new Map(), clothMeshed: new Map(), multiPartClaimed: new Set(),
+  }, null, null);
+  const left = trees.find(t => t.chain === 'skirt0a_');
+  const right = trees.find(t => t.chain === 'skirt2b_');
+  // The left reaches the box bottom 110, while the upper full-width tier ends at row 69.
+  // At the right branch's earlier link row 59 the band still reaches across x 8..87.
+  say('PR1873C_SKIRT_BANDS_READ_ACROSS_GAPS_AND_KEEP_SEPARATE_HEM_ROWS',
+    left?.tip[0] === 11 && left.tip[1] === 106 && right?.tip[0] === 80 && right.tip[1] === 66 &&
+      right.points[1]?.[0] === 80 && right.points[1][1] === 59,
+    `left tip ${left?.tip}; right second link ${right?.points[1]}; right tip ${right?.tip}`,
+    'a stepped hem keeps each column on its own art, using all rows of the band around a link even when the band starts in a gap');
+}
 
 /**
  * Issue #402: a skirt See-through returned inside `topwear`, on the dress fixture (fixtures/cloth.ts, every figure
@@ -27,6 +69,7 @@ function runSkirtInsideProposeControls(
   say: (name: string, ok: boolean, detail: string, why: string) => void,
   { boneAt, codes, readPartSet, refusals, temp, writeProposeFixture }: ProposeSuiteDependencies,
 ): void {
+  runSkirtBandControl(say);
   const dressDir = temp('skirt-inside-dress');
   const blouseDir = temp('skirt-inside-blouse');
   const pieceDir = temp('skirt-inside-piece');

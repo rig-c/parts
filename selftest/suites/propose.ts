@@ -15,6 +15,7 @@ import { PartsError, problemLine } from '../../src/errors.ts';
 import { proposeHeadBox } from '../../src/headbox.ts';
 import { type LayerSet, readLayers } from '../../src/layers.ts';
 import { type PartsFile, readParts } from '../../src/parts.ts';
+import { torsoRows } from '../../src/propose-measure.ts';
 import {
   BREATH_FRACTION, checkProposal, compare, compareLines, DEFAULT_GRID_RULE, draftTurn, lint, lintLine,
   PartSet, type Proposal, propose, readBustLandmarks, serializeProposal, TURN_DEPTH_CAVEAT, withTurn,
@@ -216,6 +217,43 @@ function runHipPlacementCases(
     'the face and crown alone span rows 0..89, so the 0.32 hip at 28.48 would sit above neck at 96');
 }
 
+function runTorsoRowControls(say: ReturnType<typeof counter>['say']): void {
+  const images = new Map<string, Raster>();
+  const parts = [
+    ['coat', 'full:topwear', 1, 1, ['#...#', '..#..', '.....', '....#']],
+    ['skirt', 'full:bottomwear', 2, 2, ['#....#', '......', '....#.']],
+    ['boot', 'full:footwear', 0, 4, ['#', '#']],
+    ['hair', 'full:back hair', 0, 3, ['########']],
+    ['patch', 'painting:topwear', 0, 0, ['########']],
+  ] as const;
+  const records = parts.map(([name, from, x, y, rows]) => {
+    const im = newRaster(rows[0].length, rows.length);
+    let opaque_px = 0;
+    for (const [row, pixels] of rows.entries()) {
+      for (let col = 0; col < pixels.length; col++) {
+        if (pixels[col] !== '#') continue;
+        im.data[(row * im.width + col) * 4 + 3] = 255;
+        opaque_px++;
+      }
+    }
+    images.set(name, im);
+    return {
+      name, from, x, y, w: im.width, h: im.height, opaque_px, projected_core_px: opaque_px,
+      source_px_taken: opaque_px, refused_drift_px: 0, merged_px: 0, seam_override_px: 0,
+    };
+  });
+  const measure = (parts: PartsFile['parts']) => {
+    const { lo, hi } = torsoRows(new PartSet({ rig_size: [8, 6], scale_rig_per_source: 1, ghost_px: {}, parts }, images));
+    return JSON.stringify([[...lo], [...hi]]);
+  };
+  const mixed = measure(records);
+  say('PR1867_TORSO_ROWS_KEEP_OVERLAPPING_LAYER_EXTREMA', mixed === '[[-1,1,2,-1,0,0],[-1,5,7,-1,6,0]]', mixed,
+    'disconnected pixels, transparent edges and overlapping layers contribute only their opaque extrema');
+  const ignored = measure(records.filter(p => p.name === 'hair' || p.name === 'patch'));
+  say('PR1867_TORSO_ROWS_IGNORE_NON_TORSO_ART', ignored === '[[-1,-1,-1,-1,-1,-1],[-1,-1,-1,-1,-1,-1]]', ignored,
+    'hair and painting patches leave the empty-row sentinel even when they span the canvas');
+}
+
 function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
   const {
     boneAt,
@@ -230,6 +268,7 @@ function runProposeSuite(dependencies: ProposeSuiteDependencies): number {
   } = dependencies;
   section('propose: bones, meshes and regions from the parts');
   const { say, bad } = counter();
+  runTorsoRowControls(say);
   const dir = temp('propose');
   try {
     runHeadCropPreflightChecks(join(dir, 'head-crop-preflight'), say);

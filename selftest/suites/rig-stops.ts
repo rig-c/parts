@@ -16,6 +16,7 @@ import { block, islandImages, rigImages, rigParts, shoeConfig, shoeImages, shoeP
 import {
   flattenRig, type MeshAttachment, type MeshReport, rigJsonText, type RigOutput, type RigSpec,
 } from '../../src/rig.ts';
+import { meshBoundBones } from '../../src/rig-mesh.ts';
 import { deltaRow } from '../../src/remesh.ts';
 import { pyRound } from '../../src/round.ts';
 import type { RigSuiteDependencies } from '../../selftest.ts';
@@ -139,6 +140,18 @@ export function runStopRigCases(
 ): void {
   const { buildRig, codes, readJsonFile, refusals, rigCfg, runCli, suiteRigc, temp,
     writeRigFixture } = dependencies;
+  const bound1870 = meshBoundBones({ weights: [
+    [{ bone: 'tail', x: 0, y: 0, weight: 0.75 }, { bone: 'link2', x: 0, y: 0, weight: 0.25 }],
+    [],
+    [{ bone: 'link10', x: 0, y: 0, weight: 0 }, { bone: 'tail', x: 0, y: 0, weight: 1 }],
+  ] });
+  say(
+    'RG_BOUND_MESH_BONES_ARE_UNIQUE_AND_LEXICALLY_SORTED_1870MESHES',
+    bound1870.join(',') === 'link10,link2,tail' && meshBoundBones({ weights: [] }).length === 0,
+    `mesh bones: ${bound1870.join(',')}`,
+    'the row names each binding once in lexical order, even across vertices or at zero weight; no vertices name no bones',
+  );
+
   const root = temp('stop-rig');
   try {
     const W = 120;

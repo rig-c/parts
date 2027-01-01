@@ -13,7 +13,7 @@ import { type LatticeMeshSpec, loadConfig, parseConfig, type Segment } from '../
 import { FAINT_ALPHA } from '../../src/contour.ts';
 import { type PartsError, problemLine } from '../../src/errors.ts';
 import {
-  BEND_DEGREES, BEND_WORST_SHARE, type BendFigure, bendAnimationNames, bendAnimations, bendLinks,
+  BEND_DEGREES, BEND_WORST_SHARE, type BendFigure, bendAnimationNames, bendAnimations, bendLinks, bendReading,
   CALIBRATED_SENTENCE, candidateMesh, carriedBy, DUST_MAX_PX, DUST_MAX_SHARE, dustOf, figureRules,
   type GateLine, gateVerdict, IDLE_BOUND_PX, islandsJoin, jsonValueSpan, MEASURED_SENTENCE,
   MESH_DRAFT_REPORT, MORE_TRIANGLES_FLAG, NOT_COMPARED_SENTENCE, notCompared, type PartReadings,
@@ -574,6 +574,32 @@ export function runMeshDraftSuite(
       noParts.status === 2 && noParts.out.includes('USAGE: mesh-draft needs --parts <value>') && unknown.status === 2 && unknown.out.includes('mesh-draft does not take "--grid"; it takes --config, --parts, --out, --requirements, --idle-keys, --page-edges, --pack-shape, --page-size, --more-triangles') && !existsSync(join(root, 'usage')),
       `${noParts.out.split('\n')[0].trim()} | ${unknown.out.split('\n')[0].trim()}`,
       'the command takes the flags its TAKES row names and no other: no spacing, tolerance or grid is an input, because every number is the figure\'s',
+    );
+
+    // MD1868 — a bend reads the first matching row for each attachment, code and pose.
+    const plus = 'mesh-draft strip +15@explicit@0';
+    const minus = 'mesh-draft strip -15@explicit@0';
+    const local = 'MQ_LOCAL_DEFORMATION[(no skin)/strip/strip]';
+    const inversion = 'MQ_INVERSION[(no skin)/strip/strip]';
+    const bendRows = [
+      { code: 'MQ_LOCAL_DEFORMATION', frame: plus, value: 88 },
+      { code: local, frame: plus, value: 2 },
+      { code: local, frame: plus, value: 99 },
+      { code: inversion, frame: minus, value: 3 },
+      { code: local, frame: minus, value: 4 },
+      { code: inversion, frame: plus, value: 1 },
+    ];
+    const readBend = (first: Array<{ code: string; frame: string; value: number | null }>) => bendReading({
+      candidates: [{ perFrame: first }, { perFrame: bendRows.slice(1).map((row) => ({ ...row, value: row.value * 2 })) }],
+    } as Parameters<typeof bendReading>[0], 'strip', 2);
+    const firstBend = readBend(bendRows);
+    const missingBend = readBend([{ code: local, frame: plus, value: null }, ...bendRows]);
+    say(
+      'MD1868_BEND_READING_KEEPS_THE_FIRST_SCOPED_VALUE_FOR_EACH_POSE',
+      JSON.stringify(firstBend) === JSON.stringify({ lattice: { worst: 4, inverted: 4 }, candidate: { worst: 8, inverted: 8 } }) &&
+        missingBend === `rig-c's per-frame table has no reading of "strip" at ${plus} or ${minus}`,
+      `${JSON.stringify(firstBend)}; first row missing: ${missingBend}`,
+      'The largest local reading is 4 and inversion is 1 + 3. The candidate doubles both. A first match with a null value leaves the reading missing.',
     );
 
     // MD1849 — two equal triangles of opposite winding cover a 4x2 rectangle.

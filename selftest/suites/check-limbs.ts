@@ -7,7 +7,7 @@ import { CHECK_PARTS, checkPartRaster } from '../../fixtures/checkrig.ts';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import { ACCEPTABLE_BARS, barsNotMet, foldBonesText, LIMB_LINE, limbLine, rigcRunnerAt, inputFileRecord,
   weightStepText, SEAM_MEAN_BAR, SEAM_PX_BAR, STRESS_LINE, stressPlan, SWEEP_LINE, type SweepLine,
-  type SweepPose,
+  sweepUnderlay, type SweepPose, type SweepJoint,
 } from '../../src/check.ts';
 import { motionSeamSelectionWith, type MotionRootSetupRow, type MotionSeamPair } from '../../src/check-motion.ts';
 import { MOTION_CELLS_FILE, hashMotionSeamCellSidecar, readMotionSeamCellSidecar, writeMotionSeamCellSidecar,
@@ -293,6 +293,29 @@ function runDiscCheckCases(report: FixtureCaseReporter): void {
  * region. Without a limb part the line is not written (every example's check.json, held by the chain suite).
  */
 function runLimbCheckCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const pixel = [43, 45, 55, 255];
+  const full = newRaster(5, 5);
+  for (let i = 0; i < full.data.length; i += 4) full.data.set(pixel, i);
+  const partial = { ...full, data: full.data.slice() };
+  partial.data[(1 * full.width + 1) * 4 + 3] = 254;
+  const joint: SweepJoint = { part: 'lead', limb: 'arm', segment: 1, joint: 'bend', bone: 'link', range: [0, 45], at: [2.5, 2.5], radius: 2 };
+  const underParts: PartsFile = {
+    rig_size: [5, 5], scale_rig_per_source: 1, ghost_px: {}, parts: [{
+      name: 'lead', from: 'lead', x: 0, y: 0, w: 5, h: 5, opaque_px: 25, projected_core_px: 0,
+      source_px_taken: 0, refused_drift_px: 0, merged_px: 0, seam_override_px: 0,
+      limb: { name: 'arm', segment: 1, of: 'lead', bone: 'link' },
+    }],
+  };
+  const intact = sweepUnderlay(underParts, () => full, joint);
+  const punctured = sweepUnderlay(underParts, () => partial, joint);
+  const center = (6 * 13 + 6) * 4;
+  say(
+    'CK187301_SWEEP_UNDERLAY_KEEPS_ONLY_THE_OPAQUE_NEIGHBOURHOOD_INSIDE_THE_DISC',
+    intact.box.join() === '-4,-4,13,13' && intact.px === 1 && intact.image.data.slice(center, center + 4).join() === pixel.join() &&
+      punctured.px === 0 && punctured.image.data.every(v => v === 0),
+    `intact ${intact.px} px, one neighbour at alpha 254 gives ${punctured.px} px`,
+    'the centre and its eight neighbours must lie inside the disc and have alpha 255',
+  );
   const dir = temp('limb-check');
   try {
     motionRootAndCellControls(dir, say);

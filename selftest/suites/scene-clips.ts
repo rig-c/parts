@@ -26,6 +26,37 @@ export function runSceneClipControls(
   { ROOT, checkBarIs, checkBarOutcomes, codes, isDriveRecord, readJsonFile, refusals, runCli, spawnRigc, suiteRigc }: SceneSuiteDependencies,
 ): void {
     {
+      const rig: Parameters<typeof mergeSceneAnimations>[0] = {
+        spec: 'rigc-rig/1', name: 'slider-order', images: 'images', skeleton: { x: 0, y: 0, width: 1, height: 1 },
+        bones: [], slots: [], skins: { default: {} },
+        constraints: [
+          { type: 'slider', name: 'wide', bone: 'dial', property: 'rotate', max: 2 },
+          { type: 'slider', name: 'unrelated', bone: 'other', property: 'rotate', max: 0 },
+          { type: 'slider', name: 'narrow', bone: 'dial', property: 'rotate', max: 1 },
+        ],
+      };
+      const check = (v: number) => {
+        const motion: Parameters<typeof mergeSceneAnimations>[1] = {
+          spec: 'rigc-motion/1', archetype: 'scene', cut: 'scene', easings: {}, groups: { dials: ['dial'] },
+          animations: { idle: { duration: 2, loop: true, note: 'fixture', tracks: [] } },
+        };
+        const clips = readSceneAnimations({ take: { duration: 2, tracks: [
+          { group: 'dials', property: 'rotate', keys: [{ t: 0, v: { dial: [v] } }] },
+        ] } }, 'synthetic slider order');
+        return refusals(() => mergeSceneAnimations(rig, motion, clips));
+      };
+      const green = check(1), red = check(3);
+      const expected = [
+        'SCENE_DIAL_KEY_RANGE: scene.animations.take bone "dial" slider "wide" key t=0 — value 3 is outside declared range [0, 2]',
+        'SCENE_DIAL_KEY_RANGE: scene.animations.take bone "dial" slider "narrow" key t=0 — value 3 is outside declared range [0, 1]',
+      ];
+      const found = red?.problems.map(problemLine);
+      say('SC1874_SLIDERS_ON_ONE_BONE_REFUSE_IN_CONSTRAINT_ORDER',
+        green === null && JSON.stringify(found) === JSON.stringify(expected),
+        `at shared bound ${codes(green)}; beyond both bounds ${found?.join(' | ')}`,
+        'a grouped key is checked against every matching slider in authored order and skips unrelated inputs');
+    }
+    {
       const why = 'issue #1346: declared final names, additive idle, Core refusals and posed endpoint closure before emission';
       writeSceneClipBuild(join(dir, 'clip-character'));
       writeSceneClipBuild(join(dir, 'custom-clip-character'), 'torso_control');

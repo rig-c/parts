@@ -314,9 +314,9 @@ export function bendReading(report: MeshQualityReport, part: string, attachments
   const figure = (k: number): BendFigure | string => {
     const pf = report.candidates[k]?.perFrame;
     if (pf === undefined) return `rig-c's comparison returned no per-frame table for candidate ${k}`;
-    const at = (code: string): Array<number | null> => frames.map((f) => pf.find((e) => e.code === perFrameLabel(code, part, attachments) && e.frame === f)?.value ?? null);
-    const local = at('MQ_LOCAL_DEFORMATION');
-    const inv = at('MQ_INVERSION');
+    const at = (label: string): Array<number | null> => frames.map((f) => pf.find((e) => e.code === label && e.frame === f)?.value ?? null);
+    const local = at(perFrameLabel('MQ_LOCAL_DEFORMATION', part, attachments));
+    const inv = at(perFrameLabel('MQ_INVERSION', part, attachments));
     if (local.some((v) => v === null) || inv.some((v) => v === null)) return `rig-c's per-frame table has no reading of "${part}" at ${frames.join(' or ')}`;
     return { worst: Math.max(...(local as number[])), inverted: (inv as number[]).reduce((a, b) => a + b, 0) };
   };

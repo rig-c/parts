@@ -409,8 +409,9 @@ export function packEdgeProblems(pack: readonly PackLine[], mode: PackMode): Pro
 
 /** Share of a page's pixels with alpha above 0 — the measure issue #2's spineboy figure is in. rigc's "covered" is region rectangles, not pixels. */
 export function opaqueShare(r: Raster): number {
+  const { data } = r;
   let n = 0;
-  for (let i = 3; i < r.data.length; i += 4) if (r.data[i] > 0) n++;
+  for (let i = 3, end = data.length; i < end; i += 4) n += Number(data[i] > 0);
   return n / (r.width * r.height);
 }
 

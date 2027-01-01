@@ -115,33 +115,34 @@ function frameTimes(duration: number): number[] {
   return out;
 }
 
+interface PosedLink {
+  rest: Point;
+  at: [number, number];
+  cos: number;
+  sin: number;
+}
+
 /**
  * A chain's posed links at time `t`: per link, its setup origin, its posed origin, and the turn it carries (degrees,
  * the sum of its own and every link above it). Positive is Spine's counter-clockwise (y up), which on the crop's y-down
  * page turns a vector (dx, dy) to (dx cos + dy sin, -dx sin + dy cos).
  */
-function posedLinks(pts: readonly Point[], track: ChainTrackLike, sign: 1 | -1, t: number): Array<{ rest: Point; at: [number, number]; turn: number }> {
-  const out: Array<{ rest: Point; at: [number, number]; turn: number }> = [];
+function posedLinks(pts: readonly Point[], track: ChainTrackLike, sign: 1 | -1, t: number): PosedLink[] {
+  const out: PosedLink[] = [];
   let at: [number, number] = [pts[0][0], pts[0][1]];
   let turn = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
     const amp = i < track.amps.length ? track.amps[i] : 0;
     turn += sign * amp * Math.sin(2 * Math.PI * (t / track.period - (track.phase + track.lag * i)));
-    out.push({ rest: pts[i], at, turn });
     const rad = (turn * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    out.push({ rest: pts[i], at, cos, sin });
     const dx = pts[i + 1][0] - pts[i][0];
     const dy = pts[i + 1][1] - pts[i][1];
-    at = [at[0] + dx * Math.cos(rad) + dy * Math.sin(rad), at[1] - dx * Math.sin(rad) + dy * Math.cos(rad)];
+    at = [at[0] + dx * cos + dy * sin, at[1] - dx * sin + dy * cos];
   }
   return out;
-}
-
-/** Where a bone's motion takes the point `v`: a link turns it about its origin and carries it to the link's posed origin. */
-function moved(link: { rest: Point; at: [number, number]; turn: number }, v: readonly [number, number]): [number, number] {
-  const rad = (link.turn * Math.PI) / 180;
-  const dx = v[0] - link.rest[0];
-  const dy = v[1] - link.rest[1];
-  return [link.at[0] + dx * Math.cos(rad) + dy * Math.sin(rad), link.at[1] - dx * Math.sin(rad) + dy * Math.cos(rad)];
 }
 
 /**
@@ -170,11 +171,14 @@ export function chainSqueezes(
   const linkOf = new Map<string, [string, number]>();
   for (const [c, e] of chains) e.points.forEach((_, i) => linkOf.set(`${c}${i}`, [c, i]));
   // The nearest link at or above a bone, among the chains in `moving`.
-  const carrier = (bone: string, moving: ReadonlySet<string>): [string, number] | null => {
+  const carrier = (bone: string, moving: ReadonlyMap<string, number>): [chain: number, link: number] | null => {
     const seen = new Set<string>();
     for (let b: string | undefined = bone; b !== undefined && !seen.has(b); b = parent.get(b)) {
       const l = linkOf.get(b);
-      if (l !== undefined && moving.has(l[0])) return l;
+      if (l !== undefined) {
+        const index = moving.get(l[0]);
+        if (index !== undefined) return [index, l[1]];
+      }
       seen.add(b);
     }
     return null;
@@ -241,22 +245,39 @@ export function chainSqueezes(
     });
     const restFlat = rest.flatMap(([x, y]) => [x, y]);
     const worst = (moving: ReadonlyMap<string, 1 | -1>): SqueezeEdge | null => {
-      const set = new Set(moving.keys());
-      const frames = times.map((t, index) => {
-        const posed = new Map<string, ReturnType<typeof posedLinks>>();
-        for (const [c, sign] of moving) {
-          const e = chains.get(c) as { points: Point[]; tip: Point };
-          posed.set(c, posedLinks([...e.points, e.tip], tracks.get(c) as ChainTrackLike, sign, t));
+      // Only the pose changes across frames. Resolve each weighted bone against this moving pair once.
+      const chainIndices = new Map([...moving.keys()].map((chain, index) => [chain, index]));
+      const carriers = new Map<string, [chain: number, link: number] | null>();
+      const boundWeights = weights.map((shares) => shares.map(({ bone, weight }) => {
+        let bound = carriers.get(bone);
+        if (bound === undefined) {
+          bound = carrier(bone, chainIndices);
+          carriers.set(bone, bound);
         }
+        return { weight, bound };
+      }));
+      const poses = [...moving].map(([chain, sign]) => {
+        const e = chains.get(chain)!;
+        return { points: [...e.points, e.tip], track: tracks.get(chain)!, sign };
+      });
+      const frames = times.map((t, index) => {
+        const posed = poses.map(({ points, track, sign }) => posedLinks(points, track, sign, t));
         const vertices: number[] = [];
-        rest.forEach((v, vi) => {
+        rest.forEach(([vx, vy], vi) => {
           let x = 0;
           let y = 0;
-          for (const { bone, weight } of weights[vi]) {
-            const l = carrier(bone, set);
-            const to = l === null ? v : moved((posed.get(l[0]) as ReturnType<typeof posedLinks>)[l[1]], v);
-            x += weight * to[0];
-            y += weight * to[1];
+          for (const { weight, bound } of boundWeights[vi]) {
+            let tx = vx;
+            let ty = vy;
+            if (bound !== null) {
+              const link = posed[bound[0]][bound[1]];
+              const dx = vx - link.rest[0];
+              const dy = vy - link.rest[1];
+              tx = link.at[0] + dx * link.cos + dy * link.sin;
+              ty = link.at[1] - dx * link.sin + dy * link.cos;
+            }
+            x += weight * tx;
+            y += weight * ty;
           }
           vertices.push(x, y);
         });
@@ -363,15 +384,13 @@ export function branchSqueezes(
     const oy = part.y - PAD;
     const limits = meshLimits(m.influences);
     const rest: Array<[number, number]> = lm.vertices.map(([x, y]) => [x + ox, y + oy]);
-    const weights = rest.map((p) => {
+    const topWeights = rest.map((p) => {
       const shares = influences(p, segs, m.r, limits, m.exponent ?? DISTANCE_EXPONENT);
-      return shares.length === 0 ? [] : limits.floor === 'continuous' ? roundShares(shares) : latticeShares(shares);
+      if (shares.length === 0) return null;
+      const rounded = limits.floor === 'continuous' ? roundShares(shares) : latticeShares(shares);
+      // Stable ordering keeps the first rounded share on ties.
+      return rounded.sort((a, b) => b.weight - a.weight)[0];
     });
-    const topOf = (vi: number): { bone: string; weight: number } | null => {
-      const w = weights[vi];
-      if (w.length === 0) return null;
-      return [...w].sort((p, q) => q.weight - p.weight)[0];
-    };
     for (const [parent, siblings] of forks) {
       for (let i = 0; i + 1 < siblings.length; i++) {
         const aChain = siblings[i];
@@ -390,8 +409,8 @@ export function branchSqueezes(
             [tri[1], tri[2]],
             [tri[2], tri[0]],
           ] as const) {
-            const tu = topOf(u);
-            const tv = topOf(v);
+            const tu = topWeights[u];
+            const tv = topWeights[v];
             if (tu === null || tv === null) continue;
             const match =
               tu.bone === aLast && tv.bone === bLast

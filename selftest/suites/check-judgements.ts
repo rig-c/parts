@@ -13,8 +13,9 @@ import {
   carrierExcitation, type IdleGeometry, TIP_INSTRUMENT, TIP_REST_RATIO_CEILING, type TipUnmeasuredReason,
 } from '../../src/check.ts';
 import {
-  blinkTracks, type BoneWorld, chainToward, crossingOf, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
+  blinkTracks, type BoneWorld, chainFigures, chainToward, crossingOf, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
 } from '../../src/instruments.ts';
+import { bindChains } from '../../src/check-judgements-chains.ts';
 import { placedArt } from '../../src/requirements.ts';
 import { IDLE_FPS, type MotionKey, type MotionSpec } from '../../src/motion.ts';
 import { cropToSpineY } from '../../src/coords.ts';
@@ -29,7 +30,36 @@ import {
 } from '../../selftest.ts';
 import { checkFixtureLine } from './check-fixture-line.ts';
 
+function runOffChainIndexControl(say: ReturnType<typeof counter>['say']): void {
+  const { offChainClause } = bindChains({
+    chainFigures, chainToward, halfTravels,
+    chainsCarrying: () => ({ found: [['chain', 'link']], bound: new Set<string>() }),
+  });
+  const bones = [
+    { name: 'chain' }, { name: 'link', parent: 'chain' }, { name: 'leaf', parent: 'link' },
+    { name: 'outside' }, { name: 'cycle-a', parent: 'cycle-b' }, { name: 'cycle-b', parent: 'cycle-a' },
+  ];
+  const weights = [
+    [{ bone: 'leaf', weight: 0.25 }, { bone: 'outside', weight: 0.125 }, { bone: 'outside', weight: 0.5 }],
+    [{ bone: 'leaf', weight: 0.75 }, { bone: 'cycle-a', weight: 0.125 }, { bone: 'outside', weight: 0 }],
+    null,
+    [{ bone: 'outside', weight: 0.375 }, { bone: 'cycle-a', weight: -1 }, { bone: 'bad', weight: 'invalid' }],
+  ];
+  const skins = { default: { cloth: { cloth: { weights } } } };
+  const inherited = offChainClause({ bones, skins }, {}, 'cloth');
+  const moved = bones.map((b) => b.name === 'leaf' ? { ...b, parent: 'outside' } : b);
+  const detached = offChainClause({ bones: moved, skins }, {}, 'cloth');
+  const outside = '"outside" (3 of 4 vertices, largest weight 0.5), "cycle-a" (1 of 4 vertices, largest weight 0.125)';
+  const clause = (list: string): string =>
+    `it is weighted off the chain to ${list} — drop the segment on each of those bones in \`meshes.cloth.segments\`, or grow the chain's amplitudes toward the tip`;
+  say('CK1874_OFF_CHAIN_MEMBERSHIP_FOLLOWS_ANCESTRY_FOR_EACH_PART_READ',
+    inherited === clause(outside) && detached === clause(`"leaf" (2 of 4 vertices, largest weight 0.75), ${outside}`),
+    JSON.stringify({ inherited, detached }),
+    'reused influences preserve count and order, and moving a leaf off its carrying chain changes the next read (issue #1874)');
+}
+
 function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  runOffChainIndexControl(say);
   // Issue #1304: a closed-key run ends when the target opens, even if a
   // later run reaches the same minimum. These keys are independent of rig's writer.
   const twoKeys1304: MotionKey[] = [
@@ -451,6 +481,22 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
       inherited1308?.driver === 'chest' && physics1308?.driver === 'chest',
     JSON.stringify({ static: static1308, ancestor: ancestor1308, inherited: inherited1308, physics: physics1308 }),
     'the measurement takes no motion/key input: a 2-unit inherited translation and a 90-degree physics pose count; the nearest measured moving bone is named');
+  const sample1870 = geometry1308();
+  const noise1870 = { name: 'other', a: 0, b: 0, c: 0, d: 0, worldX: 0, worldY: 0 };
+  const frames1870 = (name: string): IdleGeometry => ({
+    ...sample1870, frameBones: [
+      sample1870.frameBones[0],
+      [...pose1308({ chest: { worldY: 2 } }), noise1870, { ...noise1870, name }],
+      sample1870.frameBones[2],
+    ],
+  });
+  const clutter1870 = carrierExcitation(ctlLayer, frames1870('other'), 'chest');
+  const duplicateCarrier1870 = carrierExcitation(ctlLayer, frames1870('chest'), 'chest');
+  say('CK1870_EXCITATION_REQUIRES_EXACTLY_ONE_MATCH_PER_FRAME_1870CHECKS',
+    clutter1870?.driver === 'chest' && duplicateCarrier1870 === null,
+    `unrelated duplicate: ${JSON.stringify(clutter1870)}; duplicate carrier: ${JSON.stringify(duplicateCarrier1870)}`,
+    'a repeated unrelated row leaves the carrier measurement readable; a second row with the carrier name makes the sampled frame ambiguous');
+
   const affine1308 = [
     { a: 0, b: -1, c: 1, d: 0 }, { a: 2 }, { d: 2 }, { b: 0.25 }, { c: 0.25 },
   ].map(change => carrierExcitation(ctlLayer, geometry1308({ chest: change }), 'chest'));

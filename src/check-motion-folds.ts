@@ -233,12 +233,18 @@ export function foldBonesTextWith(
   const weights = Array.isArray(att.weights) ? att.weights : null;
   if (weights === null || verticesOf(triangles[0]).some((v) => !Array.isArray(weights[v]))) return `${head}, triangle ${triangles[0]} (vertices ${verticesOf(triangles[0]).join(' ')}): ${edgeBonesText(rig, motion, slot, attachment, verticesOf(triangles[0]))}`;
   const order = new Map((Array.isArray(rig.bones) ? rig.bones : []).filter(isRecord).map((b, i) => [String(b.name), i]));
+  // Adjacent folded triangles share vertices. Resolve each referenced vertex once per mesh reading.
+  const dominantOf = new Map<number, string | null>();
   const dominant = (v: number): string | null => {
+    const cached = dominantOf.get(v);
+    if (cached !== undefined) return cached;
     const raw = weights[v];
-    if (!Array.isArray(raw)) return null;
-    const list = raw.filter(isRecord).filter((w) => typeof w.bone === 'string' && typeof w.weight === 'number') as Array<{ bone: string; weight: number }>;
-    const top = [...list].sort((a, b) => b.weight - a.weight)[0];
-    return top === undefined ? null : top.bone;
+    const list = Array.isArray(raw)
+      ? raw.filter(isRecord).filter((w) => typeof w.bone === 'string' && typeof w.weight === 'number') as Array<{ bone: string; weight: number }>
+      : [];
+    const bone = list.sort((a, b) => b.weight - a.weight)[0]?.bone ?? null;
+    dominantOf.set(v, bone);
+    return bone;
   };
   const groups: Array<{ key: string; bones: string[]; triangles: number[] }> = [];
   for (const t of triangles) {

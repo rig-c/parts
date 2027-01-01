@@ -343,22 +343,32 @@ export function readBehindFrame(api: BehindSeamsApi, input: BehindSeamsFramesInp
         else if (support.size === 0) unread(label, 'no A/B boundary support was measured (no overlap, contact or bracketed corridor)');
       }
     }
+    let setupBound = false;
     for (const k of motionCells.keys()) {
       if (rasters.hidden.data[k * 4 + 3] !== 0 || rasters.full.data[k * 4 + 3] === 0 || !surviving.has(k)) continue;
-      // Stock gapCovered already transports the A/B setup-overlap material.
-      // setupTop/setupUnder describe the UNTRANSPORTED world centre and must
-      // never be used as a rest-visible mask after a common translation.
-      const setupAttachments = input.setup?.attachments;
-      const setupOrder = setupAttachments?.map(p => p.slot);
-      const setupFront = setupOrder === undefined ? -1 : Math.min(setupOrder.indexOf(pair.a), setupOrder.indexOf(pair.b));
-      const sameDrawings = [pair.a, pair.b].every(slot => {
-        const restDrawing = setupAttachments?.find(a => a.slot === slot), posedDrawing = frame.attachments!.find(a => a.slot === slot);
-        return restDrawing !== undefined && restDrawing.attachment === posedDrawing?.attachment && input.setup!.pieces.some(p => p.slot === slot);
-      });
-      if (!sameDrawings || setupOrder === undefined || setupFront < 0 || row.behind_slots.some(slot => setupOrder.indexOf(slot) < 0 || setupOrder.indexOf(slot) >= setupFront)) {
-        motionReadable = false; unread(label, 'stock transported setup-overlap support cannot be bound to the actually drawn setup pair strictly in front of the complete rear set'); continue;
+      if (!setupBound) {
+        // Stock gapCovered already transports the A/B setup-overlap material.
+        // setupTop/setupUnder describe the UNTRANSPORTED world centre and must
+        // never be used as a rest-visible mask after a common translation.
+        const setupAttachments = input.setup?.attachments;
+        const setupOrder = setupAttachments?.map(p => p.slot);
+        const setupFront = setupOrder === undefined ? -1 : Math.min(setupOrder.indexOf(pair.a), setupOrder.indexOf(pair.b));
+        const sameDrawings = [pair.a, pair.b].every(slot => {
+          const restDrawing = setupAttachments?.find(a => a.slot === slot), posedDrawing = frame.attachments!.find(a => a.slot === slot);
+          return restDrawing !== undefined && restDrawing.attachment === posedDrawing?.attachment && input.setup!.pieces.some(p => p.slot === slot);
+        });
+        if (!sameDrawings || setupOrder === undefined || setupFront < 0 || row.behind_slots.some(slot => {
+          const at = setupOrder.indexOf(slot);
+          return at < 0 || at >= setupFront;
+        })) {
+          motionReadable = false; unread(label, 'stock transported setup-overlap support cannot be bound to the actually drawn setup pair strictly in front of the complete rear set'); continue;
+        }
+        setupBound = true;
       }
-      if (rear.alpha[k] <= 0 || underflow.has(k)) { motionReadable = false; unread(label, 'positive symbolic rear contribution underflowed its numeric colour weight'); continue; }
+      if (rear.alpha[k] <= 0 || underflow.has(k)) {
+        setupBound = false;
+        motionReadable = false; unread(label, 'positive symbolic rear contribution underflowed its numeric colour weight'); continue;
+      }
       motionHits.add(k);
     }
     let uncounted = 0;

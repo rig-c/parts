@@ -6,7 +6,7 @@ import { checkRowSchemaFaults } from '../../tools/check_row_scope.ts';
 import { withoutCheckRows } from '../../src/checkrow.ts';
 import { runSupportDomainChecks } from '../../tools/check_support_domains.ts';
 import { runCoincideChecks, runCoincideSetupChecks } from '../../tools/check_coincide.ts';
-import { COINCIDE_LINE } from '../../src/coincide.ts';
+import { COINCIDE_LINE, supportReport } from '../../src/coincide.ts';
 import { counter, section } from '../support.ts';
 import { runExtremesChecks } from '../../tools/check_extremes.ts';
 import fs, {
@@ -177,6 +177,20 @@ function checkCaseGroups(): readonly CheckCaseGroup[] {
       try {
         const report = (name: string, ok: boolean, detail: string) => say(name, ok, detail, 'issue #998: independent support domains, report-only coverage and open-edge unowned pixels; each bar kills an isolated instrument mutant');
         runCoincideChecks(dir, report);
+        // The front starts at (3, 2); its two shared edges start in the top and left halo.
+        const haloMask = (on: (x: number, y: number) => boolean) => ({
+          width: 6, height: 5, data: Uint8Array.from({ length: 30 }, (_, p) => Number(on(p % 6, Math.floor(p / 6)))),
+        });
+        const haloPair = supportReport(6, 5, [
+          { name: 'back', mask: haloMask((x, y) => (x === 2 && y === 2) || (x === 3 && y === 1)) },
+          { name: 'front', mask: haloMask((x, y) => x >= 3 && y >= 2) },
+        ], [{ part: 'back', mask: haloMask(() => true), provenance: { kind: 'cut-polygon', entry: 'cuts[0]' } }], null).pairs[0];
+        say(
+          'CK1868_SUPPORT_FRONT_BOX_COUNTS_TOP_AND_LEFT_EDGES_AND_FULL_AREA',
+          haloPair.boundary_length_px === 2 && JSON.stringify(haloPair.box) === '[3,2,1,1]' && haloPair.continuation_candidate_area_px === 9,
+          JSON.stringify(haloPair),
+          'issue #1868: one shared edge per axis and nine missing front cells in the independent domain',
+        );
         runSupportDomainChecks(join(dir, 'domains'), report);
         runCoincideSetupChecks(join(dir, 'setup'), report, rigcRunnerAt(suiteRigc(), spawnRigc));
       }

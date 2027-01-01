@@ -15,6 +15,7 @@ import { PartsError, type Problem } from '../../src/errors.ts';
 import { type PartsFile } from '../../src/parts.ts';
 import { type Raster } from '../../src/raster/index.ts';
 import { lint, PartSet } from '../../src/propose.ts';
+import { chainSqueezes } from '../../src/squeeze.ts';
 import { squeezeConfig, squeezeImages, squeezeParts } from '../../fixtures/squeeze.ts';
 import { block, rigParts } from '../../fixtures/rig.ts';
 import { type RigSpec } from '../../src/rig.ts';
@@ -28,6 +29,30 @@ import {
 import { checkFixtureLine } from './check-fixture-line.ts';
 
 function runCheckStretchCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  const readChild = (parent: string): ReturnType<typeof chainSqueezes> => {
+    const bones: Parameters<typeof chainSqueezes>[0]['bones'] = [
+      { chain: 'a', parent: 'root', points: [[28, 3], [28, 96]], tip: [28, 190] },
+      { chain: 'b', parent: 'root', points: [[40, 3], [40, 96]], tip: [40, 190] },
+      { name: 'child', parent, at: [28, 96], tip: [28, 190] },
+    ];
+    return chainSqueezes({
+      bones,
+      meshes: { panel: { grid: 12, r: 2, segments: ['child', 'a', 'b'], influences: { maxInfluences: null, floor: 'continuous' } } },
+      motion: { duration: 2, tracks: [
+        { chain: 'a', amps: [2, 12], period: 2, phase: 0.2, lag: 0.08 },
+        { chain: 'b', amps: [-2, -12], period: 2, phase: 0.2, lag: 0.08 },
+      ] },
+    }, new Map([['panel', { x: 0, y: 0, image: block(84, 192) }]]));
+  };
+  const carried = readChild('a1').findings[0];
+  const stationary = readChild('root').findings[0];
+  say('CK1873C_CHAIN_SQUEEZE_CARRIES_A_WEIGHTED_CHILD_THROUGH_ITS_PARENT',
+    carried !== undefined && stationary !== undefined &&
+      carried.vertices.some(v => v.weights.some(w => w.bone === 'child')) &&
+      carried.both.severity > stationary.both.severity,
+    `carried severity ${carried?.both.severity}; reparented severity ${stationary?.both.severity}`,
+    'a child with no track of its own moves with its weighted parent link, and reparenting it to the root removes that motion');
+
   const makeRest = (slot: string, vertices = [0, 0, 1, 0, 0, 1]) => ({ slot, attachment: slot, kind: 'mesh' as const, vertices, triangles: [0, 1, 2] });
   const posed = (slot: string, scale: number) => ({ slot, attachment: slot, vertices: [0, 0, scale, 0, 0, scale], color: [1, 1, 1, 1] as [number, number, number, number] });
   const take = 'side clip "probe"';

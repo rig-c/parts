@@ -112,13 +112,22 @@ export function bindChains({ chainFigures, chainToward, chainsCarrying, halfTrav
     const { found } = chainsCarrying(rig, motion, part);
     if (found.length === 0) return null;
     const links = new Set(found.flat());
+    // The same influence bone can appear on many vertices of this part.
+    const onChainByBone = new Map<string, boolean>();
     const onChain = (b: string): boolean => {
+      const cached = onChainByBone.get(b);
+      if (cached !== undefined) return cached;
       const seen = new Set<string>();
+      let on = false;
       for (let x: string | null = b; x !== null && !seen.has(x); x = parent.get(x) ?? null) {
-        if (links.has(x)) return true;
+        if (links.has(x)) {
+          on = true;
+          break;
+        }
         seen.add(x);
       }
-      return false;
+      onChainByBone.set(b, on);
+      return on;
     };
     const off = new Map<string, { vertices: number; largest: number }>();
     let of = 0;

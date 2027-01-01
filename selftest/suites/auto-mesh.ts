@@ -332,6 +332,21 @@ export function runAutoMeshSuite({
     'issue #126: quality inputs are numeric and the author\'s; the call\'s only other numbers are the threshold and page scale 1 (P4, P3), the mask\'s size, and the region carried by the part\'s offset; the region bone joins protect.influences; preset null, no deform key, no linked mesh',
   );
 
+  // AM1868 — x and y may share a coordinate while their UVs use different extents.
+  const uvMask = { width: 128, height: 256, alpha: new Uint8Array(128 * 256) };
+  const uvRead = Array.isArray(csrc) ? [] : autoReductionInput({
+    part: 'cloth', mask: uvMask, ox: 0, oy: 0, spec: primes,
+    source: { ...csrc, vertices: [[0, -0], [-0, 0], [1, 1], [3, 1]], triangles: [0, 2, 3], hull: 3, mask: uvMask },
+    weights: null, boneOrder: [],
+  }).source.uvs;
+  const uvExpected = [0, -0, -0, 0, 0.007812, 0.003906, 0.023438, 0.003906];
+  say(
+    'AM1868_SOURCE_UVS_KEEP_AXES_TIES_AND_SIGNED_ZEROS',
+    uvRead.length === uvExpected.length && uvExpected.every((value, i) => Object.is(value, uvRead[i])),
+    `UVs ${uvRead.map((value) => Object.is(value, -0) ? '-0' : String(value)).join(', ')}`,
+    '1/128 and 3/128 are ties that round to even at six decimals. 1/256 rounds to 0.003906, and dividing signed zeros by a positive extent keeps their signs.',
+  );
+
   // AM13 — an accepted result through the rig stage: the attachment is the report's mesh.
   const okRig = refusals(() => buildRig(parseConfig(autoRigConfig()), rigParts(), rigImages()));
   const built13 = okRig === null ? buildRig(parseConfig(autoRigConfig()), rigParts(), rigImages()) : null;

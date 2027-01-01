@@ -1,5 +1,5 @@
 import { PartsError } from '../../src/errors.ts';
-import { coreGridTransform, cropCoreGrid, growMask, isCoreGridTransform, prepareCoreGrid } from '../../src/plate.ts';
+import { coreGridTransform, cropCoreGrid, growMask, isCoreGridTransform, maskImage, pasteInside, prepareCoreGrid } from '../../src/plate.ts';
 import { newRaster } from '../../src/raster/types.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -91,6 +91,16 @@ function runComfySuite(
   const growBytes = grown.inside.join('');
   say('CY1849_GROW_MASK', growBytes === '00011000110001100000', `got ${growBytes}`,
     'The right-edge seed fills the six pixels in its clipped square. Every other pixel stays clear, including the left-edge byte with value 255.');
+  const maskPixels = maskImage({ width: 4, height: 1, inside: Uint8Array.of(0, 1, 2, 255) }).data.join(',');
+  say('CY_MASK_IMAGE_EXACT_BINARY_OPAQUE_1870PIXELS', maskPixels === '0,0,0,255,255,255,255,255,0,0,0,255,0,0,0,255',
+    `got ${maskPixels}`, 'Only mask byte 1 makes a white pixel. Zero and the planted nonbinary bytes are black, with opaque alpha everywhere.');
+  const painting = newRaster(3, 1);
+  painting.data.set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const patch = newRaster(3, 1);
+  patch.data.set([31, 41, 51, 61, 71, 81, 91, 101, 111, 121, 131, 141]);
+  const pasted = pasteInside(painting, patch, { width: 3, height: 1, inside: Uint8Array.of(1, 255, 1) }).data.join(',');
+  say('CY_PASTE_INSIDE_OPAQUE_WITH_SOURCE_RGB_1870PIXELS', pasted === '31,41,51,255,5,6,7,8,111,121,131,255',
+    `got ${pasted}`, 'Two selected pixels get their own distinct RGB and opaque alpha. The planted nonbinary mask byte retains the painting RGBA.');
   const grid = coreGridTransform(3, 5);
   const inheritedPad = Object.setPrototypeOf([, 0], [0]);
   const rejected = (run: () => unknown): boolean => {

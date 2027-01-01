@@ -269,6 +269,9 @@ export function draftTrees(input: TreeInput, r: ClothRecipe): TreeChain[] {
   const baseRows = linkRows(input.rootY, input.tipY, r.links, ratio);
   const at = r.split === undefined ? r.links : r.split.at;
   const into = r.split === undefined ? 1 : r.split.into;
+  const ratioRule = `lengths in the ratio ${pyRound(ratio, 6)} last to first`;
+  const rowRuleFor = (pathRows: readonly number[], j: number): string =>
+    `link ${j}'s row: ${j === 0 ? 'the root row' : `the root row + ${pyRound((pathRows[j] - pathRows[0]) / (pathRows[r.links] - pathRows[0]), 4)} of the span to the tip row`} (${ratioRule})`;
   const out: TreeChain[] = [];
   const activeTrees: number[] = [];
   const trunkCols = new Map<number, TreeColumnTip | null>();
@@ -317,17 +320,17 @@ export function draftTrees(input: TreeInput, r: ClothRecipe): TreeChain[] {
     const xWith = (col: TreeColumnTip | null, y: number, f: number): number =>
       mass !== undefined ? (mass.xAt(y, f) ?? mass.fallbackX(f)) : ((col?.xAt ?? input.xAt)(y, f) ?? input.fallbackX(f));
     const ptWith = (col: TreeColumnTip | null, y: number, f: number): Point => [pyRound(xWith(col, y, f), 0), pyRound(y, 0)];
-    const rowRuleFor = (pathRows: readonly number[], j: number): string =>
-      `link ${j}'s row: ${j === 0 ? 'the root row' : `the root row + ${pyRound((pathRows[j] - pathRows[0]) / (pathRows[r.links] - pathRows[0]), 4)} of the span to the tip row`} (lengths in the ratio ${pyRound(ratio, 6)} last to first)`;
     const trunkLinks = Math.min(at, r.links);
     const trunkEdge = into === 1 && outerSide(k, 0);
+    const trunkAcross = `${pyRound(fc, 6)} of the way across ${frame}`;
+    const trunkCell = `(tree ${k} of ${n}, the centre of its cell)`;
     const trunk: TreeChain = {
       chain: `${input.prefix}${k}_`,
       parent: input.parent,
       points: [],
       tip: ptWith(trunkCol, rows[trunkLinks], fc),
       why: [],
-      tipWhy: `${trunkLinks === r.links ? 'the tip row' : `link ${trunkLinks}'s row, the fork`}, ${pyRound(fc, 6)} of the way across ${frame} (tree ${k} of ${n}, the centre of its cell)`,
+      tipWhy: `${trunkLinks === r.links ? 'the tip row' : `link ${trunkLinks}'s row, the fork`}, ${trunkAcross} ${trunkCell}`,
       tree: k,
       roles: [],
       depths: [],
@@ -335,7 +338,7 @@ export function draftTrees(input: TreeInput, r: ClothRecipe): TreeChain[] {
     };
     for (let j = 0; j < trunkLinks; j++) {
       trunk.points.push(ptWith(trunkCol, rows[j], fc));
-      trunk.why.push(`${rowRuleFor(rows, j)}, ${pyRound(fc, 6)} of the way across ${frame} in the 24-row band there (tree ${k} of ${n}, the centre of its cell)`);
+      trunk.why.push(`${rowRuleFor(rows, j)}, ${trunkAcross} in the 24-row band there ${trunkCell}`);
       trunk.roles.push(into === 1 ? (trunkEdge ? 'edge' : 'trunk') : 'trunk');
       trunk.depths.push(j);
       trunk.last.push(into === 1 && j === trunkLinks - 1);
@@ -347,13 +350,15 @@ export function draftTrees(input: TreeInput, r: ClothRecipe): TreeChain[] {
       const bCol = branchCols[b] ?? trunkCol;
       const bTipY = bCol?.tipY ?? trunkTipY;
       const bRows = bTipY === trunkTipY ? rows : linkRows(rootY, bTipY, r.links, ratio);
+      const branchAcross = `${pyRound(fb, 6)} of the way across ${frame}`;
+      const branchCell = `branch ${b} of ${into} of tree ${k}`;
       const ch: TreeChain = {
         chain: `${input.prefix}${k}${LETTERS[b]}_`,
         parent: `${trunk.chain}${trunkLinks - 1}`,
         points: [],
         tip: ptWith(bCol, bRows[r.links], fb),
         why: [],
-        tipWhy: `the tip row, ${pyRound(fb, 6)} of the way across ${frame} (branch ${b} of ${into} of tree ${k}, the centre of its share of the cell)`,
+        tipWhy: `the tip row, ${branchAcross} (${branchCell}, the centre of its share of the cell)`,
         tree: k,
         roles: [],
         depths: [],
@@ -362,7 +367,7 @@ export function draftTrees(input: TreeInput, r: ClothRecipe): TreeChain[] {
       const edge = r.split?.hold_tip === true && r.strength === undefined ? false : outerSide(k, b);
       for (let j = trunkLinks; j < r.links; j++) {
         ch.points.push(j === trunkLinks ? trunk.tip : ptWith(bCol, bRows[j], fb));
-        ch.why.push(j === trunkLinks ? `the fork: the trunk ${trunk.chain}'s tip` : `${rowRuleFor(bRows, j)}, ${pyRound(fb, 6)} of the way across ${frame} in the 24-row band there (branch ${b} of ${into} of tree ${k})`);
+        ch.why.push(j === trunkLinks ? `the fork: the trunk ${trunk.chain}'s tip` : `${rowRuleFor(bRows, j)}, ${branchAcross} in the 24-row band there (${branchCell})`);
         ch.roles.push(edge ? 'edge' : 'branch');
         ch.depths.push(j);
         ch.last.push(j === r.links - 1);

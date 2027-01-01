@@ -199,19 +199,19 @@ function entryEdits(
     edits.push({ path: [...path, i], value: undefined, label: `${section}["${k}"] removed`, ...mark(k) });
     work.splice(i, 1);
   }
-  const order = [...D.keys()];
-  for (const k of owned) {
-    if (work.includes(k)) continue;
-    let pos = work.length;
-    for (let j = order.indexOf(k) - 1; j >= 0; j--) {
-      const before = work.indexOf(order[j]);
-      if (before >= 0) {
-        pos = before + 1;
-        break;
-      }
+  // Walk draft order once. A retained name or a completed insertion anchors the next insertion.
+  // Removals only affect names absent from D, so the input index still identifies retained names here.
+  let predecessor: string | undefined;
+  for (const k of D.keys()) {
+    if (where.has(k)) {
+      predecessor = k;
+      continue;
     }
+    if (!recipes.has(k) && !returned.has(k)) continue;
+    const pos = predecessor === undefined ? work.length : work.indexOf(predecessor) + 1;
     edits.push({ path: [...path, pos], value: D.get(k), insert: true, label: `${section}["${k}"] inserted`, ...mark(k) });
     work.splice(pos, 0, k);
+    predecessor = k;
   }
   return edits;
 }

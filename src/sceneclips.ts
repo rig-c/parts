@@ -188,11 +188,24 @@ function sliderInputChannel(source: unknown, property: string): number | null {
   }
 }
 
+function indexSliderInputs(constraints: RigSpec['constraints']): Map<unknown, NonNullable<RigSpec['constraints']>> {
+  const byBone = new Map<unknown, NonNullable<RigSpec['constraints']>>();
+  for (const constraint of constraints ?? []) {
+    if (constraint.type !== 'slider') continue;
+    const bone = constraint.bone;
+    const sliders = byBone.get(bone);
+    if (sliders === undefined) byBone.set(bone, [constraint]);
+    else sliders.push(constraint);
+  }
+  return byBone;
+}
+
 /** Append timelines without changing existing idle payloads or character physics. */
 export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: SceneAnimations, pivots: readonly ScenePlacementPivot[] = []): SceneChannelAudit {
   const problems = placementTrackProblems(clips, pivots);
   const audit: SceneChannelAudit = { problems: [] };
   const animations = motion.animations as unknown as SceneAnimations;
+  let sliderInputs: ReturnType<typeof indexSliderInputs> | undefined;
   for (const [name, clip] of Object.entries(clips)) {
     const existing = Object.hasOwn(animations, name) ? animations[name] : undefined;
     if (existing !== undefined && name !== 'idle') {
@@ -212,8 +225,8 @@ export function mergeSceneAnimations(rig: RigSpec, motion: MotionSpec, clips: Sc
         continue;
       }
       const targets = trackFamily(track) === 'bone' ? trackTargets(track, motion.groups) : [];
-      for (const bone of targets) for (const slider of rig.constraints ?? []) {
-        if (slider.type !== 'slider' || slider.bone !== bone) continue;
+      for (const bone of targets) for (const slider of (sliderInputs ??= indexSliderInputs(rig.constraints)).get(bone) ?? []) {
+        if (slider.bone !== bone) continue;
         const channel = sliderInputChannel(slider.property, track.property);
         if (channel === null) continue;
         const from = slider.from === undefined ? 0 : slider.from, max = slider.max;

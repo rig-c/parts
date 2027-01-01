@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { PNG_SIGNATURE, pngChunk } from '@rig-c/core/plate';
 import type { writeCheckRig as originalWriteCheckRig } from '../../fixtures/checkrig.ts';
-import { type AnimFrame, chunkTypes, encodeApng, encodeIndexedApng } from '../../src/apng.ts';
+import { type AnimFrame, chunkTypes, deflateScanlines, encodeApng, encodeIndexedApng } from '../../src/apng.ts';
 import { loopCheckLine, loopStage } from '../../src/build.ts';
 import { readFrameSet } from '../../src/check.ts';
 import { encodeGif } from '../../src/gif.ts';
@@ -621,6 +621,20 @@ function runLoopSuite(
       asWritten.ok && samePixels && !stored.ok,
       `encoder: ${asWritten.line} -> ${asWritten.ok ? 'accepted' : 'refused'}; planted, the same frames stored by the runtime's zlib (pixels ${samePixels ? 'equal' : 'DIFFER'}): ${stored.line} -> ${stored.ok ? 'accepted' : 'refused'}; 274 and ${pinnedSha} required`,
       "issue #1747: frame data deflated by the runtime's own zlib changes with a Bun release while every pixel stays the same",
+    );
+
+    const scanlines = new Uint8Array([1, 0, 1, 1, 1, 1]);
+    const chosenFilters = inflateSync(deflateScanlines(2, 3, 1, scanlines, true));
+    const expectedFilters = Buffer.from([0, 1, 0, 1, 1, 0, 2, 0, 0]);
+    // Both plants encode the same pixels with a different filter choice.
+    const earlyStop = Buffer.from([0, 1, 0, 1, 1, 0, 1, 1, 0]);
+    const lateTie = Buffer.from([0, 1, 0, 1, 1, 0, 4, 0, 0]);
+    const filtersMatch = (raw: Uint8Array): boolean => expectedFilters.equals(raw);
+    say(
+      'LP14_ADAPTIVE_PNG_FILTERING_KEEPS_THE_FIRST_ZERO_SCORE_AND_STILL_SEARCHES_AT_SCORE_ONE',
+      filtersMatch(chosenFilters) && !filtersMatch(earlyStop) && !filtersMatch(lateTie),
+      `scanlines [${chosenFilters.join(',')}]; premature stop [${earlyStop.join(',')}]; late tie [${lateTie.join(',')}]`,
+      'on the repeated row, Up improves on Sub at score one and stays selected when Paeth ties it at zero',
     );
 
     const edge = newRaster(8, 4);

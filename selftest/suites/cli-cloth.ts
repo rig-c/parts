@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CLOTH_PARTS, CLOTH_RIG, clothRecipe } from '../../fixtures/cloth.ts';
-import { writtenClothConfig } from '../../src/clothconfig.ts';
+import { clothConfigEdits, writtenClothConfig } from '../../src/clothconfig.ts';
 import { PartsError } from '../../src/errors.ts';
-import { propose, proposalAssemble, DEFAULT_GRID_RULE } from '../../src/propose.ts';
+import { propose, proposalAssemble, DEFAULT_GRID_RULE, type Proposal } from '../../src/propose.ts';
 import { jsonValueSpan } from '../../src/meshdraft.ts';
 import { canonJson, readPartSet, runCli, temp, writeProposeFixture } from '../../selftest.ts';
 import { runEntrySpliceCases } from './cli-cloth-splice.ts';
@@ -192,9 +192,26 @@ function runWriteConfigCases(say: (name: string, ok: boolean, detail: string, wh
     'issue #537 bars 2 and 3 (and #1793): with --cloth the flag draws its meaning from the recipe and writes a new file; without it #356 requires an existing config, duplicate keys stop at readConfigBytes with CONFIG_KEY_UNIQUE before parsing drops an earlier value, direct writtenClothConfig still refuses a splice that would not parse to the intended config by the key that moved, and a recipe that drafts nothing and the existing cloth refusals stop the run before anything is written',
   );
   runEntrySpliceCases(say, dir);
+  runEntryAnchorCase1876(say);
   runWriteConfigFromCases(say, dir, painting);
   runDroppedRecipeCases(say, dir, painting);
   // CL213/CL214/CL215/CL224 execute once in chain's authoring feature child.
   // Keeping this second call would repeat the same full sample build in another shard.
 
+}
+
+function runEntryAnchorCase1876(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const bone = (name: string): Proposal['bones'][number] => ({ name, parent: 'root', at: [0, 0] });
+  const proposal = (names: string[]): Proposal => ({
+    bones: names.map(bone), meshes: {}, regions: {}, motion: { duration: 1, tracks: [] }, proposed_rig_scale: 1, notes: [],
+  });
+  const plain = proposal(['anchor', 'absent', 'tail', 'removed']);
+  const drafted = proposal(['first', 'anchor', 'absent', 'next', 'following', 'tail', 'last']);
+  const input = { bones: ['tail', 'anchor', 'hand', 'anchor', 'removed'].map(bone) };
+  const edits = clothConfigEdits(drafted, plain, input);
+  const actual = edits.map((edit) => [edit.path[1], edit.label]);
+  const expected = [[4, 'bones["removed"] removed'], [4, 'bones["first"] inserted'], [2, 'bones["next"] inserted'],
+    [3, 'bones["following"] inserted'], [1, 'bones["last"] inserted']];
+  say('CL1876_ARRAY_INSERTIONS_USE_THE_NEAREST_PRESENT_DRAFT_PREDECESSOR', JSON.stringify(actual) === JSON.stringify(expected),
+    JSON.stringify(actual), 'issue #1876: insertion uses the first surviving occurrence of the nearest earlier present draft name, including an earlier insertion, and appends when no anchor exists');
 }

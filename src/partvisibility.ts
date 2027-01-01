@@ -319,7 +319,7 @@ export class PartVisibility {
         front: front.name, source_layers: [], overlap_px: 0, inverted_px: 0, agreeing_px: 0, unordered_px: 0,
         undecided_px: { 'partial-top': 0, 'depth-tie': 0, 'mixed-source-states': 0 }, unrecorded_px: 0,
       };
-      const layers = new Set<string>();
+      let invertedMaterials: Set<Material> | undefined;
       const bd = this.images.get(back.image)?.direct, fd = this.images.get(front.image)?.direct;
       const native = bd !== undefined && fd !== undefined && bd.registration === fd.registration
         ? { back: bd, front: fd, counts: { overlap_px: 0, inverted_px: 0 } } : undefined;
@@ -334,14 +334,19 @@ export class PartVisibility {
         if (((bs | fs) & UNRECORDED) !== 0) row.unrecorded_px++;
         else if (bs === VISIBLE && fs === OCCLUDED) {
           row.inverted_px++;
-          for (const layer of [...bm.layers, ...fm.layers]) layers.add(layer);
+          (invertedMaterials ??= new Set()).add(bm);
+          invertedMaterials.add(fm);
         } else if (bs === OCCLUDED && fs === VISIBLE) row.agreeing_px++;
         else if (decided(bs) && decided(fs)) row.unordered_px++;
         else if (bs === PARTIAL_TOP && fs === PARTIAL_TOP) row.undecided_px['partial-top']++;
         else if (bs === DEPTH_TIE && fs === DEPTH_TIE) row.undecided_px['depth-tie']++;
         else row.undecided_px['mixed-source-states']++;
       }
-      row.source_layers = [...layers].sort();
+      if (invertedMaterials !== undefined) {
+        const layers = new Set<string>();
+        for (const material of invertedMaterials) for (const layer of material.layers) layers.add(layer);
+        row.source_layers = [...layers].sort();
+      }
       if (native !== undefined && native.counts.overlap_px > 0) row.native_samples = native.counts;
       return row.overlap_px === 0 ? [] : [row];
     }));

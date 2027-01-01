@@ -145,14 +145,14 @@ export function supportReport(
     const edge = (a: number, b: number, x: number, y: number, dx: number, dy: number): void => {
       if (B.mask.data[a] === 0 || B.mask.data[b] !== 0 || F.mask.data[a] !== 0 || F.mask.data[b] === 0 || domain.mask.data[a] === 0 || domain.mask.data[b] === 0) return;
       length++;
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y);
-      x1 = Math.max(x1, x + dx); y1 = Math.max(y1, y + dy);
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + dx); y1 = Math.max(y1, y + dy);
     };
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      const p = y * width + x;
-      if (domain.mask.data[p] !== 0 && F.mask.data[p] !== 0 && B.mask.data[p] === 0) area++;
-      if (x + 1 < width) { edge(p, p + 1, x + 1, y, 0, 1); edge(p + 1, p, x + 1, y, 0, 1); }
-      if (y + 1 < height) { edge(p, p + width, x, y + 1, 1, 0); edge(p + width, p, x, y + 1, 1, 0); }
+    const { left, top, right, bottom } = bounds[front]; // Right/down edges can start before the front box.
+    for (let y = Math.max(0, top - 1); y < bottom; y++) for (let x = Math.max(0, left - 1); x < right; x++) {
+      const p = y * width + x, here = F.mask.data[p];
+      if (here !== 0 && domain.mask.data[p] !== 0 && B.mask.data[p] === 0) area++;
+      if (x + 1 < width && here !== F.mask.data[p + 1]) { edge(p, p + 1, x + 1, y, 0, 1); edge(p + 1, p, x + 1, y, 0, 1); }
+      if (y + 1 < height && here !== F.mask.data[p + width]) { edge(p, p + width, x, y + 1, 1, 0); edge(p + width, p, x, y + 1, 1, 0); }
     }
     pairs.push({ ...checkRow('PART_SUPPORT_REPORT.pairs', 'pair', length > 0, [F.name, B.name]), front: F.name, back: B.name, status: 'measured', boundary_length_px: length,
       box: length === 0 ? null : [x0, y0, x1 - x0, y1 - y0], continuation_candidate_area_px: area });
