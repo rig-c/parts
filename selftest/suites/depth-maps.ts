@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { writeProposeFixture as writeFixture } from '../../fixtures/propose.ts';
-import { parseDepthRecipe } from '../../src/depthworkflow.ts';
+import { applyDepth, parseDepthRecipe, prepareDepth } from '../../src/depthworkflow.ts';
 import { PartsError } from '../../src/errors.ts';
 import { readParts } from '../../src/parts.ts';
 import { readPng } from '../../src/raster/index.ts';
@@ -229,6 +229,70 @@ function runDepthArrayChecks(
     existing.status === 1 && failLine(existing.out, 'DEPTH_OUTPUT_EMPTY:') !== null && unchanged && receiptAbsent,
     `exit ${existing.status}; unchanged ${unchanged}; receipt absent ${receiptAbsent}; ${existing.out.trim()}`,
     'A valid conversion targeting an existing map preserves its exact bytes and leaves no binding receipt.');
+
+  runDepthWorkflowBoundaryChecks(dir, say, { parts: source, config: recipe, rigConfig: rig, manifest: join(prepared, 'manifest.json') }, input);
+}
+
+function runDepthWorkflowBoundaryChecks(
+  dir: string, say: FixtureCaseReporter,
+  args: { parts: string; config: string; rigConfig: string; manifest: string }, input: string,
+): void {
+  const refusal = (run: () => unknown): string => {
+    try { run(); }
+    catch (error) { return error instanceof PartsError ? error.problems.map(p => p.code).join(',') : String(error); }
+    return 'accepted';
+  };
+  const prepare = (out: string, config = args.config) => prepareDepth({ parts: args.parts, config, out });
+  const apply = (out: string) => applyDepth({ ...args, out }, () => {});
+  const original = readFileSync(input);
+  const fresh = join(dir, 'fresh-prepared'), overflow = join(dir, 'prepare-overflow.json'), tooLarge = join(dir, 'oversize');
+  const recipe = parseDepthRecipe(JSON.parse(readFileSync(args.config, 'utf8')));
+  writeFileSync(overflow, JSON.stringify({ ...recipe, prepare: { ...recipe.prepare, paddingFraction: Number.MAX_VALUE } }));
+  const freshResult = refusal(() => prepare(fresh)), overflowResult = refusal(() => prepare(tooLarge, overflow));
+  say('DMP1855_01_UNREPRESENTABLE_PREPARED_RASTER',
+    freshResult === 'accepted' && readFileSync(join(fresh, 'face.png')).equals(original) &&
+      overflowResult === 'DEPTH_RECIPE_NUMBER' && !existsSync(tooLarge),
+    `${freshResult}; ${overflowResult}`, 'Finite authored padding overflows the padded grid. A representable grid emits the original pixels.');
+
+  const target = join(dir, 'empty-target'), validLink = join(dir, 'working-link');
+  const missingTarget = join(dir, 'missing-target'), dangling = join(dir, 'dangling-link');
+  mkdirSync(target);
+  symlinkSync(target, validLink, 'dir');
+  symlinkSync(missingTarget, dangling, 'dir');
+  const linked = refusal(() => prepare(validLink));
+  const broken = refusal(() => prepare(dangling));
+  const fileAncestor = refusal(() => prepare(join(args.config, 'nested')));
+  say('DMP1855_02_UNUSABLE_OUTPUT_PATH_COMPONENT',
+    linked === 'accepted' && existsSync(join(target, 'manifest.json')) && broken === 'DEPTH_OUTPUT_EMPTY' &&
+      fileAncestor === 'DEPTH_OUTPUT_EMPTY' && lstatSync(dangling).isSymbolicLink() && !existsSync(missingTarget),
+    `${linked}; ${broken}; ${fileAncestor}`, 'An empty directory reached through a link works. A dangling link and a file ancestor refuse before writing.');
+
+  const backup = input + '.original', blocked = join(dir, 'prepared-directory-blocked');
+  renameSync(input, backup);
+  let directoryResult: string;
+  try {
+    mkdirSync(input);
+    directoryResult = refusal(() => apply(blocked));
+  } finally {
+    rmSync(input, { recursive: true, force: true });
+    renameSync(backup, input);
+  }
+  const restored = join(dir, 'prepared-file-restored'), restoredResult = refusal(() => apply(restored));
+  say('DMP1855_03_PREPARED_INPUT_MUST_BE_FILE',
+    directoryResult === 'DEPTH_INPUT_BINDING' && !existsSync(blocked) && restoredResult === 'accepted' &&
+      readFileSync(input).equals(original) && existsSync(join(restored, 'parts', 'face_depth.png')),
+    `${directoryResult}; ${restoredResult}`, 'Replacing the prepared PNG with a directory refuses by name. Restoring the exact bytes permits apply.');
+
+  const sentinel = Buffer.from('auxiliary asset bytes\n');
+  const auxiliary = join('parts', 'diagnostic.bin'), sheet = join('parts', 'face_depth.png');
+  writeFileSync(join(args.parts, auxiliary), sentinel);
+  const retained = join(dir, 'depth-retaining-auxiliary'), retainedResult = refusal(() => apply(retained));
+  writeFileSync(join(args.parts, sheet), sentinel);
+  const collision = join(dir, 'depth-sheet-collision'), collisionResult = refusal(() => apply(collision));
+  say('DMP1855_04_GENERATED_SHEET_DOES_NOT_OVERWRITE_RETAINED_FILE',
+    retainedResult === 'accepted' && readFileSync(join(retained, auxiliary)).equals(sentinel) &&
+      collisionResult === 'DEPTH_GROUP_BINDING' && !existsSync(collision) && readFileSync(join(args.parts, sheet)).equals(sentinel),
+    `${retainedResult}; ${collisionResult}`, 'A distinct auxiliary path is copied byte-for-byte. A generated sheet cannot take its path from a retained file.');
 }
 
 function runDepthMapSuite(runCli: RunCli, failLine: FailLine, writeProposeFixture: typeof writeFixture): number {

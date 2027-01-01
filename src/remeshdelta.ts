@@ -39,13 +39,21 @@
  * in-circle test are exact (`src/contour.ts`). A vertex the delta neither moves nor removes keeps its uv pair and its
  * weight entries byte for byte; only its index may change, since the hull loop is written first.
  */
-import { contourTopologyProblems, delaunayViolations, GRID, inCircle } from './contour.ts';
-import { type BoneTransform, cropToSpineY, toBoneLocal } from './coords.ts';
+import { inspect } from 'node:util';
+import type { BoneTransform } from './coords.ts';
 import type { Problem } from './errors.ts';
-import { type MeshAttachment, OFFSET_PLACES, PAD, roundShares, type WeightEntry } from './rig.ts';
+import { type MeshAttachment, OFFSET_PLACES, PAD, roundShares } from './rig.ts';
 import { pyRound } from './round.ts';
-import type { Influence } from './weights.ts';
-import type { MeshEditActValue, MeshEditDocument, Vec } from './remeshdelta-document.ts';
+import { OpRefused } from './remeshdelta-common.ts';
+import { constrainEdge, releaseEdge } from './remeshdelta-constraints.ts';
+import { isVec } from './remeshdelta-document-fields.ts';
+import { meshEditOpProblems } from './remeshdelta-document-ops.ts';
+import { MESH_EDIT_MAX_OPS, type MeshEditActValue, type MeshEditDocument, type Vec } from './remeshdelta-document.ts';
+import { createReplayMesh } from './remeshdelta-mesh.ts';
+import { placementOps } from './remeshdelta-placement.ts';
+import { removeVertex } from './remeshdelta-remove.ts';
+import { finishReplay } from './remeshdelta-result.ts';
+import { createReplayVertices, vertexPartPosition } from './remeshdelta-vertices.ts';
 
 export {
   isSha256, MESH_EDIT_BASIS, MESH_EDIT_MAX_OPS, MESH_EDIT_SCHEMA, meshEditActProblems, readMeshEdit,
@@ -106,18 +114,6 @@ const placed6 = (v: number): number => {
   const r = pyRound(v, OFFSET_PLACES);
   return r === 0 ? 0 : r;
 };
-const ekey = (a: number, b: number): string => (a < b ? `${a}:${b}` : `${b}:${a}`);
-
-/** Thrown inside the replay; caught once by {@link applyMeshEdit} and turned into its problem. */
-class OpRefused extends Error {
-  constructor(
-    readonly code: string,
-    readonly at: string,
-    readonly why: string,
-  ) {
-    super(why);
-  }
-}
 
 /**
  * The source checks a document is held to before any op is replayed: it names this part's attachment in the default
@@ -142,7 +138,6 @@ export function deltaSourceProblems(doc: Pick<MeshEditDocument, 'source' | 'slot
 }
 
 const partOrigin = ([x, y]: Vec): Vec => [x - PAD, y - PAD];
-const vertexPartPosition = (att: MeshAttachment, i: number): Vec => [att.uvs[2 * i] * att.width, att.uvs[2 * i + 1] * att.height];
 
 /** Name the first position that misses, even when an independent count check has already found a difference. */
 export function meshEditPositionProblems(input: Pick<DeltaInput, 'attachment' | 'box'>, positions: readonly Vec[], object: string): Problem[] {
@@ -176,446 +171,39 @@ export function meshEditPositionProblems(input: Pick<DeltaInput, 'attachment' | 
  * state) or the new attachment.
  */
 export function applyMeshEdit(input: DeltaInput, doc: MeshEditDocument | MeshEditActValue, object: string, plant: DeltaPlant = {}): DeltaResult | Problem[] {
-  const att = input.attachment;
-  const { width: w, height: h } = att;
-  const [ox, oy] = partOrigin(input.box);
-  const CX = input.rigSize[0] / 2;
-  const H = input.rigSize[1];
-  const V0 = att.uvs.length / 2;
-  // Exact positions (part px) and their grid snaps, by id; the uv and weights to write, by id.
-  const PX: number[] = [];
-  const PY: number[] = [];
-  const X: number[] = [];
-  const Y: number[] = [];
-  const uv: Vec[] = [];
-  const wt: WeightEntry[][] = [];
-  const live: boolean[] = [];
-  const moved = new Set<number>();
-  const added = new Set<number>();
-  const removed = new Set<number>();
-  const snap = (v: number): number => Math.round(v * GRID);
-  const setPos = (id: number, x: number, y: number): void => {
-    PX[id] = x;
-    PY[id] = y;
-    X[id] = snap(x);
-    Y[id] = snap(y);
-  };
-  const bind = (shares: ReadonlyArray<{ bone: string; weight: number }>, x: number, y: number): WeightEntry[] =>
-    shares.map(({ bone, weight }) => {
-      const m = input.world.get(bone);
-      if (m === undefined) throw new OpRefused('REMESH_DELTA_SOURCE', `${input.part}'s weights`, `name bone "${bone}", which rig.json does not declare`);
-      const [bx, by] = toBoneLocal(m, ox + x - CX, cropToSpineY(oy + y, H));
-      return { bone, x: placed6(bx), y: placed6(by), weight };
-    });
-  const problems: Problem[] = [];
-  for (let i = 0; i < V0; i++) {
-    const [x, y] = vertexPartPosition(att, i);
-    setPos(i, x, y);
-    uv.push([att.uvs[2 * i], att.uvs[2 * i + 1]]);
-    wt.push(att.weights[i]);
-    live.push(true);
+  const { part, attachment: att } = input;
+  if (!isVec(input.box)) {
+    return [{ code: 'REMESH_DELTA_SOURCE', object: `parts.json part "${part}"`, detail: 'requires a pair of finite box coordinates' }];
   }
-  // The part's origin is read, not trusted: every input binding must be what its uv states at (ox, oy).
+  const ops = doc.ops;
+  if (!Array.isArray(ops) || ops.length > MESH_EDIT_MAX_OPS) {
+    return [{ code: 'REMESH_DELTA_OPS', object: `${object} ops`, detail: `requires an array of at most ${MESH_EDIT_MAX_OPS} ops` }];
+  }
+  let opIndex: number | undefined;
   try {
-    for (let i = 0; i < V0 && problems.length === 0; i++) {
-      const again = bind(att.weights[i], PX[i], PY[i]);
-      const off = again.findIndex((e, k) => Math.abs(e.x - att.weights[i][k].x) > FROM_TOLERANCE_PX || Math.abs(e.y - att.weights[i][k].y) > FROM_TOLERANCE_PX);
-      if (off >= 0) {
-        const e = att.weights[i][off];
-        problems.push({ code: 'REMESH_DELTA_SOURCE', object: `rig.json skins.default.${input.part}.${input.part} vertex ${i}`, detail: `binds to "${e.bone}" at (${e.x}, ${e.y}); its uv at the part's origin (${ox}, ${oy}) binds at (${again[off].x}, ${again[off].y}) — the input's placement is not the one parts.json states, so no position the delta names can be bound` });
+    const vertices = createReplayVertices(input, partOrigin(input.box), FROM_TOLERANCE_PX, placed6, roundShares);
+    const mesh = createReplayMesh(att.triangles, att.hull, vertices.X, vertices.Y, vertices.object);
+    const before = mesh.violations();
+    const { move, add } = placementOps(mesh, vertices, plant.skipBind === true);
+    for (let i = 0; i < ops.length; i++) {
+      opIndex = i;
+      const op = Object.hasOwn(ops, i) ? ops[i] : undefined;
+      const at = `${object} ops[${i}]`;
+      const problems = meshEditOpProblems(op, at, false, value => inspect(value, { depth: 1, breakLength: Infinity, customInspect: false }));
+      if (problems.length > 0 || op === undefined) return problems;
+      switch (op.op) {
+        case 'move': move(op); break;
+        case 'add': add(op); break;
+        case 'remove': removeVertex(mesh, vertices, op.v); break;
+        case 'edge': constrainEdge(mesh, vertices, op.a, op.b); break;
+        case 'unedge': releaseEdge(mesh, vertices, op.a, op.b); break;
       }
     }
+    opIndex = undefined;
+    return finishReplay(part, att, mesh, vertices, before, ops.length, plant);
   } catch (err) {
     if (!(err instanceof OpRefused)) throw err;
-    problems.push({ code: err.code, object: err.at, detail: err.why });
+    if (opIndex === undefined) return [{ code: err.code, object: err.at, detail: err.why }];
+    return [{ code: err.code, object: err.at === '' ? `${object} ops[${opIndex}]` : err.at, detail: `${JSON.stringify(ops[opIndex])} ${err.why}` }];
   }
-  if (problems.length > 0) return problems;
-
-  // Triangles in the replay's winding: orient > 0 in y-down grid units. The input's winding is measured and kept.
-  const orient = (a: number, b: number, c: number): number => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
-  let sign = 0;
-  for (let t = 0; t < att.triangles.length; t += 3) {
-    const s = Math.sign(orient(att.triangles[t], att.triangles[t + 1], att.triangles[t + 2]));
-    if (s === 0 || (sign !== 0 && s !== sign)) {
-      return [{ code: 'REMESH_DELTA_TOPOLOGY', object: `rig.json skins.default.${input.part}.${input.part} triangle ${t / 3}`, detail: s === 0 ? 'has zero area in the input; the replay needs every input triangle wound one way' : 'is wound against the triangles before it in the input; the replay needs every input triangle wound one way' }];
-    }
-    sign = s;
-  }
-  const tris: Array<[number, number, number] | null> = [];
-  const owner = new Map<string, number>();
-  const dkey = (a: number, b: number): string => `${a},${b}`;
-  const link = (t: number): void => {
-    const r = tris[t] as [number, number, number];
-    owner.set(dkey(r[0], r[1]), t);
-    owner.set(dkey(r[1], r[2]), t);
-    owner.set(dkey(r[2], r[0]), t);
-  };
-  const unlink = (t: number): void => {
-    const r = tris[t];
-    if (r === null || r === undefined) return;
-    // a key the triangle no longer owns (a flip's partner took it first) is left to its owner.
-    for (const k of [dkey(r[0], r[1]), dkey(r[1], r[2]), dkey(r[2], r[0])]) if (owner.get(k) === t) owner.delete(k);
-  };
-  const setTri = (t: number, a: number, b: number, c: number): void => {
-    unlink(t);
-    tris[t] = [a, b, c];
-    link(t);
-  };
-  for (let t = 0; t < att.triangles.length; t += 3) {
-    const [a, b, c] = [att.triangles[t], att.triangles[t + 1], att.triangles[t + 2]];
-    if (sign > 0) setTri(t / 3, a, b, c);
-    else setTri(t / 3, a, c, b);
-  }
-  const freeSlots: number[] = [];
-  const newTri = (a: number, b: number, c: number): number => {
-    const t = freeSlots.length > 0 ? (freeSlots.shift() as number) : tris.length;
-    setTri(t, a, b, c);
-    return t;
-  };
-  const dropTri = (t: number): void => {
-    unlink(t);
-    tris[t] = null;
-    freeSlots.push(t);
-    freeSlots.sort((p, q) => p - q);
-  };
-  const third = (t: number, a: number, b: number): number => {
-    const r = tris[t] as [number, number, number];
-    return r.find((x) => x !== a && x !== b) as number;
-  };
-  const hull: number[] = Array.from({ length: att.hull }, (_, i) => i);
-  const constrained = new Set<string>();
-  const isEdge = (a: number, b: number): boolean => owner.has(dkey(a, b)) || owner.has(dkey(b, a));
-  const isHullEdge = (a: number, b: number): boolean => isEdge(a, b) && (!owner.has(dkey(a, b)) || !owner.has(dkey(b, a)));
-  const starOf = (v: number): number[] => tris.flatMap((r, t) => (r !== null && r.includes(v) ? [t] : []));
-  const violations = (): number => {
-    const n = (r: readonly number[]): Vec[] => r.map((id) => [X[id] / GRID, Y[id] / GRID] as Vec);
-    const ids = X.map((_, i) => i);
-    const flat = tris.flatMap((r) => (r === null ? [] : r));
-    return delaunayViolations(n(ids), flat, [...constrained].map((k) => k.split(':').map(Number) as [number, number]));
-  };
-  const before = violations();
-
-  /** Lawson flips from the queued edges: an interior, unconstrained edge whose far vertex lies inside the circle is flipped. */
-  const legalize = (queue: Array<[number, number]>): void => {
-    let guard = 0;
-    while (queue.length > 0) {
-      if (++guard > 1_000_000) throw new Error('remeshdelta: edge flips did not settle');
-      const [a, b] = queue.pop() as [number, number];
-      if (constrained.has(ekey(a, b))) continue;
-      const t = owner.get(dkey(a, b));
-      const u = owner.get(dkey(b, a));
-      if (t === undefined || u === undefined) continue;
-      const c = third(t, a, b);
-      const d = third(u, b, a);
-      if (inCircle(X[a], Y[a], X[b], Y[b], X[c], Y[c], X[d], Y[d]) <= 0n) continue;
-      if (!(orient(a, d, c) > 0 && orient(b, c, d) > 0)) continue;
-      setTri(t, a, d, c);
-      setTri(u, b, c, d);
-      queue.push([a, d], [d, b], [b, c], [c, a]);
-    }
-  };
-  const edgesOf = (ts: readonly number[]): Array<[number, number]> =>
-    ts.flatMap((t) => {
-      const r = tris[t];
-      return r === null || r === undefined ? [] : ([[r[0], r[1]], [r[1], r[2]], [r[2], r[0]]] as Array<[number, number]>);
-    });
-  const liveCount = (): number => live.filter((x) => x).length;
-  const crop = (id: number): Vec => [PX[id] + ox, PY[id] + oy];
-  const inImage = (x: number, y: number): boolean => x >= 0 && x <= w && y >= 0 && y <= h;
-  const mustLive = (id: number, what: string): void => {
-    if (id >= live.length) throw new OpRefused('REMESH_DELTA_OP', '', `names ${what} ${id}, which is out of range (ids 0..${live.length - 1} exist at this op)`);
-    if (!live[id]) throw new OpRefused('REMESH_DELTA_OP', '', `names ${what} ${id}, which an earlier op removed`);
-  };
-  const blend = (parts: ReadonlyArray<readonly [number, number]>): Influence[] => {
-    const by = new Map<string, number>();
-    for (const [id, f] of parts) for (const e of wt[id]) by.set(e.bone, (by.get(e.bone) ?? 0) + e.weight * f);
-    const sum = [...by.values()].reduce((s, x) => s + x, 0);
-    return roundShares([...by].map(([bone, weight]) => ({ bone, weight: weight / sum })));
-  };
-  const addVertex = (x: number, y: number, shares: Influence[]): number => {
-    const id = live.length;
-    setPos(id, x, y);
-    live.push(true);
-    uv.push([pyRound(x / w, 6), pyRound(y / h, 6)]);
-    wt.push(bind(shares, x, y));
-    added.add(id);
-    return id;
-  };
-  /** The split of edge a–b at (x, y): its one or two triangles become two or four. */
-  const splitEdge = (a: number, b: number, x: number, y: number): void => {
-    const t = owner.get(dkey(a, b));
-    const u = owner.get(dkey(b, a));
-    const dx = PX[b] - PX[a];
-    const dy = PY[b] - PY[a];
-    const s = Math.min(1, Math.max(0, ((x - PX[a]) * dx + (y - PY[a]) * dy) / (dx * dx + dy * dy)));
-    const sx = snap(x);
-    const sy = snap(y);
-    const sides: Array<[number, number, number]> = [];
-    if (t !== undefined) sides.push([a, b, third(t, a, b)]);
-    if (u !== undefined) sides.push([b, a, third(u, b, a)]);
-    for (const [p, q, c] of sides) {
-      // the new point must be strictly inside the triangles' union on each side: (p, new, c) and (new, q, c) wound > 0.
-      const o1 = (sx - X[p]) * (Y[c] - Y[p]) - (sy - Y[p]) * (X[c] - X[p]);
-      const o2 = (X[q] - sx) * (Y[c] - sy) - (Y[q] - sy) * (X[c] - sx);
-      if (!(o1 > 0 && o2 > 0)) throw new OpRefused('REMESH_DELTA_OP', '', `puts the vertex at crop (${pyRound(x + ox, 4)}, ${pyRound(y + oy, 4)}), outside the triangles on edge ${a}-${b} (it would fold triangle ${p}, ${q}, ${c})`);
-    }
-    const id = addVertex(x, y, blend([[a, 1 - s], [b, s]]));
-    const made: number[] = [];
-    if (t !== undefined) {
-      const c = third(t, a, b);
-      setTri(t, a, id, c);
-      made.push(t, newTri(id, b, c));
-    }
-    if (u !== undefined) {
-      const d = third(u, b, a);
-      setTri(u, b, id, d);
-      made.push(u, newTri(id, a, d));
-    }
-    if (t === undefined || u === undefined) {
-      const ia = hull.indexOf(a);
-      const ib = hull.indexOf(b);
-      const n = hull.length;
-      if (ia < 0 || ib < 0 || ((ia + 1) % n !== ib && (ib + 1) % n !== ia)) throw new Error(`remeshdelta: boundary edge ${a}-${b} is not consecutive on the hull loop`);
-      const first = (ia + 1) % n === ib ? ia : ib;
-      hull.splice(first + 1, 0, id);
-    }
-    legalize(edgesOf(made));
-  };
-
-  const ops = doc.ops;
-  let constrainedCount = 0;
-  for (let i = 0; i < ops.length; i++) {
-    const op = ops[i];
-    try {
-      if (op.op === 'move') {
-        mustLive(op.v, 'vertex');
-        const [fx, fy] = crop(op.v);
-        if (Math.abs(fx - op.from[0]) > FROM_TOLERANCE_PX || Math.abs(fy - op.from[1]) > FROM_TOLERANCE_PX) {
-          throw new OpRefused('REMESH_DELTA_OP', '', `moves vertex ${op.v} from (${op.from[0]}, ${op.from[1]}); its live position is (${pyRound(fx, 4)}, ${pyRound(fy, 4)}) — from does not match within ${FROM_TOLERANCE_PX} px, so the delta was made over another mesh`);
-        }
-        const x = op.to[0] - ox;
-        const y = op.to[1] - oy;
-        if (!inImage(x, y)) throw new OpRefused('REMESH_DELTA_OP', '', `moves vertex ${op.v} to crop (${op.to[0]}, ${op.to[1]}), outside the part's image (crop ${ox}..${ox + w} x ${oy}..${oy + h}); the texture has no sample there`);
-        const keep: Vec = [PX[op.v], PY[op.v]];
-        const keepG: Vec = [X[op.v], Y[op.v]];
-        setPos(op.v, x, y);
-        const star = starOf(op.v);
-        const folded = star.find((t) => {
-          const r = tris[t] as [number, number, number];
-          return orient(r[0], r[1], r[2]) <= 0;
-        });
-        if (folded !== undefined) {
-          PX[op.v] = keep[0];
-          PY[op.v] = keep[1];
-          X[op.v] = keepG[0];
-          Y[op.v] = keepG[1];
-          throw new OpRefused('REMESH_DELTA_OP', '', `moves vertex ${op.v} across an edge of its own ring: triangle ${(tris[folded] as number[]).join(', ')} would fold; move it in smaller steps, or remove and add it`);
-        }
-        uv[op.v] = [pyRound(x / w, 6), pyRound(y / h, 6)];
-        if (plant.skipBind !== true) wt[op.v] = bind(wt[op.v], x, y);
-        moved.add(op.v);
-        legalize(edgesOf(star));
-      } else if (op.op === 'add') {
-        const x = op.at[0] - ox;
-        const y = op.at[1] - oy;
-        if (!inImage(x, y)) throw new OpRefused('REMESH_DELTA_OP', '', `adds a vertex at crop (${op.at[0]}, ${op.at[1]}), outside the part's image (crop ${ox}..${ox + w} x ${oy}..${oy + h}); the texture has no sample there`);
-        const sx = snap(x);
-        const sy = snap(y);
-        if (op.onEdge !== undefined) {
-          const [a, b] = op.onEdge;
-          mustLive(a, 'vertex');
-          mustLive(b, 'vertex');
-          if (a === b) throw new OpRefused('REMESH_DELTA_OP', '', `splits edge ${a}-${b}, which joins a vertex to itself`);
-          if (!isEdge(a, b)) throw new OpRefused('REMESH_DELTA_OP', '', `splits a missing edge ${a}-${b}: the producer's triangulation has no such edge at this op`);
-          splitEdge(a, b, x, y);
-        } else {
-          let placedIn = false;
-          for (let t = 0; t < tris.length && !placedIn; t++) {
-            const r = tris[t];
-            if (r === null) continue;
-            const [a, b, c] = r;
-            const ob = (p: number, q: number): number => (X[q] - X[p]) * (sy - Y[p]) - (Y[q] - Y[p]) * (sx - X[p]);
-            const o1 = ob(a, b);
-            const o2 = ob(b, c);
-            const o3 = ob(c, a);
-            if (o1 < 0 || o2 < 0 || o3 < 0) continue;
-            const zeros = [o1, o2, o3].filter((z) => z === 0).length;
-            if (zeros >= 2) {
-              const at = [a, b, c].find((id) => X[id] === sx && Y[id] === sy);
-              throw new OpRefused('REMESH_DELTA_OP', '', `adds a vertex at crop (${op.at[0]}, ${op.at[1]}), on vertex ${at ?? a}; distinct positions are required`);
-            }
-            placedIn = true;
-            if (zeros === 1) {
-              const [p, q] = o1 === 0 ? [a, b] : o2 === 0 ? [b, c] : [c, a];
-              splitEdge(p, q, x, y);
-              break;
-            }
-            const area = orient(a, b, c);
-            const id = addVertex(x, y, blend([[a, o2 / area], [b, o3 / area], [c, o1 / area]]));
-            setTri(t, a, b, id);
-            const t2 = newTri(b, c, id);
-            const t3 = newTri(c, a, id);
-            legalize(edgesOf([t, t2, t3]));
-          }
-          if (!placedIn) throw new OpRefused('REMESH_DELTA_OP', '', `adds a free vertex at crop (${op.at[0]}, ${op.at[1]}), outside every triangle of the mesh; a vertex outside the mesh is added on a hull edge (onEdge)`);
-        }
-      } else if (op.op === 'remove') {
-        const v = op.v;
-        mustLive(v, 'vertex');
-        const held = [...constrained].find((k) => k.split(':').map(Number).includes(v));
-        if (held !== undefined) throw new OpRefused('REMESH_DELTA_OP', '', `removes vertex ${v}, an end of constraint edge ${held.replace(':', '-')}; unedge it first`);
-        const onHull = hull.includes(v);
-        if (liveCount() - 1 < 3 || (onHull && hull.length - 1 < 3)) throw new OpRefused('REMESH_DELTA_OP', '', `removes vertex ${v}, which would leave ${onHull && hull.length - 1 < 3 ? `a hull of ${hull.length - 1}` : `${liveCount() - 1} vertices`}; at least 3 are required`);
-        const star = starOf(v);
-        const next = new Map<number, number>();
-        for (const t of star) {
-          const r = tris[t] as [number, number, number];
-          const k = r.indexOf(v);
-          next.set(r[(k + 1) % 3], r[(k + 2) % 3]);
-        }
-        const ys = new Set(next.values());
-        const starts = [...next.keys()].filter((x) => !ys.has(x));
-        const start = onHull ? starts[0] : (tris[star[0]] as number[])[((tris[star[0]] as number[]).indexOf(v) + 1) % 3];
-        if (start === undefined || (onHull && starts.length !== 1) || (!onHull && starts.length !== 0)) throw new OpRefused('REMESH_DELTA_OP', '', `removes vertex ${v}, whose ring is not one ${onHull ? 'open' : 'closed'} fan`);
-        const ring: number[] = [start];
-        for (let cur = start; next.has(cur); ) {
-          cur = next.get(cur) as number;
-          if (cur === start) break;
-          ring.push(cur);
-          if (ring.length > star.length + 1) throw new Error(`remeshdelta: the ring of vertex ${v} does not close`);
-        }
-        if (onHull) {
-          const n = hull.length;
-          const k = hull.indexOf(v);
-          if (ring[0] !== hull[(k + 1) % n] || ring[ring.length - 1] !== hull[(k - 1 + n) % n]) throw new OpRefused('REMESH_DELTA_OP', '', `removes hull vertex ${v}, whose fan does not run from one hull neighbour to the other`);
-        }
-        // ear clipping, exact: the polygon is wound > 0; the first ear in ring order is cut each time.
-        const poly = [...ring];
-        const made: Array<[number, number, number]> = [];
-        while (poly.length > 3) {
-          let cut = -1;
-          for (let j = 0; j < poly.length && cut < 0; j++) {
-            const p = poly[(j - 1 + poly.length) % poly.length];
-            const c = poly[j];
-            const q = poly[(j + 1) % poly.length];
-            if (orient(p, c, q) <= 0) continue;
-            const blocked = poly.some((r) => r !== p && r !== c && r !== q && orient(p, c, r) >= 0 && orient(c, q, r) >= 0 && orient(q, p, r) >= 0);
-            if (!blocked) cut = j;
-          }
-          if (cut < 0) throw new OpRefused('REMESH_DELTA_OP', '', `removes vertex ${v}, whose ring (${poly.join(', ')}) has no ear to clip: it cannot be triangulated without the vertex`);
-          made.push([poly[(cut - 1 + poly.length) % poly.length], poly[cut], poly[(cut + 1) % poly.length]]);
-          poly.splice(cut, 1);
-        }
-        if (poly.length === 3) {
-          if (orient(poly[0], poly[1], poly[2]) <= 0) throw new OpRefused('REMESH_DELTA_OP', '', `removes vertex ${v}, whose ring closes on a flat triangle (${poly.join(', ')})`);
-          made.push([poly[0], poly[1], poly[2]]);
-        }
-        for (const t of star) dropTri(t);
-        live[v] = false;
-        removed.add(v);
-        moved.delete(v);
-        if (onHull) hull.splice(hull.indexOf(v), 1);
-        const ts = made.map(([a, b, c]) => newTri(a, b, c));
-        legalize(edgesOf(ts));
-      } else if (op.op === 'edge') {
-        const { a, b } = op;
-        mustLive(a, 'vertex');
-        mustLive(b, 'vertex');
-        const key = ekey(a, b);
-        if (constrained.has(key)) throw new OpRefused('REMESH_DELTA_OP', '', `duplicates constraint edge ${a}-${b}`);
-        if (isHullEdge(a, b)) throw new OpRefused('REMESH_DELTA_OP', '', `constrains hull edge ${a}-${b}, which no flip ever removes`);
-        if (!isEdge(a, b)) {
-          const on = live.findIndex((l, k) => l && k !== a && k !== b && orient(a, b, k) === 0 && (X[k] - X[a]) * (X[b] - X[k]) + (Y[k] - Y[a]) * (Y[b] - Y[k]) > 0);
-          if (on >= 0) throw new OpRefused('REMESH_DELTA_OP', '', `constrains ${a}-${b}, whose segment runs through vertex ${on}; constrain ${a}-${on} and ${on}-${b}`);
-          const changed = new Set<number>();
-          let guard = 0;
-          for (;;) {
-            if (isEdge(a, b)) break;
-            if (++guard > 4 * tris.length + 16) throw new OpRefused('REMESH_DELTA_OP', '', `constrains ${a}-${b}, which edge flips could not recover`);
-            let crossing: { t: number; u: number; p: number; q: number } | null = null;
-            let flipped = false;
-            for (let t = 0; t < tris.length && !flipped; t++) {
-              const r = tris[t];
-              if (r === null) continue;
-              for (let k = 0; k < 3 && !flipped; k++) {
-                const p = r[k];
-                const q = r[(k + 1) % 3];
-                if (p === a || p === b || q === a || q === b) continue;
-                if (!(Math.sign(orient(a, b, p)) * Math.sign(orient(a, b, q)) < 0 && Math.sign(orient(p, q, a)) * Math.sign(orient(p, q, b)) < 0)) continue;
-                const u = owner.get(dkey(q, p));
-                if (u === undefined) throw new OpRefused('REMESH_DELTA_OP', '', `constrains ${a}-${b}, whose segment crosses hull edge ${p}-${q}: it would leave the mesh`);
-                if (constrained.has(ekey(p, q))) throw new OpRefused('REMESH_DELTA_OP', '', `constrains ${a}-${b}, whose segment crosses constraint edge ${p}-${q}`);
-                crossing ??= { t, u, p, q };
-                const c = third(t, p, q);
-                const d = third(u, q, p);
-                if (!(orient(p, d, c) > 0 && orient(q, c, d) > 0)) continue;
-                setTri(t, p, d, c);
-                setTri(u, q, c, d);
-                changed.add(t).add(u);
-                flipped = true;
-              }
-            }
-            if (!flipped) throw new OpRefused('REMESH_DELTA_OP', '', crossing === null ? `constrains ${a}-${b}, whose segment crosses no edge and is no edge: it runs outside the mesh` : `constrains ${a}-${b}: no edge it crosses can be flipped`);
-          }
-          constrained.add(key);
-          legalize(edgesOf([...changed]));
-        } else constrained.add(key);
-        constrainedCount++;
-      } else {
-        const { a, b } = op;
-        mustLive(a, 'vertex');
-        mustLive(b, 'vertex');
-        if (isHullEdge(a, b)) throw new OpRefused('REMESH_DELTA_OP', '', `unedges hull edge ${a}-${b}; the hull is the mesh's outline and is never removed`);
-        if (!constrained.has(ekey(a, b))) throw new OpRefused('REMESH_DELTA_OP', '', `unedges ${a}-${b}: unedge names an edge this delta did not constrain; the producer owns the triangulation`);
-        constrained.delete(ekey(a, b));
-        constrainedCount--;
-        legalize([[a, b]]);
-      }
-    } catch (err) {
-      if (!(err instanceof OpRefused)) throw err;
-      return [{ code: err.code, object: err.at === '' ? `${object} ops[${i}]` : err.at, detail: `${JSON.stringify(op)} ${err.why}` }];
-    }
-  }
-
-  // The output: the hull loop first, in order, then every other live vertex in id order.
-  const ids = X.map((_, i) => i).filter((i) => live[i]);
-  const order = plant.skipHullOrder === true ? ids : [...hull, ...ids.filter((i) => !hull.includes(i))];
-  const at = new Map(order.map((id, k) => [id, k]));
-  const triangles: number[] = [];
-  for (const r of tris) {
-    if (r === null) continue;
-    const [a, b, c] = r.map((id) => at.get(id) as number);
-    if (sign > 0) triangles.push(a, b, c);
-    else triangles.push(a, c, b);
-  }
-  const attachment: MeshAttachment = {
-    type: 'mesh',
-    image: att.image,
-    width: w,
-    height: h,
-    uvs: order.flatMap((id) => uv[id]),
-    triangles,
-    hull: hull.length,
-    weights: order.map((id) => wt[id]),
-  };
-  const after = violations();
-  if (plant.skipTopology !== true) {
-    const verts = order.map((id) => [X[id] / GRID, Y[id] / GRID] as Vec);
-    const topo = contourTopologyProblems(input.part, verts, triangles, hull.length);
-    const out: Problem[] = topo.map((p) => ({ code: 'REMESH_DELTA_TOPOLOGY', object: `the replayed ${input.part}`, detail: `${p.code}: ${p.detail}; the result is measured, not trusted, and nothing is written` }));
-    if (after > before) out.push({ code: 'REMESH_DELTA_TOPOLOGY', object: `the replayed ${input.part}`, detail: `has ${after} interior edge(s) not locally Delaunay (constraint edges not asked) where the input has ${before}; the replay may not add one, and nothing is written` });
-    if (out.length > 0) return out;
-  }
-  const untouched = X.map((_, i) => i).filter((i) => i < V0 && live[i] && !moved.has(i));
-  for (const id of untouched) {
-    if (JSON.stringify(uv[id]) !== JSON.stringify([att.uvs[2 * id], att.uvs[2 * id + 1]]) || JSON.stringify(wt[id]) !== JSON.stringify(att.weights[id])) throw new Error(`remeshdelta: untouched vertex ${id} changed`);
-  }
-  return {
-    attachment,
-    counts: { vertices: order.length, triangles: triangles.length / 3, hull: hull.length },
-    applied: { ops: ops.length, moved: moved.size, added: added.size, removed: removed.size, constrained: constrainedCount },
-    untouched,
-    delaunay: { before, after },
-    index: ids.map((id) => [id, at.get(id) as number]),
-  };
 }
