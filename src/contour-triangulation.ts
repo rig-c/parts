@@ -213,10 +213,13 @@ export class Triangulation {
       const a = this.tri[3 * t];
       const b = this.tri[3 * t + 1];
       const c = this.tri[3 * t + 2];
+      // A negative side rejects the triangle. Keep zero for the edge split below.
       const o1 = this.orient(a, b, p);
+      if (o1 < 0) continue;
       const o2 = this.orient(b, c, p);
+      if (o2 < 0) continue;
       const o3 = this.orient(c, a, p);
-      if (o1 < 0 || o2 < 0 || o3 < 0) continue;
+      if (o3 < 0) continue;
       const zero = o1 === 0 ? [a, b, c] : o2 === 0 ? [b, c, a] : o3 === 0 ? [c, a, b] : null;
       if (zero === null) {
         this.set(t, a, b, p);
