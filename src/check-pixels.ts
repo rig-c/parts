@@ -327,14 +327,33 @@ export function seamEffectSelection(base: SeamSupport, selected: SeamSupport): S
   }
   const mask = new Uint8Array(n), cellReasons = new Uint8Array(n);
   const reasons: SeamEffects['reasons'] = { reference_changed: 0, posed_changed: 0, no_art_or_singleton: 0, unavailable: 0, inherited: 0 };
-  for (let q = 0; q < n; q++) {
-    const reason: keyof typeof reasons = base.unavailable !== undefined || selected.unavailable !== undefined ? 'unavailable'
-      : base.reference[q] !== selected.reference[q] ? 'reference_changed'
-      : base.posed[q] !== selected.posed[q] ? 'posed_changed'
-      : Math.min(base.referenceDepth[q], selected.referenceDepth[q]) < 2 ? 'no_art_or_singleton' : 'inherited';
-    reasons[reason]++;
-    cellReasons[q] = SEAM_EFFECT_REASONS.indexOf(reason);
-    if (reason !== 'inherited') mask[q] = 1;
+  // Resolve the audit codes once per grid. The first matching reason owns the cell.
+  if (base.unavailable !== undefined || selected.unavailable !== undefined) {
+    mask.fill(1);
+    cellReasons.fill(SEAM_EFFECT_REASONS.indexOf('unavailable'));
+    reasons.unavailable = n;
+  } else {
+    const reference = SEAM_EFFECT_REASONS.indexOf('reference_changed');
+    const posed = SEAM_EFFECT_REASONS.indexOf('posed_changed');
+    const singleton = SEAM_EFFECT_REASONS.indexOf('no_art_or_singleton');
+    const inherited = SEAM_EFFECT_REASONS.indexOf('inherited');
+    for (let q = 0; q < n; q++) {
+      if (base.reference[q] !== selected.reference[q]) {
+        reasons.reference_changed++;
+        cellReasons[q] = reference;
+      } else if (base.posed[q] !== selected.posed[q]) {
+        reasons.posed_changed++;
+        cellReasons[q] = posed;
+      } else if (base.referenceDepth[q] < 2 || selected.referenceDepth[q] < 2) {
+        reasons.no_art_or_singleton++;
+        cellReasons[q] = singleton;
+      } else {
+        reasons.inherited++;
+        cellReasons[q] = inherited;
+        continue;
+      }
+      mask[q] = 1;
+    }
   }
   const changes: SeamEffects['changes'] = [];
   const before = base.drawings ?? [], after = selected.drawings ?? [];
