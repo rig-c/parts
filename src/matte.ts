@@ -74,7 +74,14 @@ export function matteMask(raw: Raster, width: number, height: number, threshold:
   if (transform !== null) inside = inverseSeeThroughMask(inside, transform);
   if (!inside.some(v => v === 1)) fail('MATTE_EMPTY', 'mask.png', 'has no foreground pixel after threshold and inverse mapping; a nonempty model mask is required');
   const out = newRaster(width, height);
-  for (let p = 0; p < inside.length; p++) out.data.set([inside[p] * 255, inside[p] * 255, inside[p] * 255, 255], p * 4);
+  const pixels = out.data;
+  for (let p = 0, i = 0; p < inside.length; p++, i += 4) {
+    const gray = inside[p] * 255;
+    pixels[i] = gray;
+    pixels[i + 1] = gray;
+    pixels[i + 2] = gray;
+    pixels[i + 3] = 255;
+  }
   return out;
 }
 export function assertMatteOutFree(out: string): void {
