@@ -23,8 +23,10 @@ import { runPaintingExtensionChecks } from '../../tools/check_painting_extension
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
 import { assemble, paintedFigure, pixelOwners } from '../../src/assemble.ts';
 import { cropClippedLines } from '../../src/assemble-bodies.ts';
+import { PartVisibility } from '../../src/partvisibility.ts';
 import { serializeParts } from '../../src/parts.ts';
 import { newMask, newRaster, type Raster, RasterError } from '../../src/raster/index.ts';
+import { VISIBILITY_STATE } from '../../src/visibility.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
 import { runLimbCases } from './assemble-limbs.ts';
 import { artistControls, authorLayerControls } from './assemble-artist.ts';
@@ -294,6 +296,29 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runCropUnionControl(say);
     runPartVisibilityChecks(join(dir, 'part-visibility'), say);
     runSourceOverlapChecks(join(dir, 'source-overlaps'), say);
+    // #1877: collect both channels' layer names only from inverted pixels.
+    {
+      const tracker = new PartVisibility();
+      const back = newRaster(4, 1), front = newRaster(4, 1), color = newRaster(4, 1);
+      for (const image of [back, front, color]) image.data.fill(255);
+      const { visible, occluded } = VISIBILITY_STATE;
+      tracker.layer(back, 'z-rear', Uint8Array.of(visible, visible, occluded, visible));
+      tracker.layer(front, 'b-front', Uint8Array.of(occluded, occluded, visible, occluded));
+      tracker.layer(color, 'a-color', Uint8Array.of(visible, visible, occluded, visible));
+      tracker.copy(back, 1, color, 1, 'rgb');
+      front.data[15] = 8;
+      const parts = [{ name: 'rear', x: -2, y: 1, image: back }, { name: 'front', x: -2, y: 1, image: front }];
+      const inverted = tracker.overlaps(parts)[0]?.[0];
+      say('AS1877_01_INVERTED_PIXELS_REPORT_SORTED_UNIQUE_CONTRIBUTOR_LAYERS',
+        inverted?.front === 'front' && inverted.overlap_px === 3 && inverted.inverted_px === 2 &&
+          inverted.agreeing_px === 1 && inverted.source_layers.join(',') === 'a-color,b-front,z-rear',
+        JSON.stringify(inverted), 'Two inverted pixels repeat the front and rear layers. One also contributes colour from another layer.');
+      front.data[3] = front.data[7] = 8;
+      const agreeing = tracker.overlaps(parts)[0]?.[0];
+      say('AS1877_02_AGREEING_AND_ALPHA_CUTOFF_PIXELS_DO_NOT_REPORT_LAYERS',
+        agreeing?.overlap_px === 1 && agreeing.inverted_px === 0 && agreeing.agreeing_px === 1 && agreeing.source_layers.length === 0,
+        JSON.stringify(agreeing), 'Lowering the inverted pixels to the opacity threshold leaves the agreeing pixel and an empty layer list.');
+    }
     runPartsCheckChecks(join(dir, 'parts-check'), (name, ok, detail) => say(name, ok, detail, 'issue #1161: generated input-integrity reports, explicit quality holes and deterministic bindings'));
     runSourceCoverChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1158: direct projection-input cover, planted memberships, empty output and alternate inheritance'));
     writeAssembleFixture(dir);

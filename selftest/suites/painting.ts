@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CANVAS as PAINT_CANVAS, figureJoints as paintJoints, FIGURE as PAINT_FIGURE, keypointFile as paintKeypointFile, mutant as paintMutant, paint as paintFigure } from '../../fixtures/painting.ts';
 import { choosePerson, parseKeypoints } from '../../src/keypoints.ts';
-import { backgroundMask, checkPainting, DEFAULT_PAINTING_FORM, isPaintingForm, linePixels, PAINTING_FORMS, PAINTING_GAPS, PAINTING_JOINTS, paintingFormOf, pixelOf } from '../../src/paintcheck.ts';
+import { backgroundMask, checkPainting, DEFAULT_PAINTING_FORM, isPaintingForm, linePixels, PAINTING_FORMS, PAINTING_GAPS, PAINTING_JOINTS, paintingFormOf, pixelOf, readPainting } from '../../src/paintcheck.ts';
 import { encodePngBytes, newRaster, type Raster } from '../../src/raster/index.ts';
 import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
 import { counter, section } from '../support.ts';
@@ -43,6 +43,28 @@ function runPaintingSuite(runCli: RunCli): number {
       `${pass.lines.map((l) => l.trim()).join(' | ')}; on alpha 0: ${codeList(clear)}; the white highlight under r_hip is figure: ${highlightIsFigure}`,
       'the positive control: every rule must stay quiet on a figure that holds every requirement, and a white patch the figure encloses (a white blouse inside its line art) is not background, or a joint on it would read as off the figure',
     );
+
+    // #1877: distinguish the border seed from an enclosed highlight and count both exactly when they connect.
+    {
+      const image = newRaster(3, 3);
+      for (let p = 0; p < 9; p++) image.data.set([30, 60, 90, 255], p * 4);
+      image.data[3] = 8;
+      image.data.set([235, 236, 236, 255], 4);
+      image.data.set([236, 236, 236, 255], 16);
+      const kp = { ...paintKeypointFile({}), width: 3, height: 3 };
+      const pixelPerson = choosePerson(parseKeypoints(kp, 'pixels.json'), undefined, 'pixels.json');
+      const closed = readPainting(image, pixelPerson);
+      say('PG1877_01_BACKGROUND_TALLY_INCLUDES_PIXEL_ZERO_AND_EXCLUDES_DIAGONAL_GROUND',
+        closed.backgroundPx === 1 && closed.figurePx === 8 && closed.opaquePx === 8 &&
+          closed.border === 8 && closed.borderNotGround === 7 && JSON.stringify(closed.firstBorderNotGround) === '[1,0]',
+        JSON.stringify(closed), 'The transparent corner is background. The near-white centre touches it only diagonally.');
+      image.data[4] = 236;
+      const open = readPainting(image, pixelPerson, 'illustration');
+      say('PG1877_02_OPENING_AXIAL_PATH_CHANGES_BACKGROUND_AND_BORDER_TALLIES',
+        open.backgroundPx === 3 && open.figurePx === 6 && open.opaquePx === 8 &&
+          open.border === 8 && open.borderNotGround === 6 && JSON.stringify(open.firstBorderNotGround) === '[2,0]',
+        JSON.stringify(open), 'One channel crossing the ground threshold connects the corner to the centre without changing opacity.');
+    }
 
     // PG02-PG07: one mutant per rule, each refused by name and nothing else.
     const cases: Array<[string, Parameters<typeof paintMutant>[0], string, string]> = [

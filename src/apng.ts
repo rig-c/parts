@@ -119,6 +119,8 @@ export function deflateScanlines(stride: number, height: number, bpp: number, ro
         bestScore = score;
         bestType = type;
         best.set(trial);
+        // Residual costs are nonnegative, and a tie keeps the earlier filter.
+        if (score === 0) break;
       }
     }
     raw[y * (stride + 1)] = bestType;

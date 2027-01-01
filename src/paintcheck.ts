@@ -237,7 +237,7 @@ export function readPainting(r: Raster, person: KeypointPerson, form: PaintingFo
     }
   }
   let backgroundPx = 0;
-  for (const v of bg) backgroundPx += v;
+  for (let i = 0; i < bg.length; i++) backgroundPx += bg[i];
   const joints: PaintingReading['joints'] = [];
   for (const [name, j] of Object.entries(person.joints) as Array<[KeypointName, KeypointPerson['joints'][KeypointName]]>) {
     if (form === 'illustration') {

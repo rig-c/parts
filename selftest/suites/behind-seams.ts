@@ -56,6 +56,28 @@ function checkCountedRuns(say: ReturnType<typeof counter>['say']): void {
   }
 }
 
+function checkMotionSetupBinding(say: ReturnType<typeof counter>['say']): void {
+  const fx = behindMotionFixture();
+  const input = inputOf(fx), pair = input.pairs[0], frame = input.idle[1];
+  const setup = asFrame(fx.setup);
+  const swapped = { ...setup, attachments: fx.setup.attachments.map(a => a.slot === pair.b ? { ...a, attachment: 'other' } : a) };
+  const rearInFront = { ...setup, attachments: [fx.setup.attachments[1], fx.setup.attachments[0], fx.setup.attachments[2]] };
+  const read = (ref: typeof setup) => {
+    const unread: string[] = [];
+    const { motion_opened: got } = readBehindFrame(API, { ...input, setup: ref }, pair, frame, false, input.stock?.[0], 0, 0,
+      (_, reason) => unread.push(reason), new Map());
+    return { px: got.px, status: got.status, unread };
+  };
+  const good = read(setup), wrongAttachment = read(swapped), wrongOrder = read(rearInFront);
+  const reason = 'stock transported setup-overlap support cannot be bound to the actually drawn setup pair strictly in front of the complete rear set';
+  say('BHS1877_MOTION_CELLS_BIND_TO_THE_DRAWN_SETUP_PAIR_AND_REAR_ORDER',
+    good.status === 'FAIL' && good.px === 12 && good.unread.length === 0 &&
+      [wrongAttachment, wrongOrder].every(result => result.status === 'SKIP' && result.px === 0 &&
+        result.unread.length === good.px && result.unread.every(detail => detail === reason)),
+    JSON.stringify({ good, wrongAttachment, wrongOrder }),
+    'The peak opens two rows across six columns. Swapping the setup drawing or moving a rear slot in front keeps a refusal for every candidate cell.');
+}
+
 function checkSeamInputBoundaries(say: ReturnType<typeof counter>['say']): void {
   const shared = behindMotionFixture(true);
   const input = inputOf(shared);
@@ -112,6 +134,7 @@ function runBehindSeamSuite({ suiteRigc, spawnRigc, temp, reportCheckBarPlant }:
   section('behind-seams: synthetic rear visibility on the official seam grid');
   const { say, bad } = counter();
   checkCountedRuns(say);
+  checkMotionSetupBinding(say);
   checkSeamInputBoundaries(say);
   const dir = temp('behind-seams');
   try {
