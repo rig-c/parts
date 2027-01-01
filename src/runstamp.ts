@@ -1,151 +1,44 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import nodePath, { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { type AssembleResult, FIGURE_MASK_FILE } from './assemble.ts';
-import { type AssembleWrapperReadings, BUILD_RUN_FILE, type BuildWrapperRole, ERROR_MAP_FILE } from './build.ts';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import type { AssembleResult } from './assemble.ts';
+import { BUILD_RUN_FILE, ERROR_MAP_FILE } from './build.ts';
+import type { AssembleWrapperReadings, BuildWrapperRole } from './build-sources.ts';
 import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { EDGE_RESIDUAL_FILE } from './edgeresidual.ts';
 import { PartsError } from './errors.ts';
 import type { WrapperManifestReading, WrapperReadings } from './layers.ts';
 import { LAYOUT_FILE } from './limblayout.ts';
-import { argvPathFromOut, linkRuleFor, type PlatformPath, realWhereItExists, recordedConfigPath, recordedInputPath } from './outputpaths.ts';
 import { PAINTING_ALLOCATION_FILE } from './paintingedges.ts';
-import { PAINTING_IN_RIG_FILE } from './parts.ts';
+import { FIGURE_MASK_FILE, PAINTING_IN_RIG_FILE } from './parts.ts';
 import { STAGE_MAP_FILE } from './provenance.ts';
-import { rigJsonText, type RigOutput, SETS_FILE } from './rig.ts';
+import { rigJsonText } from './rig-flatten.ts';
+import { type RigOutput, SETS_FILE } from './rig-model.ts';
+import { sortCodeUnits } from './runstamp-outputs.ts';
+import { buildRunRecord, buildRunStamp } from './runstamp-records.ts';
+import {
+  CHECK_RUN_FILE, COMPOSE_RUN_FILE, RUN_STAMP_FILE, type RunRecord, type RunRecordInput, type RunStamp, type RunStampInput, type RunStampPackage,
+  type AssembleWrapperInputs, type BoundWrapperInputs, type RunStampInputEntry, type WrapperRole,
+} from './runstamp-types.ts';
 import { SOURCE_COVER_FILE } from './sourcecover.ts';
 import { SUPPORT_DOMAINS_FILE } from './supportdomains.ts';
 
-export { argvPathFromOut, linkRuleFor, type PlatformPath, realWhereItExists, recordedConfigPath, recordedInputPath };
-
-export const RUN_STAMP_SPEC = 'rig-run/1' as const;
-export const RUN_STAMP_FILE = 'run.json' as const;
-export const COMPOSE_RUN_SPEC = 'rig-compose-run/1' as const;
-export const COMPOSE_RUN_FILE = 'compose-run.json' as const;
-export const RUN_STAMP_INPUT_ROLES = ['source', 'full', 'head'] as const;
-
-export type RunStampCommand = 'rig' | 'assemble';
-export type RunStampInputRole = (typeof RUN_STAMP_INPUT_ROLES)[number];
-export type PartsRoute = 'see-through' | 'layered-file';
-
-export interface RunStampPackage {
-  name: string;
-  version: string;
-}
-
-export interface RunStampFileEntry {
-  path: string;
-  sha256: string;
-}
-
-/** Compose's consumed inputs, producer version and placement, with the output profile recorded on success. */
-export interface ComposeRun {
-  spec: typeof COMPOSE_RUN_SPEC;
-  parts_version?: string;
-  scene: RunStampFileEntry;
-  characters: Array<{
-    id: string;
-    build: string;
-    files: RunStampFileEntry[];
-    placement?: {
-      canvas_clip: true;
-      bounds: [number, number, number, number];
-      clipped_bounds: [number, number, number, number];
-    };
-  }>;
-  plate: RunStampFileEntry | null;
-  plates: Array<{ name: string; path: string; sha256: string }>;
-  output_profile?: 'preview' | 'no-extremes';
-}
-
-export interface RunStampInputEntry<Role extends string = RunStampInputRole> {
-  role: Role;
-  path: string;
-  sha256: string;
-}
-
-export interface RunStampAssembleInputs {
-  cwd?: string;
-  source: string;
-  full: string;
-  head?: string | null;
-}
-
-type WrapperRole = 'full' | 'head';
 export type { BuildWrapperRole };
-export interface BoundWrapperInputs<Role extends string = WrapperRole> {
-  manifests: Partial<Record<Role, WrapperManifestReading>>;
-  pngs: RunStampInputEntry<Role>[];
-}
-type AssembleWrapperInputs = BoundWrapperInputs<WrapperRole>;
+export { argvPathFromOut, linkRuleFor, type PlatformPath, realWhereItExists, recordedConfigPath, recordedInputPath } from './outputpaths.ts';
+export { type ArgvTable, argvReplayProblems, effectiveArgv, recordArgv } from './runstamp-argv.ts';
+export { buildAssembleInputs } from './runstamp-inputs.ts';
+export { isRunRecordFile } from './runstamp-outputs.ts';
+export { buildRunRecord, buildRunStamp };
+export type { BoundWrapperInputs, RunStampInputEntry };
+export { BUILD_RUN_FILE, CHECK_RUN_FILE, COMPOSE_RUN_FILE, RUN_STAMP_FILE };
+export {
+  BUILD_RUN_RECORD_SPEC, COMPOSE_RUN_SPEC, RUN_RECORD_SPEC, RUN_STAMP_INPUT_ROLES, RUN_STAMP_SPEC,
+  type BuildRunInputRole, type ComposeRun, type PartsRoute, type RunRecord, type RunRecordCommand,
+  type RunRecordInput, type RunStamp, type RunStampAssembleInputs, type RunStampCommand, type RunStampFileEntry,
+  type RunStampInput, type RunStampInputRole, type RunStampPackage,
+} from './runstamp-types.ts';
 
-export interface RunStamp {
-  spec: typeof RUN_STAMP_SPEC;
-  package: RunStampPackage;
-  command: RunStampCommand;
-  route?: PartsRoute;
-  started_at: string;
-  finished_at: string;
-  config: RunStampFileEntry;
-  parts_input?: RunStampFileEntry;
-  inputs?: RunStampInputEntry[];
-  wrapper_pngs?: RunStampInputEntry<WrapperRole>[];
-  outputs: RunStampFileEntry[];
-}
-
-export interface RunStampInput {
-  pkg: RunStampPackage;
-  command: RunStampCommand;
-  route?: PartsRoute;
-  startedAt: string;
-  finishedAt: string;
-  outDir: string;
-  configPath: string;
-  /** The parts directory as supplied to the stage and its pre-stage digest. */
-  partsInput?: RunStampFileEntry;
-  inputs?: RunStampAssembleInputs;
-  wrapperInputs?: AssembleWrapperInputs;
-  outputPaths: readonly string[];
-}
-
-function sha256OnDisk(filePath: string): string {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
-}
-
-function relativeToOutRoot(outDir: string, targetPath: string): string {
-  const realOut = realpathSync(resolve(outDir));
-  const realTarget = realpathSync(resolve(targetPath));
-  return relative(realOut, realTarget).split(sep).join('/');
-}
-
-type RunInputPaths<Role extends string> = Array<readonly [Role, string | null | undefined]>;
-
-/** Name and hash the same file. A See-through directory names its manifest (issue #1554). */
-function recordInputs<Role extends string>(paths: RunInputPaths<Role>, outDir: string, cwd: string,
-  manifests?: Partial<Record<Role, WrapperManifestReading>>,
-): RunStampInputEntry<Role>[] {
-  const entries: RunStampInputEntry<Role>[] = [];
-  for (const [role, given] of paths) {
-    if (given === undefined || given === null) continue;
-    const resolved = resolve(cwd, given);
-    const manifest = manifests?.[role];
-    const isDir = manifest?.givenAsDirectory ?? statSync(resolved).isDirectory();
-    entries.push({
-      role,
-      path: recordedInputPath(given, outDir, cwd, isDir),
-      sha256: manifest?.sha256 ?? sha256OnDisk(isDir ? join(resolved, 'layers.json') : resolved),
-    });
-  }
-  return entries;
-}
-
-/** The ordered inputs (`source`, `full`, and `head` when given) for an `assemble` run stamp. */
-export function buildAssembleInputs(inputs: RunStampAssembleInputs, outDir: string, manifests?: AssembleWrapperInputs['manifests']): RunStampInputEntry[] {
-  return recordInputs<RunStampInputRole>([
-    ['source', inputs.source],
-    ['full', inputs.full],
-    ['head', inputs.head],
-  ], outDir, inputs.cwd ?? process.cwd(), manifests);
+function refuseWrapperPath(object: string, detail: string): never {
+  throw new PartsError([{ code: 'ASSEMBLE_WRAPPER_PNG_PATH', object, detail }]);
 }
 
 function bindWrapperRoleReadings<Role extends string>(
@@ -154,20 +47,45 @@ function bindWrapperRoleReadings<Role extends string>(
   const manifests: Partial<Record<Role, WrapperManifestReading>> = {};
   const pngs: RunStampInputEntry<Role>[] = [];
   let anyManifest = false;
+  let badDigest: { object: string; detail: string } | undefined;
   for (const [role, reading] of entries) {
     if (reading?.manifest === undefined) continue;
+    const manifest = reading.manifest;
+    if (manifest === null || typeof manifest !== 'object' || !Object.hasOwn(reading, 'manifest') ||
+        !Object.hasOwn(manifest, 'path') || typeof manifest.path !== 'string') {
+      refuseWrapperPath(`${role} wrapper manifest`, 'has no explicit path string; the selected manifest path is required');
+    }
+    if (manifest.path === '' || manifest.path.includes('\0')) {
+      refuseWrapperPath(`${role} wrapper manifest`, 'is empty or contains a NUL; a non-empty path without NUL is required');
+    }
     anyManifest = true;
-    manifests[role] = reading.manifest;
-    const dir = dirname(reading.manifest.path);
+    manifests[role] = manifest;
+    const dir = dirname(manifest.path);
     const hashes = new Map<string, string>();
-    for (const { path: file, sha256 } of reading.pngs) {
+    if (!Array.isArray(reading.pngs)) {
+      refuseWrapperPath(`${role} wrapper PNGs`, 'has no array of selected files; an explicit array is required');
+    }
+    for (let i = 0; i < reading.pngs.length; i++) {
+      const png = Object.hasOwn(reading.pngs, i) ? reading.pngs[i] : undefined;
+      if (png === undefined || png === null || !Object.hasOwn(png, 'path') || typeof png.path !== 'string') {
+        refuseWrapperPath(`${role} wrapper PNG[${i}]`, 'has no explicit path string; the selected PNG path is required');
+      }
+      const file = png.path;
+      const object = `${role} wrapper PNG ${JSON.stringify(file)}`;
       const path = relative(dir, file).split(sep).join('/');
-      if (path === '' || path === '..' || path.startsWith('../') || path.startsWith('/') || /^[a-z]:/i.test(path) || path.includes('\\') || path.includes('\0')) {
-        throw new PartsError([{
-          code: 'ASSEMBLE_WRAPPER_PNG_PATH',
-          object: `${role} wrapper PNG ${JSON.stringify(file)}`,
-          detail: `relative path ${JSON.stringify(path)} found; a canonical slash-delimited path within ${JSON.stringify(dir)} without a drive prefix, backslash or NUL is required`,
-        }]);
+      if (file === '' || path === '' || path === '..' || path.startsWith('../') || path.startsWith('/') ||
+          /^[a-z]:/i.test(path) || path.includes('\\') || path.includes('\0')) {
+        refuseWrapperPath(object,
+          `relative path ${JSON.stringify(path)} found; a canonical slash-delimited path within ${JSON.stringify(dir)} without a drive prefix, backslash or NUL is required`);
+      }
+      const sha256 = Object.hasOwn(png, 'sha256') ? png.sha256 : undefined;
+      if (typeof sha256 !== 'string' || sha256.length !== 64 || /[^0-9a-f]/.test(sha256)) {
+        // Legacy path and digest conflicts retain precedence over new malformed-row checks.
+        badDigest ??= {
+          object,
+          detail: `found ${typeof sha256 === 'string' ? `a string of length ${sha256.length}` : sha256 === null ? 'null' : typeof sha256}; a lowercase hexadecimal SHA-256 digest is required`,
+        };
+        continue;
       }
       const previous = hashes.get(path);
       if (previous !== undefined && previous !== sha256) {
@@ -180,6 +98,9 @@ function bindWrapperRoleReadings<Role extends string>(
       hashes.set(path, sha256);
     }
     for (const path of [...hashes.keys()].sort()) pngs.push({ role, path, sha256: hashes.get(path)! });
+  }
+  if (badDigest !== undefined) {
+    throw new PartsError([{ code: 'ASSEMBLE_WRAPPER_PNG_DIGEST', ...badDigest }]);
   }
   return anyManifest ? { manifests, pngs } : undefined;
 }
@@ -202,10 +123,6 @@ export function bindBuildWrapperInputs(readings: AssembleWrapperReadings): Bound
     entries.push([`alt[${i}].full`, alt.full], [`alt[${i}].head`, alt.head]);
   });
   return bindWrapperRoleReadings(entries);
-}
-
-function sortCodeUnits(paths: readonly string[]): string[] {
-  return [...new Set(paths.filter((p) => p !== RUN_STAMP_FILE))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** Remove `<outDir>/run.json` before a stage starts so a refused run never leaves a stale stamp behind. */
@@ -233,8 +150,8 @@ export function readPackageIdentity(pkgPath: string): RunStampPackage {
     throw new PartsError([{ code: 'RUN_STAMP_PACKAGE', object: pkgPath, detail: `${(err as Error).message}; valid JSON with non-empty string "name" and "version" is required to write run.json` }]);
   }
   const obj = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-  const name = obj !== null && typeof obj.name === 'string' ? obj.name.trim() : '';
-  const version = obj !== null && typeof obj.version === 'string' ? obj.version.trim() : '';
+  const name = obj !== null && Object.hasOwn(obj, 'name') && typeof obj.name === 'string' ? obj.name.trim() : '';
+  const version = obj !== null && Object.hasOwn(obj, 'version') && typeof obj.version === 'string' ? obj.version.trim() : '';
   if (name === '' || version === '') {
     const missing = [...(name === '' ? ['name'] : []), ...(version === '' ? ['version'] : [])].join(' and ');
     throw new PartsError([{ code: 'RUN_STAMP_PACKAGE', object: pkgPath, detail: `missing non-empty string ${missing}; both "name" and "version" are required to write run.json` }]);
@@ -306,45 +223,6 @@ export function assembleOutputFiles(outDir: string, result: AssembleResult): str
 }
 
 /**
- * Build a `rig-run/1` run stamp from the files actually written by the stage under `outDir`
- * and the config file on disk, using the caller-supplied package metadata and
- * UTC ISO-8601 timestamps. Pure with respect to the clock: no time is read here.
- */
-export function buildRunStamp(input: RunStampInput): RunStamp {
-  const relPaths = sortCodeUnits(input.outputPaths);
-  const outputs: RunStampFileEntry[] = relPaths.map((rel) => ({
-    path: rel,
-    sha256: sha256OnDisk(join(input.outDir, ...rel.split('/'))),
-  }));
-  const wrapperInputs = input.command === 'assemble' ? input.wrapperInputs : undefined;
-  const inputs = input.inputs === undefined ? undefined : buildAssembleInputs(input.inputs, input.outDir, wrapperInputs?.manifests);
-  return {
-    spec: RUN_STAMP_SPEC,
-    package: {
-      name: input.pkg.name,
-      version: input.pkg.version,
-    },
-    command: input.command,
-    ...(input.command === 'assemble' && input.route !== undefined ? { route: input.route } : {}),
-    started_at: input.startedAt,
-    finished_at: input.finishedAt,
-    config: {
-      path: relativeToOutRoot(input.outDir, input.configPath),
-      sha256: sha256OnDisk(input.configPath),
-    },
-    ...(input.command !== 'rig' || input.partsInput === undefined ? {} : {
-      parts_input: {
-        path: relativeToOutRoot(input.outDir, input.partsInput.path) || '.',
-        sha256: input.partsInput.sha256,
-      },
-    }),
-    ...(inputs === undefined ? {} : { inputs }),
-    ...(wrapperInputs === undefined ? {} : { wrapper_pngs: wrapperInputs.pngs }),
-    outputs,
-  };
-}
-
-/**
  * Format and write `<outDir>/run.json` (`spec: "rig-run/1"`). Called by the CLI
  * only after the command's gate and output writes have succeeded.
  */
@@ -354,221 +232,9 @@ export function writeRunStamp(input: RunStampInput): RunStamp {
   return stamp;
 }
 
-// ---------------------------------------------------------------------------
-// Run records: check (rig-run/2) and build (rig-run/3)
-// ---------------------------------------------------------------------------
-
-export const RUN_RECORD_SPEC = 'rig-run/2' as const;
-export const BUILD_RUN_RECORD_SPEC = 'rig-run/3' as const;
-/** The record `check` writes in its `--out`; `build` writes {@link BUILD_RUN_FILE}. Neither can be the rig's `run.json`. */
-export const CHECK_RUN_FILE = 'check-run.json' as const;
-export { BUILD_RUN_FILE };
-
-export type RunRecordCommand = 'check' | 'build';
-
-/** Both records carry the arguments to reproduce the run with the same version, run from `--out`. */
-interface RunRecordFields {
-  package: RunStampPackage;
-  started_at: string;
-  finished_at: string;
-  outputs: RunStampFileEntry[];
-  argv: string[];
-}
-
-export type BuildRunInputRole = RunStampInputRole | 'requirements' | 'environment' | 'wind-band' | `alt[${number}].${RunStampInputRole}`;
-
-export type RunRecord =
-  | (RunRecordFields & { spec: typeof RUN_RECORD_SPEC; command: 'check'; parts_input?: RunStampFileEntry })
-  | (RunRecordFields & {
-      spec: typeof BUILD_RUN_RECORD_SPEC;
-      command: 'build';
-      route?: PartsRoute;
-      config: RunStampFileEntry;
-      inputs: RunStampInputEntry<BuildRunInputRole>[];
-      wrapper_pngs?: RunStampInputEntry<BuildRunInputRole>[];
-    });
-
-/** One command's flags as its parser takes them: the flag-table order, which values are paths, and values that hold paths inside them. */
-export interface ArgvTable {
-  valued: readonly string[];
-  switches: readonly string[];
-  /** The valued flags whose value is one path. `--out` is written as `.`. */
-  paths: readonly string[];
-  /** Valued flags whose value holds paths inside it (`build --alt <name>=<source>:<full>[:<head>]`): rewrite each path with `path`. */
-  compound?: Readonly<Record<string, (value: string, path: (p: string) => string) => string>>;
-}
-
-/** The accepted arguments, as given: valued flags as `[flag, value]` in the order given, and the switches present. */
-function argvPairs(args: readonly string[], table: ArgvTable): { values: Array<[string, string]>; on: Set<string> } {
-  const values: Array<[string, string]> = [];
-  const on = new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const flag = args[i];
-    if (table.switches.includes(flag)) on.add(flag);
-    else if (table.valued.includes(flag) && i + 1 < args.length) values.push([flag, args[++i]]);
-    else throw new Error(`run record: ${JSON.stringify(flag)} is not an argument the parser accepted`);
-  }
-  return { values, on };
-}
-
-/**
- * The `argv` a run record holds: the command, then the options as given, in the command's flag-table order (valued
- * flags, a repeated one in the order given, then the switches present), every path written by
- * {@link argvPathFromOut} and `--out` as `.`. Defaults the run used and did not take as an argument are not written.
- */
-export function recordArgv(command: RunRecordCommand, args: readonly string[], table: ArgvTable, out: string, cwd: string, api: PlatformPath = nodePath, real: (path: string) => string = linkRuleFor(api)): string[] {
-  const { values, on } = argvPairs(args, table);
-  const path = (p: string): string => argvPathFromOut(p, out, cwd, api, real);
-  const argv: string[] = [command];
-  for (const flag of table.valued) {
-    for (const [f, v] of values) {
-      if (f !== flag) continue;
-      const compound = table.compound?.[f];
-      argv.push(f, f === '--out' ? '.' : table.paths.includes(f) ? path(v) : compound === undefined ? v : compound(v, path));
-    }
-  }
-  for (const flag of table.switches) if (on.has(flag)) argv.push(flag);
-  return argv;
-}
-
-/**
- * The options a parse of `args` from `cwd` takes, each path resolved to where it points: valued flags as their
- * values in the order given, switches as present. Two argument lists that resolve to the same map ask for the same run.
- */
-export function effectiveArgv(args: readonly string[], table: ArgvTable, cwd: string, api: PlatformPath = nodePath): Map<string, string[]> {
-  const { values, on } = argvPairs(args, table);
-  const at = (p: string): string => api.resolve(cwd, p);
-  const got = new Map<string, string[]>();
-  for (const [f, v] of values) {
-    const compound = table.compound?.[f];
-    got.set(f, [...(got.get(f) ?? []), table.paths.includes(f) ? at(v) : compound === undefined ? v : compound(v, at)]);
-  }
-  for (const flag of on) got.set(flag, ['on']);
-  return got;
-}
-
-/**
- * Where a recorded `argv`, replayed from the `--out` directory, asks for another run than the arguments as given
- * from `cwd`: one line per flag whose effective values differ, empty when the replay is the same run.
- */
-export function argvReplayProblems(command: RunRecordCommand, args: readonly string[], recorded: readonly string[], table: ArgvTable, out: string, cwd: string, api: PlatformPath = nodePath): string[] {
-  if (recorded[0] !== command) return [`argv[0] is ${JSON.stringify(recorded[0])}; ${JSON.stringify(command)} is required`];
-  let replay: Map<string, string[]>;
-  try {
-    replay = effectiveArgv(recorded.slice(1), table, api.resolve(cwd, out), api);
-  } catch (err) {
-    return [(err as Error).message];
-  }
-  const given = effectiveArgv(args, table, cwd, api);
-  const flags = [...new Set([...given.keys(), ...replay.keys()])];
-  return flags.filter((f) => JSON.stringify(given.get(f) ?? null) !== JSON.stringify(replay.get(f) ?? null))
-    .map((f) => `${f}: given ${JSON.stringify(given.get(f) ?? null)}, replayed ${JSON.stringify(replay.get(f) ?? null)}`);
-}
-
 /** Remove a previous record before the command starts, so a refused run leaves none behind. */
 export function clearRunRecord(outDir: string, file: string): void {
   rmSync(join(outDir, file), { force: true });
-}
-
-function filesUnder(outDir: string, entry: string): string[] {
-  const rel = entry.endsWith('/') ? entry.slice(0, -1) : entry;
-  const at = join(outDir, ...rel.split('/'));
-  if (!existsSync(at)) return [];
-  if (!statSync(at).isDirectory()) return [rel];
-  return readdirSync(at, { withFileTypes: true }).flatMap((e) => filesUnder(outDir, `${rel}/${e.name}${e.isDirectory() ? '/' : ''}`));
-}
-
-/**
- * A record of a run, not a product of it: `run.json` (rigc's `rigc-run/1` in a packed build directory, a stage's
- * `rig-run/1`) or a `-run.json` record such as this one. Each carries its run's clock, so a record's `outputs` leaves
- * them out and two runs of the same inputs list the same files and digests.
- */
-export function isRunRecordFile(path: string): boolean {
-  const name = path.split('/').at(-1) ?? path;
-  return name === RUN_STAMP_FILE || name.endsWith('-run.json');
-}
-
-interface RunRecordInputFields {
-  pkg: RunStampPackage;
-  startedAt: string;
-  finishedAt: string;
-  outDir: string;
-  /** What the run wrote under `outDir`, relative, a directory standing for every file under it. */
-  outputs: readonly string[];
-  argv: readonly string[];
-}
-
-interface BuildRunInputs extends RunStampAssembleInputs {
-  requirements?: string;
-  environment?: string;
-  windBand?: string;
-  alts?: readonly Omit<RunStampAssembleInputs, 'cwd'>[];
-}
-
-export type RunRecordInput = RunRecordInputFields & (
-  | { command: 'check'; partsInput?: RunStampFileEntry }
-  | {
-      command: 'build';
-      route?: PartsRoute;
-      configPath: string;
-      inputs: BuildRunInputs;
-      wrapperPngs?: readonly RunStampInputEntry<BuildRunInputRole>[];
-    }
-);
-
-function buildRunInputs(inputs: BuildRunInputs, outDir: string): RunStampInputEntry<BuildRunInputRole>[] {
-  const paths: RunInputPaths<BuildRunInputRole> = [
-    ['source', inputs.source],
-    ['full', inputs.full],
-    ['head', inputs.head],
-    ['requirements', inputs.requirements],
-    ['environment', inputs.environment],
-    ['wind-band', inputs.windBand],
-  ];
-  inputs.alts?.forEach(({ source, full, head }, i) => {
-    paths.push([`alt[${i}].source`, source], [`alt[${i}].full`, full], [`alt[${i}].head`, head]);
-  });
-  return recordInputs(paths, outDir, inputs.cwd ?? process.cwd());
-}
-
-/** Build a run record from the files on disk using the caller's timestamps. */
-export function buildRunRecord(input: RunRecordInput): RunRecord {
-  const paths = [...new Set(input.outputs.flatMap((e) => filesUnder(input.outDir, e)))].filter((p) => !isRunRecordFile(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const pkg = { name: input.pkg.name, version: input.pkg.version };
-  const times = {
-    started_at: input.startedAt,
-    finished_at: input.finishedAt,
-  };
-  const tail = {
-    outputs: paths.map((p) => ({ path: p, sha256: sha256OnDisk(join(input.outDir, ...p.split('/'))) })),
-    argv: [...input.argv],
-  };
-  if (input.command === 'check') return {
-    spec: RUN_RECORD_SPEC,
-    package: pkg,
-    command: 'check',
-    ...times,
-    ...(input.partsInput === undefined ? {} : {
-      parts_input: {
-        path: recordedConfigPath(input.outDir, input.partsInput.path) || '.',
-        sha256: input.partsInput.sha256,
-      },
-    }),
-    ...tail,
-  };
-  return {
-    spec: BUILD_RUN_RECORD_SPEC,
-    package: pkg,
-    command: 'build',
-    ...(input.route === undefined ? {} : { route: input.route }),
-    ...times,
-    config: { path: recordedConfigPath(input.outDir, input.configPath), sha256: sha256OnDisk(input.configPath) },
-    inputs: buildRunInputs(input.inputs, input.outDir),
-    ...(input.wrapperPngs === undefined || input.wrapperPngs.length === 0
-      ? {}
-      : { wrapper_pngs: input.wrapperPngs.map(({ role, path, sha256 }) => ({ role, path, sha256 })) }),
-    ...tail,
-  };
 }
 
 /** Write `<outDir>/check-run.json` or `<outDir>/build-run.json`, after the command's report is on disk. */

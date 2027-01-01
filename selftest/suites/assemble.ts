@@ -1,5 +1,9 @@
-import { paintingEdges } from '../../src/paintingedges.ts';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { paintingEdges, type PaintingEdgeOptions } from '../../src/paintingedges.ts';
+import { compareRigPixels, diffDraftsCommand, measureDiffDrafts, type DiffDraftSideInput } from '../../src/diffdrafts.ts';
+import { PartsError } from '../../src/errors.ts';
+import { encodePngBytes } from '../../src/raster/png.ts';
+import { paintingGuardFixture } from '../../fixtures/painting_guard.ts';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runPartsCheckChecks } from '../../fixtures/parts_check_checks.ts';
 import { neckDraftFixture } from '../../fixtures/neck_draft.ts';
@@ -106,6 +110,156 @@ function runGarmentProjectionReuseControls(say: FixtureCaseReporter): void {
     JSON.stringify(rows), 'Distinct garment rasters cover two head parts; repeated plan rows retain all pairs in head-plan then garment-plan order.');
 }
 
+function runDiffDraftBoundaryControls(dir: string, say: FixtureCaseReporter): void {
+  const image = newRaster(1, 1);
+  image.data.set([1, 2, 3, 255]);
+  const record = {
+    name: 'constructor', from: 'full:back hair', x: 0, y: 0, w: 1, h: 1, opaque_px: 1, visible_px: 1,
+    occluded_px: 0, projected_core_px: 1, source_px_taken: 1, visible_not_projected_px: 0,
+    refused_drift_px: 0, merged_px: 0, seam_override_px: 0,
+  };
+  const hash = 'a'.repeat(64);
+  const entry = { record, sha256: hash, image };
+  const side: DiffDraftSideInput = { partsSha256: hash, compositeSha256: hash, rigSize: [1, 1], parts: [entry], recomposite: image };
+  const refusal = (run: () => unknown, code: string, object: string, detail = ''): boolean => {
+    try { run(); }
+    catch (err) {
+      return err instanceof PartsError && err.problems.some(p => p.code === code && p.object === object && p.detail.includes(detail));
+    }
+    return false;
+  };
+  const missingImage = { record, sha256: hash } as typeof entry;
+  const valid = measureDiffDrafts(side, side);
+  const invalid = [
+    new Array<typeof entry>(1), [Object.create(entry)], [missingImage],
+  ].filter(parts => !refusal(() => measureDiffDrafts({ ...side, parts }, side), 'DIFF_DRAFTS_INPUT', 'left.parts[0]'));
+  say('AS1855_01_DIFF_DRAFTS_REQUIRES_OWN_COMPLETE_ENTRIES',
+    valid.summary.same === 1 && valid.parts[0].name === 'constructor' && invalid.length === 0 &&
+      refusal(() => measureDiffDrafts({ ...side, parts: [entry, entry] }, side), 'DIFF_DRAFTS_INPUT', 'left part "constructor"', 'duplicate name true'),
+    `same=${valid.summary.same}; ${invalid.length} malformed entry shapes missed`,
+    'A prototype-spelled name is a valid key. A missing slot, inherited entry, omitted image or duplicate name cannot supply its crop.');
+
+  const box = { x: 0, y: 0, w: 1, h: 1 };
+  const gap = 1_000_000_000_000;
+  const shifted = compareRigPixels({ ...box, x: -gap }, image, { ...box, x: gap }, image);
+  const comparisonRefused = [NaN, Number.MAX_SAFE_INTEGER + 1].every(x =>
+    refusal(() => compareRigPixels({ ...box, x }, image, box, image), 'DIFF_DRAFTS_INPUT', 'left crop'));
+  say('AS1855_02_DIFF_PIXEL_SPANS_SKIP_GAPS_AND_REFUSE_UNSAFE_COORDINATES',
+    shifted.changed_px === 2 && shifted.colour_px === 2 && shifted.alpha_px === 2 &&
+      shifted.bounds?.x === -gap && shifted.bounds.w === 2 * gap + 1 && comparisonRefused,
+    `changed=${shifted.changed_px}; width=${shifted.bounds?.w}; unsafe coordinates refused=${comparisonRefused}`,
+    'Two one-pixel crops at safe integer coordinates have a wide bounding box and only two represented pixels.');
+
+  const root = join(dir, 'draft-boundaries');
+  const left = join(root, 'left'), right = join(root, 'right');
+  const png = encodePngBytes(image);
+  const writeDraft = (path: string, names: string[]): void => {
+    mkdirSync(join(path, 'parts'), { recursive: true });
+    writeFileSync(join(path, 'parts.json'), JSON.stringify({
+      rig_size: [1, 1], scale_rig_per_source: 1, parts: names.map(name => ({ ...record, name })), ghost_px: {},
+    }));
+    writeFileSync(join(path, 'recomposite_rig.png'), png);
+  };
+  writeDraft(left, ['constructor']);
+  writeDraft(right, ['constructor']);
+  writeFileSync(join(right, 'parts', 'constructor.png'), png);
+  writeFileSync(join(left, 'art.png'), png);
+  const linkedPart = join(left, 'parts', 'constructor.png');
+  const command = (out: string) => diffDraftsCommand(['--left', left, '--right', right, '--out', out]);
+  symlinkSync('../art.png', linkedPart);
+  const linked = command(join(root, 'good.json'));
+  rmSync(linkedPart);
+  symlinkSync(join(right, 'parts', 'constructor.png'), linkedPart);
+  const outsideRead = join(root, 'outside-read.json');
+  const escapingPart = refusal(() => command(outsideRead), 'DIFF_DRAFTS_INPUT', '--left part "constructor"', 'inside the draft directory');
+  rmSync(linkedPart);
+  symlinkSync('../art.png', linkedPart);
+  writeDraft(left, ['left:constructor', 'right:constructor']);
+  const duplicateOut = join(root, 'duplicate.json');
+  const duplicate = refusal(() => command(duplicateOut), 'DIFF_DRAFTS_INPUT', '--left part "right:constructor"', 'unique PNG reference');
+  writeDraft(left, ['constructor']);
+  const composite = join(left, 'recomposite_rig.png');
+  rmSync(composite);
+  symlinkSync(join(right, 'recomposite_rig.png'), composite);
+  const escapingComposite = refusal(() => command(outsideRead), 'DIFF_DRAFTS_INPUT', '--left recomposite_rig.png', 'inside the draft directory');
+  rmSync(composite);
+  writeFileSync(composite, png);
+  mkdirSync(join(left, 'nested'));
+  symlinkSync(join(left, 'nested'), join(root, 'alias'));
+  const escapingOut = refusal(() => command(`${root}/alias/../inside.json`), 'DIFF_DRAFTS_OUT', '--out', 'inside --left');
+  say('AS1855_03_DIFF_DRAFTS_BINDS_UNIQUE_INPUT_PATHS_AND_OUTPUT_LOCATION',
+    linked.summary.same === 1 && escapingPart && escapingComposite && duplicate && escapingOut &&
+      ![outsideRead, duplicateOut, join(left, 'inside.json'), join(root, 'inside.json')].some(path => existsSync(path)),
+    `same=${linked.summary.same}; part=${escapingPart}; composite=${escapingComposite}; duplicate=${duplicate}; output=${escapingOut}`,
+    'An in-draft link supplies its bytes. Escaping reads, aliasing part references and a physical output inside either draft are refused.');
+}
+
+function runPaintingEdgeBoundaryControls(say: FixtureCaseReporter): void {
+  const source = newRaster(1, 1);
+  const part = newRaster(1, 1);
+  const owner = {
+    supplier: 'fixture', names: ['part'], receiverNames: ['part'], pixels: new Int32Array([0]),
+    roots: new Int32Array([0]), receivers: new Int32Array([0]), reasons: ['unique'], faults: [],
+  };
+  let writes = 0;
+  const options: PaintingEdgeOptions = { painted: new Uint8Array([1]), editable: [true], written: () => { writes++; } };
+  const refusal = (bad: PaintingEdgeOptions, field: string): boolean => {
+    try { paintingEdges([part], source, bad); }
+    catch (err) { return err instanceof RasterError && err.message.startsWith(`paintingEdges: ${field}`); }
+    return false;
+  };
+  const valid = paintingEdges([part], source, { ...options, owner });
+  const badOwners: Array<[string, PaintingEdgeOptions['owner']]> = [
+    ['owner.reasons[0]', { ...owner, reasons: new Array<string>(1) }],
+    ['owner.pixels', { ...owner, pixels: undefined } as unknown as typeof owner],
+    ['owner.names[1]', { ...owner, names: ['part', 'part'] }],
+    ['owner.receivers[0]', { ...owner, receivers: new Int32Array([2147483647]) }],
+  ];
+  const missed = badOwners.filter(([field, bad]) => !refusal({ ...options, owner: bad }, field));
+  say('ED1855_01_EDGE_ALLOCATIONS_REQUIRE_DENSE_BOUNDED_OWNER_TABLES',
+    valid.allocation?.supplier === 'fixture' && missed.length === 0 && writes === 0,
+    `supplier=${valid.allocation?.supplier}; missed=${missed.map(([field]) => field).join(',')}`,
+    'Sparse reasons, a missing table, duplicate names and an out-of-range receiver are refused before writing.');
+
+  const mask = newMask(1, 1);
+  const known = paintingEdges([part], source, { ...options, keep: [mask], figure: mask });
+  const inherited = Object.assign(Object.create({ figure: mask }), options);
+  const inheritedSlot = Object.setPrototypeOf(new Array(1), [mask]);
+  say('ED1855_02_EDGE_MASKS_BELONG_TO_THE_INPUT_STACK',
+    known.changed.length === 1 && refusal(inherited, 'figure') &&
+      refusal({ ...options, keep: inheritedSlot }, 'keep[0]') && refusal({ ...options, keep: [null, mask] }, 'keep'),
+    `valid changed-mask count=${known.changed.length}`,
+    'An own placed mask is accepted. Inherited fields, inherited slots and masks beyond the stack are refused.');
+
+  const countRefusal = (reason: string): boolean => {
+    const sample = paintingGuardFixture('bridge');
+    sample.owner.receivers.fill(-1);
+    sample.owner.reasons.fill(reason);
+    let refused = 0;
+    const result = paintingEdges(sample.parts, sample.source, {
+      owner: sample.owner, painted: new Uint8Array(sample.owner.pixels.length).fill(1), editable: [true, true],
+      allocationEvent: event => { if (event.status === 'refused' && event.reason === reason) refused++; },
+    });
+    return refused > 0 && Object.hasOwn(result.allocation!.refused, reason) && result.allocation!.refused[reason] === refused;
+  };
+  const reasons = ['no-supported-receiver', 'constructor', '__proto__'];
+  const counts = reasons.filter(countRefusal);
+  say('ED1855_03_EDGE_REFUSAL_REASONS_COUNT_AS_OWN_NUMBERS', counts.length === reasons.length,
+    `counted ${counts.join(', ')}`, 'Refused allocation events keep exact counts even when a reason spells a prototype property.');
+
+  const painting = newRaster(2, 1), front = newRaster(2, 1), empty = newRaster(2, 1);
+  painting.data.set([200, 0, 0, 255, 0, 0, 200, 255]);
+  front.data.set([200, 0, 0, 255]);
+  const painted = new Uint8Array(2);
+  const small = paintingEdges([{ ...front, data: front.data.slice() }], painting, { painted, editable: [true] });
+  const stack = [...new Array<Raster>(32768).fill(empty), front];
+  const wide = paintingEdges(stack, painting, { painted, editable: stack.map(() => true) });
+  say('ED1855_04_EDGE_ESTIMATOR_PRESERVES_FRONT_INDEX_PAST_INT16',
+    small.resolved > 0 && small.resolved === wide.resolved && JSON.stringify(small.skipped) === JSON.stringify(wide.skipped),
+    `resolved small/wide=${small.resolved}/${wide.resolved}`,
+    'Transparent back layers leave readings unchanged when the front index passes the signed 16-bit range.');
+}
+
 export function runAssembleSuite(dependencies: AssembleSuiteDependencies): number {
   const { fixtureInput, temp } = dependencies;
   // Keep static case discovery in its original order.
@@ -129,6 +283,8 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runOccluderCopyChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1230: copied occluder colour is named with its count, silent without it, and moves no byte'));
     runDiffComponentChecks((name, ok, detail) => say(name, ok, detail, 'issue #1005: hand-counted whole-error components and planted report mutations'));
     runDiffDraftChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1369: hand-counted draft-to-draft assemble diff controls and planted refusals'));
+    runDiffDraftBoundaryControls(dir, say);
+    runPaintingEdgeBoundaryControls(say);
     runPaintingExtensionChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #848: public generated controls; explicit ownership, bounds and exact painting samples'));
     {
       const r = newRaster(1, 1);

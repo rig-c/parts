@@ -4,10 +4,14 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { PartsError } from '../../src/errors.ts';
 import { writePng } from '../../src/raster/png.ts';
-import { RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStamp } from '../../src/runstamp.ts';
+import {
+  argvReplayProblems, bindAssembleWrapperInputs, bindBuildWrapperInputs, buildRunRecord, effectiveArgv, recordArgv,
+  RUN_STAMP_FILE, RUN_STAMP_SPEC, type RunStamp, type RunStampInput, writeRunStamp,
+} from '../../src/runstamp.ts';
 import {
   assembleConfig, paint, EXPECTED_PARTS, FULL_LAYERS, flatPainting, HEAD_LAYERS, PLAN,
   writeAssembleFixture,
@@ -25,11 +29,90 @@ function readWrapperPngStamp(out: string): RunStamp | null {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as RunStamp : null;
 }
 
+function refusedBy(run: () => unknown): string {
+  try {
+    run();
+    return 'accepted';
+  } catch (err) {
+    if (!(err instanceof PartsError)) throw err;
+    return err.problems.map(({ code }) => code).join(',');
+  }
+}
+
+function runStampBoundaryChecks(dir: string, say: FixtureCaseReporter): void {
+  const root = join(dir, 'stamp-boundary');
+  const outDir = join(root, 'out');
+  const configPath = join(root, 'config.json');
+  mkdirSync(join(outDir, 'report'), { recursive: true });
+  writeFileSync(configPath, '{}\n');
+  writeFileSync(join(outDir, 'report', 'data.json'), '{"rows":[]}\n');
+  writeFileSync(join(outDir, 'report', RUN_STAMP_FILE), '{}\n');
+  symlinkSync(configPath, join(outDir, 'escaped.json'), 'file');
+  symlinkSync(join(outDir, 'report'), join(outDir, 'report', 'again'), 'junction');
+  const time = '2026-01-01T00:00:00.000Z';
+  const base = { pkg: { name: '@rig-c/parts', version: '0.0.0' }, startedAt: time, finishedAt: time, outDir };
+  const input: RunStampInput = { ...base, command: 'assemble', configPath, outputPaths: ['report/data.json'] };
+  const check = { ...base, command: 'check' as const, argv: ['check'] };
+  const outputRule = 'RUN_STAMP_OUTPUT_PATH';
+  const pathRefusals = ['../config.json', '/report/data.json', 'report/./data.json', 'escaped.json', 'missing.json']
+    .map(path => refusedBy(() => writeRunStamp({ ...input, outputPaths: [path] })));
+  const cycle = refusedBy(() => buildRunRecord({ ...check, outputs: ['report/'] }));
+  const unrecorded = !existsSync(join(outDir, RUN_STAMP_FILE));
+  rmSync(join(outDir, 'report', 'again'));
+  const record = buildRunRecord({ ...check, outputs: ['optional/', 'report/', 'report/data.json'] });
+  const stamp = writeRunStamp({ ...input, outputPaths: ['report/data.json', 'report/data.json'] });
+  const goodPaths = stamp.config.path === '../config.json' && stamp.outputs.length === 1 &&
+    stamp.outputs[0].path === 'report/data.json' && isDeepStrictEqual(stamp.outputs, record.outputs);
+  say('AS1859A_RUN_OUTPUTS_STAY_UNDER_OUT_AND_OPTIONAL_REPORTS_MAY_BE_ABSENT',
+    pathRefusals.every(code => code === outputRule) && cycle === outputRule && unrecorded && goodPaths,
+    `path refusals ${pathRefusals.join(',')}; directory cycle ${cycle}; refused stamp absent ${unrecorded}; matching output hashes ${goodPaths}`,
+    'Output filenames must resolve under the output root. Config replay may still point outside it, and check may omit an optional report.');
+
+  const full = join(root, 'full');
+  const manifest = { path: join(full, 'layers.json'), sha256: 'a'.repeat(64), givenAsDirectory: true };
+  const row = { path: join(full, 'x.png'), sha256: 'b'.repeat(64) };
+  const readings = (pngs: Array<typeof row>) => ({ full: { manifest, pngs }, head: { pngs: [] } });
+  const invalidDigest = { ...row, sha256: '' };
+  const goodWrapper = bindAssembleWrapperInputs(readings([row, row]))?.pngs;
+  const badDigest = refusedBy(() => bindAssembleWrapperInputs(readings([invalidDigest])));
+  const sparsePng = refusedBy(() => bindAssembleWrapperInputs(readings(new Array<typeof row>(1))));
+  const pathFirst = refusedBy(() => bindBuildWrapperInputs({
+    ...readings([invalidDigest]),
+    alts: [readings([{ ...row, path: join(root, 'outside.png') }])],
+  }));
+  const conflictFirst = refusedBy(() => bindBuildWrapperInputs({
+    ...readings([invalidDigest]),
+    alts: [readings([row, { ...row, sha256: 'c'.repeat(64) }])],
+  }));
+  say('AS1859B_WRAPPER_PATH_AND_CONFLICT_REFUSALS_PRECEDE_MALFORMED_DIGESTS',
+    goodWrapper?.length === 1 && goodWrapper[0].path === 'x.png' && goodWrapper[0].sha256 === row.sha256 &&
+      badDigest === 'ASSEMBLE_WRAPPER_PNG_DIGEST' && sparsePng === 'ASSEMBLE_WRAPPER_PNG_PATH' &&
+      pathFirst === 'ASSEMBLE_WRAPPER_PNG_PATH' && conflictFirst === 'ASSEMBLE_WRAPPER_PNG_CONFLICT',
+    `good rows ${goodWrapper?.length}; malformed digest ${badDigest}; sparse row ${sparsePng}; alternate path ${pathFirst}; alternate conflict ${conflictFirst}`,
+    'Identical reads collapse to one digest. Incomplete rows refuse by name, and existing alternate refusals retain precedence.');
+
+  const table = { valued: ['--source', '--out', '--label'], switches: ['--all'], paths: ['--source', '--out'] };
+  const args = ['--label', 'a', '--out', 'out', '--source', 'art.png', '--label', 'b', '--all'];
+  const argv = recordArgv('check', args, table, 'out', '/work', posix, path => path);
+  const sparseArgv = ['--label', 'hole'];
+  Reflect.deleteProperty(sparseArgv, 1);
+  const sparseValue = refusedBy(() => effectiveArgv(sparseArgv, table, '/work', posix));
+  const inherited = Object.create({ '--label': () => 'inherited' }) as Record<string, (value: string) => string>;
+  const ownValue = effectiveArgv(['--label', 'literal'], { ...table, compound: inherited }, '/work', posix).get('--label');
+  say('AS1859C_ARGV_REPLAY_REQUIRES_EXPLICIT_TOKENS_AND_COMPOUND_HANDLERS',
+    argv.join(' ') === 'check --source ../art.png --out . --label a --label b --all' &&
+      argvReplayProblems('check', args, argv, table, 'out', '/work', posix).length === 0 &&
+      sparseValue === 'RUN_RECORD_ARGV' && ownValue?.[0] === 'literal',
+    `recorded ${argv.join(' ')}; sparse value ${sparseValue}; inherited compound result ${ownValue?.[0]}`,
+    'Replay keeps flag-table order, path rebasing and repeated values. A hole is refused and a prototype handler does not rewrite a value.');
+}
+
 export function runWrapperPngStampChecks(
   dir: string,
   say: FixtureCaseReporter,
   { ROOT, failLine, failLines, filesUnder, runCli }: Pick<AssembleSuiteDependencies, 'ROOT' | 'failLine' | 'failLines' | 'filesUnder' | 'runCli'>,
 ): void {
+  runStampBoundaryChecks(dir, say);
   type WrapperPngRow = NonNullable<RunStamp['wrapper_pngs']>[number];
   const { renameSync } = require('node:fs') as typeof import('node:fs');
   const { writeVisibilityRecord } = require('../../src/visibility.ts') as typeof import('../../src/visibility.ts');

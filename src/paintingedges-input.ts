@@ -1,4 +1,5 @@
 import type { PaintingEdgeOptions } from './paintingedges-contract.ts';
+import { checkEdgeReceivers } from './paintingedges-receivers.ts';
 import { type Mask, type Raster, RasterError } from './raster/types.ts';
 
 function checkCanvas(r: Raster | Mask, name: string, channels: 1 | 4): void {
@@ -27,6 +28,20 @@ export function checkEdgeInputs(parts: Raster[], source: Raster, options: Painti
   if (!Object.hasOwn(options, 'editable') || !Array.isArray(options.editable)) {
     throw new RasterError('paintingEdges: expected own editable array with a boolean for each part');
   }
+  for (const key of ['owner', 'figure', 'declaredFigure', 'keep', 'feathered', 'movingPair', 'ground', 'written', 'visibility', 'allocationEvent'] as const) {
+    if (key in options && !Object.hasOwn(options, key)) throw new RasterError(`paintingEdges: ${key} requires an own field`);
+  }
+  for (const key of ['keep', 'feathered'] as const) {
+    const list = options[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > parts.length) {
+      throw new RasterError(`paintingEdges: ${key} requires a mask array of at most ${parts.length} entries, got length ${list?.length}`);
+    }
+    for (let i = 0; i < list.length; i++) {
+      if (i in list && !Object.hasOwn(list, i)) throw new RasterError(`paintingEdges: ${key}[${i}] requires an own entry`);
+    }
+  }
+  if (options.owner !== undefined) checkEdgeReceivers(options.owner, parts.length, W * H);
   const mask = (m: Mask, name: string): void => {
     checkCanvas(m, name, 1);
     if (m.width !== W || m.height !== H) throw new RasterError(`paintingEdges: ${name} is ${m.width}x${m.height}, expected ${W}x${H}`);
