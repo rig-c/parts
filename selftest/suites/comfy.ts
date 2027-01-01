@@ -9,6 +9,7 @@ import { CANVAS, WRAPPER_LAYERS } from '../../fixtures/synthetic.ts';
 import type { Generation } from '../../src/config.ts';
 import { buildPrompts, UPSCALE_MODEL, UPSCALE_THEN } from '../../src/graphs.ts';
 import { type LayerSet, readWrapperLayers } from '../../src/layers.ts';
+import { matteMask } from '../../src/matte.ts';
 import { decodePngBytes, encodePngBytes } from '../../src/raster/index.ts';
 import { prepareSeeThroughInput } from '../../src/seethrough-transform.ts';
 import { renderSkeleton, SKELETONS } from '../../src/skeleton.ts';
@@ -55,6 +56,31 @@ function runComfySuite(
 ): number {
   section('comfy: the adapter against a fake ComfyUI on 127.0.0.1');
   const { say, bad } = counter();
+  const matteRaw = { width: 3, height: 1, data: Uint8ClampedArray.of(127, 127, 127, 255, 128, 128, 128, 255, 0, 0, 0, 255) };
+  const matte = matteMask(matteRaw, 3, 1, 127, null);
+  say('CY1865_MATTE_RGBA',
+    matte.width === 3 && matte.height === 1 && matte.data.join(',') === '0,0,0,255,255,255,255,255,0,0,0,255',
+    `got ${matte.width}x${matte.height}: ${matte.data.join(',')}`,
+    'Only 128 exceeds 127. Both black pixels and the white pixel are opaque.');
+  const matteInvalid = { ...matteRaw, data: matteRaw.data.slice() };
+  matteInvalid.data[7] = 254;
+  matteInvalid.data[9] = 1;
+  const matteRefusals = [[matteInvalid, 2, 127], [matteInvalid, 3, 254], [matteRaw, 3, 128]] as const;
+  const matteProblems = matteRefusals.map(([raw, width, threshold]) => {
+    try { matteMask(raw, width, 1, threshold, null); }
+    catch (err) {
+      if (err instanceof PartsError && err.problems.length === 1) return err.problems[0];
+      throw err;
+    }
+    return undefined;
+  });
+  say('CY1865_MATTE_REFUSAL_ORDER',
+    matteProblems[0]?.code === 'MATTE_GRID' &&
+      matteProblems[1]?.code === 'MATTE_VALUES' &&
+      matteProblems[1].detail === 'pixel 1 is not opaque grayscale; MaskToImage output is required' &&
+      matteProblems[2]?.code === 'MATTE_EMPTY',
+    `got ${JSON.stringify(matteProblems)}`,
+    'Grid mismatch precedes pixel validation. The first bad alpha precedes the later color error and the empty-mask check.');
   const growInput = Uint8Array.of(
     0, 0, 0, 0, 0,
     0, 0, 0, 0, 1,

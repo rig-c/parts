@@ -172,11 +172,18 @@ export function capAndFloor(raw: ReadonlyArray<readonly [string, number]>, limit
   const top = [...raw].sort((x, y) => y[1] - x[1]).slice(0, limits.maxInfluences);
   let s = 0;
   for (const [, v] of top) s += v;
-  const kept =
-    limits.floor === 'continuous'
-      ? top.map(([bone, v]) => ({ bone, weight: v / s - limits.minWeight })).filter((e) => e.weight > 0)
-      : top.map(([bone, v]) => ({ bone, weight: v / s })).filter((e) => e.weight >= limits.minWeight);
+  const continuous = limits.floor === 'continuous';
+  const kept = top.map(([bone, v]) => ({ bone, weight: continuous ? v / s - limits.minWeight : v / s }));
+  // Compact the fresh shares in place, summing the survivors in sorted order.
+  let count = 0;
   let s2 = 0;
-  for (const e of kept) s2 += e.weight;
-  return kept.map((e) => ({ bone: e.bone, weight: e.weight / s2 }));
+  for (const e of kept) {
+    if (continuous ? e.weight > 0 : e.weight >= limits.minWeight) {
+      kept[count++] = e;
+      s2 += e.weight;
+    }
+  }
+  kept.length = count;
+  for (const e of kept) e.weight /= s2;
+  return kept;
 }

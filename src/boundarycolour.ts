@@ -187,7 +187,9 @@ export function measureBoundaryColour(api: Api, input: BoundaryColourInput, decl
     const slots = frame.pieces.map((p) => p.slot);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const p = y * W + x;
-      for (const d of [1, W]) {
+      // Visit right before below without allocating a neighbour array at each pixel.
+      for (let direction = 0; direction < 2; direction++) {
+        const d = direction === 0 ? 1 : W;
         if ((d === 1 && x + 1 >= W) || (d === W && y + 1 >= H)) continue;
         const q = p + d;
         let a = r.owner[p], b = r.owner[q];

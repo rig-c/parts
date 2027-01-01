@@ -4,7 +4,7 @@ import { ART_ALPHA, latticeStray } from '../../src/mesh.ts';
 import { autoSource } from '../../src/automesh.ts';
 import { syntheticPolicy } from '../../fixtures/automesh.ts';
 import { withPolicyMotion } from '../../fixtures/automotion.ts';
-import { DEFAULT_LIMITS, influences, meshLimits } from '../../src/weights.ts';
+import { capAndFloor, DEFAULT_LIMITS, influences, meshLimits } from '../../src/weights.ts';
 import { PartsError } from '../../src/errors.ts';
 import { type Raster } from '../../src/raster/index.ts';
 import {
@@ -282,6 +282,28 @@ export function runInfluencesCases(
     Object.values(refused94).every(named94) && Object.values(kept94).every((b) => !(b instanceof PartsError)) && !(kept94['lattice, 34, absent'] instanceof PartsError) && Math.max(...cloth(kept94['lattice, 34, absent'] as Built).weights.map((v) => v.length)) === 4,
     `planted: ${Object.entries(refused94).map(([k, b]) => `${k}, 34 bones, no cap -> ${shown(b)}`).join(' | ')}; positive: ${Object.entries(kept94).map(([k, b]) => `${k} -> ${shown(b)}`).join(' | ')}`,
     'by hand: k equal raw weights normalise to 1/k each; 1/34 = 0.029412 is under the floor in both forms, 1/33 = 0.030303 is not, and the default cap keeps 4 at 0.25. A vertex with no bone has no weight to write — the rounding would crash on it — so the rule, the mesh, the first vertex, its largest share and what is required are named instead',
+  );
+
+  // RG202: the cap keeps the first two tied bones, and the cut includes a share equal to its floor.
+  const tied = capAndFloor([['weak', 1], ['first', 4], ['second', 4], ['third', 4]], { maxInfluences: 2, minWeight: 0.5 });
+  say(
+    'RG202_CUT_KEEPS_TIES_IN_ORDER_AT_THE_FLOOR',
+    JSON.stringify(tied) === JSON.stringify([{ bone: 'first', weight: 0.5 }, { bone: 'second', weight: 0.5 }]),
+    JSON.stringify(tied),
+    'the first two ties sum to 8, giving 4/8 each; the cut keeps both at the inclusive floor of 1/2',
+  );
+
+  // RG203: below-floor shares vanish in both forms, and an equal share vanishes under the continuous floor.
+  const raw = [['below', 1], ['edge', 2], ['leader', 5]] as const;
+  const limits = { maxInfluences: 3, minWeight: 0.25 };
+  const cut = capAndFloor(raw, limits);
+  const continuous = capAndFloor(raw, { ...limits, floor: 'continuous' });
+  say(
+    'RG203_BOTH_FLOORS_COMPACT_AND_RENORMALISE_SURVIVORS',
+    JSON.stringify(cut) === JSON.stringify([{ bone: 'leader', weight: 5 / 7 }, { bone: 'edge', weight: 2 / 7 }]) &&
+      JSON.stringify(continuous) === JSON.stringify([{ bone: 'leader', weight: 1 }]),
+    `cut ${JSON.stringify(cut)}, continuous ${JSON.stringify(continuous)}`,
+    'of the raw sum 8, the cut keeps 5 and 2 (sum 7); subtracting 2/8 leaves only 3/8, which renormalises to 1',
   );
 }
 
