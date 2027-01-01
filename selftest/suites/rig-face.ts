@@ -9,9 +9,10 @@ import { type PartsFile } from '../../src/parts.ts';
 import { connectedComponents, encodePngBytes, newMask, type Raster, readPng } from '../../src/raster/index.ts';
 import { FACE_EXPECT, faceConfig, faceImages, faceParts, rigImages, rigParts } from '../../fixtures/rig.ts';
 import {
-  FACE_TIPS_AXIS_NAME, flattenRig, HEAD_UP_BONE, type RegionAttachment, rigJsonText, type RigOutput,
+  eyeLine, FACE_TIPS_AXIS_NAME, flattenRig, HEAD_UP_BONE, type RegionAttachment, rigJsonText, type RigOutput,
   type RigSpec, tipRoundingBound,
 } from '../../src/rig.ts';
+import { collectBones, setupFrames } from '../../src/rig-frames.ts';
 import { pyRound } from '../../src/round.ts';
 import type { RigSuiteDependencies } from '../../selftest.ts';
 import { setupWorld, worldGaps } from './rig-world.ts';
@@ -74,6 +75,36 @@ function strokeAngles(img: Raster): number[] {
   });
 }
 
+function runSetupInheritBranchesCase(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const cfg: CharacterConfig = {
+    key: 'frame_branches',
+    assemble: { plan: [], rig_scale: 1 },
+    bones: [
+      { name: 'upright', parent: 'root', at: [20, 20], tip: [20, 16] },
+      { name: 'first', parent: 'upright', at: [20, 17], inherit: 'onlyTranslation' },
+      { name: 'second', parent: 'upright', at: [22, 20], inherit: 'noScaleOrReflection' },
+      { name: 'leaf', parent: 'first', at: [21, 17] },
+    ],
+    meshes: {}, regions: {}, motion: { duration: 4, tracks: [] },
+  };
+  const parts = rigParts();
+  const [width, height] = parts.rig_size;
+  const table = collectBones(cfg, width / 2, height, (code, object, detail) => {
+    throw new Error(`${code}: ${object} — ${detail}`);
+  });
+  const { bones, world } = setupFrames(cfg, parts, table, [], eyeLine);
+  const offsets = bones.slice(2).map(({ name, x, y }) => [name, x, y]);
+  const first = world.get('first');
+  const leaf = world.get('leaf');
+  say(
+    'RG1871_SETUP_BRANCHES_KEEP_THEIR_EXACT_PARENT_FRAMES',
+    JSON.stringify(offsets) === JSON.stringify([['first', 3, 0], ['second', 0, -2], ['leaf', 1, 0]]) &&
+      first?.a === 1 && first.c === 0 && leaf !== undefined && Math.abs(leaf.worldX - 1) < 1e-12 && leaf.worldY === 23,
+    `${JSON.stringify(offsets)}; first axis (${first?.a}, ${first?.c}), leaf origin (${leaf?.worldX}, ${leaf?.worldY})`,
+    'the shared parent points up, while the leaf uses its translation-only parent frame',
+  );
+}
+
 /**
  * Issue #239: the five face bones stand on the eye line read off the eyewhites, the setup pose is the same picture,
  * one eye is a note, a single bone's tip turns it, and the closed blink lies along the eye line. Every expected value
@@ -89,6 +120,7 @@ export function runFaceAxisCases(
 ): void {
   const { buildRig, codes, FLAT_FORM_RENDER_CEILING, flatFormLine, flatFormRender, readJsonAt,
     refusals, rigCfg, runCli, suiteRigc, temp, writeRigFixture } = dependencies;
+  runSetupInheritBranchesCase(say);
   const FACE = ['eye_r', 'eye_l', 'brow_r', 'brow_l', 'mouth'];
   const r = buildRig(parseConfig(faceConfig()), faceParts(), faceImages());
   const byName = new Map(r.rig.bones.map((b) => [b.name, b]));

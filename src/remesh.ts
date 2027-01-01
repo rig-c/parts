@@ -169,7 +169,12 @@ function actReplay(tree: FileTree, rig: string, part: string, act: ActBinding, d
     const record = provenanceRecord(tree.get(source), source);
     return record === null ? [] : [{ path: source, source, record }];
   });
-  if (roots.length === 0) return null;
+  // Without a matching root request or a parent list to follow, no receipt can authorize this act.
+  if (!roots.some(({ record }) => {
+    if (storedAct(record, act.actId, part) !== null) return true;
+    const input = record.input;
+    return isRecord(input) && Array.isArray(input.rig) && Array.isArray(input.provenance) && input.provenance.length > 0;
+  })) return null;
   const rows = hashRows(tree);
   const current = roots.find(root => revisionBinds(root.record, rows, root.source));
   if (current === undefined) {

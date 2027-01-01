@@ -1,10 +1,11 @@
 import { checkDraftRecipe } from './propose-garments-input.ts';
 import { type Point, type Segment } from './config.ts';
+import { type PartRecord } from './parts.ts';
 import { PartsError } from './errors.ts';
 import { dilate } from './raster/morph.ts';
 import { type Mask, newMask, type Raster } from './raster/types.ts';
 import { pyFixed, pyRound } from './pyfmt.ts';
-import { backHairMasses, type BackHairMass, backHairMassTrees, RECIPE_BACK_HAIR_CHAINS, clothNote, type ClothRecipe, type ClothTarget, spanCrosses, type Tail, type TailSpan, treeConstraints, type TreeChain, type TreeMassInput } from './cloth.ts';
+import { backHairMasses, backHairMassTrees, clothNote, type ClothRecipe, type ClothTarget, spanCrosses, type Tail, type TailSpan, treeConstraints, type TreeChain, type TreeMassInput } from './cloth.ts';
 import { rowsAny, bandX, rnd, isOn, SIDES } from './propose-measure.ts';
 import { type DraftContext, type Placement, placement, konst } from './propose-basis.ts';
 import { draftFrontHair } from './propose-hair-front.ts';
@@ -18,6 +19,66 @@ interface HairContext extends DraftContext {
   fw: number;
   clothUsed: Set<ClothTarget>;
   chin: number;
+}
+
+/** Explicit counts are checked on the eye band. The maximum fit is only needed to explain a refusal. */
+function checkBackHairRoots(
+  { P, axis, eyeY }: HairContext,
+  part: PartRecord,
+  mask: Mask,
+  grid: number,
+  chains: number,
+  sides: ReadonlyArray<readonly ['r' | 'l', number]>,
+  prefixOf: (side: 'r' | 'l') => string,
+): void {
+  const dilated = dilate(mask, 31);
+  const y0 = pyRound(eyeY);
+  const sideOpaqueWidth = (s: 'r' | 'l'): number => {
+    if (y0 < 0 || y0 >= mask.height) return 0;
+    let width = 0;
+    for (let x = 0; x < mask.width; x++) {
+      if ((s === 'r' ? x < axis : x >= axis) && mask.data[y0 * mask.width + x]) width++;
+    }
+    return width;
+  };
+  const wR = sideOpaqueWidth('r');
+  const wL = sideOpaqueWidth('l');
+  const widthCap = Math.max(1, Math.min(...sides.map(([s]) => Math.floor((s === 'r' ? wR : wL) / grid))));
+  const offRootsAt = (cnt: number, side: 'r' | 'l'): Array<{ bone: string; at: Point; alpha: number }> => {
+    const prefix = prefixOf(side);
+    const image = P.images.get(part.name) as Raster;
+    const off: Array<{ bone: string; at: Point; alpha: number }> = [];
+    for (let k = 0; k < cnt; k++) {
+      const frac = (k + 0.5) / cnt;
+      const rx = pyRound(bandX(mask, eyeY, { frac, side, axis }) ?? axis);
+      if (!isOn(dilated, rx, y0)) {
+        const lx = rx - part.x;
+        const ly = y0 - part.y;
+        const alpha = lx >= 0 && lx < part.w && ly >= 0 && ly < part.h ? image.data[(ly * part.w + lx) * 4 + 3] : 0;
+        off.push({ bone: `${prefix}${k}_0`, at: [rx, y0], alpha });
+      }
+    }
+    return off;
+  };
+  const offRoots = sides.flatMap(([side]) => offRootsAt(chains, side));
+  if (!(chains > widthCap) && offRoots.length === 0) return;
+  let maxFit = 1;
+  for (let cnt = widthCap; cnt >= 1; cnt--) {
+    if (sides.every(([side]) => offRootsAt(cnt, side).length === 0)) {
+      maxFit = cnt;
+      break;
+    }
+  }
+  throw new PartsError([
+    {
+      code: 'PROPOSE_CLOTH_BACK_HAIR_CHAINS',
+      object: 'config.cloth."back hair".chains',
+      detail:
+        `declares ${chains} tree(s) per side on "${part.name}", and at the root row y=${y0} the tail is ${wR} px wide on the r side and ${wL} px on the l side on a ${grid} px mesh grid (at most ${maxFit} tree(s) per side fit inside the art` +
+        (offRoots.length > 0 ? `; off the art: ${offRoots.map((o) => `${o.bone} at [${o.at[0]}, ${o.at[1]}] (alpha ${o.alpha})`).join(', ')}` : '') +
+        `) — set chains to at most ${maxFit}, or leave chains out to derive it from the tail's width`,
+    },
+  ]);
 }
 
 export function draftHairAndAccessories(context: HairContext): void {
@@ -108,61 +169,12 @@ export function draftHairAndAccessories(context: HairContext): void {
     const top = uRows.length > 0 ? uRows[0] : p0.y;
     const bot = uRows.length > 0 ? uRows[uRows.length - 1] + 1 : p0.y + p0.h;
     const [g, r] = gridR(p0);
-    const dilated = dilate(unionMask, 31);
     const y0 = pyRound(eyeY);
-    const sideOpaqueWidth = (s: 'r' | 'l'): number => {
-      if (y0 < 0 || y0 >= unionMask.height) return 0;
-      let w = 0;
-      for (let x = 0; x < unionMask.width; x++) {
-        if ((s === 'r' ? x < axis : x >= axis) && unionMask.data[y0 * unionMask.width + x]) w++;
-      }
-      return w;
-    };
     const prefixOf = (s: 'r' | 'l'): string => `hairback_${s}`;
-    const offRootsAt = (cnt: number, s: 'r' | 'l'): Array<{ bone: string; at: Point; alpha: number }> => {
-      const pref = prefixOf(s);
-      const im = P.images.get(p0.name) as Raster;
-      const off: Array<{ bone: string; at: Point; alpha: number }> = [];
-      for (let k = 0; k < cnt; k++) {
-        const fc = (k + 0.5) / cnt;
-        const rx = pyRound(bandX(unionMask, eyeY, { frac: fc, side: s, axis }) ?? axis);
-        if (!isOn(dilated, rx, y0)) {
-          const lx = rx - p0.x;
-          const ly = y0 - p0.y;
-          const alpha = lx >= 0 && lx < p0.w && ly >= 0 && ly < p0.h ? im.data[(ly * p0.w + lx) * 4 + 3] : 0;
-          off.push({ bone: `${pref}${k}_0`, at: [rx, y0], alpha });
-        }
-      }
-      return off;
-    };
-    const sideWidths = activeSides.map(([s]) => sideOpaqueWidth(s));
-    const widthCap = Math.max(1, Math.min(...sideWidths.map((w) => Math.floor(w / g))));
-    let maxFit = 1;
-    for (let cnt = widthCap; cnt >= 1; cnt--) {
-      if (activeSides.every(([s]) => offRootsAt(cnt, s).length === 0)) {
-        maxFit = cnt;
-        break;
-      }
-    }
-    if (rawRcp.chains !== undefined) {
-      const offRoots = activeSides.flatMap(([s]) => offRootsAt(rawRcp.chains as number, s));
-      if (rawRcp.chains > widthCap || offRoots.length > 0) {
-        const wR = sideOpaqueWidth('r');
-        const wL = sideOpaqueWidth('l');
-        throw new PartsError([
-          {
-            code: 'PROPOSE_CLOTH_BACK_HAIR_CHAINS',
-            object: 'config.cloth."back hair".chains',
-            detail:
-              `declares ${rawRcp.chains} tree(s) per side on "${p0.name}", and at the root row y=${y0} the tail is ${wR} px wide on the r side and ${wL} px on the l side on a ${g} px mesh grid (at most ${maxFit} tree(s) per side fit inside the art` +
-              (offRoots.length > 0 ? `; off the art: ${offRoots.map((o) => `${o.bone} at [${o.at[0]}, ${o.at[1]}] (alpha ${o.alpha})`).join(', ')}` : '') +
-              `) — set chains to at most ${maxFit}, or leave chains out to derive it from the tail's width`,
-          },
-        ]);
-      }
-    }
-    const massesBySide = new Map<'r' | 'l', BackHairMass[]>(activeSides.map(([s]) => [s, backHairMasses(unionMask, s, axis, y0, shoulderLine, g)]));
-    const useMasses = rawRcp.chains === undefined;
+    const chains = rawRcp.chains;
+    if (chains !== undefined) checkBackHairRoots(context, p0, unionMask, g, chains, activeSides, prefixOf);
+    const useMasses = chains === undefined;
+    const massesBySide = new Map(useMasses ? activeSides.map(([s]) => [s, backHairMasses(unionMask, s, axis, y0, shoulderLine, g)] as const) : []);
     const all: TreeChain[] = [];
     let n = 0;
     const partNamesLabel = list.map((q) => q.name).join(' -> ');
@@ -186,7 +198,7 @@ export function draftHairAndAccessories(context: HairContext): void {
             }));
           })
         : undefined;
-      const sideCount = sideMassInputs !== undefined ? sideMassInputs.length : (rawRcp.chains ?? Math.min(RECIPE_BACK_HAIR_CHAINS, maxFit));
+      const sideCount = chains ?? sideMassInputs!.length;
       sideTreeCounts.push(sideCount);
       const sideRcp: ClothRecipe = { ...rawRcp, chains: sideCount };
       const trees = T(list, 'back hair', sideRcp, {
@@ -207,7 +219,7 @@ export function draftHairAndAccessories(context: HairContext): void {
     }
     const rcp: ClothRecipe = {
       ...rawRcp,
-      chains: useMasses ? Math.max(1, ...sideTreeCounts) : (rawRcp.chains ?? Math.min(RECIPE_BACK_HAIR_CHAINS, maxFit)),
+      chains: chains ?? Math.max(1, ...sideTreeCounts),
     };
     const spans: Array<TailSpan & { depth: number }> = [{ bone: 'head', a: rnd(head), b: rnd([axis, top + 13]), link: false, depth: -1 }];
     for (const t of all) {
@@ -301,66 +313,14 @@ export function draftHairAndAccessories(context: HairContext): void {
       // mass's top row and inside its columns.
       const rawRcp = recipeOf('back hair') as ClothRecipe;
       const mask = P.alpha(p);
-      const dilated = dilate(mask, 31);
       const y0 = pyRound(eyeY);
-      const sideOpaqueWidth = (s: 'r' | 'l'): number => {
-        if (y0 < 0 || y0 >= mask.height) return 0;
-        let w = 0;
-        for (let x = 0; x < mask.width; x++) {
-          if ((s === 'r' ? x < axis : x >= axis) && mask.data[y0 * mask.width + x]) w++;
-        }
-        return w;
-      };
       const prefixOf = (s: 'r' | 'l'): string => (P.headFirst('back hair').length === 1 ? `hairback_${s}` : `hairback_${p.name}_${s}`);
-      const offRootsAt = (cnt: number, s: 'r' | 'l'): Array<{ bone: string; at: Point; alpha: number }> => {
-        const pref = prefixOf(s);
-        const im = P.images.get(p.name) as Raster;
-        const off: Array<{ bone: string; at: Point; alpha: number }> = [];
-        for (let k = 0; k < cnt; k++) {
-          const fc = (k + 0.5) / cnt;
-          const rx = pyRound(bandX(mask, eyeY, { frac: fc, side: s, axis }) ?? axis);
-          if (!isOn(dilated, rx, y0)) {
-            const lx = rx - p.x;
-            const ly = y0 - p.y;
-            const alpha = lx >= 0 && lx < p.w && ly >= 0 && ly < p.h ? im.data[(ly * p.w + lx) * 4 + 3] : 0;
-            off.push({ bone: `${pref}${k}_0`, at: [rx, y0], alpha });
-          }
-        }
-        return off;
-      };
-      const wR = sideOpaqueWidth('r');
-      const wL = sideOpaqueWidth('l');
-      const widthCap = Math.max(1, Math.min(Math.floor(wR / g), Math.floor(wL / g)));
-      let maxFit = 1;
-      for (let cnt = widthCap; cnt >= 1; cnt--) {
-        if (offRootsAt(cnt, 'r').length === 0 && offRootsAt(cnt, 'l').length === 0) {
-          maxFit = cnt;
-          break;
-        }
-      }
-      if (rawRcp.chains !== undefined) {
-        const offRoots = [...offRootsAt(rawRcp.chains, 'r'), ...offRootsAt(rawRcp.chains, 'l')];
-        if (rawRcp.chains > widthCap || offRoots.length > 0) {
-          throw new PartsError([
-            {
-              code: 'PROPOSE_CLOTH_BACK_HAIR_CHAINS',
-              object: 'config.cloth."back hair".chains',
-              detail:
-                `declares ${rawRcp.chains} tree(s) per side on "${p.name}", and at the root row y=${y0} the tail is ${wR} px wide on the r side and ${wL} px on the l side on a ${g} px mesh grid (at most ${maxFit} tree(s) per side fit inside the art` +
-                (offRoots.length > 0 ? `; off the art: ${offRoots.map((o) => `${o.bone} at [${o.at[0]}, ${o.at[1]}] (alpha ${o.alpha})`).join(', ')}` : '') +
-                `) — set chains to at most ${maxFit}, or leave chains out to derive it from the tail's width`,
-            },
-          ]);
-        }
-      }
+      const chains = rawRcp.chains;
+      if (chains !== undefined) checkBackHairRoots(context, p, mask, g, chains, SIDES, prefixOf);
       const shoulderLine = neckY + 0.5 * fh;
-      const rMasses = backHairMasses(mask, 'r', axis, y0, shoulderLine, g);
-      const lMasses = backHairMasses(mask, 'l', axis, y0, shoulderLine, g);
-      const massesBySide = new Map<'r' | 'l', BackHairMass[]>([
-        ['r', rMasses],
-        ['l', lMasses],
-      ]);
-      const useMasses = rawRcp.chains === undefined;
+      const useMasses = chains === undefined;
+      const rMasses = useMasses ? backHairMasses(mask, 'r', axis, y0, shoulderLine, g) : [];
+      const lMasses = useMasses ? backHairMasses(mask, 'l', axis, y0, shoulderLine, g) : [];
       const segs: Segment[] = [['head', rnd(head), rnd([axis, top + 13])]];
       const all: TreeChain[] = [];
       let n = 0;
@@ -370,7 +330,7 @@ export function draftHairAndAccessories(context: HairContext): void {
       ]);
       for (const [side] of SIDES) {
         const prefix = prefixOf(side);
-        const sideMasses = massesBySide.get(side) ?? [];
+        const sideMasses = side === 'r' ? rMasses : lMasses;
         if (useMasses && sideMasses.length === 0) continue;
         const frame = `${p.name}'s art on the ${side} side of the eye axis (no art there in the band: the eye axis x)`;
         const sideMassInputs: TreeMassInput[] | undefined = useMasses
@@ -387,7 +347,7 @@ export function draftHairAndAccessories(context: HairContext): void {
               }));
             })
           : undefined;
-        const sideCount = sideMassInputs !== undefined ? sideMassInputs.length : (rawRcp.chains ?? Math.min(RECIPE_BACK_HAIR_CHAINS, maxFit));
+        const sideCount = chains ?? sideMassInputs!.length;
         treeCountBySide.set(side, sideCount);
         const sideRcp: ClothRecipe = { ...rawRcp, chains: sideCount };
         const trees = T(p, 'back hair', sideRcp, {
@@ -412,7 +372,7 @@ export function draftHairAndAccessories(context: HairContext): void {
       const sameSideCounts = !useMasses || rTreeCount === lTreeCount;
       const noteRcp: ClothRecipe = {
         ...rawRcp,
-        chains: useMasses ? (sameSideCounts ? rTreeCount : rTreeCount + lTreeCount) : (rawRcp.chains ?? Math.min(RECIPE_BACK_HAIR_CHAINS, maxFit)),
+        chains: chains ?? (sameSideCounts ? rTreeCount : rTreeCount + lTreeCount),
       };
       const massReason = rTreeCount === rMasses.length && lTreeCount === lMasses.length ? 'one per visible hair mass' : 'across the visible hair masses by root-row width';
       notes.push(
