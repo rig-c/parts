@@ -116,6 +116,32 @@ export function runAutoMotionGateCases(
     'by the affine argument (module header of src/automotion.ts): b keyed under a moves b against a; a keyed carries b with it; a key that never changes moves nothing',
   );
 
+  const grouped1858 = motion6('b', [0, 1]);
+  grouped1858.groups = { toString: ['b'] };
+  const track1858 = grouped1858.animations.idle.tracks[0];
+  grouped1858.animations.idle.tracks[0] = { ...track1858, bone: undefined, group: 'toString' };
+  const valid1858 = motionStimulus(bones6, grouped1858, ['a', 'b']);
+  const sparse1858 = motion6('b', [0, 1]);
+  delete sparse1858.animations.idle.tracks[0].keys[1];
+  const orphan1858 = bones6.map((b) => b.name === 'b' ? { ...b, parent: 'missing' } : b);
+  const cycle1858 = bones6.map((b) => b.name === 'a' ? { ...b, parent: 'b' } : b);
+  const badStimuli1858: Array<[string, () => unknown]> = [
+    ['motion.animations.idle.tracks[0].keys[1].v[0]', () => motionStimulus(bones6, motion6('b', [0, Infinity]), ['a', 'b'])],
+    ['motion.animations.idle.tracks[0].keys[1]', () => motionStimulus(bones6, sparse1858, ['a', 'b'])],
+    ['motion.animations.idle.tracks[0].group', () => motionStimulus(bones6, { ...grouped1858, groups: {} }, ['a', 'b'])],
+    ['boundBones[1]', () => motionStimulus(bones6, motion6('b', [0, 1]), ['b', 'missing'])],
+    ['bones[3].parent', () => motionStimulus(orphan1858, motion6('b', [0, 1]), ['a', 'b'])],
+    ['bones[3].parent', () => motionStimulus(cycle1858, motion6('b', [0, 1]), ['a', 'b'])],
+  ];
+  const checked1858 = badStimuli1858.map(([at, run]) => ({ at, problems: refusals(run)?.problems }));
+  say(
+    'MO1858_STIMULUS_WALKS_DECLARED_BONES_AND_REFUSES_BROKEN_KEYS_AND_REFERENCES',
+    valid1858.by.join() === 'b' && valid1858.keyed.join() === 'b' &&
+      checked1858.every(({ at, problems }) => problems?.length === 1 && problems[0].code === 'AUTO_MESH_MOTION_INPUT' && problems[0].object === at),
+    JSON.stringify({ valid: valid1858, refused: checked1858 }),
+    'an own group can target the child, but inherited groups, sparse or non-finite keys and unresolved or cyclic ancestry cannot establish differential motion',
+  );
+
   // MO07 — a config without motion, and each motion field, refused by name at the loader.
   const load = (c: Record<string, unknown>): PartsError | null => refusals(() => parseConfig(c));
   const noMotion = load(autoRigConfig((_c, a) => delete a.motion));
@@ -171,6 +197,21 @@ export function runAutoMotionGateCases(
     added !== null && 'motion' in added && Object.keys(added.motion.animations as object).join() === 'idle,stimulus hem +5,stimulus hem -5' &&
     invalidBends.every(r => r !== null && 'problem' in r && r.problem.code === 'AUTO_MESH_MOTION_INPUT'),
     JSON.stringify(invalidBends), 'a malformed bend must never disappear or overwrite another bend when the animation map is written');
+
+  const bent1858 = addBends([{ ...bend, degrees: 2 ** 100 }]);
+  const unstageable1858 = [
+    addBends([{ ...bend, degrees: Number.MAX_VALUE }]),
+    addBends([{ ...bend, degrees: Number.MIN_VALUE }]),
+    addBends([bend], { animations: 20 }),
+  ];
+  say(
+    'MO1858_STIMULUS_REQUIRES_A_STORABLE_BEND_AND_AN_ANIMATION_MAP',
+    bent1858 !== null && 'motion' in bent1858 &&
+      unstageable1858.every((result, i) => result !== null && 'problem' in result && result.problem.code === 'AUTO_MESH_MOTION_INPUT' &&
+        result.problem.object === `${AT}.stimulus${i < 2 ? '[0].degrees' : ''}` && result.problem.detail.includes(i < 2 ? 'float32' : 'motion.animations is 20')),
+    JSON.stringify(unstageable1858),
+    'the compiler writes float32 rotate keys, so a bend that would become infinity or zero cannot be staged; a scalar animation map cannot hold the existing animations',
+  );
 
   const sent = pos.rows.length > 0 ? ((auto(pos.rows[0])?.motion_report as { effective?: { schedule?: { physics?: { warmupSteps?: unknown } } } } | undefined)?.effective?.schedule?.physics?.warmupSteps ?? 'absent') : 'absent';
   const planted9 =

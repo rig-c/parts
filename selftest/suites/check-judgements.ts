@@ -13,7 +13,7 @@ import {
   carrierExcitation, type IdleGeometry, TIP_INSTRUMENT, TIP_REST_RATIO_CEILING, type TipUnmeasuredReason,
 } from '../../src/check.ts';
 import {
-  blinkTracks, type BoneWorld, chainToward, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
+  blinkTracks, type BoneWorld, chainToward, crossingOf, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
 } from '../../src/instruments.ts';
 import { placedArt } from '../../src/requirements.ts';
 import { IDLE_FPS, type MotionKey, type MotionSpec } from '../../src/motion.ts';
@@ -1147,6 +1147,36 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
     noLower.tip === null && near(noLower.root, 0.5) && noShown.root === null && noShown.tip === null && offMesh.root === null && offMesh.tip === null,
     `art in the upper half only: root ${noLower.root} (by hand 0.5), tip ${noLower.tip}; frame 0 shows no attachment: ${JSON.stringify(noShown)}; art only left of the mesh: ${JSON.stringify(offMesh)}`,
     'a band with nothing to read is not a band that did not move: null, which the line reports as unmeasured; art outside every rest triangle is not drawn by the runtime, so it is not counted',
+  );
+
+  const stage1858 = { x: 0, y: 0, width: 2, height: 2 };
+  const art1858 = { ...stage1858, data: new Uint8Array(4).fill(1) };
+  const rest1858 = [0, 0, 2, 0, 2, 2, 0, 2];
+  const quad1858 = { rest: rest1858, posed: rest1858, triangles: [0, 1, 2, 2, 3, 0] };
+  const triangle1858 = { ...quad1858, triangles: [0, 1, 2] };
+  const still1858 = stillReading(art1858, stage1858, [quad1858, triangle1858], [null, null]);
+  const wide1858 = { ...quad1858, posed: [0, 0, 2 ** 54, 0, 2 ** 54, 2, 0, 2] };
+  const cross1858 = crossingOf(art1858, stage1858, [wide1858], [null], art1858);
+  say(
+    'CK1858_TRAVEL_CUTS_EACH_TOPOLOGY_AND_ONLY_VISITS_PIXELS_IN_THE_CROSSING_REGION',
+    still1858.max === 0 && still1858.sumSq === 0 && still1858.weight === 6 && cross1858?.area === 4 && cross1858.frame === 0,
+    JSON.stringify({ still: still1858, crossing: cross1858 }),
+    'the unmoved quad contributes four square pixels and its half contributes two even when they share rest vertices; the widened quad covers the whole four-pixel region',
+  );
+  const invalid1858: Array<[string, () => unknown]> = [
+    ['frames[0].posed[0]', () => stillReading(art1858, stage1858, [{ ...quad1858, posed: [NaN, ...rest1858.slice(1)] }], [null])],
+    ['frames[0]', () => stillReading(art1858, stage1858, [{ ...quad1858, posed: rest1858.map((v, i) => i % 2 === 0 ? v + 1e155 : v) }], [null])],
+    ['frames[0]', () => stillReading(art1858, stage1858, new Array<typeof quad1858>(1), [null])],
+    ['frames[0].triangles[2]', () => halfTravels(art1858, { x: 0, y: 0, w: 2, h: 2 }, stage1858, [{ ...quad1858, triangles: [0, 1, 4] }])],
+    ['maps[0]', () => stillReading(art1858, stage1858, [quad1858], [])],
+    ['maps[0]', () => crossingOf(art1858, stage1858, [quad1858], [{ a: 1, b: 0, c: 0, d: 0, worldX: 0, worldY: 0 }], art1858)],
+  ];
+  const refused1858 = invalid1858.map(([at, run]) => ({ at, problems: refusals(run)?.problems }));
+  say(
+    'CK1858_TRAVEL_REFUSES_INVALID_FRAME_GEOMETRY_WITH_THE_BAD_INPUT_ADDRESS',
+    refused1858.every(({ at, problems }) => problems?.length === 1 && problems[0].code === 'CHECK_GEOMETRY_FILE' && problems[0].object === at),
+    JSON.stringify(refused1858),
+    'non-finite readings, missing mesh coordinates or indices, and unavailable inverse maps cannot serve as travel evidence',
   );
 
   // STILL_REGIONS_DARK from the idle's posed geometry (issue #123; the head's own frame since issue #33).

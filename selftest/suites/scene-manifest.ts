@@ -5,13 +5,15 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_REQUEST, writeComposeSeams } from '../../src/compose-seams.ts';
+import {
+  COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_REQUEST, readComposeSeamRequest, verifyComposeSeams, writeComposeSeams,
+} from '../../src/compose-seams.ts';
 import {
   barsNotMet, COMPOSED_CHARACTER_BAR_IDS, DEFAULT_PACK_MODE, MOTION_SEAM_LINE, packedBuildArgs,
   rigcRunnerAt,
 } from '../../src/check.ts';
 import { parseConfig } from '../../src/config.ts';
-import { PartsError } from '../../src/errors.ts';
+import { PartsError, type Problem } from '../../src/errors.ts';
 import { serializeParts } from '../../src/parts.ts';
 import { decodePngBytes, encodePngBytes, newRaster } from '../../src/raster/index.ts';
 import { block, rigConfig, rigImages, rigParts } from '../../fixtures/rig.ts';
@@ -745,7 +747,8 @@ export function runSceneManifestControls(
 
   type BoundReport = {
     fps: number; frame_count: number; inventory_sha256: string; binding_sha256: string; unmeasured_roots: unknown[];
-    verdict: { status: string; measured: number; skipped: number; failing_frames: number };
+    request_sha256: string; sources: { check_sha256: string; model_sha256: string }; required: boolean;
+    verdict: { status: string; reason: string; measured: number; skipped: number; warning_frames: number; failing_frames: number };
     pairs: Array<{ a: string; b: string; class: string; frames: Array<{
       index: number; time: number; status: string; finding?: string; reason?: string;
       gap_open?: { px: number; cell: number; box: number[] };
@@ -890,6 +893,81 @@ export function runSceneManifestControls(
     'Each plant recomputes the binding digest while leaving the packed build and frame bytes fixed.',
     { label: '12 fps compose', run: bound12, check: bound12Check }, { label: 'before verifier', run: ok12 },
     ...semanticDiagnostics, { label: 'restored verifier', run: semanticsRestored });
+
+  const boundaryRefusals: Array<Problem | undefined> = [];
+  let restoredStatus: string | undefined;
+  let invalidWriteCleared = false;
+  if (read12?.pairs.length === 1) {
+    const originalReport = readFileSync(reportPath), originalCheck = readFileSync(checkPath);
+    const check = JSON.parse(originalCheck.toString()) as Record<string, unknown> & {
+      [MOTION_SEAM_LINE]: { pairs: Array<{ a: string; b: string }> };
+    };
+    const request = readComposeSeamRequest(request12);
+    const attempt = (fields: Partial<BoundReport>, value = request) => {
+      const body: Omit<BoundReport, 'binding_sha256'> & { binding_sha256?: string } = { ...read12, ...fields };
+      delete body.binding_sha256;
+      writeFileSync(reportPath, rigJsonText({ ...body, binding_sha256: sha(Buffer.from(rigJsonText(body))) }));
+      try { verifyComposeSeams(boundOut, value); }
+      catch (err) {
+        if (err instanceof PartsError) return err.problems[0];
+        throw err;
+      }
+    };
+    const setCheckLine = (line: object) => {
+      const text = rigJsonText({ ...check, [MOTION_SEAM_LINE]: line });
+      writeFileSync(checkPath, text);
+      return { ...read12.sources, check_sha256: sha(Buffer.from(text)) };
+    };
+    const { fps, ...ownRequest } = request;
+    const inheritedFps = Object.assign(Object.create({ fps }), ownRequest);
+    const sparseViewport = { ...request, viewport: [0, 0, 48, 48] as [number, number, number, number] };
+    Reflect.deleteProperty(sparseViewport.viewport, '0');
+    const reused = join(dir1679, 'refused-compose-seams');
+    const previous = join(reused, COMPOSE_SEAMS_DIR);
+    mkdirSync(previous, { recursive: true });
+    writeFileSync(join(previous, 'report.json'), originalReport);
+    try {
+      writeComposeSeams(reused, inheritedFps, { figures: { build: { model_sha256: read12.sources.model_sha256 } }, motionSeam: { pairs: [] } },
+        () => { throw new Error('an inherited request reached the renderer'); });
+    } catch (error) {
+      if (!(error instanceof PartsError)) throw error;
+      invalidWriteCleared = error.problems[0]?.code === 'COMPOSE_MOTION_SEAMS_FPS' && !existsSync(previous);
+    }
+    const hashRequest = (value: typeof request) => sha(Buffer.from(rigJsonText(value)));
+    try {
+      boundaryRefusals.push(attempt({ request_sha256: hashRequest(inheritedFps) }, inheritedFps));
+      boundaryRefusals.push(attempt({ request_sha256: hashRequest(sparseViewport) }, sparseViewport));
+      boundaryRefusals.push(attempt({
+        sources: setCheckLine({}), pairs: [], required: false, unmeasured_roots: [],
+        verdict: { status: 'SKIP', reason: 'NO_DECLARED_PAIRS', measured: 0, skipped: 0, warning_frames: 0, failing_frames: 0 },
+      }));
+      const line = check[MOTION_SEAM_LINE], [source] = line.pairs, [pair] = read12.pairs;
+      const { measured, skipped, warning_frames, failing_frames } = read12.verdict;
+      boundaryRefusals.push(attempt({
+        sources: setCheckLine({ ...line, pairs: [source, { ...source, a: source.b, b: source.a }] }),
+        pairs: [pair, { ...pair, a: pair.b, b: pair.a }],
+        verdict: { ...read12.verdict, measured: 2 * measured, skipped: 2 * skipped, warning_frames: 2 * warning_frames, failing_frames: 2 * failing_frames },
+      }));
+    } finally {
+      writeFileSync(checkPath, originalCheck);
+      writeFileSync(reportPath, originalReport);
+    }
+    restoredStatus = verifyComposeSeams(boundOut, request).status;
+  }
+  const boundaryExpected = [
+    ['COMPOSE_MOTION_SEAMS_FPS', 'motion seams request', 'fps is inherited'],
+    ['COMPOSE_MOTION_SEAMS_REQUEST', 'motion seams request', 'viewport requires'],
+    ['COMPOSE_MOTION_SEAMS_BINDING', 'check.json', 'SEAM_OVER_MOTION.pairs requires an array'],
+    ['COMPOSE_MOTION_SEAMS_BINDING', 'check.json', 'duplicates composed check pair'],
+  ];
+  saySeamCase('SC1858_BOUND_VERDICT_REQUIRES_LITERAL_REQUEST_AND_DISTINCT_CHECK_PAIRS',
+    ok12.status === 0 && restoredStatus === 'PASS' && invalidWriteCleared && boundaryExpected.every(([code, object, detail], i) => {
+      const problem = boundaryRefusals[i];
+      return problem?.code === code && problem.object === object && problem.detail.includes(detail);
+    }),
+    JSON.stringify({ restoredStatus, invalidWriteCleared, boundaryRefusals }),
+    'The original bound verdict passes before and after self-digested plants with inherited FPS, a sparse viewport, missing check pairs, or a reversed duplicate.',
+    { label: 'before verifier', run: ok12 });
 
   writeFileSync(boundScene, sceneText({
     ...boundSceneBody,

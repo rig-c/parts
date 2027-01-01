@@ -1,4 +1,4 @@
-import { type ConfigConstraint, CONSTRAINT_FOLLOWS, contourRegionsOf, explicitWeightRows, parseConfig, parseProposalSections, type Point, regionBone, ROOT_BONE, type SkeletonSections, weightsABone } from './config.ts';
+import { type ConfigConstraint, CONSTRAINT_FOLLOWS, contourRegionsOf, explicitWeightRows, parseConfig, parseProposalSections, regionBone, ROOT_BONE, type SkeletonSections, weightsABone } from './config.ts';
 /**
  * A structural comparison of two skeletons (issue #85).
  *
@@ -72,14 +72,14 @@ import { type ConfigConstraint, CONSTRAINT_FOLLOWS, contourRegionsOf, explicitWe
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { CompileError } from '@rig-c/core/errors';
-import { parseRigSpec, RIG_SPEC_VERSION, type RigBone as RigcBone, type RigSpec as RigcSpec, splitRigSkin } from '@rig-c/core/rig';
-import { computeExactFrameTransforms, cropToSpineY, toWorld } from './coords.ts';
+import { parseRigSpec, RIG_SPEC_VERSION, type RigSpec as RigcSpec, splitRigSkin } from '@rig-c/core/rig';
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
 import {
-  BONE_ROLES, type BoneMap, type Figure, type NormalBone, type PairRow, type ParentVerdict,
-  type RoleOf, type SideFrame, type Skeleton, type StructureComparison, compareStructure, parseBoneMap, roleCounts,
+  type BoneMap, type RoleOf, type Skeleton, type StructureComparison, compareStructure, parseBoneMap,
 } from './structure-comparison.ts';
+import { checkRigDeclarations, configSkeleton, rigSkeleton } from './structure-skeleton.ts';
 
+export { structureLines, requiredProblems } from './structure-report.ts';
 export {
   BONE_ROLES, BONEMAP_SPEC, FRAMES_NOT_RELATED, type BoneMap, type BoneRole, type DeclaredFrame,
   type Figure, type FrameRelation, type NormalBone, type PairRow, type ParentVerdict, type RequiredMiss,
@@ -102,7 +102,7 @@ function firstAnd(list: readonly string[]): string {
  * `constraints` (issue #92) are read as {@link rigRoles} reads a rig spec's:
  * the bone an ik follows (`target`) or a transform reads (`source`) is a
  * `target`, first in precedence. The loader has resolved every name; a
- * proposal carries no constraints.
+ * proposal can also carry the constraints emitted by the cloth recipe.
  */
 export function configRoles(s: SkeletonSections & { constraints?: readonly ConfigConstraint[] }): Map<string, RoleOf> {
   const names: string[] = [ROOT_BONE];
@@ -174,10 +174,9 @@ export function configRoles(s: SkeletonSections & { constraints?: readonly Confi
 }
 
 /**
- * The roles of a rig spec's bones. Every name a constraint, a slot or a
- * weight gives is resolved against the bones, and a miss is refused by name
- * (`STRUCTURE_NAME_RESOLVES`) — the one check made here; the rest of the
- * spec's validity is rigc's, at its build.
+ * The roles of a rig spec's bones. Resolve the constraint targets, slots
+ * and weights used by role inference. Refuse missing names and self-parent
+ * references under `STRUCTURE_NAME_RESOLVES`.
  */
 export function rigRoles(rig: RigcSpec, where = 'rig.json'): Map<string, RoleOf> {
   const problems: Problem[] = [];
@@ -192,7 +191,16 @@ export function rigRoles(rig: RigcSpec, where = 'rig.json'): Map<string, RoleOf>
     if (c.type === 'ik' && resolve(c.target, `ik constraint "${c.name}".target`)) push(targets, c.target, `the target of ik constraint "${c.name}"`);
     if (c.type === 'transform' && resolve(c.source, `transform constraint "${c.name}".source`)) push(targets, c.source, `the source of transform constraint "${c.name}" (4.2's target)`);
   }
-  const slotBone = new Map(rig.slots.map((s) => [s.name, s.bone]));
+  for (const b of rig.bones) {
+    if (b.parent === b.name) {
+      problems.push({ code: 'STRUCTURE_NAME_RESOLVES', object: `${where} bone "${b.name}".parent`, detail: `names itself "${b.name}"; a parent must be declared before its child` });
+    }
+  }
+  const slotBone = new Map<string, string>();
+  for (const s of rig.slots) {
+    resolve(s.bone, `slot "${s.name}".bone`);
+    slotBone.set(s.name, s.bone);
+  }
   const bound = new Map<string, string[]>();
   const unread: string[] = [];
   for (const [skin, entry] of Object.entries(rig.skins ?? {})) {
@@ -235,90 +243,6 @@ export function rigRoles(rig: RigcSpec, where = 'rig.json'): Map<string, RoleOf>
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// reading a skeleton
-// ---------------------------------------------------------------------------
-
-function same(a: Point, b: Point): boolean {
-  return a[0] === b[0] && a[1] === b[1];
-}
-
-function configSkeleton(s: SkeletonSections & { constraints?: readonly ConfigConstraint[] }, form: 'config' | 'proposal', label: string, rigScale: number | null): Skeleton {
-  const bones: NormalBone[] = [
-    {
-      name: ROOT_BONE,
-      parent: null,
-      origin: null,
-      originWhy: `the ${form} states no position for "${ROOT_BONE}" (the rig stage stands it at the bottom centre of the parts' canvas, whose size the ${form} does not state)`,
-      tip: null,
-      tipWhy: `the ${form} states no position for "${ROOT_BONE}"`,
-    },
-  ];
-  const add = (name: string, parent: string, origin: Point, tip: Point | undefined, none: string): void => {
-    const o: Point = [origin[0], origin[1]];
-    if (tip === undefined) bones.push({ name, parent, origin: o, originWhy: null, tip: null, tipWhy: none });
-    else if (same(origin, tip)) bones.push({ name, parent, origin: o, originWhy: null, tip: null, tipWhy: `its tip is its origin, [${tip[0]}, ${tip[1]}]: length 0` });
-    else bones.push({ name, parent, origin: o, originWhy: null, tip: [tip[0], tip[1]], tipWhy: null });
-  };
-  for (const e of s.bones) {
-    if ('chain' in e) e.points.forEach((q, k) => add(`${e.chain}${k}`, k === 0 ? e.parent : `${e.chain}${k - 1}`, q, k + 1 < e.points.length ? e.points[k + 1] : e.tip, ''));
-    else add(e.name, e.parent, e.at, e.tip, 'states no tip');
-  }
-  const rule = form === 'config' ? `rig px, y down, as the config writes them${rigScale === null ? '' : ` (rig_scale ${rigScale})`}` : 'rig px, y down, as the proposal writes them (a proposal states no rig_scale)';
-  return { form, label, frame: { kind: 'rig-px', rule, rigScale }, bones, byName: new Map(bones.map((b) => [b.name, b])), roles: configRoles(s) };
-}
-
-interface Stage {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-function rigSkeleton(rig: RigcSpec, where: string): Skeleton {
-  const roles = rigRoles(rig, where);
-  const h = rig.skeleton;
-  const stage: Stage | null = typeof h?.width === 'number' && typeof h.height === 'number' ? { x: h.x ?? 0, y: h.y ?? 0, width: h.width, height: h.height } : null;
-  const frame: SideFrame =
-    stage === null
-      ? {
-          kind: 'world',
-          rule:
-            h?.width === null
-              ? 'its world, y turned down: the rig declares no stage (skeleton width and height null), so nothing relates it to rig px'
-              : 'its world, y turned down: the rig states no stage (no skeleton.width and skeleton.height; rigc would take one from a cut manifest, which is not read here), so nothing relates it to rig px',
-        }
-      : {
-          kind: 'rig-px',
-          rule: `rig px, y down, through the stage (skeleton x ${stage.x}, y ${stage.y}, ${stage.width}x${stage.height}): x - (${stage.x}), cropToSpineY(y - (${stage.y}), ${stage.height})`,
-          rigScale: null,
-        };
-  const toNormal = (wx: number, wy: number): Point => (stage === null ? [wx, cropToSpineY(wy, 0)] : [wx - stage.x, cropToSpineY(wy - stage.y, stage.height)]);
-  const world = computeExactFrameTransforms(rig.bones);
-  const unstated = new Map<string, string>();
-  const bones: NormalBone[] = rig.bones.map((b: RigcBone) => {
-    const parent = b.parent ?? null;
-    const above = parent === null ? undefined : unstated.get(parent);
-    const why = b.from !== undefined ? 'takes its position from a cut manifest (bone.from), which is not read here' : above !== undefined ? `sits under "${parent}", whose position is not stated here` : undefined;
-    if (why !== undefined) {
-      unstated.set(b.name, why);
-      return { name: b.name, parent, origin: null, originWhy: why, tip: null, tipWhy: why };
-    }
-    const m = world.get(b.name);
-    if (m === undefined) throw new Error(`structure: rigc's frame transforms hold no "${b.name}"`);
-    const origin = toNormal(m.worldX, m.worldY);
-    const length = b.length ?? 0;
-    if (length === 0) {
-      return { name: b.name, parent, origin, originWhy: null, tip: null, tipWhy: b.length === undefined ? 'states no length (rigc\'s default, 0)' : 'length 0' };
-    }
-    const [tx, ty] = toWorld(m, length, 0);
-    const tip = toNormal(tx, ty);
-    if (same(origin, tip)) return { name: b.name, parent, origin, originWhy: null, tip: null, tipWhy: `length ${length} carries its tip nowhere in the world (its frame is scaled to 0)` };
-    return { name: b.name, parent, origin, originWhy: null, tip, tipWhy: null };
-  });
-  return { form: 'rig', label: `rig.json "${rig.name}"`, frame, bones, byName: new Map(bones.map((b) => [b.name, b])), roles };
-}
-
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -350,6 +274,7 @@ export function readSkeleton(raw: unknown, where: string): Skeleton {
     if (raw.spec !== RIG_SPEC_VERSION) {
       throw new PartsError([{ code: 'STRUCTURE_FORM', object: `${where} spec`, detail: `is ${JSON.stringify(raw.spec)}; a skeleton file that states a spec is a rig.json, "${RIG_SPEC_VERSION}" (a config or a proposal states none)` }]);
     }
+    checkRigDeclarations(raw, where);
     let rig: RigcSpec;
     try {
       rig = parseRigSpec(raw, where);
@@ -357,12 +282,12 @@ export function readSkeleton(raw: unknown, where: string): Skeleton {
       if (err instanceof CompileError) throw new PartsError([{ code: 'STRUCTURE_RIG_SPEC', object: where, detail: `rig-c's rig spec reader refuses it: ${err.message}` }]);
       throw err;
     }
-    return rigSkeleton(rig, where);
+    return rigSkeleton(rig, where, rigRoles(rig, where));
   }
   if ('key' in raw) {
     try {
       const cfg = parseConfig(raw);
-      return configSkeleton(cfg, 'config', `config "${cfg.key}"`, cfg.assemble.rig_scale);
+      return configSkeleton(cfg, 'config', `config "${cfg.key}"`, cfg.assemble.rig_scale, configRoles(cfg));
     } catch (err) {
       if (err instanceof PartsError) throw new PartsError(err.problems.map((p) => ({ ...p, object: `${where} ${p.object}` })));
       throw err;
@@ -370,7 +295,8 @@ export function readSkeleton(raw: unknown, where: string): Skeleton {
   }
   if ('bones' in raw) {
     try {
-      return configSkeleton(parseProposalSections(raw), 'proposal', 'proposal', null);
+      const proposal = parseProposalSections(raw);
+      return configSkeleton(proposal, 'proposal', 'proposal', null, configRoles(proposal));
     } catch (err) {
       if (err instanceof PartsError) throw new PartsError(err.problems.map((p) => ({ ...p, object: `${where} ${p.object}` })));
       throw err;
@@ -379,122 +305,6 @@ export function readSkeleton(raw: unknown, where: string): Skeleton {
   throw new PartsError([
     { code: 'STRUCTURE_FORM', object: where, detail: `states none of "spec" (a rig.json), "key" (a config) or "bones" (a proposal); its keys are ${JSON.stringify(Object.keys(raw))}` },
   ]);
-}
-
-// ---------------------------------------------------------------------------
-// the printout
-// ---------------------------------------------------------------------------
-
-/** Three places; a figure, not a rounding of a bar — every figure is printed and none is judged. */
-function f3(v: number): string {
-  return v.toFixed(3);
-}
-
-function signed(v: number): string {
-  const s = v.toFixed(3);
-  return s.startsWith('-') ? s : `+${s}`;
-}
-
-function figure(f: Figure, unit: string, sign = false): string {
-  return 'value' in f ? `${sign ? signed(f.value) : f3(f.value)} ${unit}` : `SKIP (${f.skip})`;
-}
-
-function parentText(p: ParentVerdict): string {
-  switch (p.kind) {
-    case 'roots':
-      return 'parent: both roots';
-    case 'same':
-      return p.left === p.right ? `parent same: ${p.left}` : `parent same: ${p.left} -> ${p.right}`;
-    case 'inserted-right':
-      return `parent ${p.left}${p.left === p.right ? '' : ` -> ${p.right}`} is the right's ancestor at depth ${p.depth}, ${p.between.join(', ')} between (in no pair)`;
-    case 'inserted-left':
-      return `parent ${p.right}${p.left === p.right ? '' : ` (left ${p.left})`} is the left's ancestor at depth ${p.depth}, ${p.between.join(', ')} between (in no pair)`;
-    case 'different':
-      return `parent DIFFERENT: left ${p.left ?? '(none: a root)'}${p.left !== null && p.mapped !== null && p.mapped !== p.left ? ` -> ${p.mapped}` : ''}, right ${p.right ?? '(none: a root)'}`;
-    case 'not-mapped':
-      return `parent NOT MAPPED: the left parent ${p.left} is in no pair`;
-  }
-}
-
-function rowLine(r: PairRow): string {
-  const name = r.left === r.right ? r.left : `${r.left} -> ${r.right}`;
-  const cells = [`origin ${figure(r.origin, 'px')}`, parentText(r.parent)];
-  const tipSkip = 'skip' in r.tip && 'skip' in r.direction && 'skip' in r.length.difference && r.length.left === null && r.length.right === null;
-  if (tipSkip && 'skip' in r.tip) cells.push(`tip, length, direction SKIP (${r.tip.skip})`);
-  else {
-    cells.push(`tip ${figure(r.tip, 'px')}`);
-    const ll = r.length.left === null ? '-' : f3(r.length.left);
-    const rl = r.length.right === null ? '-' : f3(r.length.right);
-    cells.push(`length ${ll} -> ${rl}, difference ${figure(r.length.difference, 'px', true)}`);
-    cells.push(`direction ${figure(r.direction, 'deg', true)}`);
-  }
-  return `  ${name}: ${cells.join(' · ')}`;
-}
-
-function summary(label: string, rows: PairRow[], pick: (r: PairRow) => Figure, unit: string, abs: boolean): string {
-  let n = 0;
-  let skip = 0;
-  let max = -1;
-  let at = '';
-  for (const r of rows) {
-    const f = pick(r);
-    if ('skip' in f) {
-      skip++;
-      continue;
-    }
-    n++;
-    const v = abs ? Math.abs(f.value) : f.value;
-    if (v > max) {
-      max = v;
-      at = r.left === r.right ? r.left : `${r.left} -> ${r.right}`;
-    }
-  }
-  return `  ${label}: ${n} measured${n > 0 ? `, max ${abs ? '|difference| ' : ''}${f3(max)} ${unit} (${at})` : ''}, ${skip} SKIP`;
-}
-
-function roleLine(side: 'left' | 'right', s: Skeleton): string[] {
-  const c = roleCounts(s);
-  const out = [`  roles, ${side} (${s.label}): ${BONE_ROLES.map((r) => `${c[r]} ${r}`).join(', ')}`];
-  for (const [n, r] of s.roles) if (r.role === 'unclassified') out.push(`    unclassified ${n}: ${r.why}`);
-  return out;
-}
-
-/** The comparison as printed lines; the CLI adds the FAIL lines for missing required bones. */
-export function structureLines(c: StructureComparison): string[] {
-  const out: string[] = [];
-  out.push(`  left: ${c.left.label}, ${c.left.bones.length} bone(s); ${c.left.frame.rule}`);
-  out.push(`  right: ${c.right.label}, ${c.right.bones.length} bone(s); ${c.right.frame.rule}`);
-  out.push(`  frames: ${c.relation.why}${c.relation.kind === 'none' ? '; origin, tip, the length difference and direction say SKIP, and parents, required bones and roles still run' : ''}`);
-  out.push(c.pairing === 'name' ? `  pairing: by equal name, ${c.rows.length} pair(s); nothing pairs by resemblance` : `  pairing: by the map's pairs only, ${c.rows.length} pair(s); a bone in no pair is listed below`);
-  for (const r of c.rows) out.push(rowLine(r));
-  out.push(summary('origin', c.rows, (r) => r.origin, 'px', false));
-  const k = (kind: ParentVerdict['kind']): number => c.rows.filter((r) => r.parent.kind === kind).length;
-  out.push(
-    `  parent: ${k('same')} same, ${k('inserted-right') + k('inserted-left')} with a bone between (in no pair), ${k('different')} DIFFERENT, ${k('not-mapped')} NOT MAPPED, ${k('roots')} both roots`,
-  );
-  out.push(summary('tip', c.rows, (r) => r.tip, 'px', false));
-  out.push(summary('length', c.rows, (r) => r.length.difference, 'px', true));
-  out.push(summary('direction', c.rows, (r) => r.direction, 'deg', true));
-  out.push(`  unmapped on the left (${c.unmappedLeft.length}): ${c.unmappedLeft.join(', ') || '-'}`);
-  out.push(`  unmapped on the right (${c.unmappedRight.length}): ${c.unmappedRight.join(', ') || '-'}`);
-  out.push(
-    c.required.length === 0
-      ? '  required: none named (a map\'s "required" lists them)'
-      : c.missing.length === 0
-        ? `  required: ${c.required.length} named, every one present on both sides through the pairing`
-        : `  required: ${c.required.length} named, ${c.missing.length} missing (FAIL lines below)`,
-  );
-  out.push(...roleLine('left', c.left), ...roleLine('right', c.right));
-  const lc = roleCounts(c.left);
-  const rc = roleCounts(c.right);
-  const differ = lc.control !== rc.control || lc.target !== rc.target;
-  out.push(`  controls: left ${lc.control}, right ${rc.control}; targets: left ${lc.target}, right ${rc.target} — ${differ ? 'the counts differ; reported, not failed' : 'the counts agree'}`);
-  return out;
-}
-
-/** The FAIL problems of a comparison: one per required bone missing. */
-export function requiredProblems(c: StructureComparison, mapWhere: string): Problem[] {
-  return c.missing.map((m) => ({ code: 'STRUCTURE_REQUIRED_PRESENT', object: `bone "${m.bone}"`, detail: `is required by ${mapWhere}, and ${m.why}; it must be present on both sides through the pairing` }));
 }
 
 // ---------------------------------------------------------------------------
