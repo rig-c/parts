@@ -741,14 +741,17 @@ export function layerToRig(canvas: Raster, frame: Frame, run: Run, visibility?: 
  * by nearest centre (`alpha > COPIED_ALPHA_ABOVE`), before any `grow`.
  */
 export function occluderCoreMask(image: Raster, W: number, H: number): { coreBefore: Mask; coveredBefore: number } {
-  const occSx = (x: number): number => Math.min(image.width - 1, Math.floor((x + 0.5) * image.width / W));
-  const occSy = (y: number): number => Math.min(image.height - 1, Math.floor((y + 0.5) * image.height / H));
   const coreBefore = newMask(W, H);
+  if (W === 0 || H === 0) return { coreBefore, coveredBefore: 0 };
+  const { width, height, data } = image;
+  // Every destination row uses the same source columns.
+  const srcColumns = new Float64Array(W);
+  for (let x = 0; x < W; x++) srcColumns[x] = Math.min(width - 1, Math.floor((x + 0.5) * width / W));
   let coveredBefore = 0;
   for (let y = 0; y < H; y++) {
-    const srcY = occSy(y);
+    const srcRow = Math.min(height - 1, Math.floor((y + 0.5) * height / H)) * width;
     for (let x = 0; x < W; x++) {
-      const a = image.data[(srcY * image.width + occSx(x)) * 4 + 3];
+      const a = data[(srcRow + srcColumns[x]) * 4 + 3];
       const p = y * W + x;
       if (a > COPIED_ALPHA_ABOVE) {
         coreBefore.data[p] = 1;

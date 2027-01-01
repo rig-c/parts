@@ -748,7 +748,8 @@ export function keepPoints(hx: readonly number[], hy: readonly number[], candida
     const r2 = c.radius * c.radius;
     if (!insideRing(c.x, c.y, hx, hy)) continue;
     let ok = true;
-    for (let i = 0; i < n && ok; i++) ok = farFromSegment(c.x, c.y, hx[i], hy[i], hx[(i + 1) % n], hy[(i + 1) % n], r2);
+    for (let i = 1; i < n && ok; i++) ok = farFromSegment(c.x, c.y, hx[i - 1], hy[i - 1], hx[i], hy[i], r2);
+    if (ok) ok = farFromSegment(c.x, c.y, hx[n - 1], hy[n - 1], hx[0], hy[0], r2);
     // issue #188: a rib is held like the outline — no candidate within its keep radius of one, so nothing sits on a rib's row.
     for (let i = 0; i < ribs.length && ok; i++) ok = farFromSegment(c.x, c.y, ribs[i][0], ribs[i][1], ribs[i][2], ribs[i][3], r2);
     for (let k = 0; k < kept.length && ok; k++) {

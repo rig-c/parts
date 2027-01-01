@@ -206,6 +206,23 @@ function stage(home: string, full: string, cfg: Record<string, unknown>, out: st
 
 const copied = (lines: readonly string[]): string[] => lines.filter((l) => l.includes(OCCLUDER_COLOUR_COPIED));
 
+function placeCropOnCanvas(crop: Raster, x: number, y: number): Raster {
+  const canvas = newRaster(SIDE, SIDE);
+  const left = Math.max(0, -x);
+  const right = Math.min(crop.width, SIDE - x);
+  const rowBytes = (right - left) * 4;
+  if (rowBytes <= 0) return canvas;
+
+  const top = Math.max(0, -y);
+  const bottom = Math.min(crop.height, SIDE - y);
+  for (let row = top; row < bottom; row++) {
+    const src = (row * crop.width + left) * 4;
+    const dst = ((row + y) * SIDE + (left + x)) * 4;
+    canvas.data.set(crop.data.subarray(src, src + rowBytes), dst);
+  }
+  return canvas;
+}
+
 export function runOccluderCopyChecks(dir: string, say: Say): void {
   const planted = join(dir, 'occluder-copy-planted'), clean = join(dir, 'occluder-copy-clean');
   for (const d of [planted, clean]) rmSync(d, { recursive: true, force: true });
@@ -1079,18 +1096,7 @@ export function runOccluderCopyChecks(dir: string, say: Say): void {
     const meta = pf.parts.find((pt) => pt.name === partName);
     if (!meta) return null;
     const crop = readPng(pPngPath);
-    const canvas = newRaster(SIDE, SIDE);
-    for (let cy = 0; cy < crop.height; cy++) {
-      for (let cx = 0; cx < crop.width; cx++) {
-        const tx = meta.x + cx + dx;
-        const ty = meta.y + cy + dy;
-        if (tx < 0 || tx >= SIDE || ty < 0 || ty >= SIDE) continue;
-        const si = (cy * crop.width + cx) * 4;
-        const di = (ty * SIDE + tx) * 4;
-        canvas.data.set(crop.data.subarray(si, si + 4), di);
-      }
-    }
-    return canvas;
+    return placeCropOnCanvas(crop, meta.x + dx, meta.y + dy);
   };
 
   const compositeStack = (layersInDrawOrder: ReadonlyArray<{ name: string; raster: Raster }>): Raster => {
@@ -1441,18 +1447,7 @@ export function runOccluderCopyChecks(dir: string, say: Say): void {
     const meta = pf.parts.find((pt) => pt.name === partName);
     if (!meta) return null;
     const cropImg = readPng(pPngPath);
-    const canvas = newRaster(SIDE, SIDE);
-    for (let cy = 0; cy < cropImg.height; cy++) {
-      for (let cx = 0; cx < cropImg.width; cx++) {
-        const tx = meta.x + cx + dx;
-        const ty = meta.y + cy + dy;
-        if (tx < 0 || tx >= SIDE || ty < 0 || ty >= SIDE) continue;
-        const si = (cy * cropImg.width + cx) * 4;
-        const di = (ty * SIDE + tx) * 4;
-        canvas.data.set(cropImg.data.subarray(si, si + 4), di);
-      }
-    }
-    return canvas;
+    return placeCropOnCanvas(cropImg, meta.x + dx, meta.y + dy);
   };
   const softWithPartRun = stage(softHome, softInputs.plateRunDir, softCfgWithPart(), 'out-soft-with-part');
   const softPartsFile = softWithPartRun.error === null ? readParts(join(softHome, 'out-soft-with-part', 'parts.json')) : null;
@@ -1718,18 +1713,7 @@ export function runOccluderCopyChecks(dir: string, say: Say): void {
     const meta = pf.parts.find((pt) => pt.name === partName);
     if (!meta) return null;
     const cropImg = readPng(pPngPath);
-    const canvas = newRaster(SIDE, SIDE);
-    for (let cy = 0; cy < cropImg.height; cy++) {
-      for (let cx = 0; cx < cropImg.width; cx++) {
-        const tx = meta.x + cx;
-        const ty = meta.y + cy;
-        if (tx < 0 || tx >= SIDE || ty < 0 || ty >= SIDE) continue;
-        const si = (cy * cropImg.width + cx) * 4;
-        const di = (ty * SIDE + tx) * 4;
-        canvas.data.set(cropImg.data.subarray(si, si + 4), di);
-      }
-    }
-    return canvas;
+    return placeCropOnCanvas(cropImg, meta.x, meta.y);
   };
   const guardAbsentRun = stage(ringHome, ringInputs.plateRunDir, ringCfg(), 'out-guard-absent');
   const guard0Run = stage(ringHome, ringInputs.plateRunDir, ringCfg({ guard: 0 }), 'out-guard-0');
