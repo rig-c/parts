@@ -381,7 +381,7 @@ export function runSetupSeamTransmissionChecks(dir: string, say: Say, rigc: Rigc
   addRig.slots.push({ name: 'glow', bone: 'root', attachment: 'glow', blend: 'additive' });
   addRig.skins.default.glow = { glow: { ...(addRig.skins.default.front as Record<string, Record<string, unknown>>).front } };
   writeFileSync(join(additiveRigDir, 'rig.json'), JSON.stringify(addRig));
-  const addBuilt = rigc(['build', '--rig', join(additiveRigDir, 'rig.json'), '--motion', join(additiveRigDir, 'motion.json'), '--out', join(dir, 'additive-build'), '--profile', 'rig-play', '--pack', join(dir, 'additive-build', 'skeleton.atlas')]);
+  const addBuilt = rigc(['build', '--rig', join(additiveRigDir, 'rig.json'), '--motion', join(additiveRigDir, 'motion.json'), '--out', join(dir, 'additive-build'), '--profile', 'rig-play', '--pack']);
   const addObserved = addBuilt.status === 0
     ? observeSetupSeamTransmission(join(dir, 'additive-build'), readCheckInputs(additiveRigDir, darkChar), false)
     : null;

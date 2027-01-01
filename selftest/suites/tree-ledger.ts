@@ -111,7 +111,7 @@ function quotedRigcCodes(rigc: ReadonlyArray<readonly [string, string]>, sources
   const out = new Map<string, string[]>();
   if (!sources.some(([, t]) => /instanceof MeshReductionError\b/.test(t))) return out;
   for (const [f, t] of rigc) {
-    if (!t.includes('new MeshReductionError(')) continue;
+    if (!t.includes('new MeshReductionError(') && !/^src[\\/]mesh/.test(f)) continue;
     const sf = ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true);
     const visit = (n: ts.Node): void => {
       const callee = ts.isCallExpression(n) && ts.isIdentifier(n.expression) ? n.expression.text : ts.isNewExpression(n) && ts.isIdentifier(n.expression) ? n.expression.text : null;

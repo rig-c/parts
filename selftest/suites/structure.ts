@@ -185,11 +185,13 @@ export function runStructureSuite({
   const selfParent = { ...parsed, bones: parsed.bones.map((b) => b.name === 'arm' ? { ...b, parent: 'arm' } : b) };
   const badSlot = { ...parsed, slots: parsed.slots.map((s) => s.name === 'glove' ? { ...s, bone: 'missing' } : s) };
   const selfParentError = refusals(() => skelOf(selfParent));
+  const selfParentRoleError = refusals(() => rigRoles(selfParent, 'fixture'));
   const unresolvedSlotError = refusals(() => rigRoles(badSlot, 'fixture'));
   say('ST1858_ROLE_REFERENCES_RESOLVE', rigRoles(parsed).get('hand')?.role === 'deforms' &&
-    codes(selfParentError) === 'STRUCTURE_NAME_RESOLVES fixture bone "arm".parent' &&
+    codes(selfParentError) === 'STRUCTURE_RIG_SPEC fixture' &&
+    codes(selfParentRoleError) === 'STRUCTURE_NAME_RESOLVES fixture bone "arm".parent' &&
     codes(unresolvedSlotError) === 'STRUCTURE_NAME_RESOLVES fixture slot "glove".bone',
-  `self parent: ${codes(selfParentError)}; missing slot bone: ${codes(unresolvedSlotError)}`,
+  `self parent spec: ${codes(selfParentError)}; self parent role: ${codes(selfParentRoleError)}; missing slot bone: ${codes(unresolvedSlotError)}`,
   'A slot binding needs a declared bone, and a parent must precede its child.');
 
   const deepRig = (count: number) => ({
