@@ -21,7 +21,7 @@ import { runPartVisibilityChecks, runSourceOverlapChecks } from '../../tools/che
 import { counter, section } from '../support.ts';
 import { runPaintingExtensionChecks } from '../../tools/check_painting_extension.ts';
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
-import { assemble } from '../../src/assemble.ts';
+import { assemble, paintedFigure, pixelOwners } from '../../src/assemble.ts';
 import { serializeParts } from '../../src/parts.ts';
 import { newMask, newRaster, type Raster, RasterError } from '../../src/raster/index.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
@@ -213,6 +213,33 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
   try {
     runDensityBoxControls(dir, say);
     runAssemblyProjectionControls(say);
+    {
+      const painting = newRaster(6, 1);
+      painting.data.set([
+        141, 60, 90, 0, 60, 141, 60, 255, 90, 90, 141, 255,
+        110, 110, 110, 255, 59, 59, 59, 255, 140, 140, 140, 255,
+      ]);
+      const painted = paintedFigure(painting).join(',');
+      say('AS1868_PAINTED_FIGURE_CHANNELS_AND_LIMIT', painted === '1,1,1,0,1,0', painted,
+        'The even border medians are 100 in each channel. A difference of 41 in any RGB channel marks art, 40 is ground, and alpha is ignored.');
+    }
+    {
+      const layers = [
+        [249, 250, 250, 255, 255, 0],
+        [249, 249, 250, 250, 255, 255],
+        [249, 250, 249, 250, 255, 250],
+        [249, 249, 249, 249, 255, 249],
+      ].map(alpha => {
+        const layer = newRaster(alpha.length, 1);
+        alpha.forEach((value, p) => { layer.data[p * 4 + 3] = value; });
+        return layer;
+      });
+      const depth = pixelOwners(layers, null).join(',');
+      const planned = pixelOwners(layers, [5, 5, 2, -1]).join(',');
+      say('AS1868_PIXEL_OWNERS_DEPTH_RANK_AND_TIES', depth === '-1,2,1,2,3,2' && planned === '-1,0,0,0,3,1',
+        `depth=${depth}; planned=${planned}`,
+        'At alpha 250 and above, the top unplanned layer keeps ownership. Covered planned layers compete by rank, with the earlier layer winning ties.');
+    }
     runWrapperPngStampChecks(join(dir, 'wrapper-png-stamp'), say);
     runAssemblyConfigControls(join(dir, 'assembly-config'), say, dependencies);
     runRegionToleranceBindingChecks(join(dir, 'region-tolerance'), (name, ok, detail) => say(name, ok, detail, 'issue #1393: generated region take; a changed tolerance and a stamp without the new field'));

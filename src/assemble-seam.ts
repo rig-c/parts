@@ -72,9 +72,11 @@ export function paintedFigure(srcr: Raster): Uint8Array {
     const n = s.length;
     return n % 2 === 1 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
   });
+  const [r, g, b] = median;
   const painted = new Uint8Array(W * H);
-  for (let p = 0; p < W * H; p++) {
-    const d = Math.max(...[0, 1, 2].map((c) => Math.abs(srcr.data[p * 4 + c] - median[c])));
+  for (let p = 0; p < painted.length; p++) {
+    const s = p * 4;
+    const d = Math.max(Math.abs(srcr.data[s] - r), Math.abs(srcr.data[s + 1] - g), Math.abs(srcr.data[s + 2] - b));
     if (d > SILHOUETTE_LIMIT) painted[p] = 1;
   }
   return painted;

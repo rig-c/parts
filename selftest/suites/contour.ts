@@ -19,6 +19,7 @@ import {
   GRID,
   growSilhouette,
   inCircle,
+  interiorCandidates,
   keepPoints,
   marginDisc,
   outlineInRegions,
@@ -437,6 +438,23 @@ export function runContourSuite(deps: ContourSuiteDependencies): number {
       ? 'a case was refused'
       : `without: ${plainBg.length} background point(s); with: ${regionPts.length} region point(s), furthest ${Math.round(reach * 1e4) / 1e4} px from (40, 24), and background ${vertexText(bg(refined))}`,
     'refinement is local by construction: a region\'s points lie within r + band of it, a background point is dropped only within its own keep radius of a kept point, so every background point further than 18 px from the centre is the one the plain mesh had',
+  );
+
+  // CT1868 — the circle's grid is tested before snapping and emitted in row order.
+  const circleGrid = (spacing: number) => interiorCandidates(2, 0, {
+    ...BASE, spacing: 1, regions: [{ name: 'disc', shape: 'circle', cx: 0, cy: 0, r: 5, spacing, band: 0 }],
+  }).slice(32); // Both spacings put ceil(2π × 5 / spacing) = 32 points on the circle first.
+  const exactCircleGrid = circleGrid(1);
+  const fractionalCircleGrid = circleGrid(1 + 1 / 4096);
+  const circleRow = (grid: ReturnType<typeof circleGrid>) => grid.filter(p => p.y === 4 * GRID).map(p => p.x / GRID).join(',');
+  const background = fractionalCircleGrid.slice(-3);
+  say(
+    'CT1868_GRID_TESTS_UNSNAPPED_CIRCLE_MEMBERSHIP_IN_ROW_ORDER',
+    circleRow(exactCircleGrid) === '-3,-2,-1,0,1,2,3' &&
+      circleRow(fractionalCircleGrid) === '-2,-1,0,1,2' &&
+      background.every((p, i) => p.source === 'background' && p.x === i * GRID && p.y === 0 && p.radius === GRID / 2),
+    `circle rows at y=4 after snapping: exact [${circleRow(exactCircleGrid)}], fractional [${circleRow(fractionalCircleGrid)}]; background ${JSON.stringify(background)}`,
+    'the 3-4-5 tie is inside at spacing 1; at spacing 1 + 1/4096 it is outside even though both coordinates snap to the tie. The 2-by-0 background includes both ends.',
   );
 
   // CT23 — the keep rule's tie, by hand, in grid units.

@@ -506,11 +506,20 @@ function alongCircle(cx: number, cy: number, r: number, spacing: number): Array<
   return out;
 }
 
-/** The grid points `(i·s, j·s)` inside a box, row-major. */
-function gridIn(x0: number, y0: number, x1: number, y1: number, s: number): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  for (let j = Math.ceil(y0 / s); j * s <= y1; j++) for (let i = Math.ceil(x0 / s); i * s <= x1; i++) out.push([i * s, j * s]);
-  return out;
+/** Append the grid points `(i·s, j·s)` inside a box, row-major, testing membership before snapping. */
+function appendGridCandidates(
+  out: Candidate[], x0: number, y0: number, x1: number, y1: number,
+  s: number, source: string, contains?: (x: number, y: number) => boolean,
+): void {
+  const radius = keepRadius(s);
+  const firstColumn = Math.ceil(x0 / s);
+  for (let j = Math.ceil(y0 / s); j * s <= y1; j++) {
+    const y = j * s;
+    for (let i = firstColumn; i * s <= x1; i++) {
+      const x = i * s;
+      if (contains === undefined || contains(x, y)) out.push({ x: snap(x), y: snap(y), radius, source });
+    }
+  }
 }
 
 /**
@@ -540,10 +549,9 @@ export function interiorCandidates(width: number, height: number, params: Contou
       const outer = r.r + r.band;
       add(alongCircle(r.cx, r.cy, r.r, r.spacing), r.spacing, source);
       if (r.band > 0) add(alongCircle(r.cx, r.cy, outer, r.spacing), r.spacing, source);
-      add(
-        gridIn(r.cx - outer, r.cy - outer, r.cx + outer, r.cy + outer, r.spacing).filter(([x, y]) => (x - r.cx) * (x - r.cx) + (y - r.cy) * (y - r.cy) <= outer * outer),
-        r.spacing,
-        source,
+      appendGridCandidates(
+        out, r.cx - outer, r.cy - outer, r.cx + outer, r.cy + outer, r.spacing, source,
+        (x, y) => (x - r.cx) * (x - r.cx) + (y - r.cy) * (y - r.cy) <= outer * outer,
       );
     } else {
       const ring = r.points.map(([x, y]) => [x, y] as [number, number]);
@@ -552,10 +560,11 @@ export function interiorCandidates(width: number, height: number, params: Contou
       if (r.band > 0) add(alongRing(edge, r.spacing), r.spacing, source);
       const xs = edge.map((q) => q[0]);
       const ys = edge.map((q) => q[1]);
-      add(gridIn(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), r.spacing).filter(([x, y]) => insideFloatRing(x, y, edge)), r.spacing, source);
+      appendGridCandidates(out, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), r.spacing, source,
+        (x, y) => insideFloatRing(x, y, edge));
     }
   }
-  add(gridIn(0, 0, width, height, params.spacing), params.spacing, 'background');
+  appendGridCandidates(out, 0, 0, width, height, params.spacing, 'background');
   return out;
 }
 

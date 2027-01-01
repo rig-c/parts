@@ -107,16 +107,21 @@ export function frontOf(o: number, i: number, rank: readonly number[] | null): b
  */
 export function pixelOwners(rigLayers: readonly Raster[], rank: readonly number[] | null): Int32Array {
   const n = rigLayers.length === 0 ? 0 : rigLayers[0].width * rigLayers[0].height;
-  const owner = new Int32Array(n).fill(-1);
+  const owner = new Int32Array(n);
   for (let p = 0; p < n; p++) {
-    let depth = -1;
-    let best = -1;
-    for (let i = 0; i < rigLayers.length; i++) {
-      if (rigLayers[i].data[p * 4 + 3] < CORE_ALPHA) continue;
-      depth = i;
-      if (rank !== null && rank[i] >= 0 && (best < 0 || rank[i] > rank[best])) best = i;
+    const alpha = p * 4 + 3;
+    let depth = rigLayers.length - 1;
+    while (depth >= 0 && rigLayers[depth].data[alpha] < CORE_ALPHA) depth--;
+    owner[p] = depth;
+    if (depth < 0 || rank === null || !(rank[depth] >= 0)) continue;
+    let bestRank = rank[depth];
+    for (let i = depth - 1; i >= 0; i--) {
+      const layerRank = rank[i];
+      // Scanning backwards, the earlier layer wins a tie.
+      if (!(layerRank >= bestRank) || rigLayers[i].data[alpha] < CORE_ALPHA) continue;
+      owner[p] = i;
+      bestRank = layerRank;
     }
-    owner[p] = rank !== null && depth >= 0 && rank[depth] >= 0 ? best : depth;
   }
   return owner;
 }
