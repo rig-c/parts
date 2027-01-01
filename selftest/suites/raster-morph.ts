@@ -60,5 +60,26 @@ export function runMorphSuite(): number {
     `ring -> ${rowsOf(fr).join('/')}; a pocket open only diagonally -> ${rowsOf(fd).join('/')}; a ring open on a side -> ${rowsOf(fo).join('/')}`,
     'scipy.ndimage.binary_fill_holes floods the background through 4-connected neighbours, so a diagonal leak is still a hole; the side gap is the negative control',
   );
+
+  const dots = maskOf(['...#....', '........', '........', '#.......']);
+  const holes = maskOf(['###.####', '########', '########', '.#######']);
+  const grown = dilate(dots, 4, 2);
+  const shrunk = erode(holes, 4, 2);
+  say(
+    'MP06_EVEN_RECTANGLES_CLIP_AT_EDGES_AND_EXPIRE_DOTS_AND_HOLES',
+    sameRows(grown, ['..####..', '..####..', '........', '###.....']) &&
+      sameRows(shrunk, ['##....##', '##....##', '########', '...#####']),
+    `dots -> ${rowsOf(grown).join('/')} and holes -> ${rowsOf(shrunk).join('/')}`,
+    'a hit at (x,y) affects outputs x-1 through x+2 and y through y+1, clipped to the image. Pixels beyond that remain untouched',
+  );
+  const copied = dilate(dots, 1);
+  const kept = erode(holes, 1);
+  say(
+    'MP07_UNIT_WINDOWS_COPY_BOTH_MASKS_WITHOUT_ALIASING',
+    sameRows(copied, rowsOf(dots)) && sameRows(kept, rowsOf(holes)) &&
+      copied.data.buffer !== dots.data.buffer && kept.data.buffer !== holes.data.buffer,
+    `unit dilation -> ${rowsOf(copied).join('/')}, unit erosion -> ${rowsOf(kept).join('/')}`,
+    'each window contains only its own pixel, and writing the result must leave the source intact',
+  );
   return bad();
 }

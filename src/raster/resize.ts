@@ -175,19 +175,38 @@ function resizeCubic(src: Raster, width: number, height: number): Raster {
   const tx = cubicTable(src.width, width);
   const ty = cubicTable(src.height, height);
   const out = newRaster(width, height);
+  const input = src.data;
+  const output = out.data;
   const shift = 2 * COEF_BITS;
+  const bias = 1 << (shift - 1);
+  const divisor = 1 << shift;
   for (let y = 0; y < height; y++) {
+    const vertical = ty[y];
     for (let x = 0; x < width; x++) {
-      for (let c = 0; c < 4; c++) {
-        let s = 0;
-        for (let j = 0; j < 4; j++) {
-          let row = 0;
-          const sy = ty[y].taps[j];
-          for (let i = 0; i < 4; i++) row += src.data[(sy * src.width + tx[x].taps[i]) * 4 + c] * tx[x].w[i];
-          s += row * ty[y].w[j];
-        }
-        out.data[(y * width + x) * 4 + c] = clamp8(Math.floor((s + (1 << (shift - 1))) / (1 << shift)));
+      const horizontal = tx[x];
+      const [w0, w1, w2, w3] = horizontal.w;
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      let alpha = 0;
+      // Resolve the four clamped source pixels once per row for all channels.
+      for (let j = 0; j < 4; j++) {
+        const row = vertical.taps[j] * src.width;
+        const weight = vertical.w[j];
+        const p0 = (row + horizontal.taps[0]) * 4;
+        const p1 = (row + horizontal.taps[1]) * 4;
+        const p2 = (row + horizontal.taps[2]) * 4;
+        const p3 = (row + horizontal.taps[3]) * 4;
+        red += (input[p0] * w0 + input[p1] * w1 + input[p2] * w2 + input[p3] * w3) * weight;
+        green += (input[p0 + 1] * w0 + input[p1 + 1] * w1 + input[p2 + 1] * w2 + input[p3 + 1] * w3) * weight;
+        blue += (input[p0 + 2] * w0 + input[p1 + 2] * w1 + input[p2 + 2] * w2 + input[p3 + 2] * w3) * weight;
+        alpha += (input[p0 + 3] * w0 + input[p1 + 3] * w1 + input[p2 + 3] * w2 + input[p3 + 3] * w3) * weight;
       }
+      const pixel = (y * width + x) * 4;
+      output[pixel] = clamp8(Math.floor((red + bias) / divisor));
+      output[pixel + 1] = clamp8(Math.floor((green + bias) / divisor));
+      output[pixel + 2] = clamp8(Math.floor((blue + bias) / divisor));
+      output[pixel + 3] = clamp8(Math.floor((alpha + bias) / divisor));
     }
   }
   return out;

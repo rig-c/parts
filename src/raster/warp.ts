@@ -31,6 +31,14 @@ function cubic(x: number): [number, number, number, number] {
   return [c0, c1, c2, 1 - c0 - c1 - c2];
 }
 
+// Each finite position uses one of the same 32 phases. A finite scale can
+// still overflow during inversion and produce a NaN phase.
+const CUBIC_WEIGHTS = Array.from({ length: INTER_TAB_SIZE }, (_, step) => cubic(step / INTER_TAB_SIZE));
+
+function cubicWeights(step: number): readonly number[] {
+  return CUBIC_WEIGHTS[step] ?? cubic(step / INTER_TAB_SIZE);
+}
+
 /**
  * The sample position of each output index along one axis, in cv2's own
  * arithmetic: the inverse map in 10-bit fixed point, rounded to 1/32 of a
@@ -86,14 +94,20 @@ export function warpAffine(src: FloatImage, map: ScaleTranslate, width: number, 
   }
   const px = positions(width, map.sx, map.tx, 'x');
   const py = positions(height, map.sy, map.ty, 'y');
-  const weights = (step: number): number[] => {
+  const { width: sw, height: sh, channels: ch } = src;
+  const out = newFloatImage(width, height, ch);
+  // Keep shallow outputs on the direct path to avoid the row cache allocation.
+  if (filter === 'bicubic' && height > 4) {
+    warpCubic(src, out, px, py);
+    return out;
+  }
+  const weights = (step: number): readonly number[] => {
+    if (filter === 'bicubic') return cubicWeights(step);
     const f = step / INTER_TAB_SIZE;
-    return filter === 'bilinear' ? [1 - f, f] : cubic(f);
+    return [1 - f, f];
   };
   const first = filter === 'bilinear' ? 0 : -1;
   const taps = filter === 'bilinear' ? 2 : 4;
-  const { width: sw, height: sh, channels: ch } = src;
-  const out = newFloatImage(width, height, ch);
   for (let y = 0; y < height; y++) {
     const [iy, fy] = py[y];
     const wy = weights(fy);
@@ -118,6 +132,48 @@ export function warpAffine(src: FloatImage, map: ScaleTranslate, width: number, 
     }
   }
   return out;
+}
+
+function warpCubic(src: FloatImage, out: FloatImage, px: Array<[number, number]>, py: Array<[number, number]>): void {
+  const { width: sw, height: sh, channels: ch } = src;
+  const { width, height } = out;
+  const stride = width * ch;
+  const weightsX = px.map(([, step]) => cubicWeights(step));
+  // Adjacent output rows often share source rows. Cache the four horizontal
+  // sums at their original float64 precision, then apply y taps in order.
+  // A tap's sum is consumed before the next tap can replace its cache slot.
+  const rows = Array.from({ length: 4 }, () => ({ sourceY: -1, sums: new Float64Array(stride) }));
+  const sums = new Float64Array(stride);
+  for (let y = 0; y < height; y++) {
+    const [iy, fy] = py[y];
+    const wy = cubicWeights(fy);
+    sums.fill(0);
+    for (let j = 0; j < 4; j++) {
+      const sy = iy - 1 + j;
+      if (sy < 0 || sy >= sh) continue;
+      const row = rows[sy & 3];
+      if (!Object.is(row.sourceY, sy)) {
+        const sourceRow = sy * sw;
+        for (let x = 0; x < width; x++) {
+          const [ix] = px[x];
+          const wx = weightsX[x];
+          for (let c = 0; c < ch; c++) {
+            let sum = 0;
+            for (let i = 0; i < 4; i++) {
+              const sx = ix - 1 + i;
+              if (sx < 0 || sx >= sw) continue;
+              sum += src.data[(sourceRow + sx) * ch + c] * wx[i];
+            }
+            row.sums[x * ch + c] = sum;
+          }
+        }
+        row.sourceY = sy;
+      }
+      const weight = wy[j];
+      for (let i = 0; i < stride; i++) sums[i] += row.sums[i] * weight;
+    }
+    out.data.set(sums, y * stride);
+  }
 }
 
 /** Visit the in-bounds nonzero taps of the same quantized filter as warpAffine. */
