@@ -5,7 +5,7 @@ import { type Mask, newMask } from './raster/types.ts';
 import { pyFixed, pyInt, pyRound } from './pyfmt.ts';
 import { pyRound as roundTo } from './round.ts';
 import { RECIPE_BACK_HAIR_CHAINS, clothNote, type ClothRecipe, type ClothTarget, draftTrees, spanCrosses, swingName, type Tail, tailOverlap, type TailOverlap, type TailSpan, treeConstraints, type TreeChain, type TreeInput } from './cloth.ts';
-import { rowsAny, bandX, or, rnd } from './propose-measure.ts';
+import { rowsAny, bandX, or, pySlice, rnd } from './propose-measure.ts';
 import { trunkLineOf, along, artExtent } from './propose-joints.ts';
 import { type DraftContext, type Placement, placement, konst } from './propose-basis.ts';
 
@@ -59,10 +59,35 @@ export function draftSkirt(context: SkirtContext, bottomwearParts: ReturnType<Dr
     const botInt = Math.min(mask.height, pyInt(bot));
     const n = r.chains ?? RECIPE_BACK_HAIR_CHAINS;
     const into = r.split === undefined ? 1 : r.split.into;
+    // All shares read the same mask. Index each visited row once, then combine only its opaque endpoints.
+    const rowBounds: Array<[number, number]> = [];
+    const bandBounds = (a: number, b: number): [number, number] => {
+      let x0 = mask.width;
+      let x1 = -1;
+      for (let row = a; row < b; row++) {
+        let extent = rowBounds[row];
+        if (extent === undefined) {
+          const offset = row * mask.width;
+          let first = 0;
+          while (first < mask.width && !mask.data[offset + first]) first++;
+          let last = mask.width - 1;
+          while (last >= first && !mask.data[offset + last]) last--;
+          extent = rowBounds[row] = [first, last >= first ? last : -1];
+        }
+        if (extent[0] < x0) x0 = extent[0];
+        if (extent[1] > x1) x1 = extent[1];
+      }
+      return [x0, x1];
+    };
+    const shareX = (y: number, f: number): number | null => {
+      const [a, b] = pySlice(Math.max(0, pyInt(y - 12)), pyInt(y + 12), mask.height);
+      const [x0, x1] = bandBounds(a, b);
+      return x1 < x0 ? null : x0 + f * (x1 - x0);
+    };
     const traceLastOpaqueY = (f: number): number => {
       let lastY = -1;
       for (let y = y0Int; y < botInt; y++) {
-        const bx = bandX(mask, y, { frac: f }) ?? p.x + f * p.w;
+        const bx = shareX(y, f) ?? p.x + f * p.w;
         const rx = Math.max(0, Math.min(mask.width - 1, pyRound(bx)));
         if (mask.data[y * mask.width + rx] !== 0) {
           lastY = y;
@@ -90,7 +115,7 @@ export function draftSkirt(context: SkirtContext, bottomwearParts: ReturnType<Dr
       const lastY = traceLastOpaqueY(f);
       if (lastY >= botInt - 4) return true;
       if (lastY < botInt - 36 || lastY < y0Int + 4) return false;
-      const txBot = Math.max(0, Math.min(mask.width - 1, pyRound(bandX(mask, bot - 4, { frac: f }) ?? p.x + f * p.w)));
+      const txBot = Math.max(0, Math.min(mask.width - 1, pyRound(shareX(bot - 4, f) ?? p.x + f * p.w)));
       for (let yy = Math.max(y0Int, botInt - 16); yy < botInt; yy++) {
         if (mask.data[yy * mask.width + txBot] !== 0) return true;
       }
@@ -101,17 +126,8 @@ export function draftSkirt(context: SkirtContext, bottomwearParts: ReturnType<Dr
       const yi = Math.min(maxY, Math.max(0, pyRound(y)));
       const a = Math.max(0, pyInt(y - 12));
       const b = Math.min(maxY + 1, pyInt(y + 12));
-      let x0 = mask.width;
-      let x1 = -1;
-      for (let yy = a; yy < b; yy++) {
-        for (let x = 0; x < mask.width; x++) {
-          if (mask.data[yy * mask.width + x] !== 0) {
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-          }
-        }
-      }
-      const raw = x1 < x0 ? (bandX(mask, yi, { frac: f }) ?? p.x + f * p.w) : x0 + f * (x1 - x0);
+      const [x0, x1] = bandBounds(a, b);
+      const raw = x1 < x0 ? (shareX(yi, f) ?? p.x + f * p.w) : x0 + f * (x1 - x0);
       const rx = Math.max(0, Math.min(mask.width - 1, pyRound(raw)));
       if (mask.data[yi * mask.width + rx] !== 0) return raw;
       let bestX: number | null = null;
@@ -132,7 +148,7 @@ export function draftSkirt(context: SkirtContext, bottomwearParts: ReturnType<Dr
       parent: 'hip',
       rootY: y0,
       tipY: bot - 4,
-      xAt: (y, f) => bandX(mask, y, { frac: f }),
+      xAt: shareX,
       fallbackX: (f) => p.x + f * p.w,
       frame: `${p.name}'s art (no art in the band: that share of its box's width)`,
       edges: 'both',

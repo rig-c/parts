@@ -169,29 +169,29 @@ export function underlaySlotName(part: string, taken: ReadonlySet<string>): stri
 }
 
 /**
- * The joint's own art at rest (see {@link SWEEP_LINE}): the limb's parts —
- * every `parts.json` record whose `limb.name` is the joint's limb — composited
- * at their boxes in `parts.json`'s order over a transparent canvas, and of that
- * each pixel that, with its eight neighbours, lies inside the cap's disc
- * ({@link inDisc}) at alpha 255, cropped to the cap's box ({@link capBox})
- * and padded by {@link UNDER_PAD}. `box` is the padded image's place in rig
- * px, `px` the pixels it holds.
+ * Composite the joint's limb parts in `parts.json` order for {@link SWEEP_LINE}.
+ * Keep pixels whose 3x3 neighbourhood has alpha 255 and lies inside the disc ({@link inDisc}).
+ * Crop to {@link capBox} and pad by {@link UNDER_PAD}. `box` places the image in rig px, and `px` counts the kept pixels.
  */
 export function sweepUnderlay(parts: PartsFile, image: (name: string) => Raster, j: SweepJoint): { box: [number, number, number, number]; image: Raster; px: number } {
   const [W, H] = parts.rig_size;
   let canvas = newRaster(W, H);
   for (const p of parts.parts) if (p.limb?.name === j.limb) canvas = alphaComposite(canvas, image(p.name), p.x, p.y);
-  const solid = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < H && inDisc(j.at, j.radius, x, y) && canvas.data[(y * W + x) * 4 + 3] === 255;
   const [bx, by, bw, bh] = capBox(j.at, j.radius);
   const out = newRaster(bw + 2 * UNDER_PAD, bh + 2 * UNDER_PAD);
+  const src = new Uint32Array(canvas.data.buffer);
+  const dst = new Uint32Array(out.data.buffer);
   let px = 0;
-  for (let y = by; y < by + bh; y++) {
-    for (let x = bx; x < bx + bw; x++) {
+  // The whole 3x3 is inside the disc if its farthest pixel centre is inside.
+  for (let y = Math.max(by, 1); y < by + bh && y + 1 < H; y++) {
+    const farY = y + (y + 0.5 < j.at[1] ? -1 : 1);
+    for (let x = Math.max(bx, 1); x < bx + bw && x + 1 < W; x++) {
+      const farX = x + (x + 0.5 < j.at[0] ? -1 : 1);
+      if (!inDisc(j.at, j.radius, farX, farY)) continue;
       let inner = true;
-      for (let dy = -1; dy <= 1 && inner; dy++) for (let dx = -1; dx <= 1 && inner; dx++) inner = solid(x + dx, y + dy);
+      for (let dy = -1; dy <= 1 && inner; dy++) for (let dx = -1; dx <= 1 && inner; dx++) inner = canvas.data[((y + dy) * W + x + dx) * 4 + 3] === 255;
       if (!inner) continue;
-      const s = (y * W + x) * 4;
-      out.data.set(canvas.data.subarray(s, s + 4), ((y - by + UNDER_PAD) * out.width + (x - bx + UNDER_PAD)) * 4);
+      dst[(y - by + UNDER_PAD) * out.width + (x - bx + UNDER_PAD)] = src[y * W + x];
       px++;
     }
   }

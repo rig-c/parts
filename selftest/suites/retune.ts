@@ -15,7 +15,7 @@ import {
 } from '../../src/remesh.ts';
 import {
   RETUNE_FILE, RETUNE_SPEC, type RetuneInput, type RetunePlant, type RetuneProvenance, type RetuneResult,
-  retuneStage,
+  holdProblems, preservedProblems, retuneStage,
 } from '../../src/retune.ts';
 import { rigJsonText } from '../../src/rig.ts';
 import { runRetuneGateCopyChecks } from '../../tools/check_revision_chain.ts';
@@ -83,6 +83,22 @@ function runRetuneCases(
 ): number {
   section('retune: constraints and the idle spliced onto a gated rig, every other byte kept, a new revision (issue #527)');
   const { say, bad } = counter();
+  {
+    const path = 'images/held.png';
+    const view = (bytes: Uint8Array) => new Map([[path, bytes]]);
+    const input = view(Uint8Array.of(7, 3, 4, 5, 6).subarray(1, 4));
+    const same = view(Uint8Array.of(8, 9, 3, 4, 5, 2).subarray(2, 5));
+    const moved = view(Uint8Array.of(8, 9, 3, 4, 6, 2).subarray(2, 5));
+    const files = (images: typeof input) => ({ rig: {}, motion: {}, images });
+    const hold = holdProblems(files(input), files(moved));
+    const preserve = preservedProblems(input, moved);
+    say('RN1873_BYTE_COMPARE_HONOURS_VIEW_AND_LAST_BYTE',
+      holdProblems(files(input), files(same)).length === 0 && preservedProblems(input, same).length === 0 &&
+      hold.length === 1 && hold[0].code === 'RETUNE_REQUEST_HELD' && hold[0].object === path &&
+      preserve.length === 1 && preserve[0].code === 'RETUNE_PRESERVED' && preserve[0].object === path,
+      `last-byte change: hold ${hold.map(p => p.code)}, preserve ${preserve.map(p => p.code)}`,
+      'the visible bytes are [3, 4, 5] at both offsets, and the plant changes only the final 5 to 6');
+  }
   const root = temp('retune');
   const rigc = suiteRigc();
   const runner: RigcRunner = (args) => {

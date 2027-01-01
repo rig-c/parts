@@ -124,7 +124,10 @@ type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (b: Uint8Array): string => new TextDecoder().decode(b);
 const bytesOf = (s: string): Uint8Array => new TextEncoder().encode(s);
-const bytesEqual = (a: Uint8Array | undefined, b: Uint8Array | undefined): boolean => a !== undefined && b !== undefined && a.length === b.length && a.every((x, i) => x === b[i]);
+// A detached view also reports length zero. Keep the original receiver check in that case.
+const bytesEqual = (a: Uint8Array | undefined, b: Uint8Array | undefined): boolean =>
+  a !== undefined && b !== undefined && a.length === b.length &&
+  (a.length === 0 ? a.every(() => true) : a === b || Buffer.compare(a, b) === 0);
 
 /** A rig's files as the hold and the splice read them: `rig.json` and `motion.json` parsed, `images/` by file. */
 export interface RigFiles {

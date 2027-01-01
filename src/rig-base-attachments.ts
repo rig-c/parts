@@ -9,7 +9,7 @@ import { artCoverage, ART_ALPHA, latticeMesh, latticeStray, type LatticeMesh } f
 import type { MotionSpec } from './motion.ts';
 import type { PartsFile } from './parts.ts';
 import { preserveWaistRest, refineWaistMesh, storedWorld, type WaistMapping } from './waistmesh.ts';
-import { alphaAbove, crop, pad, type Raster } from './raster/index.ts';
+import { alphaAbove, crop, newRaster, pad, type Raster } from './raster/index.ts';
 import { pyRound } from './round.ts';
 import { boneHeat, type HeatDust, heatInfluences, HEAT_LIMITS, heatRow, latticeSilhouette } from './heat.ts';
 import { type Depth25DTurnOptions, resolveTurnGrid, TURN_GRID_MAX_TRIANGLES_PER_SLOT, turnSurfaceBone } from './turn.ts';
@@ -26,6 +26,14 @@ type RigFrames = ReturnType<typeof setupFrames>;
 
 export type ReportRigProblem = (code: string, object: string, detail: string) => void;
 export type WaistWeights = Pick<typeof import('./waist.ts'), 'waistBand' | 'waistInfluences'>;
+
+/** Copy the selected rows and their side margins from art already padded with transparent pixels. */
+function paddedRows(image: Raster, row: number, rows: number): Raster {
+  const out = newRaster(image.width, rows + 2 * PAD);
+  const stride = image.width * 4;
+  out.data.set(image.data.subarray((row + PAD) * stride, (row + PAD + rows) * stride), PAD * stride);
+  return out;
+}
 
 export function buildBaseAttachments(
   { cfg, parts, images, configuredAlts, resolved, frames, motion, CX, H, maxLoopPasses, problems, fail }: {
@@ -256,8 +264,12 @@ export function buildBaseAttachments(
         const r = st.row - p.y;
         const still = `${p.name}${STILL_SUFFIX}`;
         const stillFile = `${still}.png`;
-        const lower = pad(crop(src, 0, r, p.w, p.h - r), PAD, PAD, PAD, PAD, [0, 0, 0, 0]);
-        const upper = pad(crop(src, 0, 0, p.w, r), PAD, PAD, PAD, PAD, [0, 0, 0, 0]);
+        // With a full-width cut, img already has the side margins for both pieces.
+        // Other windows still go through crop, including its bounds checks.
+        const fullRows = p.w === src.width && p.h === src.height &&
+          Number.isInteger(p.w) && p.w >= 0 && Number.isInteger(p.h) && Number.isInteger(r) && r >= 0 && r <= p.h;
+        const lower = fullRows ? paddedRows(img, r, p.h - r) : pad(crop(src, 0, r, p.w, p.h - r), PAD, PAD, PAD, PAD, [0, 0, 0, 0]);
+        const upper = fullRows ? paddedRows(img, 0, r) : pad(crop(src, 0, 0, p.w, r), PAD, PAD, PAD, PAD, [0, 0, 0, 0]);
         const sb = B.get(st.bone) as Bone;
         outImages[artIndex] = [file, lower];
         outImages.push([stillFile, upper]);

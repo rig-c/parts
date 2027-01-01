@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
   barsNotMet, checkBarOutcomes, requirementsNotPass, buildGateLines, causeLines, chainLagWindows, chainLine, gateGreen, packEdgeProblems, type PackMode,
-  type PageEdges, parsePackLines, readRigcEntry, RIGC_ENTRY_VERSION, rigcFailed,
+  opaqueShare, type PageEdges, parsePackLines, readRigcEntry, RIGC_ENTRY_VERSION, rigcFailed,
 } from '../../src/check.ts';
 import { lagStep, readSine } from '../../src/instruments.ts';
 import { sineTrack } from '../../src/motion.ts';
@@ -12,6 +12,11 @@ import { failLine as printedFailLine, type Problem } from '../../src/errors.ts';
 import { ENTRY_FIXTURE_SPINE_CORE, SPINE_CORE, codes, refusals, suiteRigc, temp } from '../../selftest.ts';
 
 function runCheckGateChainCases(say: ReturnType<typeof counter>['say']): void {
+  const data = new Uint8ClampedArray([91, 0, 0, 0, 0, 91, 90, 89, 1, 255, 254, 253, 254, 0, 0, 0, 255, 77]).subarray(1, 18);
+  const share = opaqueShare({ width: 4, height: 1, data });
+  const empty = opaqueShare({ width: 0, height: 0, data: new Uint8ClampedArray() });
+  say('CK187302_PAGE_OPAQUE_SHARE_COUNTS_ANY_NONZERO_ALPHA', share === 3 / 4 && Number.isNaN(empty),
+    `page share ${share}, empty ratio ${empty}`, 'count alpha bytes strictly above zero within the raster view');
   const gate = { gate_spine_html_green: true };
   const clean = { ...gate, seam_mean: 0, seam_px_over_40: 0 };
   const badSets = [new Array<unknown>(2), 42].map(sets => ({ ...clean, sets }));
