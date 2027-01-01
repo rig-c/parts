@@ -10,6 +10,7 @@ import { ACCEPTABLE_BARS, BARS, barsNotMet, drawingTurn, findRigc, FOLD_GROUPS_S
   packageRigc, preflightCheckPaths, gateGreen, readFoldSets, RIGC_GEOMETRY_VERSION, rigcRunnerAt, runCheck, STRESS_LINE, STRESS_RIGID,
   STRESS_TURNS,
 } from '../../src/check.ts';
+import { readMotionSeams, readMotionSeamBackground, motionSeamRequired, type MotionSeamPair, type MotionSeamLine } from '../../src/check-motion.ts';
 import { type Problem } from '../../src/errors.ts';
 import { type PartsFile } from '../../src/parts.ts';
 import { propose, DEFAULT_GRID_RULE } from '../../src/propose.ts';
@@ -18,6 +19,51 @@ import { ROOT, checkBarIs, codes, failLine, foldDocLineFaults, onlyFailedCheckBa
   refusals, runCli, spawnRigc, suiteRigc, temp, writeCheckRig, writeProposeFixture, writeRigFixture,
 } from '../../selftest.ts';
 import { summaryMatchesBarOutcomes } from './check-shared.ts';
+
+function motionSidecarControls(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const home = join(dir, 'motion-boundaries');
+  const set = { animation: 'idle', dir: 'idle', fps: 12, stride: 1, sampled: 1, written: 1 };
+  const pair: MotionSeamPair = { pair: 'body|arm', a: 'body', b: 'arm', declared: ['test seam'] };
+  const hit = { index: 0, time: 0, px: 3, cell: 1, box: [0, 0, 2, 2] };
+  mkdirSync(join(home, 'idle'), { recursive: true });
+  const writeSets = (sets: readonly typeof set[]): void => writeFileSync(join(home, 'frames.json'), JSON.stringify({ sets }));
+  const writeHits = (frames: readonly unknown[]): void => writeFileSync(join(home, 'idle', 'seam.json'), JSON.stringify({
+    spec: 'rigc-seam/1', animation: 'idle', fps: 12, pairs: [{ a: pair.a, b: pair.b, status: 'read', drawn: 1, banded: 1,
+      opens: [0], gap: { frames }, ghost: { frames: [] }, gapOpen: { frames } }],
+  }).replaceAll('"OVERFLOW_CELL"', '1e309'));
+  const motion = (pairs: readonly MotionSeamPair[] = [pair]) => readMotionSeams(home, ['idle'], 12, pairs);
+  const background = () => readMotionSeamBackground(home, ['idle'], 12, [pair]);
+  writeSets([set]);
+  writeHits([hit]);
+  const observed = motion();
+  const raw = background();
+  const good = observed.length === 1 && observed[0].opens.join(',') === '0' && observed[0].max_px === 3 &&
+    raw.length === 1 && raw[0].frames === 1 && raw[0].hits[0]?.px === 3;
+  const check = (name: string, calls: ReadonlyArray<() => unknown>, detail: string, why: string): void => {
+    const planted = calls.map(run => refusals(run));
+    say(`CK1861_MOTION_${name}`, good && planted.every(error => error?.problems.some(p => p.code === 'FRAMES_SIDECAR' && p.detail.includes(detail))),
+      `valid gap 3 / floor 2: ${good}; planted: ${planted.map(codes).join(' | ')}`, why);
+  };
+  writeSets([set, set]);
+  check('DUPLICATE_ANIMATION_SET', [motion, background], 'one frame set', 'A sole animation set is read. Its duplicate makes the sidecar ambiguous for both readers.');
+  writeSets([set]);
+  check('SPARSE_REQUESTED_PAIR', [() => motion(new Array<MotionSeamPair>(1))], 'both slot names', 'Each requested position must name both slots. A hole cannot stand in for the requested pair.');
+  writeHits([{ ...hit, cell: 'OVERFLOW_CELL' }]);
+  check('NONFINITE_CELL', [motion, background], 'rigc-seam/1', 'JSON numeric overflow makes the cell size nonfinite. Both readers must refuse it.');
+  writeHits([{ ...hit, box: [-Number.MAX_VALUE, 0, Number.MAX_VALUE, 2] }]);
+  check('EXTREME_CELL_FLOOR', [motion], 'rigc-seam/1', 'Even finite endpoints can overflow the box length used by the one-cell floor.');
+  writeHits([hit, hit]);
+  check('DUPLICATE_RAW_FRAME', [motion, background], 'rigc-seam/1', 'One stock hit is read per kind and frame. A duplicate cannot be counted or silently reduced to a maximum.');
+
+  const line: MotionSeamLine = { status: 'CLEAR', fps: 12, floor: '', pairs: [pair], animations: ['idle'], warnings: 0, rows: [] };
+  const closed = { ...raw[0], hits: [] };
+  const cleanProblems: Problem[] = [], duplicateProblems: Problem[] = [];
+  const clean = motionSeamRequired(line, [closed], 'fixture requirements', cleanProblems);
+  const duplicate = motionSeamRequired(line, [closed, raw[0]], 'fixture requirements', duplicateProblems);
+  say('CK1861_MOTION_DUPLICATE_BACKGROUND_ROW', good && clean.status === 'PASS' && cleanProblems.length === 0 &&
+    duplicate.status === 'FAIL' && duplicateProblems.some(p => p.code === 'CHECK_SEAM_OVER_MOTION_REQUIRED' && p.detail.includes('2 returned readings')),
+    `single ${clean.status}; duplicate ${duplicate.status}`, 'One closed pair-animation reading passes. It cannot hide an opening in an ambiguous duplicate row.');
+}
 
 /**
  * Issue #337: which rigc ran. Six face-axis controls once failed on `"invariants" has a key this compiler does not
@@ -267,6 +313,7 @@ function runFeetLevelCases(say: (name: string, ok: boolean, detail: string, why:
 function runAnimationFoldCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   const dir = temp('animation-folds');
   try {
+    motionSidecarControls(dir, say);
     const nod = { duration: 1, tracks: [{ bone: 'body', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 0.5, v: [6] }, { t: 1, v: [0] }] }] };
     const bend = { duration: 1, tracks: [{ bone: 'hem1', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 0.5, v: [-40, 0] }, { t: 1, v: [0, 0] }] }] };
     const rigged = (name: string, animations: Record<string, unknown>, shape?: (c: Record<string, unknown>) => void): { rig: string; parts: string; status: number } => {
