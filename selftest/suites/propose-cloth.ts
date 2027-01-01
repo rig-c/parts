@@ -472,8 +472,8 @@ function runClothProposeControls(
         'back hair': { ...baseRecipe['back hair']!, chains: 4 },
       }, true, { noBust: 'historical fixture: no bust landmarks recorded' }),
     );
-    // Twin tails with a gapped root row (outer tail 14 px + inner 2 px + temple 14 px = 30 px per side, floor(30/14) = 2,
-    // but the 32 px gap x = 86..117 puts the 2-tree inner roots at [103, 69] and [138, 69] at alpha 0, 17 px from art > 15 px).
+    // The gapped root row holds the 14 px outer tail and two 2 px taps per side. The cap is one tree per side.
+    // The declared two-tree layout also places inner roots at [102, 69] and [138, 69] outside the dilated art.
     const gappedParts = CLOTH_PARTS.map((p) =>
       p.name === 'hair_back'
         ? {
@@ -497,6 +497,19 @@ function runClothProposeControls(
     const gappedOmittedProp = propose(gappedP, undefined, null, DEFAULT_GRID_RULE, omittedWideRecipe, true, { noBust: 'historical fixture: no bust landmarks recorded' });
     const gappedLint = lint(gappedP, gappedOmittedProp);
     const gappedTwoErr = refusals(() => propose(gappedP, undefined, null, DEFAULT_GRID_RULE, baseRecipe, true, { noBust: 'historical fixture: no bust landmarks recorded' }));
+    const gappedProblem = gappedTwoErr?.problems[0];
+    say(
+      'PR1871_BACK_HAIR_EXCESS_COUNT_KEEPS_OFF_ART_ROOTS_IN_THE_REFUSAL',
+      gappedTwoErr?.problems.length === 1 &&
+        gappedProblem?.code === 'PROPOSE_CLOTH_BACK_HAIR_CHAINS' &&
+        gappedProblem.object === 'config.cloth."back hair".chains' &&
+        gappedProblem.detail ===
+          'declares 2 tree(s) per side on "hair_back", and at the root row y=69 the tail is 18 px wide on the r side and 18 px on the l side on a 14 px mesh grid ' +
+          '(at most 1 tree(s) per side fit inside the art; off the art: hairback_r1_0 at [102, 69] (alpha 0), hairback_l0_0 at [138, 69] (alpha 0)) ' +
+          '— set chains to at most 1, or leave chains out to derive it from the tail\'s width',
+      gappedProblem?.detail ?? 'accepted two trees',
+      'The width cap and each off-art root are reported for the same request, in right-then-left order.',
+    );
     say(
       'PR518_BACK_HAIR_CHAINS_DERIVED_FROM_ROOT_ROW_TAIL_WIDTH_AND_EXCESS_OR_OFF_ART_REFUSED',
       omittedWideProp.meshes.hair_back.segments.slice(1).join(',') === 'hairback_r0_,hairback_r0a_,hairback_r0b_,hairback_l0_,hairback_l0a_,hairback_l0b_' &&

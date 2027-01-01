@@ -21,7 +21,7 @@ import type { ApplyMeshEditActInput } from '../../src/remesh-api.ts';
 import {
   type Built, checkHeldProblems, type CheckSide, deltaFrames, deltaRow, encodeMeshEditPayload, firstDifference, INPUT_CHECK_FILE,
   INPUT_CHECK_SPEC, inputCheckBinding, inputCheckBoundProblems, inputCheckOf, inputCheckText,
-  meshEditPayloadSha256, modelAttachmentHash, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
+  meshEditPayloadSha256, modelAttachmentHash, prepareMeshEditAct, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
   type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetAttachment, targetProblems,
 } from '../../src/remesh.ts';
 import {
@@ -690,6 +690,31 @@ function runRemeshCases(
     const actRefused = (s: ReturnType<typeof actStage>, code: string, where: RegExp = /./): boolean =>
       s.e?.problems.length === 1 && s.e.problems[0].code === code && where.test(s.e.problems[0].object) && !existsSync(s.out);
     const payloadSha256 = digestText(meshEditDigestBytes(edit));
+    const unboundRig = join(root, 'unbound-act-receipt');
+    const unboundReceipt = join(unboundRig, PROVENANCE_FILE);
+    mkdirSync(unboundRig);
+    writeFileSync(join(unboundRig, 'rig.json'), '{}');
+    writeFileSync(unboundReceipt, JSON.stringify({
+      spec: 'rig-parts-remesh/1',
+      request: { part: 'strip', act_id: actId, act_source_hash: actSourceHash, payload_sha256: payloadSha256, edit },
+      revision: [],
+    }));
+    const unboundInput = {
+      rig: unboundRig, config: fx.config, parts: fx.parts, part: 'strip', out: join(root, 'out-unbound-receipt'),
+      edit, actId, actSourceHash, payloadSha256,
+    };
+    const sameUnbound = refusals(() => prepareMeshEditAct(unboundInput));
+    const otherUnbound = prepareMeshEditAct({ ...unboundInput, actId: 'unrelated-act-1871' });
+    say(
+      'RM1871_UNBOUND_RECEIPT_WITHOUT_PARENTS_REFUSES_ONLY_ITS_OWN_ACT',
+      sameUnbound?.problems.length === 1 &&
+        sameUnbound.problems[0].code === 'REMESH_DELTA_ACT' &&
+        sameUnbound.problems[0].object === unboundReceipt &&
+        sameUnbound.problems[0].detail === `records act "${actId}" for "strip", but its revision hashes do not bind the current rig files` &&
+        'tree' in otherUnbound && otherUnbound.tree.has(PROVENANCE_FILE) && !existsSync(unboundInput.out),
+      `recorded act: ${codes(sameUnbound)}; unrelated act: ${'tree' in otherUnbound ? 'prepared' : 'replayed'}`,
+      'A receipt without parents can still claim the requested act and must bind its rig before it can authorize replay.',
+    );
     const appliedAct = actStage('applied', edit);
     const apiRecord = readJsonFile(join(appliedAct.out, PROVENANCE_FILE));
     const apiRequest = apiRecord?.request as Record<string, unknown> | undefined;

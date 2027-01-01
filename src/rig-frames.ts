@@ -300,9 +300,39 @@ export function setupFrames(
   /** The bones whose frame is the face's (issue #239): the face bones, their controls, and what hangs under them unturned. */
   const faceFramed = new Set<string>();
   const bones: RigBone[] = [];
+  const placedByName = new Map<string, RigBone>();
+  const parentFrames = new Map<string, BoneTransform>();
+  // Only a name-keyed table guarantees that no later declaration shadows a frame.
+  let usesAliases = false;
+  for (const [name, bone] of B) {
+    if (name !== bone.name) usesAliases = true;
+  }
+  const pushBone = (bone: RigBone): void => {
+    bones.push(bone);
+    placedByName.set(bone.name, bone);
+  };
+  const posePrefix = (name: string): RigBone[] => {
+    if (usesAliases) return bones;
+    // Core poses a bone from its ancestors alone, using the same written offsets.
+    const ancestors: RigBone[] = [];
+    let bone = placedByName.get(name);
+    while (bone !== undefined) {
+      ancestors.push(bone);
+      bone = bone.parent ? placedByName.get(bone.parent) : undefined;
+    }
+    return ancestors.reverse();
+  };
+  const parentFrame = (name: string): BoneTransform => {
+    if (usesAliases) return computeExactFrameTransforms(bones).get(name) as BoneTransform;
+    const cached = parentFrames.get(name);
+    if (cached !== undefined) return cached;
+    const frame = computeExactFrameTransforms(posePrefix(name)).get(name) as BoneTransform;
+    parentFrames.set(name, frame);
+    return frame;
+  };
   for (const b of ordered) {
     if (b.parent === null) {
-      bones.push({ name: b.name, x: 0, y: 0 });
+      pushBone({ name: b.name, x: 0, y: 0 });
       turn.set(b.name, 0);
       continue;
     }
@@ -311,22 +341,23 @@ export function setupFrames(
     const inherits = a === undefined && !faceRoots.has(b.name) && faceFramed.has(b.parent);
     if (faceRoots.has(b.name) || inherits) faceFramed.add(b.name);
     const target = a?.rotation ?? faceTurn.get(b.name) ?? (inherits ? up : 0);
-    const frame = computeExactFrameTransforms(bones).get(b.parent) as BoneTransform;
+    const frame = parentFrame(b.parent);
     const [x, y] = toBoneLocal(frame, spineX(b.x), spineY(b.y));
     if (b.inherit === undefined) {
       const rotation = places(normaliseDegrees(target - up));
       turn.set(b.name, places(up + rotation));
-      bones.push({ name: b.name, parent: b.parent, ...(a === undefined ? {} : { length: a.length }), ...(a !== undefined || rotation !== 0 ? { rotation } : {}), x: places(x), y: places(y) });
+      pushBone({ name: b.name, parent: b.parent, ...(a === undefined ? {} : { length: a.length }), ...(a !== undefined || rotation !== 0 ? { rotation } : {}), x: places(x), y: places(y) });
       continue;
     }
     // Issue #348: where rig-c's poser puts the bone with no rotation of its own, under its declared mode — the
     // parent's turn under `normal` and the two scale modes, 0 where the mode drops the parent's rotation — and the
     // turn from there to the target; its world turn is then read back off the same poser, not summed.
     const placedAt = { name: b.name, parent: b.parent, x: places(x), y: places(y), inherit: b.inherit };
-    const posed = (r: number): BoneTransform => computeExactFrameTransforms([...bones, { ...placedAt, rotation: r }]).get(b.name) as BoneTransform;
+    const ancestors = posePrefix(b.parent);
+    const posed = (r: number): BoneTransform => computeExactFrameTransforms([...ancestors, { ...placedAt, rotation: r }]).get(b.name) as BoneTransform;
     const rotation = places(normaliseDegrees(target - normaliseDegrees(posed(0).worldRotation)));
     turn.set(b.name, places(normaliseDegrees(posed(rotation).worldRotation)));
-    bones.push({ name: b.name, parent: b.parent, ...(a === undefined ? {} : { length: a.length }), ...(a !== undefined || rotation !== 0 ? { rotation } : {}), x: places(x), y: places(y), inherit: b.inherit });
+    pushBone({ name: b.name, parent: b.parent, ...(a === undefined ? {} : { length: a.length }), ...(a !== undefined || rotation !== 0 ? { rotation } : {}), x: places(x), y: places(y), inherit: b.inherit });
   }
   // ---- the head's up axis (issue #250) ----------------------------------
   // `head` keeps its frame, so every key on it and under it — the idle, the blink's brow drop, an authored
