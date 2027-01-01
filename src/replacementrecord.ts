@@ -277,9 +277,11 @@ export function replacementResultProblems(pointer: string, parts: PartsFile, inv
   if (record.rig_size.some((n, i) => n !== parts.rig_size[i])) reject(pointer, 'record grid must match the manifest grid');
   const actual = digestReplacementInventory(inventory, pointer);
   if (actual !== record.result_sha256) reject(pointer, `result sha256 is ${actual}; record requires ${record.result_sha256}`);
-  const retained = [...record.copied, ...record.rederived].sort();
-  const output = [...inventory.keys()].filter(path => path !== pointer).sort();
-  if (retained.length !== output.length || retained.some((path, i) => output[i] !== path) || !record.rederived.includes('parts.json')) {
+  const retained = [...record.copied, ...record.rederived];
+  const output = new Set(inventory.keys());
+  output.delete(pointer);
+  // Consume each path once so a duplicate cannot stand in for an unclassified file.
+  if (retained.length !== output.size || retained.some(path => !output.delete(path)) || !record.rederived.includes('parts.json')) {
     reject(pointer, 'copied and rederived must classify every emitted file except this record, including rederived parts.json');
   }
   if (record.omitted.some(path => inventory.has(path))) reject(pointer, 'omitted paths must be absent from the emitted set');

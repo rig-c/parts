@@ -362,11 +362,13 @@ function deriveManifest(root: string, inventory: Inventory, file: PartsFile, ima
 function readFigure(root: string, inventory: Inventory, path: string, expected: number, w: number, h: number): Uint8Array {
   const raster = decodePngBytes(readBoundReplacementFile(root, inventory, path), path);
   if (raster.width !== w || raster.height !== h) fail('REPLACE_PART_INPUT', path, `requires a scene mask on the recorded ${w}x${h} rig grid`);
-  const mask = new Uint8Array(w * h);
+  const { data } = raster, mask = new Uint8Array(w * h);
   let white = 0;
   for (let p = 0; p < mask.length; p++) {
-    const [r, g, b, a] = raster.data.subarray(p * 4, p * 4 + 4);
-    if ((r !== 0 && r !== 255) || g !== r || b !== r || a !== 255) fail('REPLACE_PART_INPUT', path, 'requires the recorded opaque binary scene mask');
+    const i = p * 4, r = data[i];
+    if ((r !== 0 && r !== 255) || data[i + 1] !== r || data[i + 2] !== r || data[i + 3] !== 255) {
+      fail('REPLACE_PART_INPUT', path, 'requires the recorded opaque binary scene mask');
+    }
     if (r === 255) { mask[p] = 1; white++; }
   }
   if (white !== expected) fail('REPLACE_PART_INPUT', path, `found ${white} figure pixels — required the recorded ${expected}`);

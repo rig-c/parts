@@ -342,10 +342,22 @@ export function projectAssemblyConfig(source: ProjectionSource) {
 type AssemblyProjection = ReturnType<typeof projectAssemblyConfig>;
 export type AssemblyView = AssemblyProjection['config'];
 
-function movingPairs(cfg: AssemblyView, names: readonly string[]): Array<[string, string]> {
-  const moves = turnMovingPartPair(cfg);
-  if (moves === null) return [];
-  return names.flatMap((a, i) => names.slice(i + 1).filter(b => moves(a, b)).map((b): [string, string] => [a, b]));
+function movingPairs(cfg: AssemblyView, names: readonly string[]) {
+  const basePairs: Array<[string, string]> = [];
+  const physicsPairs: Array<[string, string]> = [];
+  const baseMoves = turnMovingPartPair({ ...cfg, constraints: undefined });
+  if (baseMoves === null) return { basePairs, physicsPairs };
+  const physicsMoves = cfg.constraints?.length ? turnMovingPartPair(cfg) : null;
+  for (let i = 0; i < names.length; i++) {
+    const a = names[i];
+    for (let j = i + 1; j < names.length; j++) {
+      const b = names[j];
+      // The physics digest only holds pairs absent from the base turn digest.
+      if (baseMoves(a, b)) basePairs.push([a, b]);
+      else if (physicsMoves?.(a, b)) physicsPairs.push([a, b]);
+    }
+  }
+  return { basePairs, physicsPairs };
 }
 
 function digestFiles(base: string) {
@@ -394,9 +406,7 @@ function readingContext(cfg: AssemblyView, parts: PartsFile, configPath: string,
     ...(cfg.assemble.patches ?? []).map(patch => patch.name),
     ...cfg.assemble.plan.map(([name]) => name),
   ])].sort();
-  const basePairs = movingPairs({ ...cfg, constraints: undefined }, names);
-  const baseSet = new Set(basePairs.map(pair => JSON.stringify(pair)));
-  const physicsPairs = movingPairs(cfg, names).filter(pair => !baseSet.has(JSON.stringify(pair)));
+  const { basePairs, physicsPairs } = movingPairs(cfg, names);
   const hasHeadRun = Object.keys(parts.ghost_px).some(name => name.startsWith('head:'));
   const frontParts = new Set((cfg.assemble.alternates ?? []).flatMap(set => set.front ?? []));
   const bands = [
