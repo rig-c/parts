@@ -59,7 +59,9 @@ export function connectedComponents(mask: Mask, connectivity: 4 | 8): Components
     }
     return r;
   };
-  const union = (a: number, b: number): number => {
+  const merge = (a: number, b: number): number => {
+    if (a === 0) return b;
+    if (b === 0 || a === b) return a;
     const ra = find(a);
     const rb = find(b);
     if (ra === rb) return ra;
@@ -72,22 +74,23 @@ export function connectedComponents(mask: Mask, connectivity: 4 | 8): Components
     parent[ra] = rb;
     return rb;
   };
+  const diagonal = connectivity === 8;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
       if (data[i] === 0) continue;
-      let label = 0;
-      const take = (j: number): void => {
-        const l = provisional[j];
-        if (l === 0) return;
-        label = label === 0 ? find(l) : union(label, l);
-      };
-      if (x > 0) take(i - 1);
+      let label = x > 0 ? provisional[i - 1] : 0;
       if (y > 0) {
-        take(i - w);
-        if (connectivity === 8) {
-          if (x > 0) take(i - w - 1);
-          if (x < w - 1) take(i - w + 1);
+        const above = provisional[i - w];
+        if (!diagonal) {
+          label = merge(label, above);
+        } else if (above !== 0) {
+          // Every other occupied neighbor already touches the pixel above.
+          label = above;
+        } else {
+          // When the left pixel is occupied, it already touches the upper-left.
+          if (label === 0 && x > 0) label = provisional[i - w - 1];
+          if (x < w - 1) label = merge(label, provisional[i - w + 1]);
         }
       }
       if (label === 0) {

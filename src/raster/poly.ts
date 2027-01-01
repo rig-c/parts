@@ -148,18 +148,33 @@ export function fillPoly(m: Mask, points: ReadonlyArray<readonly [number, number
   if (edges.length < 2) return m;
   const yMin = Math.min(...edges.map((e) => e.y0));
   const yMax = Math.min(m.height, Math.max(...edges.map((e) => e.y1)));
+  const { width, data } = m;
+  // Bulk fill coerces fractional offsets; indexed writes preserve their original behavior.
+  const integralWidth = Number.isInteger(width);
+  const xs: number[] = [];
   for (let y = Math.max(yMin, 0); y < yMax; y++) {
-    const xs = edges
-      .filter((e) => e.y0 <= y && y < e.y1)
-      .map((e) => e.x + (y - e.y0) * e.dx)
-      .sort((a, b) => a - b);
+    xs.length = 0;
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i];
+      if (edge.y0 <= y && y < edge.y1) xs.push(edge.x + (y - edge.y0) * edge.dx);
+    }
+    // Triangles have at most two crossings on any row.
+    if (xs.length === 2) {
+      if (xs[0] > xs[1]) [xs[0], xs[1]] = [xs[1], xs[0]];
+    } else if (xs.length > 2) {
+      xs.sort((a, b) => a - b);
+    }
+    const row = y * width;
     for (let k = 0; k + 1 < xs.length; k += 2) {
       let x1 = Math.floor((xs[k] + XY_ONE - 1) / XY_ONE);
       let x2 = Math.floor(xs[k + 1] / XY_ONE);
-      if (x1 >= m.width || x2 < 0) continue;
+      if (x1 >= width || x2 < 0) continue;
       if (x1 < 0) x1 = 0;
-      if (x2 >= m.width) x2 = m.width - 1;
-      for (let x = x1; x <= x2; x++) m.data[y * m.width + x] = 1;
+      if (x2 >= width) x2 = width - 1;
+      if (x1 <= x2) {
+        if (integralWidth) data.fill(1, row + x1, row + x2 + 1);
+        else for (let x = x1; x <= x2; x++) data[row + x] = 1;
+      }
     }
   }
   return m;
