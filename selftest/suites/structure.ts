@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseRigSpec } from '@rig-c/core/rig';
 import { NO_EYE_PARTS, STRAND_RIG } from '../../fixtures/propose.ts';
 import { constraintConfig, rigImages, rigParts } from '../../fixtures/rig.ts';
 import { arm, armRig, base, baseRenamed, baseWith, roleRig } from '../../fixtures/structure.ts';
@@ -14,7 +15,7 @@ import { rigJsonText } from '../../src/rig.ts';
 import {
   BONEMAP_SPEC, compareStructure, configRoles, type Figure, FRAMES_NOT_RELATED, loadComparison,
   type PairRow, type ParentVerdict, parseBoneMap, readSkeleton, requiredProblems, type RoleOf,
-  roleCounts, type Skeleton, type StructureComparison, structureLines,
+  rigRoles, roleCounts, type Skeleton, type StructureComparison, structureLines,
 } from '../../src/structure.ts';
 import { counter, section } from '../support.ts';
 
@@ -162,6 +163,47 @@ export function runStructureSuite({
     { ...map1819, frame: { scale: 1, offset: Array(2) } }].map(raw => refusals(() => readMap(raw))?.problems[0]?.code);
   say('ST1819_DENSE_MAP', readMap(map1819).required[0] === 'hip' && sparse.every(code => code === 'STRUCTURE_MAP_FIELD'),
     `inherited map and sparse arrays: ${sparse.join(', ')}`, 'A missing array element cannot drop a pairing, a required bone or an offset coordinate.');
+
+  const declaredRig = armRig();
+  const declaredSlots = declaredRig.slots as { name: string; bone: string }[];
+  const inheritedSlot = Object.assign(Object.create({ bone: declaredSlots[0].bone }), { name: declaredSlots[0].name });
+  const inheritedSlotError = refusals(() => skelOf({ ...declaredRig, slots: [inheritedSlot, declaredSlots[1]] }));
+  const nativeSkin = (declaredRig.skins as { default: { sleeve: { sleeve: { weights: unknown[] } } } }).default;
+  const nativeSleeve = nativeSkin.sleeve.sleeve;
+  const sparseWeights = [...nativeSleeve.weights];
+  delete sparseWeights[1];
+  const sparseWeightError = refusals(() => skelOf({
+    ...declaredRig, skins: { default: { ...nativeSkin, sleeve: { sleeve: { ...nativeSleeve, weights: sparseWeights } } } },
+  }));
+  say('ST1858_OWN_RIG_SLOT_AND_WEIGHT_DECLARATIONS', skelOf(declaredRig).roles.get('arm')?.role === 'deforms' &&
+    codes(inheritedSlotError) === 'STRUCTURE_FORM fixture slots[0]' &&
+    codes(sparseWeightError) === 'STRUCTURE_FORM fixture skins.default.sleeve.sleeve.weights[1]',
+  `inherited slot: ${codes(inheritedSlotError)}; sparse weight: ${codes(sparseWeightError)}`,
+  'Parsed rig JSON carries own slot fields and a weight row at every declared vertex.');
+
+  const parsed = parseRigSpec(declaredRig, 'fixture');
+  const selfParent = { ...parsed, bones: parsed.bones.map((b) => b.name === 'arm' ? { ...b, parent: 'arm' } : b) };
+  const badSlot = { ...parsed, slots: parsed.slots.map((s) => s.name === 'glove' ? { ...s, bone: 'missing' } : s) };
+  const selfParentError = refusals(() => skelOf(selfParent));
+  const unresolvedSlotError = refusals(() => rigRoles(badSlot, 'fixture'));
+  say('ST1858_ROLE_REFERENCES_RESOLVE', rigRoles(parsed).get('hand')?.role === 'deforms' &&
+    codes(selfParentError) === 'STRUCTURE_NAME_RESOLVES fixture bone "arm".parent' &&
+    codes(unresolvedSlotError) === 'STRUCTURE_NAME_RESOLVES fixture slot "glove".bone',
+  `self parent: ${codes(selfParentError)}; missing slot bone: ${codes(unresolvedSlotError)}`,
+  'A slot binding needs a declared bone, and a parent must precede its child.');
+
+  const deepRig = (count: number) => ({
+    spec: 'rigc-rig/1', name: 'deep', slots: [],
+    bones: Array.from({ length: count }, (_, i) => ({
+      name: `b${i}`, ...(i === 0 ? {} : { parent: `b${i - 1}` }), x: 1e35, y: 0, scaleX: 1e35,
+    })),
+  });
+  const finiteOrigin = skelOf(deepRig(8)).bones.at(-1)?.origin;
+  const overflow = refusals(() => skelOf(deepRig(10)));
+  say('ST1858_NORMALIZED_RIG_POINTS_ARE_FINITE', finiteOrigin?.every(Number.isFinite) === true &&
+    codes(overflow) === 'STRUCTURE_GEOMETRY fixture bone "b8" origin; STRUCTURE_GEOMETRY fixture bone "b9" origin',
+  `last finite point: [${finiteOrigin?.join(', ')}]; overflow: ${codes(overflow)}`,
+  'Each authored value fits float32. Composing the rest frames can still overflow a normalized coordinate.');
 
   // ST01 — the positive control every other one is read against.
   const same = structureOf(base(), base());
