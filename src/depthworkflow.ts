@@ -14,10 +14,11 @@ import { depthMapFail as fail, readNumericMap } from './depthmaps.ts';
 import { depthImageReference, partImageReference, readParts } from './parts.ts';
 import { partsSha256 as hash } from './partsfiles.ts';
 import { readPartSet } from './propose.ts';
+import { decodePngBytes } from './raster/png.ts';
 import { verifyReplacementRecord } from './replaceparts.ts';
 import { captureReplacementTree, createDepthReplacementRecord, digestReplacementInventory, readBoundReplacementFile, replacementRecordPath } from './replacementrecord.ts';
 import { applyDepthGroups, requireCompatibleSheets } from './depthworkflow-apply-config.ts';
-import { applyPartDepth } from './depthworkflow-apply-parts.ts';
+import { applyDeclaredPartDepth, createDepthPartApplyState, finishPartDepth } from './depthworkflow-apply-parts.ts';
 import { emptyOutput, readDepthJson as readJson, readPreparedBytes, text } from './depthworkflow-io.ts';
 import { collectDepthFiles, writeLegacyDepth } from './depthworkflow-legacy.ts';
 import { bindDepthMap as writeDepthBinding } from './depthworkflow-map-binding.ts';
@@ -171,21 +172,41 @@ export function applyDepth(input: ApplyDepthInput, log: (line: string) => void =
 
   const retained = recorded === undefined ? collectDepthFiles(source) : undefined;
   const recs = rawParts.parts as Obj[];
-  const { rows, writes, removed, partGroups, warnings } = applyPartDepth(
-    file.parts, input.config, recipe, applied, turn, expected.manifest.parts, recs, retained, {
-      // The parts-file reference observer attributes these reads to this entry.
-      art(p) {
-        const artPath = partImageReference(p).path;
-        return recorded === undefined ? readFileSync(join(source, artPath)) : readBoundReplacementFile(source, recorded.inventory, artPath);
-      },
-      retainedDepth(depth, art) {
-        const depthPath = join(source, depthImageReference(depth).path);
+  const state = createDepthPartApplyState(file.parts, expected.manifest.parts, recs, retained !== undefined);
+  // Keep PNG readFileSync calls directly in this entry so parts-file-reference stack attribution cannot inline them away.
+  for (const p of file.parts) {
+    const name = p.name;
+    const artPath = partImageReference(p).path;
+    const bytes = recorded === undefined ? readFileSync(join(source, artPath)) : readBoundReplacementFile(source, recorded.inventory, artPath);
+    const art = decodePngBytes(bytes, name), rec = state.records.get(name)!;
+    if (state.legacy) state.writes.set(`${name}.png`, bytes);
+    const declaration = Object.hasOwn(recipe.parts, name) ? recipe.parts[name] : undefined;
+    const removeDepth = (group: string | null): void => {
+      if (p.depth !== undefined) {
+        const path = depthImageReference(p.depth).path;
+        if (retained !== undefined) retained.delete(path);
+        else state.removed.add(path);
+      }
+      if (!state.legacy && (p.depth !== undefined || group !== null)) state.partGroups.set(name, group);
+    };
+    // A left-out group's part gets no new sheet, and any sheet it carried is dropped, never retained stale.
+    if (declaration !== undefined && !applied(declaration.group)) { removeDepth(null); delete rec.depth; continue; }
+    if (declaration === undefined) {
+      if (recipe.clear.includes(name)) { removeDepth(null); delete rec.depth; }
+      else if (p.depth !== undefined) {
+        const depthPath = join(source, depthImageReference(p.depth).path);
         readSourceDepth(depthPath, art, null);
-        return recorded === undefined ? readFileSync(depthPath) : undefined;
-      },
-      depthPath: depth => depthImageReference(depth).path,
-    },
-  );
+        const depthBytes = recorded === undefined ? readFileSync(depthPath) : undefined;
+        if (depthBytes !== undefined) {
+          state.writes.set(p.depth.image, depthBytes);
+          state.survivingDepths.add(depthImageReference(p.depth).path);
+        }
+      }
+      continue;
+    }
+    applyDeclaredPartDepth(state, p, art, rec, input.config, recipe, declaration, turn, removeDepth);
+  }
+  const { rows, writes, removed, partGroups, warnings } = finishPartDepth(state, retained);
   requireCompatibleSheets(turn, recipe, applied, recs);
   const report = { spec: 'rig-parts-depth-report/1', partsSha256: expected.manifest.partsSha256, recipeSha256: expected.manifest.recipeSha256, manifestSha256: hash(readFileSync(input.manifest)), rigConfigSha256: hash(readFileSync(input.rigConfig)), alpha: 128, normalization: 'median, linear p5..p95', extension: 'nearest alpha>=128, row-major ties', cleared: recipe.clear,
     ...(selection === undefined ? {} : { selection: { groups: selection, leftOut: file.parts.filter(p => Object.hasOwn(recipe.parts, p.name) && !applied(recipe.parts[p.name].group)).map(p => p.name) } }), parts: rows };
