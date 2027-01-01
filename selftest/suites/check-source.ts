@@ -415,6 +415,20 @@ function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: st
     'an absent idle is a rig with nothing to loop, which the card asks check to measure around; an idle of no length is a malformed one, refused as before (this refusal had no planted input until now)',
   );
 
+  const overflowIdle = join(dir, 'overflow-idle');
+  writeMergedCheckRig(overflowIdle, { idle: true, plate: true });
+  const overflowMotion = join(overflowIdle, 'motion.json');
+  writeFileSync(overflowMotion, '{"animations":{"idle":{"duration":1e309}}}');
+  const overflow = refusals(() => readCheckInputs(overflowIdle));
+  say(
+    'CK1884A_IDLE_DURATION_MUST_BE_FINITE',
+    quiet.idleDuration !== null && Number.isFinite(quiet.idleDuration) && quiet.idleDuration > 0 &&
+      codes(overflow) === `CHECK_IDLE_PRESENT ${overflowMotion} animation "idle" field "duration"` &&
+      overflow?.problems[0].detail === 'is Infinity; a finite positive number of seconds is required',
+    `finite idle: ${quiet.idleDuration}s; overflow: ${codes(overflow)}`,
+    'a positive finite idle is read; a JSON exponent that overflows to Infinity is refused before compiling the rig',
+  );
+
   // The measure itself on a hand-built frame pair: scale 1, the stage one pixel inside the frame, so the warp is a copy.
   const vp = { x: -1, y: -1, width: 6, height: 4, scale: 1, pixelWidth: 6, pixelHeight: 4 };
   const bg: [number, number, number, number] = [232, 232, 232, 255];

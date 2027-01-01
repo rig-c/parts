@@ -22,7 +22,7 @@ import { runPartVisibilityChecks, runSourceOverlapChecks } from '../../tools/che
 import { counter, section } from '../support.ts';
 import { runPaintingExtensionChecks } from '../../tools/check_painting_extension.ts';
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
-import { assemble, headGarmentOverlaps, paintedFigure, pixelOwners } from '../../src/assemble.ts';
+import { assemble, headGarmentOverlaps, paintedFigure, pixelOwners, type AssembleInput, type AssembleResult } from '../../src/assemble.ts';
 import { cropClippedLines } from '../../src/assemble-bodies.ts';
 import { checkPartsStage } from '../../src/partscheck.ts';
 import { PartVisibility } from '../../src/partvisibility.ts';
@@ -277,6 +277,94 @@ function runCropUnionControl(say: FixtureCaseReporter): void {
     'A half-open crop on pixel centres excludes one interior pixel, one covered corner, and one below-threshold top pixel.');
 }
 
+function runDirectAssemblyBoundaryControls(
+  input: AssembleInput,
+  positive: AssembleResult,
+  say: FixtureCaseReporter,
+  refusals: AssembleSuiteDependencies['refusals'],
+): void {
+  const [first, ...rest] = input.plan;
+  const incompleteRow = Object.assign(new Array<unknown>(3), { 0: first[0], 2: first[2] });
+  const inheritedRun = Object.setPrototypeOf(incompleteRow.slice(), Object.assign(Object.create(Array.prototype), { 1: first[1] }));
+  const sparsePlan = Object.assign(new Array<AssembleInput['plan'][number]>(input.plan.length),
+    Object.fromEntries(rest.map((row, i) => [i + 1, row])));
+  const shortSource = { ...input.source, data: input.source.data.slice(0, 4) };
+  const shortSourceError = refusals(() => assemble({ ...input, source: shortSource }));
+  const missingSourceError = refusals(() => assemble({ ...input, source: undefined as unknown as Raster }));
+  const priorCanvasError = refusals(() => assemble({ ...input, source: shortSource, resolution: 1 }));
+  say('AS1884A_SOURCE_REQUIRES_A_COMPLETE_RGBA_GRID',
+    positive.parts.rig_size.join(',') === '64,64' &&
+      [shortSourceError, missingSourceError].every(e => e?.problems[0]?.code === 'ASSEMBLE_RIG_SIZE' && e.problems[0].object === 'assemble.source') &&
+      priorCanvasError?.problems[0]?.code === 'ASSEMBLE_RUN_CANVAS',
+    JSON.stringify([shortSourceError?.problems, missingSourceError?.problems, priorCanvasError?.problems.map(p => p.code)]),
+    'A complete decoded painting yields the hand-counted rig. Short and missing buffers refuse while a run-canvas mismatch keeps precedence.');
+
+  const planPlants: [unknown, string, string][] = [
+    [sparsePlan, 'CONFIG_FIELD_TYPE', 'assemble.plan[0]'],
+    [[incompleteRow, ...rest], 'CONFIG_FIELD_TYPE', 'assemble.plan[0]'],
+    [[inheritedRun, ...rest], 'CONFIG_FIELD_TYPE', 'assemble.plan[0]'],
+    [[[first[0], 'constructor', first[2]], ...rest], 'CONFIG_FIELD_TYPE', 'assemble.plan[0] run'],
+    [[['../outside', first[1], first[2]], ...rest], 'CONFIG_PART_NAME', 'assemble.plan[0]'],
+    [[['bad\0part', first[1], first[2]], ...rest], 'CONFIG_PART_NAME', 'assemble.plan[0]'],
+    [[['bad\ud800part', first[1], first[2]], ...rest], 'CONFIG_PART_NAME', 'assemble.plan[0]'],
+  ];
+  const planResults = planPlants.map(([plan, code, object]) => {
+    const problem = refusals(() => assemble({ ...input, plan: plan as AssembleInput['plan'] }))?.problems[0];
+    return { problem, match: problem?.code === code && problem.object === object };
+  });
+  say('AS1884B_PLAN_REQUIRES_OWN_ROWS_AND_SAFE_NAMES',
+    positive.parts.parts.map(p => p.name).join(',') === input.plan.map(([name]) => name).join(',') &&
+      planResults.every(r => r.match),
+    JSON.stringify(planResults.map(r => r.problem)),
+    'An own plan row emits its named part. Sparse and inherited entries, an invalid run key and a path-shaped part name are refused.');
+
+  const scoped = assemble({ ...input, yieldRefused: ['face'] });
+  const yieldPlants: [unknown, string, string][] = [
+    ['face', 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused'],
+    [null, 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused'],
+    [NaN, 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused'],
+    [{}, 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused'],
+    [[], 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused'],
+    [new Array<string>(1), 'CONFIG_FIELD_TYPE', 'assemble.yieldRefused[0]'],
+    [Object.setPrototypeOf(new Array<string>(1), Object.assign(Object.create(Array.prototype), { 0: 'face' })),
+      'CONFIG_FIELD_TYPE', 'assemble.yieldRefused[0]'],
+    [['face', 'face'], 'CONFIG_PART_UNIQUE', 'assemble.yieldRefused[1]'],
+  ];
+  const yieldResults = yieldPlants.map(([value, code, object]) => {
+    const problem = refusals(() => assemble({ ...input, yieldRefused: value as AssembleInput['yieldRefused'] }))?.problems[0];
+    return { problem, match: problem?.code === code && problem.object === object };
+  });
+  say('AS1884C_SCOPED_YIELD_REQUIRES_DECLARED_UNIQUE_NAMES',
+    scoped.yieldReadings?.length === 1 && scoped.yieldReadings[0].part === 'face' &&
+      positive.yieldReadings === undefined && yieldResults.every(r => r.match),
+    JSON.stringify(yieldResults.map(r => r.problem)),
+    'A declared part receives one yield reading. Malformed or repeated selections cannot masquerade as a disabled or narrower scope.');
+
+  const image = newRaster(input.source.width, input.source.height);
+  for (let y = 50; y < 54; y++) for (let x = 50; x < 54; x++) image.data[(y * image.width + x) * 4 + 3] = 255;
+  const declaration = { image: 'synthetic.png', sha256: '0'.repeat(64), under: ['topwear'], rgb_within: 0, part: 'painted-detail', grow: 1, guard: 2 };
+  const occluder = { declaration, image };
+  const validOccluder = assemble({ ...input, occluders: [occluder] });
+  const at = 'assemble.occluders[0]';
+  const occluderPlants: [AssembleInput['occluders'], string, string][] = [
+    [[{ ...occluder, image: { ...image, data: image.data.slice(0, 8) } }], 'ASSEMBLE_OCCLUDER_GRID', `${at}.image`],
+    [[{ ...occluder, image: newRaster(64, 64) }], 'ASSEMBLE_OCCLUDER_GRID', `${at}.image`],
+    [new Array<NonNullable<AssembleInput['occluders']>[number]>(1), 'CONFIG_FIELD_TYPE', at],
+    [[{ ...occluder, declaration: { ...declaration, grow: Infinity } }], 'CONFIG_FIELD_TYPE', `${at}.declaration.grow`],
+    [[{ ...occluder, declaration: { ...declaration, guard: NaN } }], 'CONFIG_FIELD_TYPE', `${at}.declaration.guard`],
+  ];
+  const occluderResults = occluderPlants.map(([occluders, code, object]) => {
+    const problem = refusals(() => assemble({ ...input, occluders }))?.problems[0];
+    return { problem, match: problem?.code === code && problem.object === object };
+  });
+  say('AS1884D_OCCLUDER_REQUIRES_A_COMPLETE_SOURCE_GRID_AND_FINITE_RADII',
+    validOccluder.parts.parts.find(p => p.name === 'painted-detail')?.opaque_px === 16 &&
+      validOccluder.parts.occluder_grow?.[0]?.covered_px_before === 4 && validOccluder.parts.occluder_grow[0].covered_px_after === 16 &&
+      validOccluder.parts.occluder_guard?.[0]?.guarded_px_after === 36 && occluderResults.every(r => r.match),
+    JSON.stringify(occluderResults.map(r => r.problem)),
+    'A 2x2 rig-pixel occluder grows to 4x4 with a 6x6 guard. Missing cells and non-finite radii cannot stand in for the authored mask.');
+}
+
 export function runAssembleSuite(dependencies: AssembleSuiteDependencies): number {
   const { fixtureInput, temp } = dependencies;
   // Keep static case discovery in its original order.
@@ -395,6 +483,7 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
       got === want ? `${result.parts.parts.length} parts, every field of every record and all ${Object.keys(EXPECTED_PARTS.ghost_px).length} ghost counts equal` : `got ${got}`,
       'fixtures/assemble_fixture.ts derives every count in its doc comment: exact resamples, a flat painting, rectangles whose erosions and rims are counted by hand',
     );
+    runDirectAssemblyBoundaryControls({ ...base, seamRule: 'near-white' }, result, say, dependencies.refusals);
 
     runAssemblyProvenanceControls(dir, say, base, result, got, dependencies);
     runAssemblyPixelControls(say, result, dependencies);

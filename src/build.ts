@@ -54,16 +54,17 @@ import { CUT_MATERIAL_SOURCES, materialLines } from './cutmaterial.ts';
 import { applyTakenLayers } from './takelayers.ts';
 import { applyTakenRegions } from './takeregion.ts';
 import { bindOccluderPlates, occluderStageWarnings, readOccluderInputs } from './occluderstage.ts';
-import { PLATE_RECEIPT_FILE, type PlateReceipt, verifyPlateReceipt } from './plate.ts';
+import { PLATE_RECEIPT_FILE, verifyPlateReceipt } from './plate.ts';
+import { readCutUnders } from './build-unders.ts';
 import { readSourceDepth } from './depthsheets.ts';
 import { orderedBaseAnchor } from './baseanchor.ts';
 import { alternateLayerIslands, alternateLayerOthers } from './alternatelayers.ts';
-import { setFocusProblems } from './setfocus.ts';
+import { alternateOverrides, readAlternateSource } from './build-alternate-inputs.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { makeOutDir } from './outputpaths.ts';
-import { assemble, type AssembleResult, boxOf, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, sourceInRig, projectedStageFields, stageFields, uncoveredLine, underBox } from './assemble.ts';
+import { assemble, type AssembleResult, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, sourceInRig, projectedStageFields, stageFields, uncoveredLine } from './assemble.ts';
 import { allocationClause, stageBClause, unboundedClause } from './automesh.ts';
 import { residualClause } from './autoenvelope.ts';
 import { type AutoMotionCase, motionClause } from './automotion.ts';
@@ -81,7 +82,6 @@ import { verifyReplacementRecord } from './replaceparts.ts';
 import { type Mask, type Raster } from './raster/types.ts';
 import { pinholesRequired, readRequirements } from './requirements.ts';
 import { buildRig, DEFAULT_IDLE_KEYS, rebindRigMotion, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
-import type { PosePoints } from './skeleton.ts';
 import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
 import { BODY_TURN_ANIM } from './turn.ts';
 import { LAYOUT_FILE, layoutCompanion, refreshLimbLayout } from './limblayout.ts';
@@ -92,7 +92,7 @@ import { leadInFrames, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, 
 import { type AssembleWrapperReadings, measuredPartsRoute, readCaps, readRuns, readSource, sourceCoverSet, verifyUnderPlateMasks } from './build-sources.ts';
 import { frontOrdered, otherLimbsOf } from './build-subsets.ts';
 import { mergeAlternateInputs, remapAlternateDraw, selectAlternatePlan } from './build-alternate-plan.ts';
-import { placeAlternatePose, scaleAlternateSkeleton, scaleAlternateTips } from './build-alternate-pose.ts';
+import { placeAlternatePose, scaleAlternateTips } from './build-alternate-pose.ts';
 import { packedArtifactNames } from './build-artifact-names.ts';
 import { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
 import type { AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, RigStageInput } from './build-inputs.ts';
@@ -141,80 +141,7 @@ export function readUnders(
   cuts: readonly Cut[],
   options?: { sourcePath?: string; rigSize?: readonly [number, number]; cutsAt?: string; platesOut?: Array<OccluderPlateRecord | null> },
 ): Array<Raster | null> {
-  const problems: Problem[] = [];
-  const base = dirname(resolve(configPath));
-  const cutsAt = options?.cutsAt ?? 'config.assemble.cuts';
-  const sourceSha = options?.sourcePath !== undefined && existsSync(options.sourcePath) && statSync(options.sourcePath).isFile()
-    ? createHash('sha256').update(readFileSync(options.sourcePath)).digest('hex')
-    : null;
-  const out = cuts.map((q, i): Raster | null => {
-    options?.platesOut?.push(null);
-    if (q.under === undefined) return null;
-    const object = `${cutsAt}[${i}].under (part "${q.into}")`;
-    if (typeof q.under === 'object') {
-      const plateRel = q.under.plate;
-      const plateDir = resolve(base, plateRel);
-      const receiptFile = join(plateDir, PLATE_RECEIPT_FILE);
-      if (!existsSync(receiptFile) || !statSync(receiptFile).isFile()) {
-        problems.push({
-          code: 'CONFIG_FILE_PRESENT',
-          object,
-          detail: `names ${plateRel} (${plateDir}), which holds no ${PLATE_RECEIPT_FILE}; a comfy plate --mode occluder output directory relative to the config's directory is required`,
-        });
-        return null;
-      }
-      const receiptProblems = verifyPlateReceipt(receiptFile);
-      if (receiptProblems.length > 0) {
-        problems.push(...receiptProblems);
-        return null;
-      }
-      const receiptBytes = readFileSync(receiptFile);
-      const receipt = JSON.parse(receiptBytes.toString('utf8')) as PlateReceipt;
-      if (receipt.mode !== 'occluder' || receipt.occluder === undefined) {
-        problems.push({
-          code: 'PLATE_RECEIPT_KEYS',
-          object: `${cutsAt}[${i}].under.plate`,
-          detail: `names ${receiptFile} with mode ${JSON.stringify(receipt.mode)}; an occluder plate receipt (mode "occluder") is required for ${object}`,
-        });
-        return null;
-      }
-      if (sourceSha !== null && receipt.painting.sha256 !== sourceSha) {
-        problems.push({
-          code: 'ASSEMBLE_UNDER_PLATE_PAINTING',
-          object,
-          detail: `cut ${i} ("${q.into}") receipt ${receiptFile} records painting.sha256 ${receipt.painting.sha256}, while --source (${options?.sourcePath}) is ${sourceSha}; re-run rig-parts assemble --emit-fill-masks then rig-parts comfy plate --mode occluder`,
-        });
-        return null;
-      }
-      const platePng = readPng(resolve(plateDir, receipt.output.path));
-      const [W, H] = options?.rigSize ?? [platePng.width, platePng.height];
-      const rigPlate = sourceInRig(platePng, W, H);
-      const box = underBox(q.polygon);
-      const record: OccluderPlateRecord = {
-        receipt: `${plateRel.replace(/\\/g, '/').replace(/\/+$/, '')}/${PLATE_RECEIPT_FILE}`,
-        receipt_sha256: createHash('sha256').update(receiptBytes).digest('hex'),
-        occluder_sha256: receipt.occluder.sha256,
-        painting_sha256: receipt.painting.sha256,
-        output_sha256: receipt.output.sha256,
-        mask_sha256: receipt.mask.sha256,
-      };
-      if (options?.platesOut !== undefined) options.platesOut[i] = record;
-      return boxOf(rigPlate, box.x0, box.y0, box.w, box.h);
-    }
-    const file = resolve(base, q.under);
-    if (!existsSync(file) || !statSync(file).isFile()) {
-      problems.push({ code: 'ASSEMBLE_UNDER_PRESENT', object, detail: `names ${file}, which is no such file; a PNG of what lies under the piece, its path relative to the config's directory, is required` });
-      return null;
-    }
-    try {
-      return readPng(file);
-    } catch (err) {
-      problems.push({ code: 'ASSEMBLE_UNDER_DECODES', object, detail: `${file}: ${(err as Error).message.split('\n')[0]}; a PNG is required` });
-      return null;
-    }
-  });
-  refuseIfAny(problems);
-  return out;
+  return readCutUnders({ PLATE_RECEIPT_FILE, verifyPlateReceipt }, configPath, cuts, options);
 }
 
 function resolveAssemblyRequirements(
@@ -302,13 +229,11 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   const { seam, project } = effectiveAssemblyRules(cfg.assemble, input);
   const { requirements, effectiveSetup } = resolveAssemblyRequirements(input, cfg, project, requirementsFile);
   const src = readSource(input.source);
-  const cliAlts = input.alts ?? [];
   const wrapperReadings: AssembleWrapperReadings | undefined = onWrapperReadings === undefined
     ? undefined
     : {
         full: { pngs: [] },
         head: { pngs: [] },
-        ...(cliAlts.length === 0 ? {} : { alts: cliAlts.map(() => ({ full: { pngs: [] }, head: { pngs: [] } })) }),
       };
   const read = readRuns(input.full, input.head, true, wrapperReadings);
   if (wrapperReadings !== undefined) wrapperReadings.route = measuredPartsRoute(read, wrapperReadings.full);
@@ -348,6 +273,10 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
 
   // Issue #454: alternate painting sets, assembled before any file is written.
   const configDir = dirname(resolve(input.config));
+  const cliAlts = alternateOverrides(input);
+  if (wrapperReadings !== undefined && cliAlts.length > 0) {
+    wrapperReadings.alts = cliAlts.map(() => ({ full: { pngs: [] }, head: { pngs: [] } }));
+  }
   const mergedAlts = mergeAlternateInputs(cfg.assemble.alternates ?? [], cliAlts, configDir);
 
   const scopedYield = typeof fields.yieldRefused === 'object' ? fields.yieldRefused : [];
@@ -361,86 +290,16 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   for (const limb of Object.values(fields.limbs ?? {})) for (const p of limb.front?.parts ?? []) frontAfter.set(p, (limb.front as { after: string }).after);
   const primaryPaintingHash = declaredFigure === undefined ? null : createHash('sha256').update(readFileSync(input.source)).digest('hex');
   for (const alt of mergedAlts) {
-    if (alt.source === undefined || alt.full === undefined) {
-      altProblems.push({
-        code: 'ASSEMBLE_ALT_INPUT_PRESENT',
-        object: alt.at,
-        detail: 'is missing source or full; declare source and full on the alternate set in config.assemble.alternates, or supply --alt <name>=<source>:<full>[:<head>]',
-      });
+    const alternate = readAlternateSource(alt, src, input.source, result.parts.rig_size);
+    if ('problems' in alternate) {
+      altProblems.push(...alternate.problems);
       continue;
     }
-    if (!existsSync(alt.source)) {
-      altProblems.push({
-        code: 'ASSEMBLE_ALT_INPUT_PRESENT',
-        object: `${alt.source} (alternate set "${alt.name}")`,
-        detail: 'no such file; the alternate painting is required',
-      });
-      continue;
-    }
-    if (!existsSync(alt.full)) {
-      altProblems.push({
-        code: 'ASSEMBLE_ALT_INPUT_PRESENT',
-        object: `${alt.full} (alternate set "${alt.name}")`,
-        detail: 'no such file or directory; the alternate full run is required',
-      });
-      continue;
-    }
-    if (alt.head !== undefined && !existsSync(alt.head)) {
-      altProblems.push({
-        code: 'ASSEMBLE_ALT_INPUT_PRESENT',
-        object: `${alt.head} (alternate set "${alt.name}")`,
-        detail: 'no such file or directory; the alternate head run is required when named',
-      });
-      continue;
-    }
-    let altSkeleton: PosePoints | undefined;
-    if (alt.skeleton !== undefined) {
-      if (!existsSync(alt.skeleton) || !statSync(alt.skeleton).isFile()) {
-        altProblems.push({
-          code: 'ASSEMBLE_ALT_INPUT_PRESENT',
-          object: `${alt.skeleton} (alternate set "${alt.name}")`,
-          detail: 'no such file; the alternate pose skeleton is required when named',
-        });
-        continue;
-      }
-      try {
-        const rawSkel: unknown = JSON.parse(readFileSync(alt.skeleton, 'utf8'));
-        const scaled = scaleAlternateSkeleton(rawSkel, result.parts.rig_size);
-        if (scaled === null) {
-          altProblems.push({
-            code: 'ASSEMBLE_ALT_SKELETON',
-            object: `${alt.skeleton} (alternate set "${alt.name}")`,
-            detail: 'must hold {"width": W, "height": H, "points": {…the 18 body-18 keypoints}}',
-          });
-          continue;
-        }
-        altSkeleton = scaled;
-      } catch (err) {
-        altProblems.push({
-          code: 'ASSEMBLE_ALT_SKELETON',
-          object: `${alt.skeleton} (alternate set "${alt.name}")`,
-          detail: `does not parse as JSON: ${(err as Error).message}`,
-        });
-        continue;
-      }
-    }
-    const altSrc = readSource(alt.source);
-    if (altSrc.width !== src.width || altSrc.height !== src.height) {
-      altProblems.push({
-        code: 'ASSEMBLE_ALT_CANVAS_SIZE',
-        object: `${alt.source} (alternate set "${alt.name}")`,
-        detail: `is ${altSrc.width}x${altSrc.height}, while the primary painting ${input.source} is ${src.width}x${src.height}; an alternate painting must share the primary painting's canvas size so its parts land in the same rig frame`,
-      });
-      continue;
-    }
-    if (alt.focus !== undefined) {
-      const invalidFocus = setFocusProblems(alt.focus, `${alt.at}.focus`, [altSrc.width, altSrc.height]);
-      if (invalidFocus.length > 0) { altProblems.push(...invalidFocus); continue; }
-    }
+    const { source, full, altSrc, altSkeleton } = alternate;
     const altWrapperReadings = alt.cliIndex === undefined
       ? (wrapperReadings?.route === undefined ? undefined : { full: { pngs: [] }, head: { pngs: [] } })
       : wrapperReadings?.alts?.[alt.cliIndex];
-    const altRuns = readRuns(alt.full, alt.head ?? null, true, altWrapperReadings);
+    const altRuns = readRuns(full, alt.head ?? null, true, altWrapperReadings);
     // A single route must describe the whole set before it can exclude any plate rows.
     if (wrapperReadings?.route !== undefined && measuredPartsRoute(altRuns, altWrapperReadings?.full) !== wrapperReadings.route) {
       delete wrapperReadings.route;
@@ -464,7 +323,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     if (missingLayer) continue;
     const { altPlanNames, altExtend, altPatches, altCuts } = remapAlternateDraw(fields, altPlan, selectedLayers.cuts, coveredSet, altRuns.single);
     const altUnderPlates: Array<OccluderPlateRecord | null> = [];
-    const altUnder = alt.cuts !== undefined ? readUnders(input.config, altCuts, { sourcePath: alt.source, rigSize: result.parts.rig_size, cutsAt: `${alt.at}.cuts`, platesOut: altUnderPlates }) : altCuts.map(() => null);
+    const altUnder = alt.cuts !== undefined ? readUnders(input.config, altCuts, { sourcePath: source, rigSize: result.parts.rig_size, cutsAt: `${alt.at}.cuts`, platesOut: altUnderPlates }) : altCuts.map(() => null);
     const altHeadBox = alt.head_box ?? (altRuns.single ? singleRunHeadBox(altSrc.width, altSrc.height, fields.resolution) : fields.headBox);
     // Issue #588: a subset set that names one limb side keeps, of a layer that holds more than one island, the one its joints fall on.
     const originalIslands = alt.parts === undefined || input.setIslands === 'all' ? [] : setIslandSources(fields.limbs ?? {}, originalAltLimbs);
@@ -502,7 +361,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
           ? setExclusions(result.images, exW, exH, altSegParts, replacedSet)
           : altSegParts.flatMap((sp) => setExclusions(altFront.has(sp) ? frontOrdered(result.images, new Set([sp]), frontAfter) : result.images, exW, exH, [sp], replacedSet));
     const alternateFigure = declaredFigure !== undefined &&
-      createHash('sha256').update(readFileSync(alt.source)).digest('hex') === primaryPaintingHash ? declaredFigure : undefined;
+      createHash('sha256').update(readFileSync(source)).digest('hex') === primaryPaintingHash ? declaredFigure : undefined;
     if (declaredFigure !== undefined && alternateFigure === undefined) {
       const notice = {
         code: 'ASSEMBLE_ALT_FIGURE_MASK_OMITTED',
@@ -616,7 +475,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
       const altCan = recomposite(fullSetPlaced, rW, rH);
       altRecomposite = recompositeRecord(measureRecomposite(altCan, altSrcRig, fullSetPlaced));
     }
-    const coverSet = sourceCoverSet(altRes, alt.name, alt.source, altRuns);
+    const coverSet = sourceCoverSet(altRes, alt.name, source, altRuns);
     const sourceRows = altRes.sourceCover.parts;
     coverSet.parts = keptRecords.flatMap(record => {
       const direct = sourceRows.find(row => row.part === record.name);
@@ -638,7 +497,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
         report: {
           spec: 'rig-parts-painting-allocation/1', code: PAINTING_EDGE_COVERAGE_TRANSFER,
           set: alt.name, grid: altRes.parts.rig_size,
-          source: { painting_sha256: createHash('sha256').update(readFileSync(alt.source)).digest('hex') },
+          source: { painting_sha256: createHash('sha256').update(readFileSync(source)).digest('hex') },
           stage: 'paintingEdges after piece guarding and restoration',
           membership: 'pre-filter-alternate-assembly',
           output_assets: coverSet.output_assets,

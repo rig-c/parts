@@ -108,6 +108,9 @@ import { hiddenExtentProblems, type HiddenExtentSource } from './hiddenextent.ts
 import { edgePairResiduals } from './edgeresidual.ts';
 import { checkCuts, checkPatchPixels, showCutUnder } from './assemble-cut-checks.ts';
 import { rigCounters } from './assemble-counts.ts';
+import { measureProjectionDrift } from './assemble-drift-yield.ts';
+import { measureUnheldOccluders, occluderUnderKeep, placeOccluders, prepareOccluders } from './assemble-occluders.ts';
+import { checkAssemblePlan, checkAssembleSource } from './assemble-input-checks.ts';
 import { paintingEdges, type PaintingAllocationReading } from './paintingedges.ts';
 import { materialSource, type MaterialSource, materialRows, polygonMaterialEdges, type MaterialRow, type PlacedArt } from './cutmaterial.ts';
 import { unionTakenSources } from './takesource.ts';
@@ -117,23 +120,20 @@ import { applyEdgeSplits, edgeSplitLines, edgeSplitProblems } from './edgesplit.
 import { AUTOMATIC_WRITERS as AW, compactValueBaseline, pixelProvenance, rgbaEqual, type ValueBaseline, type StageMap } from './provenance.ts';
 import { encodeSourceStateMap, sourceStateMapImage } from './sourcestates.ts';
 import { bindDepthRun, registerDepthRun, transportPartDepth, type RegisteredDepth } from './depthsheets.ts';
-import { COPIED_ALPHA_ABOVE, OCCLUDER_EMPTY, occluderUnheldWarning } from './occluders.ts';
 import type { Cut, Patch, PlanEntry, Run } from './config.ts';
 import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { CORE_ALPHA, layerFigures, type LayerSet, NEAR_WHITE_MIN, OPAQUE_ALPHA_ABOVE } from './layers.ts';
 import {
   type LimbRecord,
   FIGURE_MASK_FILE,
-  type OccluderGrowRecord,
-  type OccluderGuardRecord,
   PAINTING_RUN,
   type PartRecord,
   type SceneRecord,
 } from './parts.ts';
 import { growMask } from './plate.ts';
-import { crop, dilate, gaussianKernelSize, type Mask, newMask, newRaster, type Raster, resize } from './raster/index.ts';
+import { crop, type Mask, newMask, newRaster, type Raster, resize } from './raster/index.ts';
 import { warpSupport } from './raster/warp.ts';
-import { DRIFT_LIMIT, FEATHER_SIGMA, FRONT_ALPHA, PROPOSE_MIN_PX, ERROR_LIMIT, COVERED_ALPHA } from './assemble-pixels.ts';
+import { FRONT_ALPHA, PROPOSE_MIN_PX, ERROR_LIMIT, COVERED_ALPHA } from './assemble-pixels.ts';
 import { checkAssemblyFrame, projectedStageFields } from './assemble-fields.ts';
 import { padSingleRun, singleRunPadRecord, checkGeometry } from './assemble-geometry.ts';
 import {
@@ -155,7 +155,6 @@ import {
   mergedArmSplitPlan,
   runMap,
   layerToRig,
-  occluderCoreMask,
   layerToRigSplit,
   prepareHeadFace,
   sourceInRig,
@@ -163,7 +162,6 @@ import {
 } from './assemble-layers.ts';
 import {
   type ProjectionStats,
-  finishYieldedProjection,
   planRanks,
   frontOf,
   projectSource,
@@ -194,12 +192,11 @@ import {
   measureFigureMask,
   recompositeRecord,
 } from './assemble-recomposite.ts';
-import { cropClippedLines, type DriftBodies, driftBodies, bodyMinPx, uncoveredErrorLayers } from './assemble-bodies.ts';
+import { cropClippedLines, bodyMinPx, uncoveredErrorLayers } from './assemble-bodies.ts';
 import { type DrawSlot, drawOrder, type CutCount, underBox, cutFillMask, fillUnder, cutBand } from './assemble-cuts.ts';
 import { limbOrder, limbBands, cutLimbs, boxOf } from './assemble-limbs.ts';
 import {
   type AssembleInput,
-  type DriftYieldReading,
   type SoftOcclusionReading,
   type AssembleResult,
   type PaintingEdgeReading,
@@ -531,7 +528,11 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const { source, extend, patches, seamRule, projectRule, visibility } = input;
   const authoredDepths = input.depth === undefined ? new Map<string, AuthoredUnitDepth>() : authoredUnitDepths(input);
   if (input.paintingExtension !== undefined) refuseIfAny(paintingExtensionProblems(input.paintingExtension));
-  if (input.edgeSplits !== undefined) refuseIfAny(edgeSplitProblems(input.edgeSplits, new Set(input.plan.map(([name]) => name))));
+  if (input.edgeSplits !== undefined) {
+    checkAssemblePlan(input.plan);
+    refuseIfAny(edgeSplitProblems(input.edgeSplits, new Set(input.plan.map(([name]) => name))));
+  }
+  if (source == null) checkAssembleSource(source);
   const single = input.single === true;
   const frame = checkGeometry(
     { sourceW: source.width, sourceH: source.height, resolution: input.resolution, headBox: input.headBox, rigScale: input.rigScale, ...(single ? { single: true } : {}) },
@@ -546,50 +547,14 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const depthFullInput = bind(input.full, 'full');
   const depthHeadInput = single ? depthFullInput : bind(input.head, 'head');
   refuseIfAny(depthInputProblems);
+  checkAssembleSource(source);
   // Issue #366: one run's file, padded to the resolution square; read as both runs, as before.
   const fullPadded = single ? padSingleRun(depthFullInput, frame, input.resolution) : depthFullInput;
   const { W, H } = frame;
-  const occluderGrowRecords: OccluderGrowRecord[] = [];
-  const occluderGuardRecords: OccluderGuardRecord[] = [];
-  const occluderEntries = (input.occluders ?? []).map(({ declaration, image }, index) => {
-    const { coreBefore, coveredBefore } = occluderCoreMask(image, W, H);
-    const grow = declaration.grow ?? 0;
-    const guard = declaration.guard ?? 0;
-    let copiedMask = coreBefore;
-    if (grow > 0) {
-      const grown = growMask({ width: W, height: H, inside: coreBefore.data }, grow);
-      copiedMask = newMask(W, H);
-      copiedMask.data.set(grown.inside);
-      let coveredAfter = 0;
-      for (let p = 0; p < W * H; p++) if (copiedMask.data[p] === 1) coveredAfter++;
-      occluderGrowRecords.push({
-        occluder: index,
-        image: declaration.image,
-        grow,
-        covered_px_before: coveredBefore,
-        covered_px_after: coveredAfter,
-      });
-    }
-    let guardMask = copiedMask;
-    if (guard > 0) {
-      if (guard > grow) {
-        const guarded = growMask({ width: W, height: H, inside: coreBefore.data }, guard);
-        guardMask = newMask(W, H);
-        guardMask.data.set(guarded.inside);
-      }
-      let guardedAfter = 0;
-      for (let p = 0; p < W * H; p++) if (guardMask.data[p] === 1) guardedAfter++;
-      occluderGuardRecords.push({
-        occluder: index,
-        image: declaration.image,
-        guard,
-        guarded_px_before: coveredBefore,
-        guarded_px_after: guardedAfter,
-      });
-    }
-    return { index, declaration, coreBefore, copiedMask, guardMask };
-  });
+  const { occluderEntries, occluderGrowRecords, occluderGuardRecords } =
+    prepareOccluders(input.occluders, source, frame, growMask);
   const occluderCoreMasks = occluderEntries.map((e) => e.coreBefore);
+  if (input.edgeSplits === undefined) checkAssemblePlan(input.plan);
   if ((input.requireHiddenExtent?.length ?? 0) > 0) {
     // Read the selected original layers, before split/underfill/cleanup can replace their material.
     const originals = input.plan.map(([name, run, tag]): HiddenExtentSource => {
@@ -640,19 +605,7 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const srcr = sourceInRig(source, W, H);
   const supportPainted = paintedFigure(srcr);
   const groundShare = groundRingShare(srcr, supportPainted);
-  const occluderUnderKeepByPlanPart = new Map<string, Mask>();
-  if (projectRule === 'visible') {
-    for (const { declaration, guardMask } of occluderEntries) {
-      for (const u of declaration.under) {
-        let m = occluderUnderKeepByPlanPart.get(u);
-        if (m === undefined) {
-          m = newMask(W, H);
-          occluderUnderKeepByPlanPart.set(u, m);
-        }
-        for (let p = 0; p < W * H; p++) if (guardMask.data[p] === 1) m.data[p] = 1;
-      }
-    }
-  }
+  const occluderUnderKeepByPlanPart = occluderUnderKeep(occluderEntries, frame, projectRule);
   // Issue #359: a part's hidden-art layer is the under of a cut that names none — and, with one named, a refusal, since
   // reading either would be a guess. Its uses are counted for `hiddenLines`.
   const hiddenArt = hiddenArtByPart(plan, input.cuts, { full, head }, frame, input.resolution, visibility);
@@ -1294,132 +1247,9 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   const patchWriters = patches.map((_, i) => new Int32Array(W * H).fill(patchIds[i]));
   const writersInOrder = order.map(d => 'patch' in d ? patchWriters[d.patch] : pieceAt(d).b.writers as Int32Array);
   const pushedBy = pushBackFringe(stack, srcr, seamRule, seamRule === 'silhouette' ? silhouette : null, featheredInOrder, keepInOrder, input.turnMovingPair ?? null, (i, p) => { writersInOrder[i][p] = AW.fringeRestore; });
-  // Issue #255: a part's drift refusals in a body, and who holds the body in the draw order (the push-back clears
-  // only fringe below CORE_ALPHA; these are the holders before the opt-in yield, and the seam override only recolours).
-  const holderAt = new Int32Array(W * H).fill(-1);
-  stack.forEach(({ image }, i) => {
-    for (let p = 0; p < W * H; p++) if (image.data[p * 4 + 3] >= CORE_ALPHA) holderAt[p] = i;
+  const { drift, yields, yieldSelection } = measureProjectionDrift({
+    frame, stack, order, pieceAt, srcr, keptRetake, writersInOrder, yieldRefused: input.yieldRefused, visibility,
   });
-  const stackNames = stack.map((q) => q.record.name);
-  const drift: DriftBodies[] = [];
-  const yields = new Map<string, { mask: Mask; reading: DriftYieldReading }>();
-  const yieldSelection = typeof input.yieldRefused === 'object' ? new Set(input.yieldRefused) : null;
-  order.forEach((d, orderIdx) => {
-    if ('patch' in d) return;
-    const { name, b } = pieceAt(d);
-    const yieldPart = input.yieldRefused === true || yieldSelection?.has(name) === true;
-    if (b.st.refusedMask === null) return;
-    const refused = newMask(W, H);
-    for (let p = 0; p < W * H; p++) if (b.st.refusedMask.data[p] === 1 && (b.region === null || b.region.data[p] === 1)) refused.data[p] = 1;
-    const behindAt = new Int32Array(W * H).fill(-1);
-    for (let j = 0; j < orderIdx; j++) {
-      const under = stack[j].image.data;
-      for (let p = 0; p < W * H; p++) {
-        if (under[p * 4 + 3] < CORE_ALPHA) continue;
-        // The opt-in resolves the actual exposed opaque holder before comparing its colour.
-        // Keep the legacy matching-holder diagnostic unchanged when the setting is off.
-        if (yieldPart) { behindAt[p] = j; continue; }
-        const dMax = Math.max(
-          Math.abs(under[p * 4] - srcr.data[p * 4]),
-          Math.abs(under[p * 4 + 1] - srcr.data[p * 4 + 1]),
-          Math.abs(under[p * 4 + 2] - srcr.data[p * 4 + 2]),
-        );
-        if (dMax <= DRIFT_LIMIT) behindAt[p] = j;
-      }
-    }
-    if (yieldPart) {
-      for (let p = 0; p < W * H; p++) {
-        if (behindAt[p] < 0) continue;
-        const under = stack[behindAt[p]].image.data;
-        const dMax = Math.max(
-          Math.abs(under[p * 4] - srcr.data[p * 4]),
-          Math.abs(under[p * 4 + 1] - srcr.data[p * 4 + 1]),
-          Math.abs(under[p * 4 + 2] - srcr.data[p * 4 + 2]),
-        );
-        if (dMax > DRIFT_LIMIT) behindAt[p] = -1;
-      }
-    }
-    // The refusal belongs to b.key. A copied/ring replacement cannot inherit that source's refusal.
-    // "Front" is relative to behindAt, not the fixed global top holder: another run may cover this source.
-    let yielded = 0;
-    if (yieldPart) {
-      const mask = newMask(W, H);
-      const reading: DriftYieldReading = { part: name, from: b.key, refusedCandidates: 0, yielded: 0, yieldedRim: 0, yieldedTaken: 0, skipped: { merge: 0, ring: 0, notOpaque: 0, noMatchingBehind: 0 }, originalGlobalHolderWouldSkip: 0, originalHolders: [], finalHolders: [] };
-      const holders = new Map<string | null, number>();
-      for (let p = 0; p < W * H; p++) {
-        if (refused.data[p] !== 1) continue;
-        reading.refusedCandidates++;
-        if (keptRetake[orderIdx]?.data[p] === 1) { reading.preserved = (reading.preserved ?? 0) + 1; continue; }
-        if (b.trace.from[p] >= 0) { reading.skipped.merge++; continue; }
-        if (b.trace.ring.data[p] !== 0) { reading.skipped.ring++; continue; }
-        if (b.r.data[p * 4 + 3] < CORE_ALPHA) { reading.skipped.notOpaque++; continue; }
-        if (behindAt[p] < 0) { reading.skipped.noMatchingBehind++; continue; }
-        if (holderAt[p] !== orderIdx) reading.originalGlobalHolderWouldSkip++;
-        const holder = holderAt[p] < 0 ? null : stackNames[holderAt[p]];
-        holders.set(holder, (holders.get(holder) ?? 0) + 1);
-        mask.data[p] = 1;
-        if (b.st.takenMask.data[p] === 1) reading.yieldedTaken++;
-        b.r.data[p * 4 + 3] = 0;
-        yielded++;
-      }
-      if (yielded > 0) {
-        // The same finite support as projectSource's Gaussian: only original
-        // yielded cores seed this neighbourhood, never a subsequently cleared rim.
-        const finish = dilate(mask, gaussianKernelSize(FEATHER_SIGMA));
-        // Connectivity reads the original part support, including the opaque
-        // band outside the eroded projection core. Only non-core rim pixels
-        // may additionally yield: traversing an opaque pixel never clears it.
-        // Merge/ring replacements, kept samples and another piece's region
-        // cannot connect a rim to this source's refused body.
-        const seen = new Uint8Array(W * H), queue = new Int32Array(W * H);
-        let end = 0;
-        for (let p = 0; p < W * H; p++) if (mask.data[p] === 1) { seen[p] = 1; queue[end++] = p; }
-        for (let at = 0; at < end; at++) {
-          const p = queue[at], x = p % W, y = Math.floor(p / W);
-          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const nx = x + dx, ny = y + dy;
-            if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-            const q = ny * W + nx;
-            if (seen[q] === 1) continue;
-            seen[q] = 1;
-            const alpha = b.r.data[q * 4 + 3];
-            if (alpha === 0 || (b.region !== null && b.region.data[q] === 0) || keptRetake[orderIdx]?.data[q] === 1 || b.trace.from[q] >= 0 || b.trace.ring.data[q] !== 0) continue;
-            queue[end++] = q;
-            if (alpha >= CORE_ALPHA || behindAt[q] < 0) continue;
-            const holder = holderAt[q] < 0 ? null : stackNames[holderAt[q]];
-            holders.set(holder, (holders.get(holder) ?? 0) + 1);
-            if (holderAt[q] !== orderIdx) reading.originalGlobalHolderWouldSkip++;
-            mask.data[q] = 1;
-            if (b.st.takenMask.data[q] === 1) reading.yieldedTaken++;
-            b.r.data[q * 4 + 3] = 0;
-            reading.yieldedRim++;
-            yielded++;
-          }
-        }
-        const finished = finishYieldedProjection(b.r, srcr, b.st, finish, queue.subarray(0, end),
-          { kept: keptRetake[orderIdx], region: b.region, merged: b.trace.from, ring: b.trace.ring, behind: behindAt },
-          p => { writersInOrder[orderIdx][p] = AW.sourceProjection; visibility?.painting(b.r, p, 'rgb'); });
-        if (finished > 0) reading.finishedProjection = finished;
-      }
-      reading.yielded = yielded;
-      reading.originalHolders = [...holders].map(([part, px]) => ({ part, px }));
-      yields.set(name, { mask, reading });
-    }
-    const found = driftBodies(name, b.key, refused, bodyMinPx(frame), holderAt, stackNames, behindAt, yieldPart ? yielded : undefined);
-    if (found !== null) drift.push(yieldPart && yieldSelection !== null ? { ...found, scopedYield: true } : found);
-  });
-  if (input.yieldRefused === true || yields.size > 0) {
-    const finalAt = new Int32Array(W * H).fill(-1);
-    stack.forEach(({ image }, i) => { for (let p = 0; p < W * H; p++) if (image.data[p * 4 + 3] >= CORE_ALPHA) finalAt[p] = i; });
-    for (const { mask, reading } of yields.values()) {
-      const holders = new Map<string | null, number>();
-      for (let p = 0; p < W * H; p++) if (mask.data[p] === 1) {
-        const part = finalAt[p] < 0 ? null : stackNames[finalAt[p]];
-        holders.set(part, (holders.get(part) ?? 0) + 1);
-      }
-      reading.finalHolders = [...holders].map(([part, px]) => ({ part, px }));
-    }
-  }
   // #848: read one frozen final stack after every ownership-changing pass.
   // The ordinary RGB painting still ignores alpha, as before. Only this opt-in
   // stage reads separately resampled painting alpha; its RGB is never used.
@@ -1566,100 +1396,10 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
     }
     return k;
   };
-  const stackCanvases = occluderEntries.length === 0 ? [] : stack.map(onRig);
-  const occluderWithSlot = occluderEntries.map((entry) => {
-    let lastUnderIdx = -1;
-    let firstOverIdx = -1;
-    order.forEach((d, idx) => {
-      const root = rootPlanPartOfSlot(d);
-      if (root === null) return;
-      if (entry.declaration.under.includes(root)) lastUnderIdx = idx;
-      if (firstOverIdx < 0 && (entry.declaration.over?.includes(root) ?? false)) firstOverIdx = idx;
-    });
-    const insertBeforeIdx = firstOverIdx >= 0 ? firstOverIdx : lastUnderIdx + 1;
-    return { ...entry, lastUnderIdx, firstOverIdx, insertBeforeIdx };
+  const { occluderWithSlot, builtOccluderParts, problems: occluderProblems } = placeOccluders({
+    frame, entries: occluderEntries, order, rootPlanPartOfSlot, stack, onRig, srcr, paintingRun: PAINTING_RUN, measureBox, emptyTargets,
   });
-  const builtOccluderParts: Array<{ index: number; insertBeforeIdx: number; canvas: Raster; placed: PlacedPart }> = [];
-  for (const entry of [...occluderWithSlot].filter((e) => e.declaration.part !== undefined).sort((a, b) => b.insertBeforeIdx - a.insertBeforeIdx || b.index - a.index)) {
-    const partName = entry.declaration.part!;
-    const occCanvas = newRaster(W, H);
-    const occVisible = newMask(W, H);
-    const occProjected = newMask(W, H);
-    for (let p = 0; p < W * H; p++) {
-      if (entry.copiedMask.data[p] !== 1) continue;
-      let heldInFront = false;
-      for (let j = entry.insertBeforeIdx; j < stackCanvases.length; j++) {
-        if (stackCanvases[j].data[p * 4 + 3] >= CORE_ALPHA) {
-          heldInFront = true;
-          break;
-        }
-      }
-      if (!heldInFront) {
-        for (const frontOcc of builtOccluderParts) {
-          if ((frontOcc.insertBeforeIdx > entry.insertBeforeIdx || (frontOcc.insertBeforeIdx === entry.insertBeforeIdx && frontOcc.index > entry.index)) && frontOcc.canvas.data[p * 4 + 3] >= CORE_ALPHA) {
-            heldInFront = true;
-            break;
-          }
-        }
-      }
-      if (heldInFront) continue;
-      occCanvas.data.set(srcr.data.subarray(p * 4, p * 4 + 3), p * 4);
-      occCanvas.data[p * 4 + 3] = 255;
-      occVisible.data[p] = 1;
-      occProjected.data[p] = 1;
-    }
-    const { x0, y0, x1, y1, opaque } = measureBox(occCanvas);
-    if (opaque === 0 && emptyTargets?.has(partName)) {
-      builtOccluderParts.push({
-        index: entry.index,
-        insertBeforeIdx: entry.insertBeforeIdx,
-        canvas: occCanvas,
-        placed: {
-          record: {
-            name: partName, from: `${PAINTING_RUN}:${partName}`, x: 0, y: 0, w: 1, h: 1,
-            opaque_px: 0, visible_px: 0, occluded_px: 0, projected_core_px: 0,
-            source_px_taken: 0, visible_not_projected_px: 0, refused_drift_px: 0,
-            merged_px: 0, seam_override_px: 0,
-          },
-          image: newRaster(1, 1),
-        },
-      });
-      continue;
-    }
-    if (opaque === 0) {
-      empty.push({
-        code: OCCLUDER_EMPTY,
-        object: `config.assemble.occluders[${entry.index}].part (part "${partName}")`,
-        detail: `has 0 rig pixels of occluder "${entry.declaration.image}" (alpha > ${COPIED_ALPHA_ABOVE}) after excluding the held pixels (alpha >= ${CORE_ALPHA}) of parts drawn in front of it; omit config.assemble.occluders[${entry.index}].part when front parts already hold the entire occluder at rest`,
-      });
-      continue;
-    }
-    const vc = visibilityCounts(`part "${partName}" (${PAINTING_RUN}:${partName})`, occCanvas, occVisible, occProjected);
-    const record: PartRecord = {
-      name: partName,
-      from: `${PAINTING_RUN}:${partName}`,
-      x: x0,
-      y: y0,
-      w: x1 - x0 + 1,
-      h: y1 - y0 + 1,
-      opaque_px: opaque,
-      visible_px: vc.visible_px,
-      occluded_px: vc.occluded_px,
-      projected_core_px: opaque,
-      source_px_taken: opaque,
-      visible_not_projected_px: vc.visible_not_projected_px,
-      refused_drift_px: 0,
-      merged_px: 0,
-      seam_override_px: 0,
-    };
-    builtOccluderParts.push({
-      index: entry.index,
-      insertBeforeIdx: entry.insertBeforeIdx,
-      canvas: occCanvas,
-      placed: { record, image: crop(occCanvas, x0, y0, record.w, record.h) },
-    });
-  }
-  builtOccluderParts.sort((a, b) => a.insertBeforeIdx - b.insertBeforeIdx || a.index - b.index);
+  empty.push(...occluderProblems);
   pieceList.forEach(({ name, b, pushed: pushedHere, at, cutFrom, limb, set }) => {
     const { key, r, st, extendKeys, trace, merged, region } = b;
     // A pixel the merge wrote is judged in the extend layer's run, every other
@@ -1782,33 +1522,9 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
     writersInOrder.splice(insertAt, 0, new Int32Array(W * H).fill(AW.sourceProjection));
     spliceOffset++;
   }
-  const occluderUnheldWarnings: string[] = [];
-  if (beforeTake === null && occluderWithSlot.some((e) => e.declaration.part === undefined)) {
-    const placedCanvases = placed.map(onRig);
-    for (const entry of occluderWithSlot) {
-      if (entry.declaration.part !== undefined) continue;
-      const frontStart = entry.insertBeforeIdx + builtOccluderParts.filter((o) => o.insertBeforeIdx < entry.insertBeforeIdx || (o.insertBeforeIdx === entry.insertBeforeIdx && o.index < entry.index)).length;
-      let unheldPx = 0;
-      let firstP = -1;
-      for (let p = 0; p < W * H; p++) {
-        if (entry.copiedMask.data[p] !== 1) continue;
-        let held = false;
-        for (let j = frontStart; j < placedCanvases.length; j++) {
-          if (placedCanvases[j].data[p * 4 + 3] >= CORE_ALPHA) {
-            held = true;
-            break;
-          }
-        }
-        if (!held) {
-          if (firstP < 0) firstP = p;
-          unheldPx++;
-        }
-      }
-      if (unheldPx > 0) {
-        occluderUnheldWarnings.push(occluderUnheldWarning(entry.index, entry.declaration.image, entry.declaration.under, unheldPx, [firstP % W, Math.floor(firstP / W)], CORE_ALPHA));
-      }
-    }
-  }
+  const occluderUnheldWarnings = beforeTake === null
+    ? measureUnheldOccluders(occluderWithSlot, builtOccluderParts, placed, onRig, frame)
+    : [];
   const artFiles = new Map<string, string>(); for (const p of placed) { const k = foldName(`${p.record.name}.png`), prev = artFiles.get(k); if (prev !== undefined) refuseIfAny([{ code: 'DEPTH_SHEET_UNAMBIGUOUS', object: `${p.record.name}.png`, detail: `part "${prev}" ("${prev}.png") and part "${p.record.name}" ("${p.record.name}.png") collides with a part artwork filename; choose noncolliding part names before sheet emission` }]); artFiles.set(k, p.record.name); }
   for (const p of placed) if (p.record.depth !== undefined && artFiles.has(foldName(p.record.depth.image))) refuseIfAny([{ code: 'DEPTH_SHEET_UNAMBIGUOUS', object: p.record.depth.image, detail: `part "${p.record.name}" sheet "${p.record.depth.image}" and part "${artFiles.get(foldName(p.record.depth.image))}" ("${artFiles.get(foldName(p.record.depth.image))}.png") collides with a part artwork filename; choose noncolliding part names before sheet emission` }]);
 

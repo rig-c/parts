@@ -22,7 +22,7 @@ import {
 import { scaleAlternateSkeleton } from '../../src/build-alternate-pose.ts';
 import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
 import type { AutoMotionCase } from '../../src/automotion.ts';
-import { artifactPaths, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP, withMotion, type MotionGateRun } from '../../src/build.ts';
+import { artifactPaths, assembleStage, readUnders, type AlternateCliInput, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP, withMotion, type MotionGateRun } from '../../src/build.ts';
 import type { AutoMeshReport } from '../../src/rig.ts';
 import { assemble, sourceInRig } from '../../src/assemble.ts';
 import {
@@ -30,6 +30,7 @@ import {
   SEAM_DIR, SOURCE_LINE, STILL_DIR,
 } from '../../src/check.ts';
 import { buildHeaderProblem } from '../../tools/atlas_population.ts';
+import type { Cut } from '../../src/config.ts';
 import { PartsError } from '../../src/errors.ts';
 import { type PartsFile, readParts, serializeParts } from '../../src/parts.ts';
 import { encodePngBytes, readPng } from '../../src/raster/index.ts';
@@ -291,6 +292,41 @@ export function runBuildSuite({
       ],
     };
     writeAssembleFixture(dir, moving);
+    {
+      const config = join(dir, 'config.json');
+      const source = join(dir, 'painting.png'), full = join(dir, 'full'), head = join(dir, 'head');
+      const alt = { name: 'spare', source, full, head };
+      const run = (folder: string, alts: readonly AlternateCliInput[]) => assembleStage(
+        { config, source, full, head, seam: 'near-white', alts },
+        { partsDir: join(folder, 'parts'), partsJson: join(folder, 'parts.json'), recomposite: join(folder, 'flat.png'), errorMap: join(folder, 'error.png') },
+        () => {},
+      );
+      const green = run(join(dir, 'alternate-ok'), [alt]);
+      const refusedDir = join(dir, 'alternate-refused');
+      const overrides = [alt, alt, Object.create(alt), { ...alt, name: '../outside' }, { ...alt, name: 'bad\0name' },
+        { ...alt, name: Infinity }, { name: 'missing' }, { ...alt, name: '\ud800' }] as unknown as AlternateCliInput[];
+      overrides.length++;
+      const refused = refusals(() => run(refusedDir, overrides));
+      const objects = refused?.problems.map(p => p.object);
+      const required = ['[1].name', '[2].name', '[2].source', '[2].full', '[2].head', '[3].name', '[4].name',
+        '[5].name', '[6].source', '[6].full', '[7].name', '[8]'].map(suffix => `assemble.alts${suffix}`);
+      say('BU1884A_ALTERNATE_OVERRIDES_ARE_CHECKED_BEFORE_MERGING_OR_WRITING',
+        green.parts.alternates?.[0]?.name === alt.name && !existsSync(refusedDir) &&
+          refused?.problems.every(p => p.code === 'ASSEMBLE_ALT_INPUT') === true &&
+          JSON.stringify(objects) === JSON.stringify(required),
+        codes(refused), 'an override must neither replace a previous override silently nor reach an output path with an unsafe prefix');
+
+      const cut: Cut = { from: 'topwear', into: 'piece', draw: 'front', overlap: 0, polygon: [[0, 0], [2, 0], [0, 2]] };
+      const pair = readUnders(config, [cut, { ...cut, under: 'painting.png' }]);
+      const cuts = [Object.assign(Object.create({ under: 'painting.png' }), cut), { ...cut, under: null },
+        { ...cut, under: Object.create({ plate: 'plate' }) }, { ...cut, under: Infinity }] as unknown as Cut[];
+      cuts.length++;
+      const badCuts = refusals(() => readUnders(config, cuts));
+      say('BU1884B_CUT_UNDERS_REQUIRE_OWN_PATHS_AND_DENSE_CUTS',
+        pair[0] === null && pair[1]?.width === readPng(source).width && badCuts?.problems.length === cuts.length &&
+          badCuts.problems.every((p, i) => p.code === 'ASSEMBLE_UNDER_INPUT' && p.object.startsWith(`config.assemble.cuts[${i}]`)),
+        codes(badCuts), 'missing cut rows and malformed plate references must be named at each cut before path resolution');
+    }
     {
       const frame = { ...fixtureInput(dir), seamRule: 'near-white' as const };
       const valid = assemble(frame);
