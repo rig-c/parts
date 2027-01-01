@@ -23,8 +23,9 @@ export function alphaComposite(dst: Raster, src: Raster, x = 0, y = 0): Raster {
   const sxStart = Math.max(0, -x);
   const syStart = Math.max(0, -y);
   const sxEnd = Math.min(src.width, dst.width - x);
-  const syEnd = Math.min(src.height, dst.height - y);
-  if (sxStart >= sxEnd || syStart >= syEnd) return out;
+  const overlapH = Math.min(dst.height, y + src.height) - Math.max(0, y);
+  const syEnd = syStart + overlapH;
+  if (sxStart >= sxEnd || overlapH <= 0) return out;
 
   const srcData = src.data;
   const outData = out.data;
