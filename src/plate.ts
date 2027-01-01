@@ -414,19 +414,20 @@ export function growMask(mask: FigureMask, r: number): FigureMask {
       if (rows[start + x] === 1) lastHit[x] = y + 1;
     }
   }
-  for (let y = 0; y < H - reach; y++) {
-    const entering = y + reach;
+  let row = 0;
+  for (; row + reach < H; row++) {
+    const entering = row + reach;
     const source = entering * W;
-    const target = y * W;
-    const cutoff = Math.max(0, y - reach);
+    const target = row * W;
+    const cutoff = Math.max(0, row - reach);
     for (let x = 0; x < W; x++) {
       if (rows[source + x] === 1) lastHit[x] = entering + 1;
       out[target + x] = lastHit[x] > cutoff ? 1 : 0;
     }
   }
-  for (let y = H - reach; y < H; y++) {
-    const target = y * W;
-    const cutoff = Math.max(0, y - reach);
+  for (; row < H; row++) {
+    const target = row * W;
+    const cutoff = Math.max(0, row - reach);
     for (let x = 0; x < W; x++) {
       out[target + x] = lastHit[x] > cutoff ? 1 : 0;
     }
