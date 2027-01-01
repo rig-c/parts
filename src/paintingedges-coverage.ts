@@ -1,5 +1,5 @@
 import { EDGE_RADIUS, EDGE_OWNER_ALPHA, EDGE_CONTRAST, type PaintingEdgeOptions, type PaintingEdgeSkips } from './paintingedges-contract.ts';
-import { OPAQUE_ALPHA_ABOVE } from './layers.ts';
+import { OPAQUE_ALPHA_ABOVE } from './layers-model.ts';
 import type { Raster } from './raster/types.ts';
 
 /** Chebyshev distance to the nearest set pixel, capped at `cap` (two-pass, exact for the 8-neighbour metric). */
@@ -77,7 +77,7 @@ export function estimateCoverage(parts: Raster[], srcr: Raster, options: Paintin
   });
   /** A part's support before the step: where its own alpha is above 0. */
   const supports = (i: number, p: number): boolean => parts[i].data[p * 4 + 3] > 0;
-  const owner = new Int16Array(W * H).fill(-1);
+  const owner = (n > 0x8000 ? new Int32Array(W * H) : new Int16Array(W * H)).fill(-1);
   for (let p = 0; p < W * H; p++) {
     for (let i = n - 1; i >= 0; i--) {
       if (parts[i].data[p * 4 + 3] > EDGE_OWNER_ALPHA) {
