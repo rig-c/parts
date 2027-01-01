@@ -21,7 +21,7 @@ import { type MotionSpec } from '../../src/motion.ts';
 import { parseConfig } from '../../src/config.ts';
 import { failLine as printedFailLine, PartsError, type Problem, problemLine } from '../../src/errors.ts';
 import { serializeParts } from '../../src/parts.ts';
-import { encodePngBytes } from '../../src/raster/index.ts';
+import { encodePngBytes, newRaster } from '../../src/raster/index.ts';
 import { constraintConfig, rigImages, rigParts } from '../../fixtures/rig.ts';
 import { type MeshAttachment, type RegionAttachment, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { readEditorReceipts } from '../../src/editreceipt.ts';
@@ -114,6 +114,59 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
         !refusals(() => run(over))?.problems.some(p => p.code === code && p.object === object));
       say('SC1823_DIRECT_CANVAS_AND_ORDER', build !== null && run({}).rig.skeleton.width === 100 && missed.length === 0,
         `${missed.length} missed of ${cases.length}: ${missed.map(([, code, field]) => code + " " + field).join(", ")}`, 'The stage needs explicit dimensions and the order walk needs an entry at every index.');
+      const namedRefusal = (err: PartsError | null, code: string, object: string): boolean =>
+        err?.problems.some(p => p.code === code && p.object === object) === true;
+      const char = direct.characters[0];
+      const sparseOffset = [, 20] as unknown as typeof char.offset;
+      const inheritedOffset = Object.setPrototypeOf([, 20],
+        Object.assign(Object.create(Array.prototype), { 0: 0 })) as typeof char.offset;
+      const malformed: Array<[Partial<typeof direct>, string]> = [
+        [{ characters: new Array<typeof char>(1) }, 'scene.characters[0]'],
+        [{ characters: [{ ...char, offset: sparseOffset }] }, 'scene.characters[0].offset'],
+        [{ characters: [{ ...char, offset: inheritedOffset }] }, 'scene.characters[0].offset'],
+        [{ characters: [{ ...char, offset: [NaN, 20] }] }, 'scene.characters[0].offset'],
+        [{ characters: [{ ...char, scale: NaN }] }, 'scene.characters[0].scale'],
+      ];
+      const shapeMisses = malformed.filter(([over, at]) => !namedRefusal(refusals(() => run(over)), 'SCENE_FIELD_TYPE', at));
+      const placed = build === null ? null : run({ characters: [{ ...char, offset: [0, 20], scale: 0.75 }] });
+      say('SC1884A_CHARACTER_COORDINATES_REQUIRE_OWN_FINITE_VALUES',
+        placed?.report.characters[0]?.scale === 0.75 && placed.report.characters[0].offset[1] === 20 && shapeMisses.length === 0,
+        `missed fields: ${shapeMisses.map(([, at]) => at).join(', ')}`,
+        'placements require own finite coordinates and scale');
+
+      const sparseBuilds = new Array<typeof build>(1);
+      const absentBuild = refusals(() => composeScene(direct, sparseBuilds, null, []));
+      const readFinding: Problem = { code: 'SCENE_BUILD_PRESENT', object: 'fixture build', detail: 'failed to read' };
+      const readFailure = refusals(() => composeScene(direct, [null], null, [readFinding]));
+      say('SC1884B_MISSING_DIRECT_BUILD_PRESERVES_READER_FINDINGS',
+        build !== null && run({}).report.characters[0]?.id === 'plain' &&
+          namedRefusal(absentBuild, 'SCENE_BUILD_PRESENT', 'scene.characters[0]') &&
+          readFailure?.problems.length === 1 && readFailure.problems[0] === readFinding,
+        `missing: ${codes(absentBuild)}; reader: ${codes(readFailure)}`,
+        'missing build slots must not mask existing reader errors');
+
+      const glass = { name: 'glass', image: 'glass.png', imagePath: join(dir, 'glass.png'), provenance: 'generated', note: null, at: [-2, 4] } as const;
+      const layer = { ...glass, at: [...glass.at] as [number, number] };
+      const pixels = { bytes: encodePngBytes(newRaster(4, 3)), width: 4, height: 3 };
+      const withLayer = (plates: typeof layer[], image: typeof pixels | null) =>
+        composeScene({ ...direct, plates, order: ['glass', 'plain'] }, [build], null, [], undefined, null, [image]);
+      const legacy = { ...direct, plate: glass };
+      const legacyPixels = { bytes: new Uint8Array(readFileSync(join(dir, 'plate.png'))), width: 100, height: 60 };
+      const goodLayer = build === null ? null : withLayer([layer], pixels);
+      const goodLegacy = build === null ? null : composeScene(legacy, [build], legacyPixels, []);
+      const plateCases: Array<[() => unknown, string, string]> = [
+        [() => withLayer(new Array<typeof layer>(1), pixels), 'SCENE_FIELD_TYPE', 'scene.plates[0]'],
+        [() => withLayer([{ ...layer, at: sparseOffset }], pixels), 'SCENE_PLATE_AT', 'scene.plates[0] ("glass").at'],
+        [() => withLayer([{ ...layer, at: inheritedOffset }], pixels), 'SCENE_PLATE_AT', 'scene.plates[0] ("glass").at'],
+        [() => withLayer([layer], { ...pixels, bytes: Uint8Array.of(0) }), 'SCENE_PLATE_PRESENT', 'scene.plates[0] ("glass").image'],
+        [() => composeScene(legacy, [build], null, []), 'SCENE_PLATE_PRESENT', 'scene.plate.image (glass.png)'],
+      ];
+      const plateMisses = plateCases.filter(([call, code, at]) => !namedRefusal(refusals(call), code, at));
+      say('SC1884C_PLATES_REQUIRE_OWN_COORDINATES_AND_DECODED_IMAGES',
+        goodLayer?.report.plates?.[0]?.at[0] === -2 && goodLayer.rig.slots[0]?.name === 'glass' &&
+          goodLegacy?.report.plate?.bone === PLATE && plateMisses.length === 0,
+        `missed fields: ${plateMisses.map(([, code, at]) => `${code} ${at}`).join(', ')}`,
+        'plate coordinates and bytes must be valid before composition');
     }
     const two = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       canvas: { width: 100, height: 60 },
@@ -133,6 +186,46 @@ export function runSceneSuite(deps: SceneSuiteDependencies): number {
       return { ok, err };
     };
     const has = (err: PartsError | null, code: string, text = ''): boolean => err !== null && err.problems.some((p) => p.code === code && problemLine(p).includes(text));
+    {
+      const raw = {
+        canvas: { width: 100, height: 60 },
+        characters: [{ id: 'plain', build: 'plain', offset: [0, 20] }],
+        order: ['plain'],
+      };
+      const direct = loadScene(scene(raw));
+      const build = readCharacterBuild(direct.characters[0], []);
+      if (build === null) throw new Error('expected the plain scene build fixture');
+      const name = 'toString';
+      const [slot, attachments] = Object.entries(build.rig.skins.default)[0];
+      const attachment = Object.values(attachments)[0];
+      const idle = {
+        ...build.motion.animations.idle,
+        tracks: [{ group: name, property: 'rotate', keys: [{ t: 0, v: [0] }] }],
+        deform: [{ slot, attachment: name, keys: [{ t: 0, vertices: [0, 0] }] }],
+      };
+      const rig: RigSpec = { ...build.rig, constraints: [{ type: 'slider', name: 'slider', animation: name }] };
+      const red = refusals(() => composeScene(direct, [{
+        ...build, rig, motion: { ...build.motion, groups: {}, animations: { idle } },
+      }], null, []));
+      const declaredRig = {
+        ...rig, skins: { default: { ...rig.skins.default, [slot]: { ...attachments, [name]: attachment } } },
+      };
+      const side = { ...build.motion.animations.idle };
+      const animations = { idle, [name]: side };
+      const green = composeScene(direct, [{
+        ...build, rig: declaredRig,
+        motion: { ...build.motion, groups: { ...build.motion.groups, [name]: ['eye'] }, animations },
+      }], null, []);
+      const prefix = `plain:${name}`;
+      say('SC1884D_SOURCE_NAMES_REQUIRE_OWN_DECLARATIONS',
+        ['animations.idle.tracks[0].group', 'animations.idle.deform[0].attachment', 'constraints[0].animation']
+          .every(field => has(red, 'SCENE_NAME_RESOLVES', field + ' — names "toString"')) &&
+          green.motion.animations.idle.tracks[0]?.group === prefix &&
+          green.rig.constraints?.[0].animation === prefix &&
+          Object.hasOwn(green.rig.skins.default[`plain:${slot}`], prefix),
+        codes(red),
+        'only explicitly declared motion and rig names resolve');
+    }
 
     runSceneCameraControls({ scene, two, dir, say }, deps);
     runSceneReceiptControls({ scene, two, has, dir, say }, deps);

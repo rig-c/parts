@@ -1,3 +1,5 @@
+import { renderAnimationFolds, renderExtremes } from './check-animation-render.ts';
+import { lazyKeyedBuild, renderKeyedLoop, renderPackedIdle } from './check-idle-render.ts';
 import { bindReference } from './check-reference.ts';
 import { bindSetup } from './check-setup.ts';
 import { bindJudgements } from './check-judgements.ts';
@@ -45,10 +47,8 @@ import {
   FOLD_SCRATCH,
   type FoldsLine,
   type FoldingMesh,
-  readFoldSets,
   type LevelFoot,
   type LevelLine,
-  levelLine,
   STRESS_TAGS,
   STRESS_SCRATCH,
   readStressSets,
@@ -328,12 +328,12 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { argvPathFromOut, diagnosticSegment, diagnosticSiblings } from './outputpaths.ts';
-import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { argvPathFromOut, diagnosticSegment } from './outputpaths.ts';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { measureRecomposite, type RecompositeFigures, recompositeRecord, scenePhrase, sourceInRig, figureSilhouette } from './assemble.ts';
 
 import { PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { IDLE_FPS, TIME_SLACK } from './motion.ts';
+import { IDLE_FPS } from './motion.ts';
 import {
   blinkFigures, type GeometryPose, type MeshRest, blinkTracks, boxLabel, crossingOf, chainFigures, EYE_TAGS,
   eyeBones, FACE_FEATURE_TAGS, FACE_TAGS, FEET_TAGS, breathHeat, frameBox, heatField, partsTagged, regionHeat,
@@ -365,7 +365,6 @@ import {
   type LoopSeamRequest,
   COMPOSE_PREVIEW_LOOP_SEAM_DETAIL,
   LOOP_SEAM_SPEC,
-  LOOP_SEAM_BAR_UNMET,
   type LoopSeamReport,
   type StageBox,
   PARTS_HOME_SENTENCE,
@@ -377,7 +376,6 @@ import {
   resolveStandaloneComposedCharacter,
   type Viewport,
   type FrameSet,
-  readLoopSeam,
   type LoopPhysics,
   withoutSliders,
   withoutPhysics,
@@ -742,13 +740,27 @@ export function findRigc(from: string, pathVar: string, platform: 'win32' | 'pos
  */
 function validatePartsHomePngs(home: string, parts: PartsFile, problems: Problem[], prefixLabel = ''): void {
   const who = (label: string): string => prefixLabel === '' ? label : `${prefixLabel} ${label}`;
+  const unreadable = (label: string, png: string, err: unknown): void => {
+    const reason = (err instanceof Error ? err.message : String(err)).split('\n')[0];
+    problems.push({
+      code: 'CHECK_PART_PNG_DECODES',
+      object: who(label),
+      detail: `${png} does not read as a PNG: ${reason}; supply the PNG that parts.json lists`,
+    });
+  };
   for (const p of parts.parts) {
     const png = join(home, partImageReference(p).path);
     if (!existsSync(png)) {
       problems.push({ code: 'CHECK_PART_PNG_PRESENT', object: who(`part "${p.name}"`), detail: `${png} does not exist; parts.json lists it` });
       continue;
     }
-    const im = readPng(png);
+    let im: Raster;
+    try {
+      im = readPng(png);
+    } catch (err) {
+      unreadable(`part "${p.name}"`, png, err);
+      continue;
+    }
     if (im.width !== p.w || im.height !== p.h) {
       problems.push({ code: 'CHECK_PART_PNG_MATCHES_BOX', object: who(`part "${p.name}"`), detail: `${png} is ${im.width}x${im.height}; parts.json's box is ${p.w}x${p.h}` });
     }
@@ -760,7 +772,13 @@ function validatePartsHomePngs(home: string, parts: PartsFile, problems: Problem
         problems.push({ code: 'CHECK_PART_PNG_PRESENT', object: who(`set "${alt.name}" part "${r.name}"`), detail: `${png} does not exist; parts.json lists it` });
         continue;
       }
-      const im = readPng(png);
+      let im: Raster;
+      try {
+        im = readPng(png);
+      } catch (err) {
+        unreadable(`set "${alt.name}" part "${r.name}"`, png, err);
+        continue;
+      }
       if (im.width !== r.w || im.height !== r.h) {
         problems.push({ code: 'CHECK_PART_PNG_MATCHES_BOX', object: who(`set "${alt.name}" part "${r.name}"`), detail: `${png} is ${im.width}x${im.height}; parts.json's box is ${r.w}x${r.h}` });
       }
@@ -972,6 +990,8 @@ export function readCheckInputs(
       noIdle = `no idle: motion.json field "animations" holds ${isRecord(anims) ? `[${Object.keys(anims).join(', ')}]` : JSON.stringify(anims) ?? 'nothing'} and no "idle", so there is no loop to close and no idle frame to read`;
     } else if (!isRecord(idle)) {
       problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle"`, detail: `is ${JSON.stringify(idle)}; an animation object is required — the loop is measured on it` });
+    } else if (typeof idle.duration === 'number' && !Number.isFinite(idle.duration)) {
+      problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle" field "duration"`, detail: `is ${idle.duration}; a finite positive number of seconds is required` });
     } else if (!(typeof idle.duration === 'number' && idle.duration > 0)) {
       problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle" field "duration"`, detail: `is ${JSON.stringify(idle.duration)}; a positive number of seconds is required` });
     } else idleDuration = idle.duration;
@@ -1519,62 +1539,6 @@ export function readFigurePairOpenings(
 }
 
 /**
- * Issue #829: observations only. The fitted world box belongs to rigc; changing
- * its grid to one pixel per world unit makes the panels native, without a
- * second framing implementation. Each animation is rendered separately to
- * release its sampled poses before the next. Only the two observation files
- * survive; core's extremes-only mode omits ordinary frames and contact sheets.
- */
-function renderExtremes(build: string, out: string, animations: readonly string[], frames: unknown, frameSets: unknown, render: RigcRunner): string[] {
-  if (animations.length === 0) return ['EXTREMES SKIP: CHECK_EXTREMES_NO_ANIMATIONS — no animation in motion.json'];
-  diagnosticSiblings(animations.map(name => ({ name })), 'extremes');
-  const scratch = join(out, '_extremes');
-  const dest = join(out, 'extremes');
-  try {
-    if (!isRecord(frames) || !isRecord(frames.viewport)) throw new Error('the existing render has no fitted viewport');
-    const vp = frames.viewport;
-    for (const key of ['x', 'y', 'width', 'height']) {
-      const value = vp[key];
-      if (typeof value !== 'number' || !Number.isFinite(value) || ((key === 'width' || key === 'height') && value <= 0)) throw new Error(`fitted viewport.${key} is ${JSON.stringify(value)}`);
-    }
-    mkdirSync(scratch, { recursive: true });
-    const grid = join(scratch, 'native.json');
-    writeFileSync(grid, JSON.stringify({ spec: 'rigc-frames/1', viewport: { ...vp, scale: 1, pixelWidth: Math.max(1, Math.round(vp.width as number)), pixelHeight: Math.max(1, Math.round(vp.height as number)) } }));
-    const lines: string[] = [];
-    for (const animation of animations) {
-      const target = join(dest, diagnosticSegment(animation));
-      const rendered = join(scratch, 'render');
-      const call = render(['render', '--candidate', build, '--animation', animation, '--fps', String(IDLE_FPS), '--viewport-from', grid, '--extremes-only', '--out', rendered]);
-      if (call.status !== 0) throw new Error(`render --extremes-only ${JSON.stringify(animation)} exited ${call.status}: ${call.out.trim()}${rigcRanClause(call)}`);
-      const summaries = call.out.split('\n').map(line => line.trim().replace(/^\.\.\s+/, '')).filter(line => line.startsWith('EXTREMES '));
-      if (summaries.length === 0) throw new Error(`render --extremes-only ${JSON.stringify(animation)} printed no EXTREMES summary`);
-      // The earlier ordinary render already named every animation's directory.
-      // Observation-only renders deliberately write no new frames.json index.
-      const sets = isRecord(frameSets) && Array.isArray(frameSets.sets) ? frameSets.sets.filter(isRecord).filter(row => row.animation === animation) : [];
-      const dir = sets.length === 1 ? sets[0].dir : undefined;
-      if (typeof dir !== 'string' || dir.length === 0 || isAbsolute(dir) || dir.split(/[\\/]/).includes('..')) throw new Error(`the existing render has no local set for ${JSON.stringify(animation)}`);
-      const source = join(rendered, dir);
-      const observation: unknown = JSON.parse(readFileSync(join(source, 'extremes.json'), 'utf8'));
-      if (!isRecord(observation) || observation.animation !== animation) throw new Error(`render --extremes-only has no set for ${JSON.stringify(animation)}`);
-      mkdirSync(target, { recursive: true });
-      copyFileSync(join(source, 'extremes.json'), join(target, 'extremes.json'));
-      if (existsSync(join(source, 'extremes.png'))) copyFileSync(join(source, 'extremes.png'), join(target, 'extremes.png'));
-      lines.push(...summaries);
-      rmSync(rendered, { recursive: true, force: true });
-    }
-    return lines;
-  } catch (err) {
-    // Invalid destination names are input refusals. Other diagnostic failures
-    // leave the measured bars unchanged and mark the observation unavailable.
-    rmSync(dest, { recursive: true, force: true });
-    if (err instanceof PartsError && err.problems.some(problem => problem.code === 'DIAGNOSTIC_PATH_SEGMENT')) throw err;
-    return [`EXTREMES SKIP: CHECK_EXTREMES_RENDER_FAILED — ${err instanceof Error ? err.message : String(err)}`];
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
-
-/**
  * Run the whole check. Refuses (throws a PartsError) when the inputs are
  * unreadable or a rigc step that everything after it depends on is red — the
  * gate file is written first, so the refusal's evidence is on disk. Otherwise
@@ -1821,22 +1785,8 @@ export function runCheck(
   let loopSet: FrameSet | null = null;
   let loopPhysics: LoopPhysics[] | null = null;
   let loopSeamEvidence: LoopSeamReport | null = null;
-  // The keyed build (issues #183, #320): with a physics constraint, the same rig and motion with every one left out,
-  // built once the same way for the loop and the physics-off reading of the remaining animations.
   const stripped = withoutPhysics(inp.rig, inp.motion);
-  let keyed: string | null = null;
-  const keyedBuild = (what: string): string => {
-    if (stripped === null) return buildDir;
-    if (keyed !== null) return keyed;
-    mkdirSync(loopDir, { recursive: true });
-    const images = typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : inp.rig.images;
-    writeFileSync(join(loopDir, 'rig.json'), JSON.stringify({ ...stripped.rig, images }));
-    writeFileSync(join(loopDir, 'motion.json'), JSON.stringify(stripped.motion));
-    const lb = rigc(['build', '--rig', join(loopDir, 'rig.json'), '--motion', join(loopDir, 'motion.json'), '--out', join(loopDir, 'build'), ...packedBuildArgs(mode)]);
-    if (lb.status !== 0) refuseIfAny(rigcFailed(`${packedBuildLabel(mode)} (${what})`, lb, buildGateLines(lb.out)));
-    keyed = join(loopDir, 'build');
-    return keyed;
-  };
+  const keyedBuild = lazyKeyedBuild(inp, stripped, buildDir, loopDir, mode, rigc);
   const named = animationNames.filter((n) => n !== 'idle');
   // Issue #590: steady-wind seam band sweep, only under --wind-band; run before idle/still renders so a refusal
   // on an unbanded pair writes nothing.
@@ -1876,31 +1826,10 @@ export function runCheck(
   const levelProblems: Problem[] = [];
   try {
     if (inp.idleDuration !== null) {
-      const seamArgs = loopSeam === undefined ? [] :
-        ['--loop-seam-bar', `${loopSeam.channelDelta},${loopSeam.pixelsAbove}`, '--loop-seam-cap', String(loopSeam.cap)];
-      const render = measured(['render', '--candidate', buildDir, '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--geometry', '--out', idleDir, ...seamArgs]);
-      if (render.status !== 0) {
-        if (loopSeam !== undefined) {
-          const unmet = render.out.split(/\r?\n/).map(line => line.replace(/^rigc: /, '')).find(line => line.startsWith(`${LOOP_SEAM_BAR_UNMET}:`));
-          if (unmet !== undefined) throw new PartsError([{ code: LOOP_SEAM_BAR_UNMET, object: 'idle', detail: `  loop: FAIL — ${unmet}` }]);
-        }
-        refuseIfAny(rigcFailed('render --animation idle --geometry', render, render.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-      }
-      const checked = loopSeam === undefined ? null : readLoopSeam(idleDir, inp.idleDuration, loopSeam);
-      idle = checked?.frames ?? readFrameSet(idleDir);
+      const packedIdle = renderPackedIdle(measured, buildDir, idleDir, inp.idleDuration, loopSeam);
+      idle = packedIdle.idle;
+      loopSeamEvidence = packedIdle.evidence;
       const last = idle.frames[idle.frames.length - 1];
-      // Issue #244: the last frame's time and the duration are compared within TIME_SLACK, not with `!==` — a whole
-      // number of frames (40/12 s) is not exact in binary, and rigc writes its last frame at 40 * (1/12), one ulp off.
-      if (idle.stride !== 1 || idle.written !== idle.sampled || Math.abs(idle.duration - inp.idleDuration) > TIME_SLACK || last.index !== idle.sampled - 1) {
-        refuseIfAny([
-          {
-            code: 'CHECK_LOOP_LAST_FRAME_AT_DURATION',
-            object: `idle frame ${last.name}`,
-            detail: `rigc sampled ${idle.sampled} frame(s), wrote ${idle.written} at stride ${idle.stride}, the last at t = ${idle.duration}s; the loop compares frame 0 with the frame at the idle's duration, ${inp.idleDuration}s, so a duration that is a whole number of 1/${IDLE_FPS} s ticks (within ${TIME_SLACK} s) and every frame written are required`,
-          },
-        ]);
-      }
-      loopSeamEvidence = checked?.report ?? null;
       const contact = join(idle.dir, 'contact.png');
       if (!previewIdle && existsSync(contact)) {
         copyFileSync(contact, join(out, 'contact.png'));
@@ -1913,24 +1842,8 @@ export function runCheck(
       // are read from.
       if (stripped !== null) {
         loopPhysics = stripped.physics;
-        const what = 'the idle with its physics constraint(s) left out';
-        const selected = last.index === 0 ? [0] : [0, last.index];
-        const framesAt = selected.join(',');
-        const lr = rigc(['render', '--candidate', keyedBuild(what), '--animation', 'idle', '--fps', String(IDLE_FPS), '--max', String(IDLE_MAX_PX), '--frames-at', framesAt, '--out', join(loopDir, 'frames')]);
-        if (lr.status !== 0) refuseIfAny(rigcFailed(`render --animation idle --frames-at ${framesAt} (${what})`, lr, lr.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-        const kept = readFrameSet(join(loopDir, 'frames'));
-        const keptFirst = kept.frames[0];
-        const keptLast = kept.frames[kept.frames.length - 1];
-        if (kept.stride !== 1 || kept.sampled !== idle.sampled || kept.written !== selected.length || keptFirst?.index !== 0 || keptLast?.index !== last.index) {
-          refuseIfAny([
-            {
-              code: 'CHECK_LOOP_LAST_FRAME_AT_DURATION',
-              object: `idle frame ${keptLast?.name ?? last.name} (${what})`,
-              detail: `rigc sampled ${kept.sampled} frame(s), wrote ${kept.written} at stride ${kept.stride}; the idle as written ends at ${last.name}, and the loop compares frame 0 with that frame`,
-            },
-          ]);
-        }
-        loop = maxRgbDiff(keptFirst.image, keptLast.image);
+        const kept = renderKeyedLoop(rigc, keyedBuild, loopDir, idle);
+        loop = maxRgbDiff(kept.frames[0].image, kept.frames[kept.frames.length - 1].image);
         loopSet = kept;
       }
       if (!previewIdle) {
@@ -1940,84 +1853,16 @@ export function runCheck(
       }
     }
 
-    // 3a. every animation, the idle included, read for folds by rigc (issues #320, #333, #363) — only when there is one; at
-    // the idle's rate whatever --requirements says, so a requirements file moves only what it declares (CK78), with physics on and off
+    // 3a. every animation, including idle, at the idle rate, with physics on and off.
     if (animationNames.length > 0) {
-      const fps = IDLE_FPS;
-      const checkedAlt = set !== undefined && !allSets && inp.parts !== null ? (inp.parts.alternates ?? []).find((a) => a.name === set) : undefined;
-      const subsetFoldSlots =
-        checkedAlt !== undefined && checkedAlt.parts !== undefined
-          ? (() => {
-              const baseSet = new Set<string>([...Object.keys(checkedAlt.slots), ...(checkedAlt.hides ?? [])]);
-              for (const sl of (Array.isArray(inp.rig.slots) ? inp.rig.slots : []).filter(isRecord)) {
-                if (typeof sl.name !== 'string') continue;
-                const m = /^(.+)__island[2-9]\d*$/.exec(sl.name);
-                if (m !== null && baseSet.has(m[1])) baseSet.add(sl.name);
-              }
-              return baseSet;
-            })()
-          : null;
-      const filterFolds = (map: Map<string, FoldingMesh[]>): Map<string, FoldingMesh[]> => {
-        if (subsetFoldSlots === null) return map;
-        const filtered = new Map<string, FoldingMesh[]>();
-        for (const [anim, list] of map.entries()) {
-          filtered.set(anim, list.filter((m) => subsetFoldSlots.has(m.slot)));
-        }
-        return filtered;
-      };
-      const mayFoldForRun =
-        reqFile === null
-          ? []
-          : subsetFoldSlots === null
-            ? reqFile.may_fold
-            : reqFile.may_fold.filter((e) => subsetFoldSlots.has(e.slot));
-      try {
-        // Issue #348: with a foot to read, the keyed render writes each animation's geometry as well.
-        const geometry = feet.length > 0 ? ['--geometry'] : [];
-        if (stripped === null) {
-          const fr = measured(['render', '--candidate', buildDir, '--folds', ...geometry, '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--out', foldDir]);
-          if (fr.status !== 0) refuseIfAny(rigcFailed(`render --folds${geometry.map((g) => ` ${g}`).join('')} --fps ${fps}`, fr, fr.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-          const readings = filterFolds(readFoldSets(foldDir, animationNames, fps, fr.out));
-          folds = foldsLine(animationNames, fps, 0, readings, mayFoldForRun, reqFile === null ? null : reqFile.path, foldProblems, readings, inp.rig, [], inp.motion, { config, stage: inp.stage }, checkSlotParts(inp.rig, inp.parts?.parts.map(p => p.name) ?? [], inp.parts?.alternates?.map(set => set.name) ?? []));
-          if (feet.length > 0) {
-            const sets = readJson(join(foldDir, 'frames.json'), []);
-            const listed = sets !== null && Array.isArray(sets.sets) ? sets.sets.filter(isRecord) : [];
-            const levelReadings = animationNames.map((name) => {
-              const dir = join(foldDir, String((listed.find((x) => x.animation === name) as Record<string, unknown>).dir));
-              return { animation: name, set: readFrameSet(dir), geometryPath: join(dir, GEOMETRY_FILE) };
-            });
-            level = levelLine(feet, inp.rig, levelReadings, fps, 0, levelProblems);
-          }
-        } else {
-          const onDir = join(foldDir, 'on');
-          const offDir = join(foldDir, 'off');
-          const frOn = measured(['render', '--candidate', buildDir, '--folds', '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--out', onDir]);
-          if (frOn.status !== 0) refuseIfAny(rigcFailed(`render --folds --fps ${fps}`, frOn, frOn.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-          const readingsOn = filterFolds(readFoldSets(onDir, animationNames, fps, frOn.out));
-          const keyedNames = isRecord(stripped.motion.animations) ? Object.keys(stripped.motion.animations) : [];
-          let readingsOff = new Map<string, FoldingMesh[]>();
-          if (keyedNames.length > 0) {
-            // The physics-off half takes no schedule (issue #538): its candidate declares no physics constraint, so no
-            // world moves it, and rigc render refuses a schedule on it by name.
-            const frOff = rigc(['render', '--candidate', keyedBuild('the animations with their physics constraint(s) left out'), '--folds', ...geometry, '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--out', offDir]);
-            if (frOff.status !== 0) refuseIfAny(rigcFailed(`render --folds${geometry.map((g) => ` ${g}`).join('')} --fps ${fps} (physics constraint(s) left out)`, frOff, frOff.out.split('\n').filter((l) => l.includes('FAIL') || l.includes('rigc:'))));
-            readingsOff = filterFolds(readFoldSets(offDir, keyedNames, fps, frOff.out));
-          }
-          folds = foldsLine(animationNames, fps, stripped.physics.length, readingsOn, mayFoldForRun, reqFile === null ? null : reqFile.path, foldProblems, readingsOff, inp.rig, stripped.physics, inp.motion, { config, stage: inp.stage }, checkSlotParts(inp.rig, inp.parts?.parts.map(p => p.name) ?? [], inp.parts?.alternates?.map(set => set.name) ?? []), stripped.droppedAnimations);
-          if (feet.length > 0) {
-            const sets = keyedNames.length === 0 ? null : readJson(join(offDir, 'frames.json'), []);
-            const listed = sets !== null && Array.isArray(sets.sets) ? sets.sets.filter(isRecord) : [];
-            const levelReadings = keyedNames.map((name) => {
-              const dir = join(offDir, String((listed.find((x) => x.animation === name) as Record<string, unknown>).dir));
-              return { animation: name, set: readFrameSet(dir), geometryPath: join(dir, GEOMETRY_FILE) };
-            });
-            level = levelLine(feet, inp.rig, levelReadings, fps, stripped.physics.length, levelProblems);
-          }
-        }
-        if (!omitExtremes) extremesFrames = readJson(join(stripped === null ? foldDir : join(foldDir, 'on'), 'frames.json'), []);
-      } finally {
-        rmSync(foldDir, { recursive: true, force: true });
-      }
+      const checkedAlt = set !== undefined && !allSets && inp.parts !== null ? (inp.parts.alternates ?? []).find(a => a.name === set) : undefined;
+      const reading = renderAnimationFolds({
+        inp, animationNames, buildDir, foldDir, feet, stripped, keyedBuild, measured, rigc, checkedAlt,
+        reqFile, config, omitExtremes, foldBonesText, foldProblems, levelProblems,
+      });
+      folds = reading.folds;
+      level = reading.level;
+      extremesFrames = reading.extremesFrames;
     }
   } finally {
     rmSync(loopDir, { recursive: true, force: true });

@@ -110,30 +110,31 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type Viewport } from '@rig-c/core/render-shared';
-import { type RigStop } from '@rig-c/core/rig';
+import { NotAPngError } from '@rig-c/core/png';
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
 import { barsSummary, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, type RigcRunner } from './check.ts';
 import { COMPOSE_SEAMS_CORE, COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_OFF, type ComposeSeamRequest, writeComposeSeams } from './compose-seams.ts';
 import { CONSTRAINT_BONE_FIELDS, ROOT_BONE } from './config.ts';
-import { cropToSpineY } from './coords.ts';
 import { failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
 import { physicsOnlyClips } from './physics-clips.ts';
 import { missingReceipts, readEditorReceipts } from './editreceipt.ts';
 import { type MotionSpec } from './motion.ts';
 import { decodePngBytes } from './raster/png.ts';
+import { RasterError } from './raster/types.ts';
 import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun } from './runstamp.ts';
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
-import { pyRound } from './round.ts';
 import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type SceneAnimations, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
-import { repeatSceneKeys, type SceneRepeatSeam } from './scenerepeat.ts';
+import type { SceneRepeatSeam } from './scenerepeat.ts';
 import { SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, type Provenance, prefixed, imageName, plateImageName, type SceneFile, acceptProblems, loadScene, PLACEMENT_BONE, isRecord, show, type SceneSource, readSceneSource, parseScene } from './scene-input.ts';
-import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, type SceneAnimation, type SceneDeform, animationsOf } from './scene-character.ts';
+import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, type SceneAnimation, animationsOf } from './scene-character.ts';
 import { rootShift, scaleProblems, scaledConstraint, scaledStop, sceneStage, describePlacement, calculatePlacement, scaledTrack, scaledBy, sliderInputIsLength } from './scene-transform.ts';
 import { type SceneCameraReport, cameraViewport } from './scene-camera.ts';
 import { WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, type WithIdleDurationData, compareRepeatDurations, searchIdleRepeats, idleRepeatAdvice } from './scene-idle.ts';
 import { type CameraEvidence, CAMERA_MODEL, cameraProblem, packedFileHash, measureSceneCamera } from './scene-camera-audit.ts';
 import { checkRequirementPrefixes, findUnprefixedNames } from './scene-names.ts';
+import { composeSceneMotion } from './scene-compose-motion.ts';
+import { composeSceneRig } from './scene-compose-rig.ts';
 
 export { SCENE_SPEC, SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, PROVENANCES, type Provenance, prefixed, imageName, type SceneCharacter, type ScenePlate, type NamedScenePlate, plateImageName, type SceneFile, idProblem, acceptProblems, loadScene } from './scene-input.ts';
 export { type ForwardedCharacterExceptions, type CharacterBuild, checkBarsFailed, readCharacterBuild } from './scene-character.ts';
@@ -222,11 +223,9 @@ export interface PlateImage {
   height: number;
 }
 
-type Attachment = Record<string, unknown>;
-
 /**
- * Direct callers can supply holes and inherited dimensions that a JSON
- * scene cannot express. Check indices explicitly before the slot walk.
+ * Validate the shapes the composition walks. Direct callers can supply
+ * sparse arrays and inherited fields that a JSON scene cannot express.
  */
 function compositionFields(scene: SceneFile): Problem[] {
   const problems: Problem[] = [];
@@ -250,7 +249,40 @@ function compositionFields(scene: SceneFile): Problem[] {
       invalid(`scene.order[${i}]`, 'requires an explicit character id or prefixed slot name');
     }
   }
+  if (!Object.hasOwn(scene, 'characters') || !Array.isArray(scene.characters) || scene.characters.length === 0) {
+    invalid('scene.characters', 'requires its own nonempty list of characters');
+  } else for (let i = 0; i < scene.characters.length; i++) {
+    const c = scene.characters[i];
+    const where = `scene.characters[${i}]`;
+    if (!Object.hasOwn(scene.characters, i) || !isRecord(c)) {
+      invalid(where, 'requires an explicit character');
+      continue;
+    }
+    const { offset } = c;
+    if (!Object.hasOwn(c, 'offset') || !Array.isArray(offset) || offset.length !== 2 ||
+      !Object.hasOwn(offset, 0) || !Object.hasOwn(offset, 1) || typeof offset[0] !== 'number' || typeof offset[1] !== 'number') {
+      invalid(`${where}.offset`, 'requires an explicit [x, y] of two finite numbers in canvas pixels');
+    }
+    if (!Object.hasOwn(c, 'scale') || typeof c.scale !== 'number') {
+      invalid(`${where}.scale`, 'requires its own positive finite number');
+    }
+  }
+  if (scene.plates !== undefined) {
+    if (!Object.hasOwn(scene, 'plates') || !Array.isArray(scene.plates)) {
+      invalid('scene.plates', 'requires its own list of named plates');
+    } else for (let i = 0; i < scene.plates.length; i++) {
+      if (!Object.hasOwn(scene.plates, i) || !isRecord(scene.plates[i])) {
+        invalid(`scene.plates[${i}]`, 'requires an explicit named plate');
+      }
+    }
+  }
   return problems;
+}
+
+/** The members of a group declared by this character's source motion. */
+function sourceGroup(motion: MotionSpec, name: string): readonly string[] | undefined {
+  const groups = motion.groups;
+  return Object.hasOwn(groups, name) && Array.isArray(groups[name]) ? groups[name] : undefined;
 }
 
 /**
@@ -279,7 +311,7 @@ export function composeScene(
   if (fields.length > 0) refuseIfAny([...problems, ...fields]);
   const { canvas } = scene;
   const stage = sceneStage(canvas);
-  const ready = builds.filter((b): b is CharacterBuild => b !== null);
+  const ready = builds.filter((b, i): b is CharacterBuild => Object.hasOwn(builds, i) && b != null);
   const byId = new Map(ready.map((b) => [b.id, b]));
   const ids = scene.characters.map((c) => c.id);
   const pivots = new Map<string, ScenePlacementPivot>();
@@ -327,13 +359,24 @@ export function composeScene(
       refusedLayerNames.add(p.name);
       fail('SCENE_PLATE_NAME_UNIQUE', `${where}.name`, `is ${show(p.name)}, already declared; every plate has one name`);
     }
-    if (!(Array.isArray(p.at) && p.at.length === 2 && p.at.every(v => Number.isFinite(v) && Number.isInteger(v)))) fail('SCENE_PLATE_AT', `${where}.at`, `is ${show(p.at)}; two finite integers of canvas pixels locating the image top-left are required`);
-    const img = plateLayers[i];
+    const { at } = p;
+    if (!(Object.hasOwn(p, 'at') && Array.isArray(at) && at.length === 2 &&
+      Object.hasOwn(at, 0) && Object.hasOwn(at, 1) && Number.isInteger(at[0]) && Number.isInteger(at[1]))) {
+      fail('SCENE_PLATE_AT', `${where}.at`, `is ${show(at)}; two finite integers of canvas pixels locating the image top-left are required`);
+    }
+    const img = Object.hasOwn(plateLayers, i) ? plateLayers[i] : undefined;
     if (img === undefined || img === null) {
       fail('SCENE_PLATE_PRESENT', `${where}.image`, 'has no decoded PNG; an image with its own dimensions is required');
       return;
     }
-    const raster = decodePngBytes(img.bytes, `${where}.image`);
+    let raster: ReturnType<typeof decodePngBytes>;
+    try {
+      raster = decodePngBytes(img.bytes, `${where}.image`);
+    } catch (err) {
+      if (!(err instanceof NotAPngError) && !(err instanceof RasterError)) throw err;
+      fail('SCENE_PLATE_PRESENT', `${where}.image`, `${err.message}; a PNG is required`);
+      return;
+    }
     if (raster.width !== img.width || raster.height !== img.height) fail('SCENE_PLATE_SIZE', `${where}.image`, `decoded ${raster.width}x${raster.height}, declared ${img.width}x${img.height}; the image dimensions must agree`);
     const transparent = raster.data.some((v, k) => k % 4 === 3 && v < 255);
     if (!transparent) {
@@ -617,7 +660,7 @@ export function composeScene(
       if (track.group !== undefined && isSceneBoneProperty(track.property)) boneGroups.add(track.group);
     }
     for (const group of boneGroups) {
-      if (b.motion.groups[group]?.includes(PLACEMENT_BONE)) check(PLACEMENT_BONE, `motion.json groups.${group}`);
+      if (sourceGroup(b.motion, group)?.includes(PLACEMENT_BONE)) check(PLACEMENT_BONE, `motion.json groups.${group}`);
     }
   }
   for (const b of ready) {
@@ -657,7 +700,11 @@ export function composeScene(
       for (const [i, tr] of anim.tracks.entries()) {
         const t = tr as unknown as Record<string, unknown>;
         if ('physics' in t) ownPhysics(b.id, t.physics, `character "${b.id}" motion.json animations.${name}.tracks[${i}].physics`);
-        const members = typeof t.bone === 'string' ? [t.bone] : typeof t.physics === 'string' ? [t.physics] : typeof t.group === 'string' ? b.motion.groups[t.group] : undefined;
+        const group = typeof t.group === 'string' ? sourceGroup(b.motion, t.group) : undefined;
+        if (typeof t.group === 'string' && group === undefined) {
+          missing(`motion.json animations.${name}.tracks[${i}].group`, `names ${show(t.group)}; an explicitly declared group of this character is required`);
+        }
+        const members = typeof t.bone === 'string' ? [t.bone] : typeof t.physics === 'string' ? [t.physics] : group;
         for (const [j, key] of (t.keys as Array<Record<string, unknown>>).entries()) {
           const at = `motion.json animations.${name}.tracks[${i}].keys[${j}]`;
           const maps: Array<[string, unknown]> = [['v', key.v], ['derive.depth', isRecord(key.derive) ? key.derive.depth : undefined]];
@@ -672,7 +719,11 @@ export function composeScene(
         const at = `motion.json animations.${name}.deform[${i}]`;
         if (d.skin !== undefined && d.skin !== 'default') missing(`${at}.skin`, `names ${show(d.skin)}; the composed rig shares only the default skin`);
         if (!(slotsOf.get(b.id) ?? []).includes(d.slot)) missing(`${at}.slot`, `names "${d.slot}", which this character does not declare`);
-        if (b.rig.skins.default[d.slot]?.[d.attachment] === undefined) missing(`${at}.attachment`, `names "${d.attachment}" on slot "${d.slot}", which this character's default skin does not hold`);
+        const skin = b.rig.skins.default;
+        const attachments = Object.hasOwn(skin, d.slot) ? skin[d.slot] : undefined;
+        if (attachments === undefined || !Object.hasOwn(attachments, d.attachment) || attachments[d.attachment] === undefined) {
+          missing(`${at}.attachment`, `names "${d.attachment}" on slot "${d.slot}", which this character's default skin does not hold`);
+        }
       }
     }
     for (const [i, entry] of (b.rig.invariants?.deformMayFold ?? []).entries()) {
@@ -686,7 +737,7 @@ export function composeScene(
       }
     }
     for (const [i, con] of (b.rig.constraints ?? []).entries()) if (con.type === 'slider') {
-      if (typeof con.animation !== 'string' || !(con.animation in anims)) missing(`rig.json constraints[${i}].animation`, `names ${show(con.animation)}, which this character's motion does not declare; an animation of its own is required`);
+      if (typeof con.animation !== 'string' || !Object.hasOwn(anims, con.animation)) missing(`rig.json constraints[${i}].animation`, `names ${show(con.animation)}, which this character's motion does not declare; an animation of its own is required`);
     }
   }
   // The root is shared: a character that drives it would move every character.
@@ -694,7 +745,7 @@ export function composeScene(
     const where = `character "${b.id}"`;
     for (const [an, anim] of Object.entries(animationsOf(b.motion))) anim.tracks.forEach((t, k) => {
       const tr = t as unknown as Record<string, unknown>;
-      const members = typeof tr.group === 'string' ? (b.motion.groups[tr.group] ?? []) : [];
+      const members = typeof tr.group === 'string' ? sourceGroup(b.motion, tr.group) ?? [] : [];
       if (tr.bone === ROOT_BONE || members.includes(ROOT_BONE)) {
         fail('SCENE_ROOT_SHARED', `${where} motion.json animations.${an}.tracks[${k}]`, `keys "${ROOT_BONE}"${typeof tr.group === 'string' ? ` through the group "${tr.group}"` : ''} (${String(tr.property)}); the scene's root is shared by every character, so a key on it would move them all — key a bone of the character's own`);
       }
@@ -732,267 +783,36 @@ export function composeScene(
   if (requirements !== null) problems.push(...requirementPrefixProblems(requirements, ready, scene.plate !== null, [...layerNames]));
   refuseIfAny(problems);
 
-  // Preserve placement refusals for undersized canvases. A numeric extent
-  // can still escape those comparisons (notably NaN and positive infinity).
+  // Preserve findings from the placement and order passes before refusing
+  // numeric inputs that escaped their comparisons or unreported failed reads.
   for (const key of ['width', 'height'] as const) {
     const value = canvas[key];
     if (!Number.isInteger(value) || value < 1) fail('SCENE_FIELD_TYPE', `scene.canvas.${key}`, `is ${value}; a positive integer of canvas px is required`);
   }
+  scene.characters.forEach((c, i) => {
+    const where = `scene.characters[${i}]`;
+    const [x, y] = c.offset;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) fail('SCENE_FIELD_TYPE', `${where}.offset`, `is [${x}, ${y}]; two finite numbers of canvas px are required`);
+    if (!Number.isFinite(c.scale) || c.scale <= 0) fail('SCENE_FIELD_TYPE', `${where}.scale`, `is ${c.scale}; a positive finite number is required`);
+    if (!byId.has(c.id)) fail('SCENE_BUILD_PRESENT', where, `has no loaded build for character ${show(c.id)}; a character build is required`);
+  });
+  if (scene.plate !== null && plate === null) {
+    fail('SCENE_PLATE_PRESENT', `scene.plate.image (${scene.plate.image})`, 'has no decoded PNG; a PNG of the canvas size is required');
+  }
   refuseIfAny(problems);
 
-  // ---- the rig ----------------------------------------------------------------
-  const P = (id: string, n: string): string => (n === ROOT_BONE ? n : prefixed(id, n));
-  // A first-level bone's x or y plus its character's shift, at the places the rig stage writes an offset to
-  // (OFFSET_PLACES); a shift of 0 leaves the number as written, so a character at its own stage moves no byte.
-  const shifted = (v: number, d: number): number => {
-    if (d === 0) return v;
-    const r = pyRound(v + d, OFFSET_PLACES);
-    return r === 0 ? 0 : r;
-  };
-  // A point of root's own frame at a character's scale s (issue #197): s * v + d, rounded once; at s 1 exactly shifted().
-  const placed = (v: number, d: number, s: number): number => {
-    if (s === 1) return shifted(v, d);
-    const r = pyRound(s * v + d, OFFSET_PLACES);
-    return r === 0 ? 0 : r;
-  };
-  const bones: RigSpec['bones'] = [{ name: ROOT_BONE, x: 0, y: 0 }];
-  const slotDefs = new Map<string, RigSpec['slots'][number]>();
-  const skin: Record<string, Record<string, Attachment>> = {};
-  const images: Array<[string, Uint8Array]> = [];
-  if (scene.plate !== null && plate !== null) {
-    bones.push({ name: PLATE, parent: ROOT_BONE, x: 0, y: 0 });
-    // The image's centre, canvas (W/2, H/2), in the plate bone's frame (the root's, unturned).
-    skin[PLATE] = { [PLATE]: { image: PLATE_IMAGE, x: stage.x + canvas.width / 2, y: cropToSpineY(canvas.height / 2, canvas.height) } };
-    images.push([PLATE_IMAGE, plate.bytes]);
-  }
-  layers.forEach((p, i) => {
-    const img = plateLayers[i] as PlateImage;
-    bones.push({ name: p.name, parent: ROOT_BONE, x: 0, y: 0 });
-    skin[p.name] = { [p.name]: { image: plateImageName(i), x: stage.x + p.at[0] + img.width / 2, y: cropToSpineY(p.at[1] + img.height / 2, canvas.height) } };
-    slotDefs.set(p.name, { name: p.name, bone: p.name, attachment: p.name });
-    images.push([plateImageName(i), img.bytes]);
-  });
-  const constraints: Array<Record<string, unknown>> = [];
-  const stops: RigStop[] = [];
-  const detached: NonNullable<NonNullable<RigSpec['invariants']>['detached']> = [];
-  const axes: NonNullable<NonNullable<RigSpec['invariants']>['axes']> = [];
-  const combinations: NonNullable<NonNullable<RigSpec['invariants']>['deformSliderCombinations']> = [];
-  const meshReports: Array<Record<string, unknown>> = [];
-  let anyMeshReport = false;
-  const characterManifests: Array<{ id: string; partsHome: string; offset: [number, number]; scale: number; forwardedExceptions?: ForwardedCharacterExceptions }> = [];
-  scene.characters.forEach((c) => {
-    const b = byId.get(c.id) as CharacterBuild;
-    const id = c.id;
-    const s = c.scale;
-    const [dx, dy] = rootShift(b.rig.skeleton, stage, c.offset, s);
-    const pivot = pivots.get(id);
-    const rootBinding = pivot?.rootBinding ?? ROOT_BONE;
-    const mapBone = (bone: string): string => bone === ROOT_BONE ? rootBinding : P(id, bone);
-    if (b.hasPartsDir) characterManifests.push({
-      id,
-      partsHome: b.dir,
-      offset: [c.offset[0], c.offset[1]],
-      scale: s,
-      ...(b.forwardedExceptions === undefined ? {} : { forwardedExceptions: b.forwardedExceptions }),
-    });
-    if (b.meshReport !== undefined) {
-      anyMeshReport = true;
-      for (const row of b.meshReport) {
-        meshReports.push({
-          ...row,
-          part: prefixed(id, String(row.part)),
-          ...(Array.isArray(row.bones) ? { bones: row.bones.map(bn => typeof bn === 'string' ? mapBone(bn) : bn) } : {}),
-          ...(Array.isArray(row.regions) ? { regions: row.regions.map(reg => isRecord(reg) && typeof reg.bone === 'string' ? { ...reg, bone: mapBone(reg.bone) } : reg) } : {}),
-          ...(isRecord(row.reach) && typeof row.reach.nearest === 'string' ? { reach: { ...row.reach, nearest: mapBone(row.reach.nearest) } } : {}),
-        });
-      }
-    }
-    if (pivot !== undefined) {
-      bones.push({ name: pivot.name, parent: ROOT_BONE, x: 0, y: 0 });
-      if (pivot.rootBinding !== undefined) bones.push({ name: pivot.rootBinding, parent: pivot.name, x: 0, y: 0 });
-    }
-    // At a scale other than 1 every length the character carries is scaled (issue #197): each bone's x, y and length,
-    // each region's x, y (and its drawn size, by scaleX/scaleY), each weight's bind x, y, the constraints' lengths
-    // (scaledConstraint), each stop's at offset in against's local frame (scaledStop; issue #431) and the translate keys
-    // (scaledTrack); what sits in root's own frame is then shifted.
-    for (const bone of b.rig.bones) {
-      if (bone.name === ROOT_BONE) continue;
-      const first = bone.parent === ROOT_BONE;
-      const sized = s === 1 ? {} : { x: scaledBy(bone.x, s), y: scaledBy(bone.y, s), ...(bone.length === undefined ? {} : { length: scaledBy(bone.length, s) }) };
-      const parent = first ? pivot?.name ?? ROOT_BONE : bone.parent === undefined ? undefined : P(id, bone.parent);
-      bones.push({ ...bone, name: P(id, bone.name), ...(parent === undefined ? {} : { parent }), ...sized, ...(first ? { x: placed(bone.x, dx, s), y: placed(bone.y, dy, s) } : {}) });
-    }
-    for (const slot of b.rig.slots) {
-      const bone = slot.bone === ROOT_BONE ? rootBinding : P(id, slot.bone);
-      slotDefs.set(prefixed(id, slot.name), { ...slot, name: prefixed(id, slot.name), bone, attachment: slot.attachment === null ? null : prefixed(id, slot.attachment) });
-    }
-    // Everything the character places in root's own frame moves with it: a region on a slot root carries, and a
-    // weight bound to root. Every other offset is local to a bone the shift already moved.
-    const slotBone = new Map(b.rig.slots.map((s) => [s.name, s.bone]));
-    for (const [slot, atts] of Object.entries(b.rig.skins.default)) {
-      const out: Record<string, Attachment> = {};
-      const onRoot = slotBone.get(slot) === ROOT_BONE;
-      for (const [name, att] of Object.entries(atts as unknown as Record<string, Attachment>)) {
-        const a: Attachment = {
-          ...att,
-          ...(typeof att.path === 'string' ? { path: imageName(id, att.path) } : {}),
-          image: imageName(id, att.image as string),
-        };
-        if (isRecord(att.generator) && isRecord(att.generator.depth)) {
-          a.generator = { ...att.generator, depth: { ...att.generator.depth, image: imageName(id, att.generator.depth.image as string) } };
-        }
-        if (Array.isArray(att.weights)) {
-          a.weights = (att.weights as Array<Array<Record<string, unknown>>>).map((v) =>
-            v.map((w) =>
-              w.bone === ROOT_BONE
-                ? { ...w, bone: rootBinding, x: placed(w.x as number, dx, s), y: placed(w.y as number, dy, s) }
-                : { ...w, bone: P(id, w.bone as string), ...(s === 1 ? {} : { x: scaledBy(w.x as number, s), y: scaledBy(w.y as number, s) }) },
-            ),
-          );
-        } else if (onRoot) {
-          a.x = placed(att.x as number, dx, s);
-          a.y = placed(att.y as number, dy, s);
-        } else if (s !== 1) {
-          if (typeof att.x === 'number') a.x = scaledBy(att.x, s);
-          if (typeof att.y === 'number') a.y = scaledBy(att.y, s);
-        }
-        // A region's drawn size: rigc reads its width and height off the PNG, so the scale rides on scaleX/scaleY, which
-        // a build never writes (ATTACHMENT_KEYS); a mesh's width and height are its image's, nonessential, and stay.
-        if (s !== 1 && !Array.isArray(att.weights)) {
-          a.scaleX = s;
-          a.scaleY = s;
-        }
-        out[prefixed(id, name)] = a;
-      }
-      skin[prefixed(id, slot)] = out;
-    }
-    for (const [file, bytes] of b.images) images.push([imageName(id, file), bytes]);
-    for (const con of b.rig.constraints ?? []) {
-      const type = con.type as keyof typeof CONSTRAINT_BONE_FIELDS;
-      const out: Record<string, unknown> = { ...scaledConstraint(con as Record<string, unknown>, s), name: prefixed(id, String(con.name)) };
-      for (const [field, arity] of CONSTRAINT_BONE_FIELDS[type] ?? []) {
-        if (!(field in con)) continue;
-        out[field] = arity === 'one' ? P(id, con[field] as string) : (con[field] as string[]).map((n) => P(id, n));
-      }
-      if (type === 'path' && typeof con.slot === 'string') out.slot = prefixed(id, con.slot);
-      if (type === 'slider' && typeof con.animation === 'string') out.animation = con.animation === 'idle' ? 'idle' : prefixed(id, con.animation);
-      constraints.push(out);
-    }
-    for (const st of b.rig.stops ?? []) {
-      const scaled = scaledStop(st, s);
-      stops.push({
-        ...scaled,
-        chain: prefixed(id, st.chain),
-        links: st.links.map((l) => P(id, l)),
-        against: P(id, st.against),
-      });
-    }
-    for (const d of b.rig.invariants?.detached ?? []) detached.push({ ...d, bone: P(id, d.bone), notUnder: P(id, d.notUnder) });
-    // An axis entry's name is unique within one rig, and two characters each carry a "face": the name is prefixed too.
-    for (const ax of b.rig.invariants?.axes ?? []) axes.push({ name: prefixed(id, ax.name), through: [P(id, ax.through[0]), P(id, ax.through[1])], bones: ax.bones.map((n) => P(id, n)), tolerance: ax.tolerance });
-    for (const { inputs } of b.rig.invariants?.deformSliderCombinations ?? []) {
-      combinations.push({ inputs: inputs.map(({ slider, value }) => {
-        const constraint = b.rig.constraints?.find(con => con.type === 'slider' && con.name === slider);
-        return { slider: prefixed(id, slider), value: sliderInputIsLength(constraint) ? scaledBy(value, s) : value };
-      }) });
-    }
-  });
-  const slots: RigSpec['slots'] = [];
-  if (scene.plate !== null && plate !== null) slots.push({ name: PLATE, bone: PLATE, attachment: PLATE });
-  for (const s of drawn) slots.push(slotDefs.get(s) as RigSpec['slots'][number]);
-
   const name = ids.join('+');
-  const rig: RigSpec = { spec: 'rigc-rig/1', name, images: 'images', skeleton: stage, bones, slots, skins: { default: skin as unknown as RigSpec['skins']['default'] } };
-  if (constraints.length > 0) rig.constraints = constraints;
-  if (stops.length > 0) rig.stops = stops;
-  const invariants: NonNullable<RigSpec['invariants']> = {};
-  if (whys.length === 1) invariants.idleDrivesMeshes = { why: whys[0] };
-  if (detached.length > 0) invariants.detached = detached;
-  if (axes.length > 0) invariants.axes = axes;
-  const mayFold = ready.flatMap(b => (b.rig.invariants?.deformMayFold ?? []).map(e => ({ ...e, slot: prefixed(b.id, e.slot) })));
-  if (mayFold.length > 0) invariants.deformMayFold = mayFold;
-  if (combinations.length > 0) invariants.deformSliderCombinations = combinations;
-  const meshCounts = (b: CharacterBuild): { meshSlots: number; meshTriangles: number } => {
-    let meshSlots = 0, meshTriangles = 0;
-    for (const atts of Object.values(b.rig.skins.default)) {
-      let mesh = false;
-      for (const att of Object.values(atts)) if ('type' in att && att.type === 'mesh') {
-        mesh = true;
-        const triangles = att.generator?.kind === 'grid' ? 2 * (att.generator.cols - 1) * (att.generator.rows - 1) : att.triangles.length / 3;
-        meshTriangles = Math.max(meshTriangles, triangles);
-      }
-      if (mesh) meshSlots++;
-    }
-    return { meshSlots, meshTriangles };
-  };
-  for (const field of ['meshSlots', 'meshTriangles'] as const) if (ready.some(b => b.rig.invariants?.[field] !== undefined)) {
-    const values = ready.map(b => b.rig.invariants?.[field] ?? meshCounts(b)[field]);
-    invariants[field] = field === 'meshSlots' ? values.reduce((a, b) => a + b, 0) : Math.max(...values);
-  }
-  if (Object.keys(invariants).length > 0) rig.invariants = invariants;
-
-  // ---- the motion ---------------------------------------------------------------
-  const easings: MotionSpec['easings'] = {};
-  const groups: MotionSpec['groups'] = {};
-  const tracks: MotionSpec['animations']['idle']['tracks'] = [];
-  const idleDeform: SceneDeform[] = [];
-  const repeatSeams: SceneRepeatSeam[] = [];
-  // Every animation beside a character's idle rides along under its character's prefix (issue #183).
-  // A with_idle count also folds the declared physics clip into the composed idle (#1615).
-  const beside: Record<string, SceneAnimation> = {};
-  const notes = new Set(ready.map((b) => b.motion.animations.idle.note));
-  for (const [i, c] of scene.characters.entries()) {
-    const b = byId.get(c.id) as CharacterBuild;
-    const id = c.id;
-    for (const [k, v] of Object.entries(b.motion.easings)) easings[prefixed(id, k)] = v;
-    for (const [k, v] of Object.entries(b.motion.groups)) groups[prefixed(id, k)] = v.map((n) => P(id, n));
-    const prefixTrack = (t: MotionSpec['animations']['idle']['tracks'][number], literalStepped = false): MotionSpec['animations']['idle']['tracks'][number] => {
-      const tr = { ...t } as Record<string, unknown>;
-      if (typeof tr.bone === 'string') tr.bone = P(id, tr.bone);
-      if (typeof tr.group === 'string') tr.group = prefixed(id, tr.group);
-      if (typeof tr.physics === 'string') tr.physics = prefixed(id, tr.physics);
-      const memberMap = (v: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(v).map(([n, value]) => [P(id, n), value]));
-      tr.keys = (t.keys as unknown as Array<Record<string, unknown>>).map((k) => ({
-        ...k,
-        ...(typeof k.ease === 'string' && !(literalStepped && k.ease === 'stepped') ? { ease: prefixed(id, k.ease) } : {}),
-        ...(isRecord(k.v) ? { v: memberMap(k.v) } : {}),
-        ...(isRecord(k.derive) ? { derive: { ...k.derive, ...(isRecord(k.derive.depth) ? { depth: memberMap(k.derive.depth) } : {}) } } : {}),
-      }));
-      return tr as unknown as MotionSpec['animations']['idle']['tracks'][number];
-    };
-    const deforms = (a: SceneAnimation, repeatedIdle = false): { deform?: SceneDeform[] } => a.deform === undefined ? {} : { deform: a.deform.map((d) => ({
-      ...d, slot: prefixed(id, d.slot), attachment: prefixed(id, d.attachment),
-      // default is the one shared skin, not a per-character name.
-      keys: d.keys.map((k) => ({ ...k,
-        ...(repeatedIdle && typeof k.ease === 'string' && k.ease !== 'stepped' ? { ease: prefixed(id, k.ease) } : {}),
-        ...(Array.isArray(k.vertices) && c.scale !== 1 ? { vertices: k.vertices.map((v) => scaledBy(v as number, c.scale)) } : {}),
-      })),
-    })) };
-    const animations = animationsOf(b.motion);
-    let idle = animations.idle;
-    const repeats = c.idle_repeats;
-    if (repeats !== undefined) {
-      const object = `scene.characters[${i}] motion.json animations.idle`;
-      verifyRepeatSource?.(b, object);
-      idle = repeatSceneKeys(idle, repeats, idleDuration, b.motion.groups, object);
-    }
-    for (const t of idle.tracks) tracks.push(scaledTrack(prefixTrack(t, repeats !== undefined), c.scale));
-    idleDeform.push(...(deforms(idle, repeats !== undefined).deform ?? []));
-    for (const [n, a] of Object.entries(animations)) if (n !== 'idle') {
-      const source = foldedClips.get(id)?.get(n);
-      const count = c.with_idle?.[n];
-      const declared = c.with_idle !== undefined && Object.hasOwn(c.with_idle, n);
-      beside[prefixed(id, n)] = { ...a, tracks: a.tracks.map(t => scaledTrack(prefixTrack(t, declared), c.scale)), ...deforms(a) };
-      if (source === undefined || typeof count !== 'number') continue;
-      const object = `scene.characters[${i}].with_idle[${JSON.stringify(n)}]`;
-      const folded = repeatSceneKeys(source, count, idleDuration, b.motion.groups, object, undefined, {
-        take: 'idle', into: repeatSeams, mapTarget: name => prefixed(id, name),
-      });
-      for (const t of folded.tracks) tracks.push(prefixTrack(t, true));
-    }
-  }
-  const note = notes.size === 1 ? [...notes][0] : ready.map((b) => `${b.id}: ${b.motion.animations.idle.note}`).join(' | ');
-  const motion: MotionSpec = { spec: 'rigc-motion/1', archetype: name, cut: name, easings, groups, animations: { idle: { duration: idleDuration, loop: true, note, tracks, ...(idleDeform.length === 0 ? {} : { deform: idleDeform }) }, ...beside } };
+  const boneName = (id: string, n: string): string => n === ROOT_BONE ? n : prefixed(id, n);
+  const { rig, images, characterManifests, meshReport } = composeSceneRig(
+    { scene, name, stage, ready, byId, pivots, drawn, whys, plate, plateLayers },
+    { PLATE, PLATE_IMAGE, OFFSET_PLACES, prefixed, boneName, imageName, plateImageName, isRecord,
+      rootShift, scaledBy, scaledConstraint, scaledStop, sliderInputIsLength },
+  );
+  const { motion, repeatSeams } = composeSceneMotion(
+    { name, characters: scene.characters, ready, byId, idleDuration, foldedClips, verifyRepeatSource },
+    { prefixed, boneName, isRecord, animationsOf, scaledBy, scaledTrack },
+  );
+  const { groups } = motion;
 
   if (scene.animations !== undefined) {
     const declaredBones = new Set(rig.bones.map(bone => bone.name));
@@ -1053,14 +873,14 @@ export function composeScene(
       return { name: p.name, image: p.image, provenance: p.provenance, note: p.note, at: [...p.at] as [number, number], opaque_backdrop: p.opaque_backdrop === true, bone: p.name, slot: p.name, size: [img.width, img.height] as [number, number], sha256: createHash('sha256').update(img.bytes).digest('hex'), judged_by: 'nothing' as const };
     }) }),
     characters: rows,
-    order: { declared: [...scene.order], slots: slots.map((s) => s.name), judged_by: 'nothing' },
+    order: { declared: [...scene.order], slots: rig.slots.map((s) => s.name), judged_by: 'nothing' },
     idle_duration: idleDuration,
     scene_driven: sceneDrivenTakes(motion, sceneAnimations, sceneCamera),
     ...(scene.repeats === undefined ? {} : { repeats: { ...scene.repeats } }),
   };
   return {
     rig, motion, images, report, repeatSeams, characterManifests,
-    ...(anyMeshReport ? { meshReport: meshReports } : {}),
+    ...(meshReport === undefined ? {} : { meshReport }),
     ...(sceneAnimations === undefined ? {} : { sceneAnimations }),
     ...(sceneCamera === undefined ? {} : { sceneCamera }),
     ...(sceneChannels === undefined ? {} : { sceneChannels }),

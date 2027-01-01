@@ -7,6 +7,7 @@ import { withoutCheckRows } from '../../src/checkrow.ts';
 import { runSupportDomainChecks } from '../../tools/check_support_domains.ts';
 import { runCoincideChecks, runCoincideSetupChecks } from '../../tools/check_coincide.ts';
 import { COINCIDE_LINE, supportReport } from '../../src/coincide.ts';
+import { renderPackedIdle } from '../../src/check-idle-render.ts';
 import { counter, section } from '../support.ts';
 import { runExtremesChecks } from '../../tools/check_extremes.ts';
 import fs, {
@@ -1796,6 +1797,69 @@ function runCheckFixtureCases(inputScope: CheckReadScope): number {
       codes(hole).includes('CHECK_INPUT_PRESENT') && codes(hole).includes('CHECK_PART_PNG_PRESENT') && (hole?.problems.length ?? 0) === 2,
       `refused: ${codes(hole)}`,
       'readers collect every problem and throw once, so one run names everything that is missing',
+    );
+
+    const alternatePngTwin = join(dir, 'check-part-png-twin');
+    writeCheckRig(alternatePngTwin);
+    const twinPartsPath = join(alternatePngTwin, 'parts.json');
+    const twinParts = readParts(twinPartsPath);
+    const basePng = 'parts/back.png';
+    const alternatePng = 'parts/side_back.png';
+    twinParts.alternates = [{
+      name: 'side', slots: { back: 'side_back' }, records: [twinParts.parts[0]], ghost_px: {},
+      recomposite: { mean_abs: 0, within_limit: 1, within_share: 1, error_limit: 0, error_px: 0, covered_alpha: 1, uncovered_error_px: 0, hole_count: 0, holes_listed: 0, holes: [] },
+    }];
+    writeFileSync(twinPartsPath, serializeParts(twinParts));
+    copyFileSync(join(alternatePngTwin, basePng), join(alternatePngTwin, alternatePng));
+    const badPngRig = join(dir, 'check-part-png-plants');
+    cpSync(alternatePngTwin, badPngRig, { recursive: true });
+    writeFileSync(join(badPngRig, basePng), 'not a png');
+    writeFileSync(join(badPngRig, alternatePng), readFileSync(join(alternatePngTwin, alternatePng)).subarray(0, 8));
+    const absentMotion = join(badPngRig, 'motion.json');
+    rmSync(absentMotion);
+    const badPngOut = join(dir, 'check-part-png-out');
+    let badPngCalls = 0;
+    const badPngs = refusals(() => runCheck(badPngRig, badPngOut, () => {
+      badPngCalls++;
+      return { status: 1, out: 'unexpected rigc call' };
+    }));
+    const pngProblems = badPngs?.problems.slice(1) ?? [];
+    say(
+      'CK1884B_CORRUPT_PART_PNGS_ARE_COLLECTED_WITH_INPUT_REFUSALS',
+      readCheckInputs(alternatePngTwin).parts?.alternates?.[0].name === 'side' &&
+        codes(badPngs) === `CHECK_INPUT_PRESENT ${absentMotion}; CHECK_PART_PNG_DECODES part "back"; CHECK_PART_PNG_DECODES set "side" part "back"` &&
+        [basePng, alternatePng].every((png, i) => pngProblems[i]?.detail.includes(`${join(badPngRig, png)} does not read as a PNG`)) &&
+        badPngCalls === 0 && !existsSync(badPngOut),
+      `refused: ${codes(badPngs)}; rigc calls: ${badPngCalls}`,
+      'the valid base and alternate PNGs read; a non-PNG base and a truncated alternate are both named after the missing motion input, before any runner call or output',
+    );
+
+    const idleTick = 1 / IDLE_FPS;
+    const idleSidecar = (name: string, frames: readonly string[]): string => {
+      const home = join(dir, name);
+      fs.mkdirSync(join(home, 'idle'), { recursive: true });
+      const pixel = encodePngBytes(newRaster(1, 1));
+      for (const frame of frames) writeFileSync(join(home, 'idle', frame), pixel);
+      writeFileSync(join(home, 'frames.json'), JSON.stringify({
+        spec: 'rigc-frames/1',
+        sets: [{ dir: 'idle', animation: 'idle', fps: IDLE_FPS, stride: 1, duration: idleTick, sampled: frames.length, written: frames.length }],
+        viewport: { x: 0, y: 0, width: 1, height: 1, scale: 1, pixelWidth: 1, pixelHeight: 1 },
+        background: [0, 0, 0, 255],
+      }));
+      return home;
+    };
+    const completeIdle = idleSidecar('check-complete-idle', ['f0000.png', 'f0001.png']);
+    const emptyIdle = idleSidecar('check-empty-idle', []);
+    const zeroExitRender: RigcRunner = () => ({ status: 0, out: '' });
+    const complete = renderPackedIdle(zeroExitRender, join(out, 'build'), completeIdle, idleTick, undefined);
+    const emptyRenderProblem = refusals(() => renderPackedIdle(zeroExitRender, join(out, 'build'), emptyIdle, idleTick, undefined));
+    say(
+      'CK1884C_EMPTY_IDLE_RENDER_REFUSES_WITH_NO_LAST_FRAME',
+      complete.idle.frames.map(frame => frame.name).join(',') === 'f0000.png,f0001.png' &&
+        codes(emptyRenderProblem) === 'CHECK_LOOP_LAST_FRAME_AT_DURATION idle frame (none)' &&
+        emptyRenderProblem?.problems[0].detail.includes('sampled 0 frame(s), wrote 0 at stride 1, no last frame') === true,
+      `complete: ${complete.idle.frames.length} frames; empty: ${codes(emptyRenderProblem)}`,
+      'a successful render exit and a sidecar with zero frames cannot supply loop endpoints',
     );
 
     const holed = join(dir, 'holed');

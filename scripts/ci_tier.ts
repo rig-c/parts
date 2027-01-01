@@ -359,6 +359,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/assembly-reading.ts', suites: ['assemble', 'config', 'depth-maps', 'hybrid-limb', 'take-layers', 'tree'], why: 'assembly config digest binding' },
 
   { pattern: 'src/assemble.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-drift-yield.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-input-checks.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
+  { pattern: 'src/assemble-occluders.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-cut-checks.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-counts.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
   { pattern: 'src/assemble-limbs.ts', suites: ['assemble', 'assemble-examples', 'ground-examples', 'subset-cover', 'foot-ownership', 'hybrid-limb', 'take-layers', 'plausibility', 'tree'], why: 'assemble stage owned by assemble and its sub-suites' },
@@ -584,6 +587,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/retune.ts', suites: ['retune', 'remesh', 'tree'], why: 'retune stage owned by retune and remesh' },
 
   { pattern: 'src/build.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-alternate-inputs.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-unders.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-alternate-plan.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-alternate-pose.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-artifact-names.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
@@ -601,6 +606,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
 
   { pattern: 'src/scene.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-compose-motion.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
+  { pattern: 'src/scene-compose-rig.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-names.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-camera-audit.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
   { pattern: 'src/scene-input.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage owned by scene and requirements' },
@@ -623,6 +630,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 
   // Phase B addition: src/check.ts also selects `chain` (catches #1317 and #938)
   { pattern: 'src/check.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
+  { pattern: 'src/check-animation-render.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
+  { pattern: 'src/check-idle-render.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
   { pattern: 'src/check-character.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
   { pattern: 'src/check-gate.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
   { pattern: 'src/check-idle.ts', suites: ['check', 'parts', 'chain', 'behind-seams', 'joint-contact', 'core-pointer', 'requirements', 'fixed-skeleton', 'setup-painting', 'boundary-colour', 'contour-wiring', 'retune', 'build', 'scene', 'depth-maps', 'tree'], why: 'check stage, parts PNG readers (PT1176), chain (CH04), sub-check suites, retune (RN09), build (BU165/BU212), compose preview and recorded depth' },
