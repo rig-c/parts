@@ -385,21 +385,25 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
         refuse('PARTS_CHECK_REPORT', 'source_cover.json set', canonical(set), 'complete source-cover set', 'set membership or grid is malformed');
         continue;
       }
-      const validSources = set.sources.every(source => object(source) && typeof source.source === 'string' &&
-        (source.run === 'full' || source.run === 'head') && typeof source.layer === 'string' &&
-        source.source === `${source.run}:${source.layer}` && (source.depth_median === null || typeof source.depth_median === 'number') &&
-        count(source.draw_order) && Number.isSafeInteger(source.plan_rank) && Number(source.plan_rank) >= -1 &&
-        strings(source.planned_parts) && strings(source.extend_parts) && (source.input_layer === null || typeof source.input_layer === 'string') &&
-        typeof source.prepared === 'boolean' && Array.isArray(source.taken_layers));
+      const sourcePlanRanks = new Map<string, number>();
+      const validSources = set.sources.every(source => {
+        if (!(object(source) && typeof source.source === 'string' &&
+            (source.run === 'full' || source.run === 'head') && typeof source.layer === 'string' &&
+            source.source === `${source.run}:${source.layer}` && (source.depth_median === null || typeof source.depth_median === 'number') &&
+            count(source.draw_order) && typeof source.plan_rank === 'number' && Number.isSafeInteger(source.plan_rank) && source.plan_rank >= -1 &&
+            strings(source.planned_parts) && strings(source.extend_parts) && (source.input_layer === null || typeof source.input_layer === 'string') &&
+            typeof source.prepared === 'boolean' && Array.isArray(source.taken_layers))) return false;
+        sourcePlanRanks.set(source.source, source.plan_rank);
+        return true;
+      });
       const validInputs = hash(set.painting_sha256) && set.inputs.every(row => object(row) &&
         (row.run === 'full' || row.run === 'head') && typeof row.file === 'string' && hash(row.sha256) &&
         Array.isArray(row.layers) && row.layers.every(layer => object(layer) && typeof layer.layer === 'string' &&
           (layer.image === null || typeof layer.image === 'string')));
       const validAssets = set.output_assets.every(row => object(row) && typeof row.part === 'string' &&
         (row.image === null || typeof row.image === 'string')) && set.inherited_parts.every(row => object(row) && typeof row.part === 'string' && row.set === null);
-      const sources = new Set(set.sources.filter(object).map(source => source.source));
       const expectedSets = [null, ...(file?.alternates ?? []).map(alternate => alternate.name)];
-      if (!validSources || sources.size !== set.sources.length || !validInputs || !validAssets ||
+      if (!validSources || sourcePlanRanks.size !== set.sources.length || !validInputs || !validAssets ||
           (file !== undefined && (!expectedSets.includes(set.set as string | null) || JSON.stringify(set.grid) !== JSON.stringify(file.rig_size)))) {
         refuse('PARTS_CHECK_REPORT', 'source_cover.json set', canonical(set), 'unique complete source identities, inputs, assets and matching rig grid', 'source-cover bindings are malformed');
         continue;
@@ -412,16 +416,16 @@ export function checkPartsStage(input: string, output: string, log: (line: strin
         refuse('PARTS_CHECK_REPORT', 'source_cover.json output_assets', canonical(set.output_assets), file.parts.map(part => part.name), 'primary asset membership disagrees with parts.json');
       }
       for (const part of set.parts) {
-        if (!object(part) || typeof part.part !== 'string' || !sources.has(part.source) || !count(part.support_px) ||
+        if (!object(part) || typeof part.part !== 'string' || typeof part.source !== 'string' || !sourcePlanRanks.has(part.source) || !count(part.support_px) ||
             !count(part.held_under_cover_px) || part.held_under_cover_px > part.support_px || !Array.isArray(part.covered_by)) {
           refuse('PARTS_CHECK_REPORT', 'source_cover.json part', canonical(part), 'named part with source and support counts', 'part membership is malformed');
           continue;
         }
         let covered = 0;
         for (const owner of part.covered_by) {
-          const identity = object(owner) ? set.sources.filter(object).find(source => source.source === owner.source) : undefined;
-          if (!object(owner) || typeof owner.source !== 'string' || !sources.has(owner.source) || typeof owner.planned !== 'boolean' ||
-              owner.planned !== (Number(identity?.plan_rank) >= 0) || !pixels(owner.pixels, set.grid)) {
+          const rank = object(owner) && typeof owner.source === 'string' ? sourcePlanRanks.get(owner.source) : undefined;
+          if (!object(owner) || typeof owner.source !== 'string' || rank === undefined || typeof owner.planned !== 'boolean' ||
+              owner.planned !== (rank >= 0) || !pixels(owner.pixels, set.grid)) {
             refuse('PARTS_CHECK_REPORT', `part "${part.part}"`, canonical(owner), 'known owner, boolean planned, counted in-grid spans', 'source-cover owner is malformed');
           } else if (!owner.planned && object(owner.pixels)) {
             covered += owner.pixels.count as number;

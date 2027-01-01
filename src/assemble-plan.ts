@@ -176,6 +176,8 @@ export function headGarmentOverlaps(full: LayerSet, head: LayerSet, g: Geometry,
   if (g.single === true) return [];
   const frame = checkGeometry(g, { full, head });
   const garments = plan.filter(([, run, tag]) => run === 'full' && ['topwear', 'neckwear', 'collar'].includes(tag));
+  // Reuse each registered garment across head rows while keeping plan order and repeated pairs.
+  const projectedGarments = new Map<string, Raster>();
   const out: HeadGarmentOverlap[] = [];
   for (const [part, run, tag] of plan) {
     if (run !== 'head') continue;
@@ -183,9 +185,13 @@ export function headGarmentOverlaps(full: LayerSet, head: LayerSet, g: Geometry,
     if (layer === undefined) continue;
     const a = placeLayer(layer, g.resolution);
     for (const [, , name] of garments) {
-      const garment = full.layers.find(l => l.name === name);
-      if (garment === undefined) continue;
-      const b = fullLayerToHead(placeLayer(garment, g.resolution), frame, g.resolution);
+      let b = projectedGarments.get(name);
+      if (b === undefined) {
+        const garment = full.layers.find(l => l.name === name);
+        if (garment === undefined) continue;
+        b = fullLayerToHead(placeLayer(garment, g.resolution), frame, g.resolution);
+        projectedGarments.set(name, b);
+      }
       let px = 0, left = g.resolution, top = g.resolution, right = 0, bottom = 0;
       for (let y = 0; y < g.resolution; y++) for (let x = 0; x < g.resolution; x++) {
         const k = (y * g.resolution + x) * 4 + 3;

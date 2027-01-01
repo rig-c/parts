@@ -1,7 +1,8 @@
 import { paintingEdges } from '../../src/paintingedges.ts';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runPartsCheckChecks } from '../../fixtures/parts_check_checks.ts';
+import { neckDraftFixture } from '../../fixtures/neck_draft.ts';
 import { runSourceCoverChecks } from '../../fixtures/source_cover_checks.ts';
 import { runHiddenExtentChecks } from '../../fixtures/hidden_extent.ts';
 import { runOccluderConfigChecks, runOccluderCopyChecks } from '../../tools/check_occluders.ts';
@@ -17,9 +18,11 @@ import { runPartVisibilityChecks, runSourceOverlapChecks } from '../../tools/che
 import { counter, section } from '../support.ts';
 import { runPaintingExtensionChecks } from '../../tools/check_painting_extension.ts';
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
-import { assemble } from '../../src/assemble.ts';
-import { serializeParts } from '../../src/parts.ts';
-import { newMask, newRaster, type Raster, RasterError } from '../../src/raster/index.ts';
+import { assemble, headGarmentOverlaps } from '../../src/assemble.ts';
+import { checkPartsStage } from '../../src/partscheck.ts';
+import { serializeParts, writeParts } from '../../src/parts.ts';
+import { sourceCoverReport, type SourceCoverLayer, type SourceCoverSet } from '../../src/sourcecover.ts';
+import { newMask, newRaster, writePng, type Raster, RasterError } from '../../src/raster/index.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
 import { runLimbCases } from './assemble-limbs.ts';
 import { artistControls, authorLayerControls } from './assemble-artist.ts';
@@ -43,6 +46,64 @@ export function runAssemblyConfigControls(
   dependencies: Pick<AssembleSuiteDependencies, 'codes' | 'readOr' | 'refusals' | 'runCli' | 'withoutAssemblyConfig'>,
 ): void {
   runAssemblyConfigCases(dir, say, dependencies);
+}
+
+function runSourceCoverRankControls(dir: string, say: FixtureCaseReporter): void {
+  const home = join(dir, 'input');
+  mkdirSync(join(home, 'parts'), { recursive: true });
+  const raster = newRaster(2, 1);
+  raster.data.set([80, 90, 100, 255, 80, 90, 100, 255]);
+  writePng(join(home, 'parts', 'part.png'), raster);
+  writeParts(join(home, 'parts.json'), {
+    rig_size: [2, 1], scale_rig_per_source: 1, ghost_px: {},
+    parts: [{ name: 'part', from: 'head:face', x: 0, y: 0, w: 2, h: 1, opaque_px: 2, projected_core_px: 2,
+      source_px_taken: 2, refused_drift_px: 0, merged_px: 0, seam_override_px: 0 }],
+  });
+  const layer = (run: 'full' | 'head', name: string, rank: number): SourceCoverLayer => ({
+    source: `${run}:${name}`, run, layer: name, depth_median: null, draw_order: 0, plan_rank: rank,
+    planned_parts: [], extend_parts: [], input_layer: name, prepared: false, taken_layers: [],
+  });
+  const set: SourceCoverSet = {
+    set: null, painting_sha256: '0'.repeat(64), grid: [2, 1], inputs: [], hidden_parts: [], inherited_parts: [],
+    output_assets: [{ part: 'part', image: 'part.png' }],
+    sources: [layer('head', 'face', 1), layer('head', 'neck', -1), layer('full', 'neck', 0)],
+    parts: [{ part: 'part', source: 'head:face', support_px: 2, held_under_cover_px: 0, covered_by: [
+      { source: 'full:neck', planned: true, pixels: { count: 1, spans: [[0, 0, 1]] } },
+      { source: 'head:neck', planned: false, pixels: { count: 1, spans: [[0, 1, 2]] } },
+    ] }],
+  };
+  const run = () => {
+    writeFileSync(join(home, 'source_cover.json'), JSON.stringify(sourceCoverReport([set])));
+    return checkPartsStage(home, join(dir, 'out'), () => {});
+  };
+  const good = run();
+  set.parts[0].covered_by[0].planned = false;
+  const bad = run();
+  set.parts[0].covered_by[0].planned = true;
+  set.sources.push(layer('full', 'neck', -1));
+  const duplicate = run();
+  const goodRows = [{ code: 'PARTS_UNPLANNED_SOURCE_COVER', set: null, part: 'part', source: 'head:neck', count: 1, spans: [[0, 1, 2]] }];
+  say('AS1871_SOURCE_COVER_OWNER_USES_RUN_AND_ZERO_RANK',
+    good.exit_code === 0 && JSON.stringify(good.reported) === JSON.stringify(goodRows) &&
+    bad.exit_code === 1 && bad.refusals.length === 1 && bad.refusals[0].code === 'PARTS_CHECK_REPORT' &&
+    bad.refusals[0].detail === 'source-cover owner is malformed' && JSON.stringify(bad.reported) === JSON.stringify(goodRows) &&
+    duplicate.exit_code === 1 && duplicate.refusals.length === 1 && duplicate.refusals[0].code === 'PARTS_CHECK_REPORT' &&
+    duplicate.refusals[0].detail === 'source-cover bindings are malformed' && duplicate.reported.length === 0,
+    `reported ${JSON.stringify(good.reported)}; wrong rank ${bad.refusals.map(r => r.detail)}; duplicate ${duplicate.refusals.map(r => r.detail)}`,
+    'A full-run owner at rank zero and an unplanned same-name head-run owner; a wrong planned flag and duplicate identity each refuse.');
+}
+
+function runGarmentProjectionReuseControls(say: FixtureCaseReporter): void {
+  const f = neckDraftFixture();
+  f.full.layers.push({ ...f.full.layers[0], name: 'collar', pixels: f.block(24, 8, 4, 3, f.ink) });
+  f.plan.push(['trim', 'full', 'collar'], ['shirt-again', 'full', 'topwear'], ['throat-again', 'head', 'neck']);
+  const rows = headGarmentOverlaps(f.full, f.head, f.geometry, f.plan);
+  const strip = { part: 'throat', layer: 'topwear', px: 16, box: [24, 38, 32, 40] };
+  const again = { ...strip, part: 'throat-again' };
+  const portrait = { part: 'portrait', layer: 'collar', px: 12, box: [24, 8, 28, 11] };
+  say('AS1871_GARMENT_PROJECTION_PRESERVES_PAIR_ORDER_AND_MULTIPLICITY',
+    JSON.stringify(rows) === JSON.stringify([strip, strip, portrait, again, again]),
+    JSON.stringify(rows), 'Distinct garment rasters cover two head parts; repeated plan rows retain all pairs in head-plan then garment-plan order.');
 }
 
 export function runAssembleSuite(dependencies: AssembleSuiteDependencies): number {
@@ -96,6 +157,8 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runPartVisibilityChecks(join(dir, 'part-visibility'), say);
     runSourceOverlapChecks(join(dir, 'source-overlaps'), say);
     runPartsCheckChecks(join(dir, 'parts-check'), (name, ok, detail) => say(name, ok, detail, 'issue #1161: generated input-integrity reports, explicit quality holes and deterministic bindings'));
+    runSourceCoverRankControls(join(dir, 'source-cover-ranks'), say);
+    runGarmentProjectionReuseControls(say);
     runSourceCoverChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1158: direct projection-input cover, planted memberships, empty output and alternate inheritance'));
     writeAssembleFixture(dir);
     const base = fixtureInput(dir);
