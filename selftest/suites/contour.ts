@@ -1336,4 +1336,25 @@ function runContourGrowthControls(
     `convex block at tolerance 0: ${atTol0.map(([mg, mm]) => `margin ${mg} -> ${mm === null ? 'refused' : mm.report.overshoot}`).join(', ')}; crescent at tolerance 1, margin 1: rigc's offset ${offsetFit.problems.map((p) => `${p.code}: ${p.detail}`).join('; ') || `overshoot ${offsetFit.overshoot}, no problem`}; grown ${grownCrescent === null ? `refused: ${contourCodes(contourMesh('crescent', crescent, { ...BASE, tolerance: 1, margin: 1 }))}` : `overshoot ${grownCrescent.report.overshoot}`}`,
     'a grown pixel lies within the margin of art by definition, so at tolerance 0 the overshoot is the farthest grown pixel: (1, 0) at 1, (2, 0) at 2, (2, 1) = √5 at 2.5, (3, 0) at 3; the offset pushes an acute horn\'s vertex up to 4 x the margin (rigc\'s miter clamp) and passes margin + tolerance + 1',
   );
+
+  // On the top-right corner the rows of a radius-2 disc have 3, 2 and 1 pixels after clipping.
+  const corner = pixelMask(5, 3, [[4, 0]]);
+  const expected: Array<[number, number]> = [[2, 0], [3, 0], [4, 0], [3, 1], [4, 1], [4, 2]];
+  const grown = growSilhouette(corner, 2);
+  const opposite = growSilhouette(pixelMask(5, 3, [[0, 2]]), 2);
+  const oppositeExpected = expected.map(([x, y]): [number, number] => [4 - x, 2 - y]).reverse();
+  const column = growSilhouette(pixelMask(1, 5, [[0, 4]]), 8.5);
+  const matchesCorner = (m: Mask): boolean => sameVertices(maskPixels(m), expected);
+  // Planted: bound the destination row but let its right endpoint spill into the next row.
+  const wrapped = pixelMask(5, 3, []);
+  for (const [dx, dy] of marginDisc(2)) if (dy >= 0 && dy < wrapped.height) wrapped.data[dy * wrapped.width + 4 + dx] = 1;
+  say(
+    'CE17_GROWTH_SPANS_CLIP_TO_EACH_ROW_WITHOUT_WRAPPING',
+    matchesCorner(grown.mask) && grown.grownPixels === 5 && grown.pinchFilledPixels === 0 && grown.pinchFillPasses === 0 &&
+      sameVertices(maskPixels(opposite.mask), oppositeExpected) && opposite.grownPixels === 5 && opposite.pinchFilledPixels === 0 && opposite.pinchFillPasses === 0 &&
+      column.mask.data.every((pixel) => pixel === 1) && column.grownPixels === 4 && column.pinchFilledPixels === 0 && column.pinchFillPasses === 0 &&
+      !matchesCorner(wrapped) && wrapped.data[wrapped.width] === 1 && grown.mask.data[corner.width] === 0,
+    `clipped corners: ${vertexText(maskPixels(grown.mask))} / ${vertexText(maskPixels(opposite.mask))}; single column: ${column.grownPixels} grown; planted wrap: ${vertexText(maskPixels(wrapped))}`,
+    'a radius-2 disc centred in either corner of the odd window meets its three rows in spans of lengths 3, 2 and 1; a wide disc fills the single column; omitting horizontal clipping wrongly sets the first pixel of the next row',
+  );
 }

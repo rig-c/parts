@@ -78,11 +78,23 @@ export function evenlySpaced(n: number, cap: number = BEHIND_SAMPLE_CAP): number
 }
 
 const emptyCount = (status: BehindSeamsCount['status'] = 'SKIP'): BehindSeamsCount => ({ status, boundary_cells: 0, geometric_px: 0, raw_px: 0, px: 0, box: null, max_spatial_run_cells: 0, samples: [] });
+/** Walk each horizontal or vertical run only from its first counted cell. */
 function spatialRun(mask: ReadonlySet<number>, width: number, height: number): number {
   let longest = 0;
-  for (const [length, lines, step, start] of [[width, height, 1, width], [height, width, width, 1]]) for (let l = 0; l < lines; l++) {
-    let run = 0;
-    for (let j = 0; j < length; j++) { run = mask.has(l * start + j * step) ? run + 1 : 0; longest = Math.max(longest, run); }
+  const size = width * height;
+  for (const k of mask) {
+    const x = k % width;
+    if (x === 0 || !mask.has(k - 1)) {
+      const end = k + (width - x);
+      let next = k + 1;
+      while (next < end && mask.has(next)) next++;
+      longest = Math.max(longest, next - k);
+    }
+    if (k < width || !mask.has(k - width)) {
+      let next = k + width;
+      while (next < size && mask.has(next)) next += width;
+      longest = Math.max(longest, (next - k) / width);
+    }
   }
   return longest;
 }

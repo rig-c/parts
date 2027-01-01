@@ -55,25 +55,46 @@ export function gaussianBlur(src: FloatImage, sigma: number): FloatImage {
   const ksize = gaussianKernelSize(sigma);
   const k = gaussianKernel(ksize, sigma);
   const r = (ksize - 1) / 2;
-  const { width: w, height: h, channels: ch } = src;
-  const tmp = new Float64Array(w * h * ch);
+  const { width: w, height: h, channels: ch, data } = src;
+  const stride = w * ch;
+  const tmp = new Float64Array(stride * h);
+  const out = newFloatImage(w, h, ch);
+  if (out.data.length === 0) return out;
+
+  // The padded column offsets are shared by all rows and only read at the edges.
+  const columns = new Float64Array(w + 2 * r);
+  for (let p = 0; p < columns.length; p++) columns[p] = reflect101(p - r, w) * ch;
   for (let y = 0; y < h; y++) {
+    const row = y * stride;
     for (let x = 0; x < w; x++) {
-      for (let c = 0; c < ch; c++) {
-        let s = 0;
-        for (let i = 0; i < ksize; i++) s += k[i] * src.data[(y * w + reflect101(x + i - r, w)) * ch + c];
-        tmp[(y * w + x) * ch + c] = s;
+      const pixel = row + x * ch;
+      if (x >= r && x < w - r) {
+        for (let c = 0; c < ch; c++) {
+          let s = 0;
+          let tap = pixel + c - r * ch;
+          for (let i = 0; i < ksize; i++, tap += ch) s += k[i] * data[tap];
+          tmp[pixel + c] = s;
+        }
+      } else {
+        for (let c = 0; c < ch; c++) {
+          let s = 0;
+          const base = row + c;
+          for (let i = 0; i < ksize; i++) s += k[i] * data[base + columns[x + i]];
+          tmp[pixel + c] = s;
+        }
       }
     }
   }
-  const out = newFloatImage(w, h, ch);
+
+  // Each column and channel in an output row uses the same source rows.
+  const rows = new Float64Array(ksize);
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      for (let c = 0; c < ch; c++) {
-        let s = 0;
-        for (let i = 0; i < ksize; i++) s += k[i] * tmp[(reflect101(y + i - r, h) * w + x) * ch + c];
-        out.data[(y * w + x) * ch + c] = s;
-      }
+    for (let i = 0; i < ksize; i++) rows[i] = reflect101(y + i - r, h) * stride;
+    const row = y * stride;
+    for (let p = 0; p < stride; p++) {
+      let s = 0;
+      for (let i = 0; i < ksize; i++) s += k[i] * tmp[rows[i] + p];
+      out.data[row + p] = s;
     }
   }
   return out;
