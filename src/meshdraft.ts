@@ -466,8 +466,15 @@ export function bridgesOf(rigDir: string, part: string, art: number): BridgeFigu
 export function overdrawOf(att: MeshAttachment, art: number): number {
   let twice = 0;
   for (let t = 0; t < att.triangles.length; t += 3) {
-    const [a, b, c] = [att.triangles[t], att.triangles[t + 1], att.triangles[t + 2]];
-    const [ax, ay, bx, by, cx, cy] = [att.uvs[a * 2] * att.width, att.uvs[a * 2 + 1] * att.height, att.uvs[b * 2] * att.width, att.uvs[b * 2 + 1] * att.height, att.uvs[c * 2] * att.width, att.uvs[c * 2 + 1] * att.height];
+    const a = att.triangles[t];
+    const b = att.triangles[t + 1];
+    const c = att.triangles[t + 2];
+    const ax = att.uvs[a * 2] * att.width;
+    const ay = att.uvs[a * 2 + 1] * att.height;
+    const bx = att.uvs[b * 2] * att.width;
+    const by = att.uvs[b * 2 + 1] * att.height;
+    const cx = att.uvs[c * 2] * att.width;
+    const cy = att.uvs[c * 2 + 1] * att.height;
     twice += Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
   }
   return art === 0 ? 0 : pyRound(twice / 2 / art, 4);

@@ -1,5 +1,5 @@
 import { PartsError } from '../../src/errors.ts';
-import { coreGridTransform, cropCoreGrid, isCoreGridTransform, prepareCoreGrid } from '../../src/plate.ts';
+import { coreGridTransform, cropCoreGrid, growMask, isCoreGridTransform, prepareCoreGrid } from '../../src/plate.ts';
 import { newRaster } from '../../src/raster/types.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -55,6 +55,16 @@ function runComfySuite(
 ): number {
   section('comfy: the adapter against a fake ComfyUI on 127.0.0.1');
   const { say, bad } = counter();
+  const growInput = Uint8Array.of(
+    0, 0, 0, 0, 0,
+    0, 0, 0, 0, 1,
+    255, 0, 0, 0, 0,
+    0, 0, 0, 0, 0,
+  );
+  const grown = growMask({ width: 5, height: 4, inside: growInput }, 1);
+  const growBytes = grown.inside.join('');
+  say('CY1849_GROW_MASK', growBytes === '00011000110001100000', `got ${growBytes}`,
+    'The right-edge seed fills the six pixels in its clipped square. Every other pixel stays clear, including the left-edge byte with value 255.');
   const grid = coreGridTransform(3, 5);
   const inheritedPad = Object.setPrototypeOf([, 0], [0]);
   const rejected = (run: () => unknown): boolean => {

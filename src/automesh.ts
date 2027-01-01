@@ -442,6 +442,27 @@ export function runReduction(object: string, input: MeshReductionInput): Reducti
  * result.
  */
 export function reductionKey(input: MeshReductionInput): string {
+  // A byte's decimal spelling is already its JSON number. Join each mask in
+  // one pass instead of allocating a number array and visiting every pixel
+  // again through the replacer. Floats still need JSON's non-finite handling.
+  const marker = '@rig-c/bytes';
+  const lists: string[] = [];
+  const key = JSON.stringify(input, (_k, v: unknown) => {
+    if (v instanceof Uint8Array || v instanceof Uint8ClampedArray) {
+      lists.push(`[${v.join(',')}]`);
+      return marker;
+    }
+    return v instanceof Float32Array || v instanceof Float64Array ? Array.from(v) : v;
+  });
+  if (lists.length === 0) return key;
+  const parts = key.split(JSON.stringify(marker));
+  if (parts.length === lists.length + 1) {
+    let result = parts[0];
+    for (let i = 0; i < lists.length; i++) result += lists[i] + parts[i + 1];
+    return result;
+  }
+  // A name or property also used the marker. Serialize literally so the key
+  // never depends on distinguishing a user's string from a mask by position.
   return JSON.stringify(input, (_k, v: unknown) => (v instanceof Uint8Array || v instanceof Uint8ClampedArray || v instanceof Float32Array || v instanceof Float64Array ? Array.from(v) : v));
 }
 

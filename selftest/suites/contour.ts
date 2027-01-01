@@ -455,6 +455,23 @@ export function runContourSuite(deps: ContourSuiteDependencies): number {
     'KEEP_FRACTION is a de-duplication radius, applied with >= on exact integers: a tie keeps the point, one grid unit under it drops it',
   );
 
+  // CT1849 — the rounded segment products tie on both sides of the exact keep radius.
+  const length = 1_000_000;
+  const hx = [0, 8 * length, 8 * length, 0];
+  const hy = [0, 0, 8 * length, 8 * length];
+  const rib: [number, number, number, number] = [3 * length, 2 * length, 4 * length, 2 * length + 1];
+  const x = 3 * length - 1;
+  const clearOfRib = { x, y: 4 * length, radius: 2 * length, source: 'clear' };
+  const nearRib = { x, y: 4 * length + 1, radius: 2 * length + 1, source: 'near' };
+  const keptClear = keepPoints(hx, hy, [clearOfRib], [rib]);
+  const keptNear = keepPoints(hx, hy, [nearRib], [rib]);
+  say(
+    'CT1849_THE_KEEP_RULE_RESOLVES_ROUNDED_SEGMENT_TIES_EXACTLY',
+    keptClear.length === 1 && keptClear[0] === clearOfRib && keptNear.length === 0,
+    `slanted rib: clear kept ${keptClear.length}, near kept ${keptNear.length}`,
+    'with rib direction (L, 1), each cross product is rL + 1, so cross² minus r²(L² + 1) is 2rL + 1 − r²: +1 at r = 2L and −2L at r = 2L + 1',
+  );
+
   // CT24 — the in-circle predicate is exact where doubles are not.
   const m = 30001;
   const c1 = 4194303;
