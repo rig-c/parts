@@ -17,11 +17,12 @@ import {
   CALIBRATED_SENTENCE, candidateMesh, carriedBy, DUST_MAX_PX, DUST_MAX_SHARE, dustOf, figureRules,
   type GateLine, gateVerdict, IDLE_BOUND_PX, islandsJoin, jsonValueSpan, MEASURED_SENTENCE,
   MESH_DRAFT_REPORT, MORE_TRIANGLES_FLAG, NOT_COMPARED_SENTENCE, notCompared, type PartReadings,
-  type Reading, READINGS, RELATIVE_SENTENCE, meshDraftStage, partsNamed, scratchConfig, splicedConfig,
+  type Reading, READINGS, RELATIVE_SENTENCE, meshDraftStage, overdrawOf, partsNamed, scratchConfig, splicedConfig,
   TOLERANCE_FIGURE_DIVISOR,
 } from '../../src/meshdraft.ts';
 import { FIGURE_GRID_DIVISOR } from '../../src/propose.ts';
 import { newRaster, type Raster } from '../../src/raster/index.ts';
+import type { MeshAttachment } from '../../src/rig.ts';
 import type { MeshDraftSuiteDependencies } from '../../selftest.ts';
 import { counter, section } from '../support.ts';
 
@@ -573,6 +574,21 @@ export function runMeshDraftSuite(
       noParts.status === 2 && noParts.out.includes('USAGE: mesh-draft needs --parts <value>') && unknown.status === 2 && unknown.out.includes('mesh-draft does not take "--grid"; it takes --config, --parts, --out, --requirements, --idle-keys, --page-edges, --pack-shape, --page-size, --more-triangles') && !existsSync(join(root, 'usage')),
       `${noParts.out.split('\n')[0].trim()} | ${unknown.out.split('\n')[0].trim()}`,
       'the command takes the flags its TAKES row names and no other: no spacing, tolerance or grid is an input, because every number is the figure\'s',
+    );
+
+    // MD1849 — two equal triangles of opposite winding cover a 4x2 rectangle.
+    const rectangle: MeshAttachment = {
+      type: 'mesh', image: 'rectangle', width: 8, height: 4, hull: 4, weights: [[], [], [], []],
+      uvs: [0.25, 0.25, 0.75, 0.25, 0.25, 0.75, 0.75, 0.75], triangles: [0, 1, 2, 1, 2, 3],
+    };
+    const first = overdrawOf({ ...rectangle, triangles: [0, 1, 2] }, 6);
+    const mixedWinding = overdrawOf(rectangle, 6);
+    const noArt = overdrawOf(rectangle, 0);
+    say(
+      'MD1849_OVERDRAW_COUNTS_BOTH_WINDINGS_AND_ZERO_ART',
+      first === 0.6667 && mixedWinding === 1.3333 && noArt === 0,
+      `one triangle ${first}, opposite windings ${mixedWinding}, zero art ${noArt}`,
+      'Each triangle has area 4 px squared, so one and two triangles over 6 art pixels round to 0.6667 and 1.3333. Zero art returns 0.',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

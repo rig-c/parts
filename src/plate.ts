@@ -374,6 +374,69 @@ export function occluderMask(occluder: Raster, path: string, width: number, heig
 export function growMask(mask: FigureMask, r: number): FigureMask {
   if (r === 0) return { ...mask, inside: mask.inside.slice() };
   const { width: W, height: H } = mask;
+  // The raster scan uses integer dimensions and one-based 32-bit row markers.
+  if (!Number.isSafeInteger(W) || !Number.isSafeInteger(H) || W < 0 || H < 0 || H > 0xffff_ffff) {
+    return growMaskByDistance(mask, r);
+  }
+  const out = new Uint8Array(W * H);
+  if (r === Infinity) out.fill(1);
+  if (!(r >= 0 && r < Infinity) || out.length === 0) return { width: W, height: H, inside: out };
+
+  const radius = Math.floor(r);
+  const { inside } = mask;
+  const rows = new Uint8Array(out.length);
+  // For each output pixel, read through the right edge of its window.
+  const horizontalReach = Math.min(radius, W - 1);
+  const horizontalSpan = 2 * horizontalReach;
+  for (let y = 0; y < H; y++) {
+    const start = y * W;
+    const end = start + W;
+    let last = -Infinity;
+    for (let p = start; p < start + horizontalReach; p++) {
+      if (inside[p] === 1) last = p;
+    }
+    for (let p = start + horizontalReach; p < end; p++) {
+      if (inside[p] === 1) last = p;
+      rows[p - horizontalReach] = p - last <= horizontalSpan ? 1 : 0;
+    }
+    for (let p = end - horizontalReach; p < end; p++) {
+      rows[p] = p - last <= horizontalReach ? 1 : 0;
+    }
+  }
+
+  // Read the entering row in raster order. The most recent hit in each
+  // column covers this row exactly when it still lies inside the window.
+  const reach = Math.min(radius, H - 1);
+  const lastHit = new Uint32Array(W); // One-based row, with zero denoting no hit.
+  for (let y = 0; y < reach; y++) {
+    const start = y * W;
+    for (let x = 0; x < W; x++) {
+      if (rows[start + x] === 1) lastHit[x] = y + 1;
+    }
+  }
+  let row = 0;
+  for (; row + reach < H; row++) {
+    const entering = row + reach;
+    const source = entering * W;
+    const target = row * W;
+    const cutoff = Math.max(0, row - reach);
+    for (let x = 0; x < W; x++) {
+      if (rows[source + x] === 1) lastHit[x] = entering + 1;
+      out[target + x] = lastHit[x] > cutoff ? 1 : 0;
+    }
+  }
+  for (; row < H; row++) {
+    const target = row * W;
+    const cutoff = Math.max(0, row - reach);
+    for (let x = 0; x < W; x++) {
+      out[target + x] = lastHit[x] > cutoff ? 1 : 0;
+    }
+  }
+  return { width: W, height: H, inside: out };
+}
+
+function growMaskByDistance(mask: FigureMask, r: number): FigureMask {
+  const { width: W, height: H } = mask;
   const rows = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) {
     let last = -Infinity;

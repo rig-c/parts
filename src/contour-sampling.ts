@@ -432,8 +432,13 @@ function farFromSegment(px: number, py: number, ax: number, ay: number, bx: numb
   if (along <= 0) return vx * vx + vy * vy >= r2;
   if (along >= len2) return (px - bx) * (px - bx) + (py - by) * (py - by) >= r2;
   // Inside the span: distance² = cross² / len2, compared without dividing.
-  const cross = BigInt(dx * vy - dy * vx);
-  return cross * cross >= BigInt(r2) * BigInt(len2);
+  const cross = dx * vy - dy * vx;
+  const square = cross * cross;
+  const limit = r2 * len2;
+  // Rounded products retain their exact order whenever they differ.
+  if (square !== limit && Number.isInteger(cross) && Number.isInteger(r2) && Number.isInteger(len2)) return square > limit;
+  const exactCross = BigInt(cross);
+  return exactCross * exactCross >= BigInt(r2) * BigInt(len2);
 }
 
 /** Is p strictly inside the closed ring (even–odd crossing rule, exact on grid units)? A point on an edge is not asked. */
@@ -725,7 +730,7 @@ export function capOutlineEdges(outline: ReadonlyArray<readonly [number, number]
 /**
  * The keep rule ({@link KEEP_FRACTION}) over the candidates in order, against
  * an outline in grid units. Exact: inside by the crossing rule on integers,
- * distances compared squared, in `BigInt` where a product could pass 2^53.
+ * squared distances compared exactly, with `BigInt` to resolve rounded ties.
  */
 export function keepPoints(hx: readonly number[], hy: readonly number[], candidates: readonly Candidate[], ribs: ReadonlyArray<readonly [number, number, number, number]> = []): Candidate[] {
   const kept: Candidate[] = [];

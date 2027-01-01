@@ -1325,9 +1325,19 @@ export function runAutoMeshSuite({
   // density and art-sample floor, and adds nothing to protect.influences; the bone-band form, planted, adds its bone.
   let detail53 = 'no source';
   let ok53 = false;
+  let keyBytes = false;
   if (!Array.isArray(strip19)) {
     const input = (spec: AutoSpec): MeshReductionInput => autoReductionInput({ part: 'strip', mask: STRIP_MASK, ox: 0, oy: 0, spec, source: strip19, weights: null, boneOrder: ['a', 'b', 'soft'] });
     const iNone = input(none51);
+    const alpha = new Uint8Array([9, 0, 127, 255, 9]).subarray(1, 4);
+    const mask = { width: 3, height: 1, alpha };
+    const sample = { ...iNone, art: { ...iNone.art, mask } };
+    const literal = { ...sample, art: { ...sample.art, mask: { ...mask, alpha: [0, 127, 255] } } };
+    const names = ['@rig-c/bytes', '"@rig-c/bytes"'];
+    const key = reductionKey(sample);
+    keyBytes = key === JSON.stringify(literal) && reductionKey({ ...sample, boneOrder: names }) === JSON.stringify({ ...literal, boneOrder: names });
+    alpha[2]--;
+    keyBytes &&= reductionKey(sample) !== key;
     const iDense = input(dense51);
     const iBone = input(bone51);
     const sameTargets = JSON.stringify(iDense.targets.regions) === JSON.stringify(iBone.targets.regions) && iDense.targets.regions.length === 1;
@@ -1342,6 +1352,13 @@ export function runAutoMeshSuite({
     ok53,
     detail53,
     'rig-c\'s RefinementRegion is geometry only, so the two forms hand it the same region; the region bone is guarded so an inserted vertex never loses its share (AM19), and a region with no bone has no share to guard',
+  );
+
+  say(
+    'AM65_REDUCTION_KEY_PRESERVES_MASK_BYTES_AND_LITERAL_BONE_NAMES',
+    keyBytes,
+    `mask view, marker in bone names and a one-byte change distinguished: ${keyBytes}`,
+    'issue #1849: a view contributes just its bytes in order, a bone name remains a string and changing the last pixel must miss the cache',
   );
 
   // AM54 — overlap: two density-only regions reaching the same source vertices are accepted (they decide no weight,
