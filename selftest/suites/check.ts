@@ -1449,6 +1449,25 @@ function runCheckFixtureCases(inputScope: CheckReadScope): number {
       unchanged705.reasons.inherited === 4 && unavailable705.reasons.unavailable === 4,
       JSON.stringify([unchanged705.reasons, changed705.reasons, posed705.reasons, singleton705.reasons, unavailable705.reasons]),
       'replacement/hide/front/gather changes the reference stack; posed descendants/order/third occluders change the actual draw stack; singleton/no-art and unreadable support remain conservative, never silently zero');
+    // A 5 by 3 grid with isolated changes on each edge and overlapping causes at the last pixel.
+    const before1842 = support705(Array(15).fill(1));
+    const after1842 = support705(Array(15).fill(1));
+    before1842.referenceDepth[2] = 1;
+    after1842.referenceDepth[5] = 0;
+    after1842.posed[9] = 2;
+    after1842.reference[12] = 2;
+    after1842.reference[14] = after1842.posed[14] = 2;
+    after1842.referenceDepth[9] = after1842.referenceDepth[14] = 1;
+    const mixed1842 = seamEffectSelection(before1842, after1842);
+    const blocked1842 = seamEffectSelection(before1842, { ...after1842, unavailable: { code: 'SOURCE_ATTACHMENT_MISSING', slot: 'drawing', attachment: 'missing' } });
+    say('CK1842_SEAM_EFFECT_GRID_PRESERVES_EDGE_CELLS_AND_REASON_PRIORITY',
+      isDeepStrictEqual([...mixed1842.mask], [0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1]) &&
+      isDeepStrictEqual([...mixed1842.cellReasons], [4, 4, 2, 4, 4, 2, 4, 4, 4, 1, 4, 4, 0, 4, 0]) &&
+      isDeepStrictEqual(mixed1842.reasons, { reference_changed: 2, posed_changed: 1, no_art_or_singleton: 2, unavailable: 0, inherited: 10 }) &&
+      blocked1842.mask.every(x => x === 1) && blocked1842.cellReasons.every(x => x === 3) &&
+      isDeepStrictEqual(blocked1842.reasons, { reference_changed: 0, posed_changed: 0, no_art_or_singleton: 0, unavailable: 15, inherited: 0 }),
+      JSON.stringify([mixed1842, blocked1842]),
+      'Missing support overrides all cells. Otherwise reference wins over pose, pose over shallow support, and only inherited cells leave the mask clear.');
     const composite705 = newRaster(20, 10);
     const render705 = newRaster(20, 10);
     for (let q = 0; q < 200; q++) { composite705.data[q * 4 + 3] = 255; render705.data[q * 4 + 3] = 255; }
