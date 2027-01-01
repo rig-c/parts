@@ -17,7 +17,8 @@ import {
   checkProposal, DEFAULT_GRID_RULE, lint, lintLine, PartSet, type Proposal, propose, proposeWithBasis,
   serializeProposal,
 } from '../../src/propose.ts';
-import { newRaster, type Raster } from '../../src/raster/index.ts';
+import { artDistance, trunkLineOf } from '../../src/propose-joints.ts';
+import { newMask, newRaster, type Raster } from '../../src/raster/index.ts';
 import type { ProposeSuiteDependencies } from './propose-types.ts';
 import { limbText } from './propose-fixtures.ts';
 
@@ -327,6 +328,33 @@ function runWristSnapCases(
   const snapNote = 'wrist snap: r_wrist at [84.0, 150.0] lies on no handwear part within 15 px; --wrist-snap 21 bound it to arm_a, the nearest, 21 px from its art by the larger of the x and y gaps';
   const tieWhy = 'r_wrist at [100.0, 150.0] lies on the art of no handwear part within 15 px, so it does not say which sleeve it ends; the nearest are arm_a and arm_b, each 21 px from its art by the larger of the x and y gaps, so no tolerance says which';
   const snaps = (p: Proposal): number => p.notes.filter((n) => n.startsWith('wrist snap: ')).length;
+  const invalidSnap = [Infinity, NaN, 21.5, 15].map((value) =>
+    codes(refusals(() => propose(Pe, Jm, value, undefined, undefined, true, { noBust: 'historical fixture: no bust landmarks recorded' }))),
+  );
+  say('PR1856_WRIST_SNAP_REQUIRES_A_FINITE_WHOLE_PIXEL_TOLERANCE',
+    invalidSnap.every((code) => code === 'PROPOSE_WRIST_SNAP --wrist-snap') &&
+      snaps(bound) === 1 && snaps(none) === 0,
+    `refusals: ${invalidSnap.join(' | ')}; snap notes with 21 px and null: ${snaps(bound)}, ${snaps(none)}`,
+    'the in-process proposal accepts the same declared whole-pixel tolerance as the CLI and keeps null as the no-snap choice');
+
+  const mask = newMask(3, 3);
+  const emptyDistance = artDistance(mask, [1, 1]);
+  mask.data[4] = 1;
+  const sparse = new Array<number>(2) as [number, number];
+  sparse[1] = 1;
+  const inherited = Object.setPrototypeOf(sparse.slice(), Object.assign(Object.create(Array.prototype), { 0: 1 })) as [number, number];
+  const pointRefusals = [sparse, inherited, [Infinity, 1] as const].map((point) =>
+    codes(refusals(() => artDistance(mask, point))),
+  );
+  const unrepresentable = codes(refusals(() => trunkLineOf([-1e308, 1], [1e308, 1])));
+  say('PR1856_JOINT_GEOMETRY_REFUSES_BAD_POINTS_AND_UNREPRESENTABLE_LINES',
+    pointRefusals.every((code) => code === 'PROPOSE_JOINT_POINT art distance point') &&
+      unrepresentable === 'PROPOSE_JOINT_TRUNK_LINE trunk from neck [-1e+308, 1] to hip [1e+308, 1]' &&
+      artDistance(mask, [3, 1]) === 2 && emptyDistance === Infinity &&
+      trunkLineOf([1, 1], [1, 1]) === null &&
+      JSON.stringify(trunkLineOf([1, 1], [1, 2])) === '{"u":[0,1],"v":[1,0]}',
+    `refusals: ${pointRefusals.join(' | ')} | ${unrepresentable}; empty mask distance: ${emptyDistance}`,
+    'an empty mask and coincident trunk endpoints keep their sentinels; invalid points and a line whose length overflows do not masquerade as geometry');
   say(
     'PR74_A_WRIST_OFF_EVERY_PART_BINDS_THE_NEAREST_WITHIN_WRIST_SNAP_AND_OTHERWISE_ITS_NOTE_NAMES_THE_NEAREST',
     boneAt(none.bones, 'sleeve_r') !== '[[66,84],[66,124]]->[84,150]' &&

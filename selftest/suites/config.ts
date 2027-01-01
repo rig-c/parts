@@ -20,6 +20,8 @@ import {
   CONFIG_SECTIONS, type ConfigSection, configFileReferences, loadConfig, loadConfigAndAnimations,
   loadEarlyConfig, parseConfig, parseEarlyConfig, parseProposalSections, turnMovingPartPair,
 } from '../../src/config.ts';
+import { Check } from '../../src/config-check.ts';
+import { checkFaceAnimationBand } from '../../src/config-turn.ts';
 import { PartsError } from '../../src/errors.ts';
 import { type readPartSet as originalReadPartSet } from '../../src/propose.ts';
 import { AUTHOR_LABEL_RULE } from '../../src/tags.ts';
@@ -1261,6 +1263,70 @@ function runConfigSuite(
     `pivot 0.4 -> ${show75(at85)}; 0.3 -> ${show75(front85)}; 0.400001 -> ${show75(just85)}; a bone "turn" with a turn -> ${show75(bone85)}; without one -> ${show75(noTurn85)}`,
     "issue #251: the fraction law (pivot − depth) / (pivot − nearest) has no value when the pivot is the nearest depth and points every part against the dial in front of it, so the bad pivot is refused by the rule's name, not clamped",
   );
+
+  {
+    const roles = { face: 'surface' };
+    const dense = refusals(() => parseConfig(turned84({ roles, grid: [2, 2], counter: 0 })));
+    const hole = [2];
+    hole.length = 2;
+    const sparse = refusals(() => parseConfig(turned84({ roles, grid: hole })));
+    Object.setPrototypeOf(hole, [2, 2]);
+    const inherited = refusals(() => parseConfig(turned84({ roles, grid: { face: hole } })));
+    const record = refusals(() => parseConfig(turned84({ roles: { face: 'unit', 'x-test': 'counter' } })));
+    say(
+      'CF1856_TURN_GRID_DIMENSIONS_AND_CARRIER_ROLES_MUST_BE_DECLARED',
+      dense === null && one75(sparse, 'CONFIG_FIELD_TYPE', 'config.turn.grid') &&
+        one75(inherited, 'CONFIG_FIELD_TYPE', 'config.turn.grid.face') &&
+        one75(record, 'CONFIG_TURN_SURFACE_REQUIRED', 'config.turn.roles'),
+      `dense and zero counter ${show75(dense)}; sparse ${show75(sparse)}; inherited ${show75(inherited)}; record ${show75(record)}`,
+      'only an own grid index supplies a dimension, and a project record cannot supply a surface or counter role',
+    );
+  }
+
+  {
+    const finite = refusals(() => parseConfig(turned84({ pivot: 1e308, depths: { face: 0, robe: 1e308 } })));
+    const span = refusals(() => parseConfig(turned84({ pivot: 1e308, depths: { face: -1e308 } })));
+    const fraction = refusals(() => parseConfig(turned84({ pivot: Number.MIN_VALUE, depths: { face: 0, robe: 1 } })));
+    const prototypeDepth = (pivot: number): PartsError | null => refusals(() => parseConfig({
+      ...minimalConfig(),
+      assemble: { rig_scale: 1, plan: [['__proto__', 'head', 'face']] },
+      meshes: {},
+      regions: { ['__proto__']: 'head' },
+      motion: { duration: 4, tracks: [] },
+      turn: { pivot, depths: { ['__proto__']: 0 } },
+    }));
+    const validPrototypeDepth = prototypeDepth(1);
+    const invalidPrototypeDepth = prototypeDepth(0);
+    say(
+      'CF1856_LEGACY_TURN_DEPTHS_REQUIRE_FINITE_NORMALIZATION_FOR_EACH_PART',
+      finite === null && validPrototypeDepth === null &&
+        one75(span, 'CONFIG_FIELD_TYPE', 'config.turn.pivot') &&
+        one75(fraction, 'CONFIG_FIELD_TYPE', 'config.turn.depths.robe') &&
+        one75(invalidPrototypeDepth, 'CONFIG_TURN_PIVOT_BEHIND_NEAREST', 'config.turn.pivot'),
+      `large finite ${show75(finite)}; span overflow ${show75(span)}; fraction overflow ${show75(fraction)}; prototype name ${show75(validPrototypeDepth)} / ${show75(invalidPrototypeDepth)}`,
+      'the turn law needs a representable span and fractions, and every own depth participates in selecting the nearest part',
+    );
+  }
+
+  {
+    const faceDepths = (depths: unknown): Check['problems'] => {
+      const check = new Check();
+      const animations = { file: 'motion.json', table: { turn: { tracks: [{ keys: [{ derive: { degrees: 1 } }] }] } } };
+      checkFaceAnimationBand(check, animations, false, { depths }, new Set(['face', 'hair_back']));
+      return check.problems;
+    };
+    const own = faceDepths({ face: 0, hair_back: 1 });
+    const inherited: { face: number } = Object.create({ hair_back: 1 });
+    inherited.face = 0;
+    const problems = faceDepths(inherited);
+    say(
+      'CF1856_FACE_ANIMATION_REQUIRES_OWN_DEPTHS_FOR_ATTACHED_HEAD_PARTS',
+      own.length === 0 && problems.length === 1 &&
+        problems[0].code === 'CONFIG_TURN_REQUIRED' && problems[0].object === 'config.turn.depths.hair_back',
+      `own depths ${own.length} problems; inherited depth ${problems.map((p) => `${p.code} ${p.object}`).join('; ')}`,
+      'a depth inherited by the JavaScript object never becomes a declared depth for a turn animation',
+    );
+  }
 
   // CF86 — issue #436: turn.deform overrides any entry in FACE_DEFORM_FRACTIONS; a value outside FACE_DEFORM_RANGES is
   // refused by name (CONFIG_TURN_DEFORM_RANGE), an unknown key by CONFIG_KEY_KNOWN, and a valid override loads and

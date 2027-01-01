@@ -17,6 +17,7 @@ import { type MeshAttachment, type MeshReport, rigJsonText, type RigOutput, type
 import { deltaRow } from '../../src/remesh.ts';
 import { pyRound } from '../../src/round.ts';
 import { readTag, type TagReading } from '../../src/tags.ts';
+import { buildDepth25DTurnGroup } from '../../src/turn-group.ts';
 import type { GeometryBone, RigSuiteDependencies } from '../../selftest.ts';
 import { modelBoundNames, worldDeg } from './rig-world.ts';
 
@@ -173,6 +174,120 @@ export function runTurnRiderRigCases(
   }
 }
 
+function runTurnGroupBoundaryCases(
+  say: (name: string, ok: boolean, detail: string, why: string) => void,
+): void {
+  type GroupInput = Parameters<typeof buildDepth25DTurnGroup>;
+  type SurfaceMesh = NonNullable<Depth25DTurnOptions['surfaceMeshes']>[number];
+  const pixel = newRaster(1, 1);
+  pixel.data.set([128, 128, 128, 255]);
+  const face = { name: 'face', x: 0, y: 0, w: 1, h: 1, depth: { image: 'scalar', near: 'white' as const, zScale: 8, sources: [] } };
+  const mesh: SurfaceMesh = {
+    part: 'face', slot: 'face', attachment: 'face', canvas: [1, 1],
+    weights: [[{ bone: 'source', x: 0, y: 0, weight: 1 }]],
+  };
+  const run = (
+    change: (opts: Depth25DTurnOptions, group: GroupInput[3]) => readonly GroupInput[4][number][] = () => [],
+  ) => {
+    const rig: GroupInput[0] = {
+      bones: [
+        { name: 'root', x: 0, y: 0 }, { name: 'faceshift', parent: 'root', x: 0, y: 0 },
+        { name: 'source', parent: 'root', x: 0, y: 0 }, { name: 'badge_unit', parent: 'faceshift', x: 0, y: 0 },
+        { name: 'constructor_unit', parent: 'faceshift', x: 0, y: 0 },
+        { name: 'yaw_dial', parent: 'root', x: 0, y: 0 },
+      ],
+      slots: [{ name: 'face', bone: 'source', attachment: 'face' }],
+    };
+    const motion: GroupInput[1] = { animations: {} };
+    const opts: Depth25DTurnOptions = {
+      turn: {}, parts: [face], images: new Map([['face', pixel], ['scalar', pixel]]),
+      regions: {}, stills: {},
+      boneLandmarks: new Map([['source', [0, 0]], ['badge_unit', [0, 0]], ['constructor_unit', [0, 0]]]),
+      hasAlternateFaceSet: false, surfaceMeshes: [mesh],
+    };
+    const group: GroupInput[3] = {
+      fieldPrefix: 'config.turn', roles: { face: 'surface' }, pivot: 8, counter: 0,
+      carrierBone: 'faceshift', rearCarrierBone: 'rear_shift', unitGroupName: 'turn_units',
+      useEyeLandmarksForZRef: false, checkEarBehindCheek: false,
+      axes: [{ kind: 'yaw', animName: 'turn', sliderName: 'yaw', dialBone: 'yaw_dial', maxDeg: 15 }],
+    };
+    const covers = change(opts, group);
+    const problems: GroupInput[5] = [];
+    let dials: ReturnType<typeof buildDepth25DTurnGroup> = [];
+    let thrown: string | undefined;
+    try {
+      dials = buildDepth25DTurnGroup(rig, motion, opts, group, covers, problems);
+    } catch (error) {
+      thrown = error instanceof Error ? error.name : String(error);
+    }
+    const animation = motion.animations.turn as {
+      duration: number;
+      tracks: Array<{ group?: string; keys: Array<{ derive?: { depth: Record<string, number> } }> }>;
+    } | undefined;
+    const empty = dials.length === 0 && animation === undefined && motion.groups === undefined && rig.constraints === undefined;
+    return { dials, animation, problems, empty, thrown };
+  };
+  const band = (cover: string): GroupInput[4] => [
+    { part: 'badge', index: 0, name: 'band', bone: 'source', cover, field: 'head', canvas: [1, 1] },
+  ];
+  const positive = run((opts, group) => {
+    const badge = { ...face, name: 'badge', depth: { ...face.depth, image: 'badge_scalar' } };
+    const white = newRaster(1, 1);
+    white.data.set([255, 255, 255, 255]);
+    opts.parts = [face, badge];
+    opts.images = new Map([...opts.images, ['badge', pixel], ['badge_scalar', white]]);
+    opts.surfaceMeshes = [mesh, { ...mesh, part: 'badge', slot: 'badge', attachment: 'badge', overlapOwners: new Array(1) }];
+    group.roles.badge = 'surface';
+    return band('face');
+  });
+  const first = positive.dials[0]?.deform.find(track => track.slot === 'badge')?.keys[0].vertices;
+  const coverDepth = 8 * 128 / 255;
+  const expected = pyRound((8 + coverDepth - pyRound(coverDepth, 4)) * Math.sin(Math.PI / 12), 6);
+  const built = positive.thrown === undefined && positive.problems.length === 0 && positive.animation?.duration === 1.875 &&
+    first?.length === 2 && first[0] === expected && first[1] === 0;
+  const withMesh = (weights: SurfaceMesh['weights']) => run(opts => {
+    opts.surfaceMeshes = [{ ...mesh, weights }];
+    return [];
+  });
+  const withBand = (maxDeg: number) => run((_opts, group) => {
+    group.axes = [{ ...group.axes[0], maxDeg }];
+    return [];
+  });
+  const bad: [string, ReturnType<typeof run>, string, string][] = [
+    ['MISSING_VERTEX', withMesh(new Array(1)), 'RIG_TURN_SURFACE_MESH_BINDINGS', 'vertex 0'],
+    ['MISSING_INFLUENCE', withMesh([new Array(1)]), 'RIG_TURN_SURFACE_MESH_BINDINGS', 'influence 0'],
+    ['NULL_VERTEX', withMesh(JSON.parse('[null]')), 'RIG_TURN_SURFACE_MESH_BINDINGS', 'vertex 0'],
+    ['NULL_INFLUENCE', withMesh(JSON.parse('[[null]]')), 'RIG_TURN_SURFACE_MESH_BINDINGS', 'influence 0'],
+    ['NONFINITE_BINDING', withMesh([[{ ...mesh.weights[0][0], x: NaN }]]), 'RIG_TURN_SURFACE_MESH_BINDINGS', 'influence 0'],
+    ['DUPLICATE_TARGET', run(opts => { opts.surfaceMeshes = [mesh, { ...mesh }]; return []; }), 'RIG_TURN_SURFACE_MESH_ATTACHMENT', 'turn mesh "face/face"'],
+    ['MISSING_COVER', run(() => band('absent')), 'RIG_TURN_BAND_COVER_SUPPORT', 'regions[0].cover'],
+    ['COLLAPSED_DIAL', withBand(1e-9), 'RIG_TURN_DIAL_RANGE', 'animation "turn"'],
+    ['OVERFLOW_DIAL', withBand(Number.MAX_VALUE), 'RIG_TURN_DIAL_RANGE', 'animation "turn"'],
+  ];
+  for (const [label, result, code, suffix] of bad) {
+    const diagnostic = result.problems[0];
+    say(`RG1856_TURN_GROUP_${label}`, built && result.thrown === undefined && result.empty && result.problems.length === 1 &&
+      diagnostic?.code === code && diagnostic.object.endsWith(suffix),
+    `valid offsets [${first}] and planted ${diagnostic?.code ?? result.thrown ?? 'none'} ${diagnostic?.object ?? ''}`,
+    'the synthetic dial keeps its weighted offsets and refuses malformed producer inputs before emitting motion or sliders');
+  }
+  const unitDepth = (part: string, unitDepths: Record<string, number>) => {
+    const result = run((_opts, group) => {
+      group.roles[part] = 'unit';
+      group.unitDepths = unitDepths;
+      return [];
+    });
+    return result.thrown !== undefined || result.problems.length > 0 ? undefined
+      : result.animation?.tracks.find(track => track.group === 'turn_units')?.keys[0].derive?.depth[`${part}_unit`];
+  };
+  const zero = unitDepth('badge', { badge: 0 });
+  const inherited = unitDepth('badge', Object.create({ badge: 3 }));
+  const constructor = unitDepth('constructor', {});
+  say('RG1856_TURN_GROUP_OWN_DEPTH', zero === 0 && inherited === 8 && constructor === 8,
+    `declared zero -> ${zero}, inherited depth -> ${inherited}, part "constructor" -> ${constructor}`,
+    'own depth and region lookups preserve explicit zero and use the dedicated carrier when the part has no declared region');
+}
+
 /**
  * Issue #251 at the rig stage: the turn control on the rig fixture, with a
  * physics constraint on `hem1` so the idle and a physics step both run on the
@@ -198,6 +313,7 @@ export function runTurnRigCases(
     | 'buildRig' | 'codes' | 'constraintRender' | 'POSE_BAR' | 'readJsonFile' | 'refusals' | 'temp'
   >,
 ): void {
+  runTurnGroupBoundaryCases(say);
   // Direct producer calls have no config or parts reader in front of them.
   {
     const key = { t: 0, derive: { kind: 'yaw', degrees: 1, depth: 0 } };
@@ -246,6 +362,7 @@ export function runTurnRigCases(
     ['INHERITED', { turn: Object.create(options.turn) }, 'CONFIG_FIELD_TYPE', 'config.turn'],
     ['ARRAY', { turn: [] as unknown as TurnSpec }, 'CONFIG_FIELD_TYPE', 'config.turn'],
     ['ANGLE', { turn: { ...options.turn, band: { yaw: Infinity } } }, 'CONFIG_FIELD_TYPE', 'config.turn.band.yaw'],
+    ['COLLAPSED_DIAL', { turn: { ...options.turn, band: 1e-9 } }, 'RIG_TURN_DIAL_RANGE', 'animation "turn"'],
     ['SCALE', { parts: [{ ...face, depth: { ...face.depth, zScale: NaN } }] }, 'PARTS_FIELD_PRESENT', 'parts[0].depth.zScale'],
     ['POSITION', { parts: [{ ...face, x: Infinity }] }, 'PARTS_FIELD_PRESENT', 'parts[0].x'],
     ['HOLE', { parts: sparse }, 'PARTS_FIELD_PRESENT', 'parts[1]'],

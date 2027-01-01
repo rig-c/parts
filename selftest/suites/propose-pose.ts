@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { POSES } from '../../fixtures/poses.ts';
-import { parseConfig } from '../../src/config.ts';
+import { type BoneEntry, parseConfig, type Point, type Segment } from '../../src/config.ts';
 import { type RigJoints } from '../../src/keypoints.ts';
 import {
   basisLines, checkProposal, lint, lintLine, PartSet, type Proposal, propose, serializeProposal,
@@ -62,6 +62,50 @@ function runKeypointPoseCases(
     `${wrongSt.length === 0 ? Object.keys(wantSt).map((n) => `${n} ${boneAt(st.bones, n)}`).join(', ') : `wrong: ${wrongSt.join('; ')}`}; limbs ${stSegs}; sleeve tracks ${stTracks}; ${stLint.findings.length} LINT line(s) on the joints' rule set; loads: ${codes(refusals(() => checkProposal(Ps, st)))}`,
     'issue #75: an observed joint is used as given, so every torso and arm bone sits on the hand-written joint; the hip is the point between two joints, the chest keeps its rule between the placed ends, and the eye bones and head are measurements off the parts, which no joint overrides',
   );
+
+  const lintBones: BoneEntry[] = [
+    { name: 'head', parent: 'root', at: [100, 84] },
+    { chain: 'hairback_r1_', parent: 'head', points: [[90, 60]], tip: [90, 80] },
+  ];
+  const face = Ps.headFirst('face')[0];
+  const backHair = { ...face, name: 'constructor', from: 'head:back hair' };
+  const hairImage = Ps.images.get(face.name);
+  if (hairImage === undefined) throw new Error('standing fixture has no face image');
+  const hairParts = new PartSet(
+    { ...Ps.manifest, parts: [face, backHair] },
+    new Map([[face.name, hairImage], [backHair.name, hairImage]]),
+  );
+  const mesh = { segments: ['hairback_r1_'], grid: 5, r: 4 };
+  const withoutHairMesh = lint(hairParts, { bones: lintBones, meshes: {} });
+  const withHairMesh = lint(hairParts, { bones: lintBones, meshes: { constructor: mesh } });
+  const readsHair = (result: ReturnType<typeof lint>): boolean =>
+    result.coverage.some((record) => record.read.includes("off-art on mesh 'constructor'"));
+  say('PR1856_LINT_BACK_HAIR_USES_ONLY_DECLARED_MESH_KEYS',
+    !readsHair(withoutHairMesh) && readsHair(withHairMesh) && withoutHairMesh.unknownMeshes.length === 0,
+    `mesh absent: ${readsHair(withoutHairMesh)}; mesh declared: ${readsHair(withHairMesh)}`,
+    'a part named constructor has a mesh only when the spec declares its own constructor key');
+
+  const sparsePoints = new Array<Point>(1);
+  const sparseSegments = new Array<Segment>(1);
+  const broken = [
+    { spec: { bones: [{ chain: 'bad', parent: 'root', points: sparsePoints, tip: [2, 2] } as BoneEntry], meshes: {} },
+      expected: 'PROPOSE_LINT_SLOT bones[0].points[0]' },
+    { spec: { bones: [{ name: 'hip', parent: 'root', at: [0, NaN] } as BoneEntry], meshes: {} },
+      expected: 'PROPOSE_LINT_POINT bones[0].at' },
+    { spec: { bones: [...lintBones, { name: 'hairback_r1_0', parent: 'head', at: [90, 60] } as BoneEntry], meshes: {} },
+      expected: 'PROPOSE_LINT_BONE_UNIQUE bones[2].name' },
+    { spec: { bones: lintBones, meshes: { [face.name]: JSON.parse('null') } },
+      expected: `PROPOSE_LINT_SLOT meshes[${JSON.stringify(face.name)}]` },
+    { spec: { bones: lintBones, meshes: { [face.name]: { ...mesh, segments: sparseSegments } } },
+      expected: `PROPOSE_LINT_SLOT meshes[${JSON.stringify(face.name)}].segments[0]` },
+  ];
+  const geometryRefusals = broken.map(({ spec }) => codes(refusals(() => lint(hairParts, spec))));
+  const missingMesh = lint(hairParts, { bones: lintBones, meshes: { absent: mesh } });
+  say('PR1856_LINT_REFUSES_AMBIGUOUS_BONE_AND_MESH_GEOMETRY',
+    geometryRefusals.every((code, i) => code === broken[i].expected) && readsHair(withHairMesh) &&
+      missingMesh.unknownMeshes.join() === 'absent',
+    `${geometryRefusals.join(' | ')}; missing part: ${missingMesh.unknownMeshes.join()}`,
+    'an absent mesh part is reported, while malformed coordinates, undeclared slots and a second declaration of the same expanded bone cannot produce a coverage result');
 
   // Seated: neck (100, 77), hips -> (100, 145), chest (100, 111). Arms bent: r (66,84) -> (66,124), tip at the wrist (84,124);
   // l (134,84) -> (134,124), tip (116,124). The rule (no keypoints) puts the hip at the dress's top + 0.14*50 = 117 and the
