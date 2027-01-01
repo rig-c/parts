@@ -35,7 +35,7 @@ export function takeFootprintObserver(dir: string): (input: Parameters<typeof as
   const placed = 'placed.map(part => ({ name: part.record.name, image: part.image, record: part.record }))';
   replace('    const rank = planRanks(', hook('warp', layers));
   replace('    writes.forEach((ids, i)', hook('projection', layers));
-  replace('  // Issue #255:', hook('alpha', stack));
+  replace('  const { drift, yields, yieldSelection } = measureProjectionDrift({', hook('alpha', stack));
   replace("  // Issue #953: under `visible`,", hook('prePaintingEdges', stack));
   replace('  const pushedOf: FringePushed[][]', hook('postPaintingEdges', stack));
   replace('  seamOverride(placed,', hook('preSeam', placed));
