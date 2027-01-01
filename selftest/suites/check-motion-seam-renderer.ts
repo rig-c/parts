@@ -91,11 +91,11 @@ function soRootGapAt30(): number {
 }
 
 /** RGB-only negative: white cloth over skin, with the original fixture's exact alpha and rectangles. */
-function soRootWhiteFixture(dir: string, layers: RunLayerSpec[]): { full: string; source: string; proof: Record<string, unknown> } {
+function soRootWhiteFixture(dir: string, inputLayers: RunLayerSpec[]): { full: string; source: string; proof: Record<string, unknown> } {
   const white: [number, number, number] = [255, 255, 255];
   const skin: [number, number, number] = [190, 135, 100];
   const full = join(dir, 'full-white');
-  writeRun(full, [...layers.map(layer => ({ ...layer, rects: layer.rects.map(rect => ({ ...rect, colour: skin })) })),
+  writeRun(full, [...inputLayers.map(layer => ({ ...layer, rects: layer.rects.map(rect => ({ ...rect, colour: skin })) })),
     { ...SO_ROOT_BODY, rects: SO_ROOT_BODY.rects.map(rect => ({ ...rect, colour: white })) }]);
   const original = readLayers(join(dir, 'full'));
   const layers = readLayers(full);
