@@ -5,12 +5,13 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { FRAMED_HEAD, flatPainting, writeRun } from '../../fixtures/assemble_fixture.ts';
 import { WIND_BAND_LINE, WIND_BAND_SPEC, type WindBandLine } from '../../src/check.ts';
+import { composedFrameDirectory, readComposedStill } from '../../src/check-composed-frames.ts';
 import { writeRequirements } from '../../fixtures/reqrig.ts';
 import { cropToSpineY } from '../../src/coords.ts';
 import { OPAQUE_ALPHA_ABOVE } from '../../src/layers.ts';
 import { type PartRecord, type PartsFile, type RecompositeRecord, readParts, serializeParts } from '../../src/parts.ts';
 import { crop, encodePngBytes, newRaster, type Raster, readPng } from '../../src/raster/index.ts';
-import { clothBuild, isDriveRecord, readJsonFile, runCli, writeCheckRig } from '../../selftest.ts';
+import { clothBuild, codes, isDriveRecord, readJsonFile, refusals, runCli, writeCheckRig } from '../../selftest.ts';
 import { SO_BEND, SO_FULL, soConfig } from './check-motion-seam.ts';
 
 // CK705_TINY_FIXTURE_CONSTRUCTOR_BEGIN
@@ -206,7 +207,49 @@ export function runRowReviewFixture1089(dir: string) {
     windOut, scopeOut, scopeHome: scopeHome705, clothRig: cloth.out, clothParts: cloth.parts, spec };
 }
 
+function runComposedFrameBoundaryCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  mkdirSync(dir, { recursive: true });
+  const sidecar = join(dir, 'frames.json');
+  const roster = [{ animation: 'step', dir: 'gait' }, { animation: 'turn', dir: 'pivot' }];
+  writeFileSync(sidecar, JSON.stringify({ sets: roster }));
+  const resolve = composedFrameDirectory(dir);
+  const resolved = [resolve('step'), resolve('turn')];
+  const plants = [
+    [roster[1]],
+    [...roster, { animation: 'step', dir: 'second' }],
+    [roster[0], { ...roster[1], dir: 'GAIT' }],
+    [roster[0], { ...roster[1], dir: '' }],
+  ];
+  const refusalsByRoster = plants.map(sets => {
+    writeFileSync(sidecar, JSON.stringify({ sets }));
+    return refusals(() => composedFrameDirectory(dir)('step'));
+  });
+  say('CK1861_VISUAL_COMPOSED_FRAME_ROSTER_RESOLVES_UNAMBIGUOUS_DIRECTORIES',
+    resolved[0] === join(dir, 'gait') && resolved[1] === join(dir, 'pivot') &&
+    refusalsByRoster.every(error => error?.problems.length === 1 && error.problems[0].code === 'FRAMES_SIDECAR'),
+    refusalsByRoster.map(codes).join(' | '), 'the renderer supplies the directory names; missing, duplicate, case-folded and empty references cannot choose a frame set');
+
+  const setDir = join(dir, 'still');
+  mkdirSync(setDir);
+  const viewport = { x: -0.5, y: 0, width: 1, height: 1, scale: 1, pixelWidth: 1, pixelHeight: 1 };
+  const still = (written: number) => writeFileSync(sidecar, JSON.stringify({
+    spec: 'rigc-frames/1', viewport, background: [0, 0, 0, 255],
+    sets: [{ dir: 'still', animation: 'still', fps: 10, sampled: written, written, stride: 1, duration: 0 }],
+  }));
+  const frame = join(setDir, 'f0.png');
+  writeFileSync(frame, encodePngBytes(newRaster(1, 1)));
+  still(1);
+  const valid = readComposedStill(dir);
+  rmSync(frame);
+  still(0);
+  const empty = refusals(() => readComposedStill(dir));
+  say('CK1861_VISUAL_COMPOSED_STILL_REQUIRES_A_RENDERED_FRAME',
+    valid.frames.length === 1 && valid.frames[0].index === 0 && empty?.problems.length === 1 && empty.problems[0].code === 'FRAMES_SIDECAR',
+    codes(empty), 'the one-frame twin reads at frame zero and a count-consistent empty render refuses before pixel measurement');
+}
+
 function runRowScopeCases1089(dir: string, say: ReturnType<typeof counter>['say']): void {
+  runComposedFrameBoundaryCases(join(dir, 'visual-boundaries'), say);
   const result = runRowScopeFixture1089(dir);
   const wanted = ['pair/evidence', 'pair/finding', 'part/evidence', 'part/finding', 'rig/evidence', 'rig/finding'];
   say('CK1060_CHECK_JSON_ROWS_CARRY_EVERY_SCOPE_AND_KIND', result.status === 1 && result.figures?.PASS === false && JSON.stringify(result.combinations) === JSON.stringify(wanted) && result.faults.length === 0,

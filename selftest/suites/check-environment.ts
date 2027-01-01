@@ -23,6 +23,16 @@ import { checkBuildMatchesModel, clothBuild, failLine, proposalConfig, readJsonF
 } from '../../selftest.ts';
 import { barLine } from './check-shared.ts';
 
+function refusesWindProbe(run: () => unknown, code: string): boolean {
+  try {
+    run();
+    return false;
+  } catch (err) {
+    if (err instanceof PartsError) return err.problems.length > 0 && err.problems.every(p => p.code === code);
+    throw err;
+  }
+}
+
 /**
  * Issue #538: `check --environment <file>` on the cloth fixture (fixtures/cloth.ts, the CLOTH_SETTLES fixture).
  * CK514 bar 1: a schedule stating rigc's initial world, wind [1, 0] and gravity [0, 1], reads the idle frames and
@@ -370,6 +380,70 @@ function runWindBandCases(
     max_ghost: 5,
     pairs: ['hair_back:face'],
   };
+  const finer = readWindBand(writeSpec('sub-micro-grid', { ...baseSpec, max: 2e-7, step: 1e-7 }));
+  const commaPair = writeSpec('comma-pair', { ...baseSpec, pairs: ['hair_back,skirt:face'] });
+  say(
+    'CK1861_WIND_GRID_KEEPS_DISTINCT_POINTS_AND_REFUSES_AMBIGUOUS_SEAM_ARGUMENTS',
+    JSON.stringify(finer.steps) === '[0,1e-7,2e-7]' && refusesWindProbe(() => readWindBand(commaPair), WIND_BAND_RULE),
+    `wind points [${finer.steps.join(', ')}]`,
+    'a valid sub-micro grid keeps its samples distinct; the rigc seam flag reserves commas for separating pairs',
+  );
+
+  const resolved = readWindBand(writeSpec('boundary-good', baseSpec));
+  const slots = [{ name: 'hair_back' }, { name: 'face' }];
+  const physics = { type: 'physics', name: 'tail', bone: 'hair_back', wind: 1 };
+  const windInputs = {
+    rigPath: 'rig.json',
+    motionPath: 'motion.json',
+    rig: { slots, constraints: [physics] },
+    motion: { animations: { idle: { tracks: [] } } },
+  };
+  resolveWindBand(resolved, windInputs);
+  const badRigs = [
+    { slots: [Object.create({ name: 'hair_back' }), slots[1]], constraints: [physics] },
+    { slots: [...slots, slots[0]], constraints: [physics] },
+    { slots, constraints: [{ ...physics, wind: Infinity }] },
+  ];
+  const badTracks = [
+    { physics: 'absent', property: 'wind', keys: [{ t: 0, v: 1 }] },
+    { physics: 'tail', property: 'wind', keys: new Array<unknown>(1) },
+  ];
+  const rejectedRigs = badRigs.filter(rig => refusesWindProbe(() => resolveWindBand(resolved, { ...windInputs, rig }), WIND_BAND_RULE));
+  const rejectedTracks = badTracks.filter(track => refusesWindProbe(() => resolveWindBand(resolved, {
+    ...windInputs,
+    rig: { slots, constraints: [{ ...physics, wind: 0 }] },
+    motion: { animations: { idle: { tracks: [track] } } },
+  }), WIND_BAND_RULE));
+  say(
+    'CK1861_WIND_RESOLUTION_REQUIRES_OWN_UNIQUE_SLOTS_AND_REAL_WIND_RESPONSE',
+    rejectedRigs.length === badRigs.length && rejectedTracks.length === badTracks.length,
+    `refused ${rejectedRigs.length}/${badRigs.length} rigs and ${rejectedTracks.length}/${badTracks.length} tracks`,
+    'a rig with declared slot names and finite wind resolves; inherited slots, duplicated slots and invalid wind declarations refuse by name',
+  );
+
+  const boundarySweep = join(wbDir, 'invalid-boundary-sweep');
+  let renderCalls = 0;
+  const unexpectedRender: RigcRunner = () => {
+    renderCalls++;
+    return { status: 1, out: 'unexpected render with invalid wind input' };
+  };
+  const badSweeps = [
+    { ...resolved, steps: [] },
+    { ...resolved, steps: new Array<number>(3) },
+    { ...resolved, steps: [0, Infinity] },
+    { ...resolved, max_gap: NaN },
+    { ...resolved, pairs: [...resolved.pairs, { pair: 'face|hair_back', a: 'face', b: 'hair_back' }] },
+  ];
+  const rejectedSweeps = badSweeps.filter(wb => refusesWindProbe(
+    () => measureWindBand(wb, 'candidate', boundarySweep, ['idle'], unexpectedRender), WIND_BAND_RULE,
+  ));
+  say(
+    'CK1861_WIND_INVALID_SWEEPS_REFUSE_BEFORE_TOUCHING_THE_RENDERER',
+    rejectedSweeps.length === badSweeps.length && renderCalls === 0 && !existsSync(boundarySweep) && wb?.status === 'REPORTED',
+    `refused ${rejectedSweeps.length}/${badSweeps.length}, render calls ${renderCalls}, valid sweep ${wb?.status}`,
+    'invalid schedules and repeated pairs fail before scratch output or a rigc call; the real sweep above reports its readings',
+  );
+
   const badSpecs: Array<[string, unknown, string]> = [
     ['not-json', '{not json', 'does not parse as JSON'],
     ['not-obj', '[]', `is an array; a ${WIND_BAND_SPEC} JSON object is required`],
@@ -526,6 +600,29 @@ function runClothSettlesCases(say: (name: string, ok: boolean, detail: string, w
   const atFloor: BoneTrack = { bone: 'p', setup: world(0), frames: [0, CLOTH_SETTLE_FLOOR, 2 * CLOTH_SETTLE_FLOOR].map(world), times: [0, 1, 2] };
   const one = { tip: 'p', root: 'p', links: 1, length: 0 };
   const stops = clothRow(one, steps);
+  const badTracks = [
+    { ...steps, frames: new Array<BoneWorld>(steps.frames.length) },
+    { ...steps, times: [0] },
+    { ...steps, times: steps.times.map(() => 0) },
+    { ...steps, frames: steps.frames.map((_, i) => world(i === 0 ? 0 : 1e200)) },
+  ];
+  const rejectedTracks = badTracks.filter(track => refusesWindProbe(() => clothRow(one, track), 'CHECK_GEOMETRY_FILE'));
+  say(
+    'CK1861_WIND_CLOTH_TRACK_REFUSES_UNMEASURABLE_TIP_SPEEDS',
+    rejectedTracks.length === badTracks.length && stops.settles_at === 1.5 && stops.max_rig_px_per_s === 2,
+    `refused ${rejectedTracks.length}/${badTracks.length}; valid settle ${stops.settles_at}, speed ${stops.max_rig_px_per_s}`,
+    'sparse transforms, mismatched or repeated times and overflowing tip speed are missing measurements, with a finite track as the control',
+  );
+  const testPhysics = [{ name: 'hold', bone: 'p', in: 'rig.json' as const }];
+  const properChain = clothChains({ bones: [{ name: 'p' }] }, testPhysics);
+  const selfParent = { bones: [{ name: 'p', parent: 'p' }] };
+  say(
+    'CK1861_WIND_CLOTH_CHAIN_REFUSES_A_SELF_PARENT',
+    properChain.length === 1 && properChain[0].root === 'p' &&
+      refusesWindProbe(() => clothChains(selfParent, testPhysics), 'CHECK_CLOTH_CHAIN'),
+    `valid chain count ${properChain.length}`,
+    'a physics leaf reaches its own chain root; a self-parent refuses by name instead of trapping the parent walk',
+  );
   const ends = clothRow({ ...one, length: 10 }, steps);
   const never = clothRow(one, atFloor);
   const tree = {

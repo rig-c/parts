@@ -1,7 +1,7 @@
 import {
-  BLACK_RIG, SEAM_DIR, STILL_DIR, type SeamPairRow, type SeamScope, type SeamStateBounds, blackRig,
-  canonicalDenominator, createSeamPopulation, placedFrameToRigMap, placedRigToFrameMap, resolvePlacedAlpha,
-  seamCanonicalViewport, seamPairText, seamPicture, seamReading, seamUnionViewport,
+  BLACK_RIG, SEAM_DIR, STILL_DIR, blackRig, canonicalDenominator, createSeamPopulation, placedFrameToRigMap,
+  placedRigToFrameMap, resolvePlacedAlpha, seamCanonicalViewport, seamPairText, seamPicture, seamReading,
+  seamUnionViewport,
 } from './check-pixels.ts';
 import {
   BLINK_ANIMATION, BREATH_ANIMATION, BREATH_SCRATCH, type BreathPair, NO_TIP_EXCEPTIONS, type ReadingSkip,
@@ -11,41 +11,38 @@ import {
   COMPOSED_CHARACTER_BAR_IDS, type ComposedCharacterBarOutcomes, type ComposedCharacterCheckFigures,
   stripCharacterSlotPrefixForSeam, unplaceGeometryFile,
 } from './check-character.ts';
-import type { CheckBarSkipReasons, JudgementLine, ReportedLine } from './check.ts';
+import type { CheckBarSkipReasons, JudgementLine } from './check.ts';
 import {
-  type FrameSet, type FullInputs, IDLE_MAX_PX, STILL_FPS, type StageBox, type Viewport,
-  withoutPhysics, withoutSliders,
+  type FrameSet, type FullInputs, IDLE_MAX_PX, STILL_FPS, type StageBox, withoutPhysics, withoutSliders,
 } from './check-inputs.ts';
 import {
   FOLD_LINE, FOLD_RENDER_MAX, GEOMETRY_FILE, LEVEL_LINE, LIMB_LINE, type LevelLine, type LevelReading,
-  MOTION_SEAM_LINE, type MotionBackgroundRow, type MotionSeamLine, type MotionSeamPair,
-  type MotionSeamWorldRow, PLACEMENT_BONE_NAME, SEAM_MEAN_BAR, SEAM_PX_BAR, SEAM_PX_LEVEL, SEAM_PX_LEVEL_HIGH,
-  STILL_DURATION, STRESS_LINE, STRESS_TAGS, SWEEP_LINE, type SweepJoint, type SweepLine, attachmentPoses,
-  boundBones, contourStep, enrichMotionSeamPoses, isRecord, levelLine, limbLine, motionRootDrawOrderReader,
-  motionSeamLine, readFrameSet, readGeometry, readJson, readMotionRootSetup, readMotionSeamBackground,
-  readMotionSeams, readStressSets, retainCheckRender, round3, round6, sameViewport, seamFails, seamFigures,
-  seamRigPxText, sidecarProblem, skip, stressAnimations, sweepAngles, sweepAnimationName, sweepAxis,
-  sweepCopy, sweepJoints, sweepLine, sweepUnderlay, sweepUnread,
+  MOTION_SEAM_LINE, PLACEMENT_BONE_NAME, STRESS_LINE, STRESS_TAGS, SWEEP_LINE, type SweepJoint,
+  type SweepLine, attachmentPoses, boundBones, contourStep, enrichMotionSeamPoses, isRecord, levelLine,
+  limbLine, motionRootDrawOrderReader, motionSeamLine, readFrameSet, readGeometry, readMotionRootSetup,
+  readMotionSeamBackground, readMotionSeams, readStressSets, sameViewport, skip, stressAnimations,
+  sweepAngles, sweepAnimationName, sweepAxis, sweepCopy, sweepJoints, sweepLine, sweepUnderlay, sweepUnread,
 } from './check-motion.ts';
 import { IDLE_FPS } from './motion.ts';
 import type { IdleGeometry } from './check-stretch.ts';
 import { PHYSICS_CONTRIBUTES_LINE, type PhysicsContributionLine, measurePhysicsContribution, physicsLine } from './physicscontrib.ts';
 import {
-  type PackLine, buildGateLines, packedBuildArgs, packedBuildLabel,
-  parsePackLines, rigcFailed,
+  buildGateLines, packedBuildArgs, packedBuildLabel, rigcFailed,
 } from './check-gate.ts';
 import type { PartRecord, PartsFile } from './parts.ts';
 import type { PosedAttachment } from './requirements.ts';
 import { type Problem, refuseIfAny } from './errors.ts';
 import type { Raster } from './raster/types.ts';
-import { basename, dirname, join, resolve } from 'node:path';
-import { checkRow, checkSlotParts, checkSlotRow } from './checkrow.ts';
+import { dirname, join, resolve } from 'node:path';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cropToSpineY } from './coords.ts';
 import { diagnosticSegment } from './outputpaths.ts';
 import { readPng, writePng } from './raster/png.ts';
 import { bindCharacterScope } from './check-composed-scope.ts';
 import { bindCharacterReports, type MeasureCharacter } from './check-composed-reports.ts';
+import { bindComposedMotion } from './check-composed-motion.ts';
+import { bindComposedSetup } from './check-composed-setup.ts';
+import { composedFrameDirectory, readComposedStill } from './check-composed-frames.ts';
 
 type CharacterJudgements = Pick<ReturnType<typeof import('./check-judgements.ts').bindJudgements>, 'blinkLine' | 'breathLine' | 'tipLine'>;
 type ComposedDependencies = CharacterJudgements & {
@@ -67,9 +64,20 @@ export function bindComposed({
   placedArt, seamStateBounds, sourceFigures, sourceInRig, sourceLine, stillLine, stressLine, stressPlan, tipLine,
 }: ComposedDependencies) {
   const { prefixCharacterParts, scopeCharacterRig, unplaceCharacterRig, levelFeetForCharacter } = bindCharacterScope(ROOT_BONE, levelFeet);
+  const measureMotion = bindComposedMotion({
+    FOLD_RENDER_MAX, enrichMotionSeamPoses, motionRootDrawOrderReader, motionSeamLine, readMotionRootSetup,
+    readMotionSeamBackground, readMotionSeams, stripCharacterSlotPrefixForSeam, motionSeamSelection,
+  });
+  const measureSetup = bindComposedSetup({
+    BLACK_RIG, SEAM_DIR, STILL_DIR, blackRig, canonicalDenominator, createSeamPopulation, placedFrameToRigMap,
+    placedRigToFrameMap, resolvePlacedAlpha, seamCanonicalViewport, seamPairText, seamPicture, seamReading,
+    seamUnionViewport, basePlacements, flatComposite, seamStateBounds, sourceFigures, sourceLine, BLINK_ANIMATION,
+    quoteParts, tagWords, STILL_FPS, withoutSliders, sameViewport, EYE_TAGS, blinkTracks, eyeBones, partsTagged,
+    blinkLine, sourceInRig,
+  });
 
   const measureOneComposedCharacter: MeasureCharacter = (c, ctx) => {
-    const { inp, out, mode, rigc, measured, env, reqFile, seams, seamPairsAsked, seamRequired, keepStills, meshReport, multiCharacter } = ctx;
+    const { inp, out, mode, rigc, measured, reqFile, meshReport } = ctx;
     const prefParts = prefixCharacterParts(c.parts, c.id, inp.rig);
     const [charW, charH] = prefParts.rig_size;
     const s = c.scale;
@@ -168,10 +176,9 @@ export function bindComposed({
         } else if (charStripped === null) {
           const fr = measured(['render', '--candidate', ensureScopedBuild(), '--folds', '--geometry', '--fps', String(IDLE_FPS), '--max', String(FOLD_RENDER_MAX), '--out', levelScratch]);
           if (fr.status !== 0) refuseIfAny(rigcFailed(`render --folds --geometry --fps ${IDLE_FPS} (character "${c.id}")`, fr, fr.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
-          const sets = readJson(join(levelScratch, 'frames.json'), []);
-          const listed = sets !== null && Array.isArray(sets.sets) ? sets.sets.filter(isRecord) : [];
+          const frameDirectory = composedFrameDirectory(levelScratch);
           const levelReadings = charAnimNames.map(name => {
-            const dir = join(levelScratch, String((listed.find(x => x.animation === name) as Record<string, unknown>).dir));
+            const dir = frameDirectory(name);
             return { animation: name, set: readFrameSet(dir), geometryPath: join(dir, GEOMETRY_FILE) };
           });
           level = levelLine(feet, charRig, levelReadings, IDLE_FPS, 0, levelProblems);
@@ -187,10 +194,9 @@ export function bindComposed({
             if (kb.status !== 0) refuseIfAny(rigcFailed(`build (character "${c.id}" level physics-off)`, kb, buildGateLines(kb.out)));
             const frOff = rigc(['render', '--candidate', join(keyedDir, 'build'), '--folds', '--geometry', '--fps', String(IDLE_FPS), '--max', String(FOLD_RENDER_MAX), '--out', join(keyedDir, 'render')]);
             if (frOff.status !== 0) refuseIfAny(rigcFailed(`render --folds --geometry (character "${c.id}" level physics-off)`, frOff, frOff.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
-            const sets = readJson(join(keyedDir, 'render', 'frames.json'), []);
-            const listed = sets !== null && Array.isArray(sets.sets) ? sets.sets.filter(isRecord) : [];
+            const frameDirectory = composedFrameDirectory(join(keyedDir, 'render'));
             levelReadings = keyedNames.map(name => {
-              const dir = join(keyedDir, 'render', String((listed.find(x => x.animation === name) as Record<string, unknown>).dir));
+              const dir = frameDirectory(name);
               return { animation: name, set: readFrameSet(dir), geometryPath: join(dir, GEOMETRY_FILE) };
             });
           }
@@ -371,19 +377,13 @@ export function bindComposed({
             const r = rigc(['render', '--candidate', join(sweepDir, 'build'), '--fps', String(STILL_FPS), '--max', String(maxSide), ...hide, '--out', join(sweepDir, label)]);
             if (r.status !== 0) refuseIfAny(rigcFailed(`render (${SWEEP_LINE}'s bent copy, character "${c.id}")`, r, r.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
           }
-          const named = (label: string, animation: string): FrameSet => {
-            const sidecar = join(sweepDir, label, 'frames.json');
-            const raw = readJson(sidecar, []);
-            const listed = raw !== null && Array.isArray(raw.sets) ? raw.sets.filter(isRecord) : [];
-            const hit = listed.find(x => x.animation === animation);
-            if (hit === undefined || typeof hit.dir !== 'string') return sidecarProblem(sidecar, `names no frame set for animation ${JSON.stringify(animation)}`);
-            return readFrameSet(join(sweepDir, label, hit.dir));
-          };
+          const underDirectory = composedFrameDirectory(join(sweepDir, 'under'));
+          const bareDirectory = composedFrameDirectory(join(sweepDir, 'bare'));
           joints.forEach((j, i) => {
             if (unread[i] !== null) return;
             for (const a of sweepAngles(j.range)) {
               const name = sweepAnimationName(j.part, a);
-              sets.set(name, { under: named('under', name), bare: named('bare', name) });
+              sets.set(name, { under: readComposedStill(underDirectory(name)), bare: readComposedStill(bareDirectory(name)) });
             }
           });
         }
@@ -395,311 +395,12 @@ export function bindComposed({
         sweep = sweepLine(joints, under.map(u => u.px), unread, a => sets.get(a) as { under: FrameSet; bare: FrameSet }, charStripped === null ? 0 : charStripped.physics.length, sweepProblems, stepOf, sweepSteps, s);
       }
 
-      // 6. SEAM_OVER_MOTION
-      let motionSeam: MotionSeamLine;
-      let backgroundRows: MotionBackgroundRow[] = [];
-      const motionRootProblems: Problem[] = [];
-      {
-        const fps = IDLE_FPS;
-        const prefix = `${c.id}:`;
-        // rigc render --seam splits each entry on ":", so slot names holding "<id>:" are
-        // stripped on a colon-free slot copy of this character's rig and mapped back 1-to-1.
-        const uncolon = stripCharacterSlotPrefixForSeam(charRig, charMotion, c.id);
-        let uncolonBuild: { dir: string; pack: readonly PackLine[] } | null = null;
-        const ensureUncolonBuild = (): { dir: string; pack: readonly PackLine[] } => {
-          if (uncolonBuild !== null) return uncolonBuild;
-          const root = join(scratchDir, 'seam_uncolon');
-          mkdirSync(root, { recursive: true });
-          const dir = join(root, 'build');
-          const rigFile = join(root, 'rig.json');
-          const motionFile = join(root, 'motion.json');
-          writeFileSync(rigFile, JSON.stringify({ ...uncolon.rig, images }));
-          writeFileSync(motionFile, JSON.stringify(uncolon.motion));
-          const b = rigc(['build', '--rig', rigFile, '--motion', motionFile, '--out', dir, ...packedBuildArgs(mode)]);
-          if (b.status !== 0) refuseIfAny(rigcFailed(`${packedBuildLabel(mode)} (seam copy, character "${c.id}")`, b, buildGateLines(b.out)));
-          uncolonBuild = { dir, pack: parsePackLines(buildGateLines(b.out)) };
-          return uncolonBuild;
-        };
-        const seamReqs = reqFile === null || seams === null ? [] : reqFile.requirements.flatMap(r =>
-          r.kind === 'seam' && seams.has(r.name) && r.part.startsWith(prefix) && r.neighbour.startsWith(prefix)
-            ? [{ name: r.name, part: r.part, neighbour: r.neighbour }]
-            : []);
-        const reqMotionSeams = reqFile?.motion_seams?.filter(r => r.part.startsWith(prefix) && r.neighbour.startsWith(prefix));
-        const selection = motionSeamSelection(prefParts, seamReqs, charRig, candidates => {
-          const base = ensureUncolonBuild();
-          const setupDir = join(scratchDir, 'seam_root_setup');
-          rmSync(setupDir, { recursive: true, force: true });
-          mkdirSync(setupDir, { recursive: true });
-          let candidate = base.dir;
-          if (isRecord(uncolon.motion.animations) && Object.keys(uncolon.motion.animations).length > 0) {
-            const motionFile = join(setupDir, 'motion.json');
-            const rigFile = join(setupDir, 'rig.json');
-            writeFileSync(rigFile, JSON.stringify({ ...uncolon.rig, images }));
-            writeFileSync(motionFile, JSON.stringify({ ...uncolon.motion, animations: {} }));
-            candidate = join(setupDir, 'build');
-            const compiled = rigc(['build', '--rig', rigFile, '--motion', motionFile, '--out', candidate, ...packedBuildArgs(mode)]);
-            if (compiled.status !== 0) refuseIfAny(rigcFailed(`build (body-root setup observation, character "${c.id}")`, compiled, buildGateLines(compiled.out)));
-            const checkProblems: Problem[] = [];
-            const original = readJson(join(base.dir, 'skeleton.json'), checkProblems);
-            const setup = readJson(join(candidate, 'skeleton.json'), checkProblems);
-            const changed = ['bones', 'slots', 'skins', 'ik', 'transform', 'path', 'physics'].filter(key =>
-              JSON.stringify(original?.[key]) !== JSON.stringify(setup?.[key]));
-            const pages = parsePackLines(compiled.out.split('\n')).map(page => page.page);
-            if (original === null || setup === null || !isRecord(setup.animations) || Object.keys(setup.animations).length > 0 || changed.length > 0 ||
-              JSON.stringify(pages) !== JSON.stringify(base.pack.map(page => page.page)) ||
-              pages.some(page => !existsSync(join(candidate, page)) || !readFileSync(join(base.dir, page)).equals(readFileSync(join(candidate, page))))) {
-              checkProblems.push({
-                code: 'CHECK_MOTION_SEAM_ROOT',
-                object: `character "${c.id}" stock setup observation`,
-                detail: 'requires unchanged default bones/slots/skins/constraints and atlas PNG bytes, with no animation; differing default fields: ' + changed.join(', '),
-              });
-            }
-            refuseIfAny(checkProblems);
-          }
-          const renderDir = join(setupDir, 'render');
-          const rawCandidates: MotionSeamPair[] = candidates.map(pair => ({
-            ...pair,
-            pair: `${uncolon.unprefixSlot(pair.a)}|${uncolon.unprefixSlot(pair.b)}`,
-            a: uncolon.unprefixSlot(pair.a),
-            b: uncolon.unprefixSlot(pair.b),
-          }));
-          const list = rawCandidates.map(pair => pair.a + ':' + pair.b).join(',');
-          const rendered = rigc(['render', '--candidate', candidate, '--seam', list, '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--out', renderDir]);
-          if (rendered.status !== 0) refuseIfAny(rigcFailed(`render --seam (body-root setup observation, character "${c.id}")`, rendered, rendered.out.split('\n').filter(line => line.includes('FAIL') || line.includes('rigc:'))));
-          const rawSetupRows = readMotionRootSetup(renderDir, fps, rawCandidates);
-          const rawToPref = new Map(rawCandidates.map((rc, idx) => [rc.pair, candidates[idx].pair]));
-          return rawSetupRows.map(row => ({ ...row, pair: rawToPref.get(row.pair) ?? row.pair }));
-        }, reqMotionSeams);
-        const { pairs, unmeasuredRoots } = selection;
-        const slotNames = new Set((Array.isArray(charRig.slots) ? charRig.slots : []).filter(isRecord).map(sl => String(sl.name)));
-        for (const p of pairs) {
-          const missing = [p.a, p.b].filter(n => !slotNames.has(n));
-          if (missing.length > 0) p.unread = `names ${missing.map(n => `slot "${n}"`).join(' and ')}, which rig.json does not have`;
-        }
-        const read = pairs.filter(p => p.unread === undefined);
-        if (pairs.length === 0) {
-          motionSeam = motionSeamLine([], charAnimNames, fps, [], unmeasuredRoots.length === 0
-            ? 'no neighbour pair is declared: parts.json holds no limb segment below a joint (config.limbs) and no --requirements seam names two parts'
-            : undefined, motionRootProblems, unmeasuredRoots);
-        } else if (charAnimNames.length === 0) {
-          motionSeam = motionSeamLine(pairs, [], fps, [], 'motion.json holds no animation to read the declared pairs in', motionRootProblems, unmeasuredRoots);
-        } else if (read.length === 0) {
-          motionSeam = motionSeamLine(pairs, charAnimNames, fps, [], undefined, motionRootProblems, unmeasuredRoots);
-        } else {
-          const base = ensureUncolonBuild();
-          const activeDest = join(scratchDir, 'seam_motion');
-          const rawPairs: MotionSeamPair[] = pairs.map(p => ({
-            ...p,
-            pair: `${uncolon.unprefixSlot(p.a)}|${uncolon.unprefixSlot(p.b)}`,
-            a: uncolon.unprefixSlot(p.a),
-            b: uncolon.unprefixSlot(p.b),
-          }));
-          const rawRead = rawPairs.filter(p => p.unread === undefined);
-          const list = rawRead.map(p => `${p.a}:${p.b}`).join(',');
-          const hasRoots = rawRead.some(p => p.root !== undefined);
-          const r = measured(['render', '--candidate', base.dir, '--seam', list, ...(seamRequired ? ['--seam-cells'] : []), '--fps', String(fps), '--max', String(FOLD_RENDER_MAX), '--geometry', '--out', activeDest]);
-          if (r.status !== 0) refuseIfAny(rigcFailed(`render --seam ${list} --fps ${fps} (character "${c.id}")`, r, r.out.split('\n').filter(l => l.includes('FAIL') || l.includes('rigc:'))));
-          const activeWorldRows: MotionSeamWorldRow[] = [];
-          const rawRows = readMotionSeams(activeDest, charAnimNames, fps, rawRead, {}, charStripped !== null && env === null ? activeWorldRows : undefined, hasRoots ? motionRootDrawOrderReader(activeDest) : undefined);
-          enrichMotionSeamPoses(activeDest, uncolon.rig, prefParts, rawPairs, rawRows);
-          const rawToPref = new Map(rawPairs.map((rp, idx) => [rp.pair, pairs[idx]]));
-          if (seamRequired) {
-            const uncolonSlotParts = checkSlotParts(uncolon.rig, c.parts.parts.map(p => p.name), c.parts.alternates?.map(set => set.name) ?? []);
-            const prefSlotParts = checkSlotParts(charRig, prefParts.parts.map(p => p.name), prefParts.alternates?.map(set => set.name) ?? []);
-            const rawBgRows = readMotionSeamBackground(activeDest, charAnimNames, fps, rawRead, uncolonSlotParts);
-            backgroundRows = rawBgRows.map(row => {
-              const prefPair = rawToPref.get(row.pair);
-              return {
-                ...row,
-                pair: prefPair?.pair ?? row.pair,
-                hits: row.hits.map(hit => hit.cells === undefined ? hit : {
-                  ...hit,
-                  cells: hit.cells.map(cell => {
-                    const setupTop = cell.setupTop === null ? null : `${prefix}${cell.setupTop}`;
-                    const setupUnder = cell.setupUnder === null ? null : `${prefix}${cell.setupUnder}`;
-                    return {
-                      ...checkSlotRow('seam_cells.frames[].cells', false, setupTop ?? '', prefSlotParts),
-                      x: cell.x,
-                      y: cell.y,
-                      setupTop,
-                      setupUnder,
-                      class: setupTop === null ? 'background' : prefSlotParts.has(setupTop) ? 'figure' : 'other',
-                    };
-                  }),
-                }),
-              };
-            });
-          }
-          const mappedRows = rawRows.map(row => {
-            const prefPair = rawToPref.get(row.pair);
-            if (prefPair === undefined) return row;
-            const subjects = [prefPair.a, prefPair.b];
-            return {
-              ...row,
-              pair: prefPair.pair,
-              ...(row.joint_contact === undefined
-                ? {}
-                : {
-                    joint_contact: {
-                      ...row.joint_contact,
-                      reasons: row.joint_contact.reasons.map(reason => ({
-                        ...reason,
-                        ...checkRow('SEAM_OVER_MOTION.rows[].joint_contact.reasons', 'pair', false, subjects),
-                      })),
-                    },
-                  }),
-              ...(row.cells === undefined
-                ? {}
-                : {
-                    cells: row.cells.map(cell => ({
-                      ...cell,
-                      ...checkRow('SEAM_OVER_MOTION.rows[].cells', 'pair', false, subjects),
-                    })),
-                  }),
-            };
-          });
-          motionSeam = motionSeamLine(pairs, charAnimNames, fps, mappedRows, undefined, motionRootProblems, unmeasuredRoots);
-        }
-      }
+      const { motionSeam, backgroundRows, motionRootProblems } = measureMotion(c, ctx, charRig, charMotion, charAnimNames, prefParts, charStripped, images, scratchDir);
 
-      // 7. Setup pose still: seam, BLINK_NO_HOLE, SETUP_POSE_VS_SOURCE
-      const stillDir = join(scratchDir, 'still');
-      mkdirSync(stillDir, { recursive: true });
-      const eyes = partsTagged(prefParts, EYE_TAGS);
-      const slotBone = new Map((Array.isArray(charRig.slots) ? charRig.slots : []).filter(isRecord).map(sl => [String(sl.name), String(sl.bone)]));
-      const shut = blinkTracks(charMotion, eyeBones(charRig, eyes.map(p => slotBone.get(p.name) ?? '')));
-      const animations: Record<string, unknown> = {
-        still: { duration: STILL_DURATION, loop: false, tracks: [{ bone: inp.rootBone, property: 'rotate', keys: [{ t: 0, v: [0] }, { t: STILL_DURATION, v: [0] }] }] },
-      };
-      if (eyes.length > 0 && shut.length > 0) {
-        animations[BLINK_ANIMATION] = {
-          duration: STILL_DURATION,
-          loop: false,
-          tracks: shut.filter((b, i) => shut.findIndex(a => JSON.stringify(a.target) === JSON.stringify(b.target)) === i).map(b => ({ ...b.target, property: 'scaley', keys: [{ t: 0, v: [b.closed] }, { t: STILL_DURATION, v: [b.closed] }] })),
-        };
-      }
-      const stillRig = { ...withoutSliders(charRig, animations), images };
-      writeFileSync(join(stillDir, 'rig.json'), JSON.stringify(stillRig));
-      writeFileSync(join(stillDir, 'motion.json'), JSON.stringify({ ...charMotion, animations }));
-      const sb = rigc(['build', '--rig', join(stillDir, 'rig.json'), '--motion', join(stillDir, 'motion.json'), '--out', join(stillDir, 'build'), '--profile', 'spine']);
-      if (sb.status !== 0) refuseIfAny(rigcFailed(`build (the setup-pose still, character "${c.id}")`, sb, buildGateLines(sb.out)));
-      const maxSide = Math.ceil(Math.max(1, Math.max(charStage.width, charStage.height)));
-      const sr = rigc(['render', '--candidate', join(stillDir, 'build'), '--animation', 'still', '--fps', String(STILL_FPS), '--max', String(maxSide), '--out', join(stillDir, 'render')]);
-      if (sr.status !== 0) refuseIfAny(rigcFailed(`render (the setup-pose still, character "${c.id}")`, sr, sr.out.split('\n').filter(l => l.includes('FAIL'))));
-      const stillSet = readFrameSet(join(stillDir, 'render'));
-      if (keepStills && !multiCharacter) retainCheckRender(join(stillDir, 'render'), join(out, 'setup_still_auto'));
-
-      const states: SeamStateBounds[] = [seamStateBounds(join(stillDir, 'build'), 'base')];
-      const exactSourceGrid = s === 1 && Number.isSafeInteger(ox) && Number.isSafeInteger(oy) && Number.isSafeInteger(charStage.width) && Number.isSafeInteger(charStage.height);
-      let union: Viewport;
-      let canonicalSet: FrameSet;
-      if (exactSourceGrid) {
-        union = seamUnionViewport(charStage, states);
-        const cr = rigc(['render', '--candidate', join(stillDir, 'build'), '--animation', 'still', '--fps', String(STILL_FPS), '--max', String(Math.max(union.width, union.height)), '--viewport', [union.x, union.y, union.width, union.height].join(','), '--geometry', '--out', join(stillDir, 'seam')]);
-        if (cr.status !== 0) refuseIfAny(rigcFailed(`render (the source-grid setup seam, character "${c.id}")`, cr, cr.out.split('\n').filter(l => l.includes('FAIL'))));
-        canonicalSet = readFrameSet(join(stillDir, 'seam'));
-        seamCanonicalViewport(charStage, canonicalSet.viewport, JSON.parse(readFileSync(join(stillDir, 'seam', 'frames.json'), 'utf8')) as unknown, union);
-      } else {
-        const b = states[0].bounds;
-        const minX = Math.min(charStage.x, b?.minX ?? charStage.x);
-        const minY = Math.min(charStage.y, b?.minY ?? charStage.y);
-        const maxX = Math.max(charStage.x + charStage.width, b?.maxX ?? charStage.x + charStage.width);
-        const maxY = Math.max(charStage.y + charStage.height, b?.maxY ?? charStage.y + charStage.height);
-        const left = Math.floor(minX - charStage.x);
-        const bottom = Math.floor(minY - charStage.y);
-        const right = Math.max(left + 1, Math.ceil(maxX - charStage.x));
-        const top = Math.max(bottom + 1, Math.ceil(maxY - charStage.y));
-        const uw = right - left;
-        const uh = top - bottom;
-        union = { x: charStage.x + left, y: charStage.y + bottom, width: uw, height: uh, scale: 1, pixelWidth: uw, pixelHeight: uh };
-        const cr = rigc(['render', '--candidate', join(stillDir, 'build'), '--animation', 'still', '--fps', String(STILL_FPS), '--max', String(Math.max(uw, uh)), '--viewport', [union.x, union.y, union.width, union.height].join(','), '--geometry', '--out', join(stillDir, 'seam')]);
-        if (cr.status !== 0) refuseIfAny(rigcFailed(`render (the scaled setup seam, character "${c.id}")`, cr, cr.out.split('\n').filter(l => l.includes('FAIL'))));
-        canonicalSet = readFrameSet(join(stillDir, 'seam'));
-      }
-      if (keepStills && !multiCharacter) retainCheckRender(join(stillDir, 'seam'), join(out, STILL_DIR));
-
-      const domain = {
-        viewport: canonicalSet.viewport,
-        authored: charStage,
-        numerator: prefParts.scene === undefined ? 'whole-union' as const : 'authored-scene-interior' as const,
-        states,
-      };
-      const rigSlotOrder = (Array.isArray(charRig.slots) ? charRig.slots : []).filter(isRecord).map(sl => String(sl.name));
-      const composite = flatComposite(prefParts, c.partsDir, stillSet.background, rigSlotOrder);
-      const autoMap = placedRigToFrameMap(charStage, charH, stillSet.viewport, s);
-      const autoSeam = seamFigures(composite, stillSet.frames[0].image, charStage, stillSet.viewport, stillSet.background, autoMap, prefParts.scene !== undefined);
-      const placed = resolvePlacedAlpha(basePlacements(prefParts, rigSlotOrder), c.partsDir);
-      const basePopulation = createSeamPopulation(placed, prefParts.rig_size, canonicalSet.viewport);
-      const canonicalMap = placedRigToFrameMap(charStage, charH, canonicalSet.viewport, s);
-      const seam = seamFigures(composite, canonicalSet.frames[0].image, charStage, canonicalSet.viewport, canonicalSet.background, canonicalMap, prefParts.scene !== undefined, undefined, exactSourceGrid, basePopulation.observe);
-      const seamFrameScale = round6(s * canonicalSet.viewport.scale);
-      const wholeReading = seamReading(seam, canonicalSet.viewport, s);
-      const seamScope: SeamScope = {
-        mode: 'source-grid/base',
-        domain,
-        denominator_px: exactSourceGrid ? canonicalDenominator(seam) : wholeReading.denominator_px,
-        auto_frame_raw: seamReading(autoSeam, stillSet.viewport, s),
-        whole: wholeReading,
-        population: basePopulation.finish(),
-      };
-      const baseRows = basePopulation.rows(seam);
-      seamScope.whole_pairs = baseRows.map(({ row: { picture: _picture, ...raw } }) => raw);
-      const seamMean = round3(seam.mean);
-      const charSeamFailed = seamFails(seamMean, seam.over40, seamFrameScale);
-      let seamPairs: SeamPairRow[] | null = null;
-      if (seamPairsAsked || charSeamFailed) {
-        const pairOutDir = multiCharacter ? join(out, SEAM_DIR, seg) : join(out, SEAM_DIR);
-        mkdirSync(pairOutDir, { recursive: true });
-        seamPairs = baseRows.map(({ row, pixels }) => {
-          const picture = multiCharacter ? `${SEAM_DIR}/${seg}/${basename(row.picture)}` : row.picture;
-          const mappedRow = { ...row, picture };
-          writePng(join(out, picture), seamPicture(canonicalSet.frames[0].image, mappedRow, pixels));
-          return mappedRow;
-        });
-      }
-      if (charSeamFailed) {
-        const worst = seamPairs === null || seamPairs.length === 0 ? null : seamPairs[0];
-        problems.unshift({
-          code: 'CHECK_SEAM_WITHIN_BAR',
-          object: `character "${c.id}" setup-pose render vs the flat composite of parts/ (offset [${ox}, ${oy}], scale ${s})`,
-          detail:
-            `mean |d| ${seamMean}/255 and ${seam.over40} frame px over ${SEAM_PX_LEVEL} (${seam.over80} over ${SEAM_PX_LEVEL_HIGH}) at frame scale ${seamFrameScale}, ${seamRigPxText(seam.over40, seamFrameScale)} rig px (the count / s²); mean <= ${SEAM_MEAN_BAR.toFixed(1)} and <= ${SEAM_PX_BAR} rig px over ${SEAM_PX_LEVEL} are required` +
-            (worst === null
-              ? `; no pixel is over ${SEAM_PX_LEVEL}, so the mean alone fails and there is no pair to name`
-              : `; worst of ${(seamPairs as SeamPairRow[]).length} pair(s): ${seamPairText(worst)}`),
-        });
-      }
-
-      let sourceRead: ReportedLine | null = null;
-      if (c.source !== null) {
-        writeFileSync(join(stillDir, BLACK_RIG), JSON.stringify(blackRig(stillRig)));
-        const kb = rigc(['build', '--rig', join(stillDir, BLACK_RIG), '--motion', join(stillDir, 'motion.json'), '--out', join(stillDir, 'black_build'), '--profile', 'spine']);
-        if (kb.status !== 0) refuseIfAny(rigcFailed(`build (the setup-pose still, black-tinted, character "${c.id}")`, kb, buildGateLines(kb.out)));
-        const kr = rigc(['render', '--candidate', join(stillDir, 'black_build'), '--animation', 'still', '--fps', String(STILL_FPS), '--max', String(maxSide), '--out', join(stillDir, 'black')]);
-        if (kr.status !== 0) refuseIfAny(rigcFailed(`render (the setup-pose still, black-tinted, character "${c.id}")`, kr, kr.out.split('\n').filter(l => l.includes('FAIL'))));
-        const blackSet = readFrameSet(join(stillDir, 'black'));
-        if (!sameViewport(stillSet.viewport, blackSet.viewport) || stillSet.background.join(',') !== blackSet.background.join(',')) {
-          refuseIfAny([{ code: 'CHECK_SOURCE_GRID', object: `character "${c.id}" black-tinted setup-pose still`, detail: `is on ${JSON.stringify(blackSet.viewport)} over ${JSON.stringify(blackSet.background)}; the setup-pose still is on ${JSON.stringify(stillSet.viewport)} over ${JSON.stringify(stillSet.background)}` }]);
-        }
-        const srcr = sourceInRig(c.source.painting, charW, charH);
-        const invMap = placedFrameToRigMap(charStage, charH, stillSet.viewport, s);
-        const fig = sourceFigures(stillSet.frames[0].image, blackSet.frames[0].image, stillSet.viewport, stillSet.background, origStage, srcr, invMap);
-        sourceRead = sourceLine(fig, c.source.painting, origStage, stillSet.viewport);
-      }
-
-      let blink: JudgementLine = skip(lacking);
-      if (charInputsScaled !== null && charIdle !== null) {
-        const scaledEyes = eyes.map(p => ({ ...p, x: p.x * s, y: p.y * s, w: p.w * s, h: p.h * s }));
-        const blinkSkip = readingSkip('BLINK_NO_HOLE');
-        if (scaledEyes.length === 0) blink = blinkSkip(`no part comes from a See-through ${tagWords(EYE_TAGS)} layer, so there is no eye to look behind`, 'no-eye-parts');
-        else if (shut.length === 0) blink = blinkSkip(`no idle "scaley" track on the bones of ${quoteParts(scaledEyes)} goes below its first key, so the idle has no blink`, 'no-blink-track');
-        else {
-          const br = rigc(['render', '--candidate', join(stillDir, 'build'), '--animation', BLINK_ANIMATION, '--fps', String(STILL_FPS), '--max', String(maxSide), '--out', join(stillDir, 'blink')]);
-          if (br.status !== 0) refuseIfAny(rigcFailed(`render (the setup pose with the eyes shut, "${BLINK_ANIMATION}", character "${c.id}")`, br, br.out.split('\n').filter(l => l.includes('FAIL'))));
-          blink = blinkLine(charInputsScaled, scaledEyes, shut, stillSet, readFrameSet(join(stillDir, 'blink')), charIdle, charStage.height, problems);
-          if (blink.status === 'SKIP') charSkipReasons.BLINK_NO_HOLE = 'no-reading';
-        }
-      }
+      const { seam, seamMean, seamFrameScale, seamScope, seamPairs, sourceRead, blink, seamViewport } = measureSetup(
+        c, ctx, { charStage, origStage, charW, charH }, charRig, charMotion, prefParts, charInputsScaled, images,
+        scratchDir, seg, problems, lacking, readingSkip('BLINK_NO_HOLE'),
+      );
 
       problems.push(...levelProblems, ...stressProblems, ...limbProblems, ...sweepProblems, ...motionRootProblems);
 
@@ -757,7 +458,7 @@ export function bindComposed({
           offset: [ox, oy],
           scale: s,
           figures: charFigures,
-          seamViewport: canonicalSet.viewport,
+          seamViewport,
           motionSeam,
           backgroundRows,
           physics,
