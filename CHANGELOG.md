@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.81.3 (2027-01-02)
+
+Sixty-seven changes since `2.81.2` across three areas: CPU and allocation optimizations across raster, contour, check, assembly, and replacement hot paths; modular decomposition of large production and selftest files with preserved export surfaces and reader attribution; and stricter boundary validation refusing malformed, sparse, or inherited direct inputs. Pins `@rig-c/core@3.14.1`.
+
+**Read before upgrading:**
+
+* **`@rig-c/core` moves from `3.14.0` to `3.14.1`.** Byte-identical `build` output to `3.14.0`, with runtime and core performance and boundary improvements. Tests, fixtures, CLI calls, and the `TY16` guide ledger are updated to match Core `3.14.1`'s enforced contracts (`--pack` boolean flag, mesh `rest` kind matching `PX16`, early `parseMotionSpec` / `parseRigSpec` checks, and `MESH_QUALITY_REPORT_INVALID_PROTECTION`). ([#1892](https://github.com/rig-c/parts/pull/1892))
+* **Stricter direct-input validation refuses malformed, sparse, or inherited fields that previously slipped through silently.** Affected boundaries include:
+  * `scene` (`#1784`): requires a green build gate independently of accepted bars; rejects sparse placements/builds, invalid plate data, and inherited group, slider, or deform references (`#1888`).
+  * `check` (`#1794`, `#1818`, `#1832`, `#1888`): refuses infinite idle duration, collects corrupt base/alternate PNGs alongside other input findings, and names empty successful renders.
+  * `assemble` & `build` (`#1778`, `#1802`, `#1820`, `#1888`): validate RGBA grids, own plan tuples, unsafe names (including NUL and malformed Unicode in direct plans), yield lists, occluder radii, alternate overrides, and cut unders before path resolution while preserving wrapper PNG path precedence.
+  * `propose`, `parts`, `turn-face`, `bustlandmarks`, `requirements` (`#1766`, `#1789`, `#1796`, `#1804`, `#1806`, `#1814`, `#1828`, `#1840`, `#1890`): require own manifest/schema/declaration fields, reject sparse arrays, malformed UTF-8, invalid ranges, and inherited slider keys; bone groups keying the root invalidate stage placement while slot groups remain valid.
+  * `config`, `rig`, `smoke` (`#1767`, `#1771`, `#1794`, `#1808`, `#1834`): require own schema fields and refuse malformed options and invalid direct rig declarations.
+* **In-place CPU and allocation optimizations preserve deterministic output parity.** Covers check seam audit codes (`#1846`), raster blur/contour/seam (`#1848`), bicubic taps and mask windows (`#1857`), four CPU kernels (`#1860`), component merges and span/pixel writes (`#1863`), weights/boundary scans/matte output (`#1880`), frame/coverage/garment/hair/replay (`#1881`), seven hot-path batches (`#1882`), triangulation/assembly/replacement (`#1887`), and mask columns/row-copied occluders (`#1889`).
+* **Modular decomposition with unchanged CLI and package export surfaces.** Splits `check`, `assemble`, `scene`, `build`, `propose`, `parts`, `turn-face`, `bustlandmarks`, `requirements`, `config`, `rig`, `cli`, `layers`, `mesh`, `instruments`, `remeshdelta`, `depthworkflow`, `diffdrafts`, `paintingedges`, `behindseams`, `structure`, `waistmesh`, `automotion`, `compose-seams`, and `selftest` suites into acyclic helpers (`max SCC: 22`).
+* **Docs & notice updates:** names the zlib-ng deflate carried by `@rig-c/core` in `NOTICE.md` (`#1751`) and shows both torso choices before the proposal step (`#1760`).
+* **`rig-parts --version` and `package.version` in run stamps and run records now read `2.81.3`.**
+
 ## 2.81.2 (2026-12-26)
 
 PNG and APNG file bytes no longer depend on the Bun version that runs the package. On Bun 1.4.0 to 1.4.5 every PNG and APNG keeps its bytes. On Bun 1.5.0 those files get other bytes than 2.81.1 wrote there, with the same pixels.
