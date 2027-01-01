@@ -55,5 +55,51 @@ export function runWarpSuite(): number {
     `scale 0: ${singular ?? 'accepted'}`,
     'a zero scale has no inverse; cv2 would hand back the border everywhere',
   );
+
+  // The 1/4 and 3/4 phases have reversed taps: [-27,225,67,-9]/256
+  // and [-9,67,225,-27]/256. The half phase is [-3,19,19,-3]/32.
+  // An impulse of 8192 leaves just the product of the tap numerators.
+  const impulses: FloatImage = { width: 4, height: 4, channels: 2, data: new Float32Array(32) };
+  impulses.data[0] = 8192;
+  impulses.data[(2 * 4 + 2) * 2 + 1] = 8192;
+  const phases = warpAffine(impulses, { sx: 2, sy: 1, tx: -2.5, ty: -0.5 }, 3, 5, 'bicubic').data;
+  const expected = [
+    -513, -201, -171, -675, 0, -675,
+    81, 1273, 27, 4275, 0, 4275,
+    0, 1273, 0, 4275, 0, 4275,
+    0, -201, 0, -675, 0, -675,
+    0, 0, 0, 0, 0, 0,
+  ];
+  say(
+    'WA06_BICUBIC_PHASES_PRESERVE_BORDER_TAPS_AND_CHANNELS',
+    phases.length === expected.length && expected.every((v, i) => Object.is(phases[i], v)),
+    `paired impulses at x=1.25,1.75,2.25 and y=0.5 through 4.5 give ${phases}; expected ${expected}`,
+    'quarter, three-quarter and half cubic tap products, with zero outside the image',
+  );
+
+  // The inverse y scale overflows. At y=0 the phase is NaN, so even a
+  // zero horizontal sum times its weight is NaN. From y=1 all y taps are skipped.
+  const overflow = warpAffine(src, { sx: 1, sy: Number.MIN_VALUE, tx: 5, ty: 0 }, 1, 5, 'bicubic').data;
+  say(
+    'WA07_BICUBIC_OVERFLOWED_PHASE_PROPAGATES_NAN',
+    overflow.length === 5 && Number.isNaN(overflow[0]) && overflow.subarray(1).every(v => Object.is(v, 0)),
+    `finite subnormal y scale with all horizontal taps outside gives ${overflow}; expected NaN,0,0,0,0`,
+    'an indeterminate cubic phase retains NaN weights, even when every horizontal tap is outside the image',
+  );
+
+  // The middle horizontal taps give 19 and -19 + 19 * 2^-25. Both middle
+  // vertical taps weigh 19/32, so the result after cancellation is 361 * 2^-30.
+  const cancellation: FloatImage = { width: 4, height: 4, channels: 1, data: new Float32Array(16) };
+  cancellation.data[5] = 32;
+  cancellation.data[9] = -32;
+  cancellation.data[10] = 2 ** -20;
+  const residual = warpAffine(cancellation, { sx: 1, sy: 1, tx: -1.5, ty: -1.5 }, 1, 5, 'bicubic').data[0];
+  const expectedResidual = 361 * 2 ** -30;
+  say(
+    'WA08_BICUBIC_CACHED_ROWS_RETAIN_CANCELLATION_RESIDUAL',
+    residual === expectedResidual,
+    `opposing horizontal sums leave ${residual}; expected ${expectedResidual}`,
+    'rounding the cached horizontal sums to float32 before the vertical taps would erase the residual',
+  );
   return bad();
 }

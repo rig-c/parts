@@ -116,5 +116,26 @@ export function runResizeSuite(): number {
     `a translucent pixel resized to its own size -> ${same.join(',')}`,
     'PIL hands back a copy at the same size; running the premultiply round trip anyway quantises every translucent pixel (measured: 5,224 samples of one 45x53 raster moved)',
   );
+
+  {
+    const patch = rgba(2, 2, [
+      [32, 0, 96, 7],
+      [160, 255, 16, 88],
+      [64, 255, 240, 129],
+      [240, 0, 49, 250],
+    ]);
+    // The centre of 3x3 puts half the weight on each source pixel per axis.
+    const centre = px(resize(patch, 3, 3, 'bicubic'), 1, 1).join(',');
+    // At the top-left of 4x4, each source coordinate is -1/4. Keys' four
+    // weights are [-9, 67, 225, -27] / 256. Clamping folds the first three
+    // onto source index 0, giving [283, -27] / 256 on both axes.
+    const corner = px(resize(patch, 4, 4, 'bicubic'), 0, 0).join(',');
+    say(
+      'RS08_BICUBIC_COMBINES_SIGNED_TAPS_BEFORE_ROUNDING_RGBA',
+      centre === '124,128,100,119' && corner === '16,0,88,0',
+      `centre ${centre} (rounded channel means 124,128,100,119); corner ${corner} (edge-replicated 16,0,88,0)`,
+      'the centre checks half-step rounding; the asymmetric corner exposes a lost negative tap and clips the negative green and alpha sums',
+    );
+  }
   return bad();
 }

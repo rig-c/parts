@@ -25,6 +25,39 @@ function pass(src: Uint8Array, w: number, h: number, k: number, horizontal: bool
   const anchor = Math.floor(k / 2);
   const len = horizontal ? w : h;
   const lines = horizontal ? h : w;
+  if (Number.isInteger(w) && Number.isInteger(h)) {
+    if (k === 1 && w > 0 && h > 0 && src.length === out.length) {
+      out.set(src);
+      return out;
+    }
+    const reach = k - anchor - 1;
+    const seedLength = Math.min(len, reach);
+    const incomingEnd = len - seedLength;
+    const stride = horizontal ? 1 : w;
+    const lineStride = horizontal ? w : 1;
+    const hit = max ? 1 : 0;
+    const miss = 1 - hit;
+    for (let line = 0; line < lines; line++) {
+      let write = line * lineStride;
+      let read = write;
+      // Only the newest hit can still be inside the window when older hits expire.
+      let last = -Infinity;
+      for (let q = 0; q < seedLength; q++, read += stride) {
+        if (src[read] === hit) last = q;
+      }
+      for (let p = 0; p < incomingEnd; p++, read += stride, write += stride) {
+        if (src[read] === hit) last = p + seedLength;
+        out[write] = last >= p - anchor ? hit : miss;
+      }
+      // The right edge has no more samples to admit, but hits can still expire.
+      for (let p = incomingEnd; p < len; p++, write += stride) {
+        out[write] = last >= p - anchor ? hit : miss;
+      }
+    }
+    return out;
+  }
+
+  // Mask validation accepts fractional dimensions. Preserve their scan behavior.
   for (let line = 0; line < lines; line++) {
     for (let p = 0; p < len; p++) {
       const lo = Math.max(0, p - anchor);
