@@ -122,7 +122,20 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/cli-help-compose.ts', suites: ['cli', 'depth-maps', 'tree'], why: 'Help text and usage for the CLI including depth commands' },
   { pattern: 'selftest.ts', suites: ['tree'], why: 'scanned by TY01/TY04/TY08/TY09/RT14; diff hunks in selftest.ts select the edited suite functions (or full if outside suite functions)' },
   { pattern: CASE_GROUP_PATHS.cli, suites: ['cli'], why: 'CLI suite body and case-group replay order' },
+  { pattern: 'selftest/suites/cli-arguments.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-artist.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-check-flags.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-cloth-redraft.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-cloth-splice.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-cloth.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-guide.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/cli-surface.ts', tier: 'full', suites: ['cli'], why: 'cli helper outside the registered suite entry' },
   { pattern: CASE_GROUP_PATHS.check, suites: ['check'], why: 'check suite body and case-group replay order' },
+  { pattern: 'selftest/suites/check-motion-seam-coverage.ts', tier: 'full', suites: ['check'], why: 'check helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/check-motion-seam-openings.ts', tier: 'full', suites: ['check'], why: 'check helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/check-motion-seam-renderer.ts', tier: 'full', suites: ['check'], why: 'check helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/check-motion-seam-required.ts', tier: 'full', suites: ['check'], why: 'check helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/check-motion-seam-root.ts', tier: 'full', suites: ['check'], why: 'check helper outside the registered suite entry' },
   { pattern: 'selftest/suites/raster-components.ts', suites: ['raster-components'], why: 'suite body registered as raster-components in selftest.ts' },
   { pattern: 'selftest/suites/raster-morph.ts', suites: ['raster-morph'], why: 'suite body registered as raster-morph in selftest.ts' },
   { pattern: 'selftest/suites/raster-blur.ts', suites: ['raster-blur'], why: 'suite body registered as raster-blur in selftest.ts' },
@@ -184,6 +197,14 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/scene.ts', suites: ['scene'], why: 'suite body registered as scene in selftest.ts' },
   { pattern: 'selftest/suites/contour.ts', suites: ['contour'], why: 'suite body registered as contour in selftest.ts' },
   { pattern: 'selftest/suites/contour-wiring.ts', suites: ['contour-wiring'], why: 'suite body registered as contour-wiring in selftest.ts' },
+  { pattern: 'selftest/suites/contour-wiring-build.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-bust.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-comparison.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-config.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-field.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-outline.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-rig.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/contour-wiring-weights.ts', tier: 'full', suites: ['contour-wiring'], why: 'contour-wiring helper outside the registered suite entry' },
   { pattern: 'selftest/suites/auto-mesh.ts', suites: ['auto-mesh'], why: 'suite body registered as auto-mesh in selftest.ts' },
   { pattern: 'selftest/suites/auto-motion.ts', suites: ['auto-motion'], why: 'suite body registered as auto-motion in selftest.ts' },
   { pattern: 'selftest/suites/auto-motion-amplitude.ts', tier: 'full', suites: ['auto-motion'], why: 'auto-motion helper outside the registered suite entry' },
@@ -209,6 +230,11 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/mesh-stats.ts', suites: ['mesh-stats'], why: 'suite body registered as mesh-stats in selftest.ts' },
   { pattern: 'selftest/suites/assemble-examples.ts', suites: ['assemble-examples'], why: 'suite body registered as assemble-examples in selftest.ts' },
   { pattern: 'selftest/suites/chain.ts', suites: ['chain'], why: 'suite body registered as chain in selftest.ts' },
+  { pattern: 'selftest/suites/chain-comparison.ts', tier: 'full', suites: ['chain'], why: 'chain helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/chain-motion.ts', tier: 'full', suites: ['chain'], why: 'chain helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/chain-proposal.ts', tier: 'full', suites: ['chain'], why: 'chain helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/chain-rig.ts', tier: 'full', suites: ['chain'], why: 'chain helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/chain-scenes.ts', tier: 'full', suites: ['chain'], why: 'chain helper outside the registered suite entry' },
   { pattern: 'selftest/suites/readme-loop.ts', suites: ['readme-loop'], why: 'suite body registered as readme-loop in selftest.ts' },
   { pattern: 'selftest/suites/tree.ts', suites: ['tree'], why: 'suite body registered as tree in selftest.ts' },
   { pattern: 'selftest/suites/tree-authoring.ts', tier: 'full', suites: ['tree'], why: 'tree helper outside the registered suite entry' },
@@ -218,6 +244,10 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'selftest/suites/tree-source-controls.ts', tier: 'full', suites: ['tree'], why: 'tree helper outside the registered suite entry' },
   { pattern: 'selftest/suites/tree-stability.ts', tier: 'full', suites: ['tree'], why: 'tree helper outside the registered suite entry' },
   { pattern: 'selftest/suites/run-tally.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'parent-only run-tally suite body (requires full-tier merge)' },
+  { pattern: 'selftest/suites/run-tally-cli.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'run-tally helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/run-tally-measurement.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'run-tally helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/run-tally-shards.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'run-tally helper outside the registered suite entry' },
+  { pattern: 'selftest/suites/run-tally-summary.ts', tier: 'full', suites: ['run-tally', 'tree'], why: 'run-tally helper outside the registered suite entry' },
   { pattern: 'selftest/**', tier: 'full', suites: ['ALL'], why: 'shared selftest dependencies and paths without explicit suite ownership' },
 
   // 4. src/ modules -> direct owning suite(s) + cross-stage rows approved in Phase B
@@ -1107,6 +1137,13 @@ export function buildSelftestFunctionIndex(selftestSource?: string, caseGroupSou
       const path = `selftest/suites/${key}.ts`;
       const module = ts.createSourceFile(path, readFileSync(join(ROOT, path), 'utf8'), ts.ScriptTarget.Latest, true);
       importedBySuite.set(key, rootValueImports(module));
+    }
+    // Keep root hunk ownership when a suite moves a value import into a helper.
+    for (const { pattern, suites: [owner], tier } of PATH_TO_SUITE_MAP) {
+      if (tier !== 'full' || !['cli', 'chain', 'run-tally'].includes(owner) ||
+          !pattern.startsWith(`selftest/suites/${owner}-`)) continue;
+      const helper = ts.createSourceFile(pattern, readFileSync(join(ROOT, pattern), 'utf8'), ts.ScriptTarget.Latest, true);
+      importedBySuite.set(owner, [...(importedBySuite.get(owner) ?? []), ...rootValueImports(helper)]);
     }
   }
   const sf = ts.createSourceFile('selftest.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
