@@ -78,6 +78,18 @@ function runSkeletonSuite(fixtureGeneration: () => Record<string, unknown>, refu
     'the skeleton is uploaded as the ControlNet image, and determinism is a contract',
   );
 
+  // An odd-sized canvas exercises every background pixel, including the last word.
+  const odd = renderSkeleton('stand_sides', 13, 17);
+  const upperLeft = px(odd, 0, 0).join(',');
+  const lowerRight = px(odd, 12, 16).join(',');
+  const transparent = odd.data.filter((channel, i) => i % 4 === 3 && channel !== 255).length;
+  say(
+    'SK1876_OPAQUE_BLACK_FILLS_THE_UNPAINTED_ODD_CANVAS',
+    upperLeft === '0,0,0,255' && lowerRight === '0,0,0,255' && transparent === 0,
+    `top-left ${upperLeft}; bottom-right ${lowerRight}; ${transparent} pixels with alpha below 255`,
+    'the untouched corners are opaque black, and every pixel, including those drawn over the background, has alpha 255',
+  );
+
   // SK05–SK08 — issue #198: generation.control.skeleton names a pose file beside the config, read by comfy paint's loader.
   const dir = temp('pose-file');
   try {

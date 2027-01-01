@@ -214,11 +214,13 @@ function score(crops: readonly Crop[], [width, height]: Pair): Uint8Array[] {
   for (const { layer, depth } of crops) {
     const art = layer.pixels;
     for (let y = 0; y < art.height; y++) {
+      const artRow = y * art.width;
+      const canvasRow = (y + layer.top) * width + layer.left;
       for (let x = 0; x < art.width; x++) {
-        const sample = (y * art.width + x) * 4;
+        const sample = (artRow + x) * 4;
         const alpha = art.data[sample + 3];
         if (alpha < ALPHA_FLOOR) continue;
-        const cell = (y + layer.top) * width + x + layer.left;
+        const cell = canvasRow + x;
         const level = depth.data[sample];
         // Keep exact minima because the tie relation is not transitive.
         if (level < nearest[cell]) {
@@ -235,10 +237,12 @@ function score(crops: readonly Crop[], [width, height]: Pair): Uint8Array[] {
     const art = layer.pixels;
     const mask = new Uint8Array(art.width * art.height);
     for (let y = 0; y < art.height; y++) {
+      const artRow = y * art.width;
+      const canvasRow = (y + layer.top) * width + layer.left;
       for (let x = 0; x < art.width; x++) {
-        const pixel = y * art.width + x;
+        const pixel = artRow + x;
         if (art.data[pixel * 4 + 3] < ALPHA_FLOOR) continue;
-        const cell = (y + layer.top) * width + x + layer.left;
+        const cell = canvasRow + x;
         if (compareVisibilityDepth(nearest[cell], second[cell]) === 0) mask[pixel] = VISIBILITY_STATE.depthTie;
         else if (topAlpha[cell] < 255) mask[pixel] = VISIBILITY_STATE.partialTop;
         else mask[pixel] = depth.data[pixel * 4] === nearest[cell] ? VISIBILITY_STATE.visible : VISIBILITY_STATE.occluded;

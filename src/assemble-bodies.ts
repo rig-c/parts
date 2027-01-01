@@ -30,18 +30,21 @@ export function cropClippedLines(plan: readonly PlanEntry[], extend: readonly Ex
     const legacy = belowCrop(part, extra, frame.headBottom);
     const counts: Record<CropEdge, number> = { left: 0, right: 0, top: 0, bottom: 0 };
     let total = 0, legacyPx = 0;
-    for (let y = 0; y < extra.height; y++) for (let x = 0; x < extra.width; x++) {
-      const p = y * extra.width + x;
-      if (extra.data[p * 4 + 3] < 128 || covered[p] === 1) continue;
-      const edges: CropEdge[] = [];
-      if (x + 0.5 < box[0]) edges.push('left');
-      if (x + 0.5 >= box[2]) edges.push('right');
-      if (y + 0.5 < box[1]) edges.push('top');
-      if (y + 0.5 >= box[3]) edges.push('bottom');
-      if (edges.length === 0) continue;
-      total++;
-      for (const edge of edges) counts[edge]++;
-      if (legacy.data[p] === 1) legacyPx++;
+    for (let y = 0; y < extra.height; y++) {
+      const top = y + 0.5 < box[1], bottom = y + 0.5 >= box[3];
+      const row = y * extra.width;
+      for (let x = 0; x < extra.width; x++) {
+        const p = row + x;
+        if (extra.data[p * 4 + 3] < 128 || covered[p] === 1) continue;
+        const left = x + 0.5 < box[0], right = x + 0.5 >= box[2];
+        if (!left && !right && !top && !bottom) continue;
+        total++;
+        if (left) counts.left++;
+        if (right) counts.right++;
+        if (top) counts.top++;
+        if (bottom) counts.bottom++;
+        if (legacy.data[p] === 1) legacyPx++;
+      }
     }
     if (total > 0) lines.push(`  ${CROP_CLIPPED_LINE}: part "${name}" (full:${tag}) has ${total} uncovered px at alpha >= 128 outside the head crop; edges ${Object.entries(counts).filter(([, n]) => n > 0).map(([e, n]) => `${e} ${n}`).join(', ')}; legacy extend_below_crop selects ${legacyPx}/${total} (bottom seeded components only; side/top require explicit edges)`);
   }

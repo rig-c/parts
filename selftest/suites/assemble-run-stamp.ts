@@ -20,8 +20,9 @@ import { writeArtistFixture } from '../../fixtures/artist.ts';
 import { assemble, FIGURE_MASK_FILE } from '../../src/assemble.ts';
 import { exportLayers, readPsdLayers } from '../../src/layers.ts';
 import { readParts, serializeParts } from '../../src/parts.ts';
-import { encodePngBytes, readPng } from '../../src/raster/index.ts';
+import { encodePngBytes, newRaster, readPng } from '../../src/raster/index.ts';
 import { rigJsonText } from '../../src/rig.ts';
+import { writeVisibilityRecord } from '../../src/visibility.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
 
 function readWrapperPngStamp(out: string): RunStamp | null {
@@ -107,15 +108,43 @@ function runStampBoundaryChecks(dir: string, say: FixtureCaseReporter): void {
     'Replay keeps flag-table order, path rebasing and repeated values. A hole is refused and a prototype handler does not rewrite a value.');
 }
 
+function runVisibilityTieControl(dir: string, say: FixtureCaseReporter): void {
+  const parts = join(dir, 'parts');
+  mkdirSync(parts, { recursive: true });
+  const inputs = [
+    { name: 'back hair', left: 1, levels: [255, 12, 12, 0, 0, 3], alphas: [255, 128, 128, 127, 255, 254] },
+    { name: 'face', left: 2, levels: [11, 11, 255, 0, 4], alphas: [255, 255, 255, 128, 255] },
+    { name: 'topwear', left: 2, levels: [10, 9, 253, 255, 8], alphas: [128, 255, 128, 255, 127] },
+  ];
+  const layers = inputs.map(({ name, left, levels, alphas }, i) => {
+    const art = newRaster(levels.length, 1), depth = newRaster(levels.length, 1);
+    for (const [x, level] of levels.entries()) {
+      art.data.set([40, 50, 60, alphas[x]], x * 4);
+      depth.data.set([level, level, level, 255], x * 4);
+    }
+    writePng(join(parts, name + '.png'), art);
+    writePng(join(parts, name + '_depth.png'), depth);
+    return { name, left, top: 1, right: left + levels.length, bottom: 2, depth_median: i,
+      filename: `art-${i}.png`, depth_filename: `depth-${i}.png` };
+  });
+  writeFileSync(join(dir, 'layers.json'), JSON.stringify({ width: 7, height: 2, layers }));
+  const manifest = writeVisibilityRecord(dir, { prompt_id: 'tie-fixture', input_sha256: 'a'.repeat(64), graph_sha256: 'b'.repeat(64) });
+  const masks = manifest.layers.map(({ record }) => [...readFileSync(join(dir, record.path))]);
+  const expected = [[1, 4, 2, 0, 4, 4], [4, 2, 3, 4, 4], [4, 1, 3, 4, 0]];
+  say('AS1876B_VISIBILITY_TIES_FOLLOW_THE_FINAL_NEAREST_DEPTH',
+    isDeepStrictEqual(masks, expected), JSON.stringify(masks),
+    'Offset crops cover a lone maximum-depth sample, tie chains, stale tie and partial flags, the alpha floor, and equal-depth ties.');
+}
+
 export function runWrapperPngStampChecks(
   dir: string,
   say: FixtureCaseReporter,
   { ROOT, failLine, failLines, filesUnder, runCli }: Pick<AssembleSuiteDependencies, 'ROOT' | 'failLine' | 'failLines' | 'filesUnder' | 'runCli'>,
 ): void {
   runStampBoundaryChecks(dir, say);
+  runVisibilityTieControl(join(dir, 'visibility-ties'), say);
   type WrapperPngRow = NonNullable<RunStamp['wrapper_pngs']>[number];
   const { renameSync } = require('node:fs') as typeof import('node:fs');
-  const { writeVisibilityRecord } = require('../../src/visibility.ts') as typeof import('../../src/visibility.ts');
   const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
   const full = join(dir, 'full');
   const head = join(dir, 'head');

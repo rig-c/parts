@@ -22,6 +22,7 @@ import { counter, section } from '../support.ts';
 import { runPaintingExtensionChecks } from '../../tools/check_painting_extension.ts';
 import { EXPECTED_PARTS, writeAssembleFixture } from '../../fixtures/assemble_fixture.ts';
 import { assemble, paintedFigure, pixelOwners } from '../../src/assemble.ts';
+import { cropClippedLines } from '../../src/assemble-bodies.ts';
 import { serializeParts } from '../../src/parts.ts';
 import { newMask, newRaster, type Raster, RasterError } from '../../src/raster/index.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
@@ -199,6 +200,20 @@ function runPaintingEdgeBoundaryControls(say: FixtureCaseReporter): void {
     'Transparent back layers leave readings unchanged when the front index passes the signed 16-bit range.');
 }
 
+function runCropUnionControl(say: FixtureCaseReporter): void {
+  const full = newRaster(4, 4), head = newRaster(4, 4);
+  for (let p = 0; p < 16; p++) full.data[p * 4 + 3] = 128;
+  full.data[7] = 127;
+  head.data[15 * 4 + 3] = 129;
+  const lines = cropClippedLines([['hair', 'head', 'back hair']], [], run => run === 'head' ? head : full, {
+    W: 4, H: 4, S: 1, fullPad: 0, fullPadTop: 0, fullK: 1, headK: 1, headBottom: 2, headBox: [1.5, 1.5, 2.5, 2.5],
+  });
+  const expected = '  ASSEMBLE_CROP_CLIPPED: part "hair" (full:back hair) has 13 uncovered px at alpha >= 128 outside the head crop; edges left 4, right 7, top 3, bottom 7; legacy extend_below_crop selects 0/13 (bottom seeded components only; side/top require explicit edges)';
+  say('AS1876A_CROP_CORNERS_COUNT_ON_BOTH_EDGES_AND_ONCE_IN_THE_UNION',
+    lines.length === 1 && lines[0] === expected, lines.join('\n'),
+    'A half-open crop on pixel centres excludes one interior pixel, one covered corner, and one below-threshold top pixel.');
+}
+
 export function runAssembleSuite(dependencies: AssembleSuiteDependencies): number {
   const { fixtureInput, temp } = dependencies;
   // Keep static case discovery in its original order.
@@ -276,6 +291,7 @@ export function runAssembleSuite(dependencies: AssembleSuiteDependencies): numbe
     runPaintingEdgeChecks((name, ok, detail) => say(name, ok, detail, 'issue #953: under visible, a part edge takes the painting\'s line and coverage; every skip reason planted next to a positive strip'));
     runGroundUnitChecks((name, ok, detail) => say(name, ok, detail, 'issue #996: the ring share and its cut-off, and the busy-ground rules on a strip next to the plain mutant that takes the ground'));
     runCropEdgeChecks(dir, (name, ok, detail) => say(name, ok, detail, 'issue #1075: generated two-run crop, exact integer samples, independent outside counts'));
+    runCropUnionControl(say);
     runPartVisibilityChecks(join(dir, 'part-visibility'), say);
     runSourceOverlapChecks(join(dir, 'source-overlaps'), say);
     runPartsCheckChecks(join(dir, 'parts-check'), (name, ok, detail) => say(name, ok, detail, 'issue #1161: generated input-integrity reports, explicit quality holes and deterministic bindings'));

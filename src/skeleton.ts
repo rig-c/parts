@@ -130,6 +130,9 @@ export function scaledPoints(name: SkeletonName, w: number, h: number): PosePoin
 
 const f32 = Math.fround;
 
+// Interpret the RGBA bytes in the same native byte order as the fill view.
+const OPAQUE_BLACK = new Uint32Array(Uint8Array.of(0, 0, 0, 255).buffer)[0];
+
 /** CPython's `math.radians` / `math.degrees`: one multiplication by a precomputed constant, which is not `x * 180 / pi`. */
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -384,7 +387,7 @@ export function ellipsePoly(cx: number, cy: number, ax: number, ay: number, angl
  */
 export function renderSkeleton(pose: SkeletonName | PosePoints, w: number, h: number, stickHalfWidth: number = 4 * stickScale(Math.max(w, h))): Raster {
   const r = newRaster(w, h);
-  for (let i = 3; i < r.data.length; i += 4) r.data[i] = 255;
+  new Uint32Array(r.data.buffer).fill(OPAQUE_BLACK);
   const pts = typeof pose === 'string' ? scaledPoints(pose, w, h) : pose;
   const kp = KEYPOINT_NAMES.map((k) => pts[k]);
   const sw = stickHalfWidth;
