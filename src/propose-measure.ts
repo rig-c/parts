@@ -151,10 +151,6 @@ export function union(a: Mask, b: Mask): Mask {
 }
 
 // ---------------------------------------------------------------------------
-// the proposer
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // the torso, read off the figure
 // ---------------------------------------------------------------------------
 
@@ -234,19 +230,23 @@ export function figureExtent(P: PartSet): { top: number; bot: number } {
   return { top: ys[0], bot: ys[ys.length - 1] };
 }
 
-/** Per row, the leftmost and rightmost torso pixel (-1 on an empty row). */
+/** Merge each torso part's first and last set pixels per row (-1 on an empty row). */
 export function torsoRows(P: PartSet): { lo: Int32Array; hi: Int32Array } {
   const lo = new Int32Array(P.H).fill(-1);
   const hi = new Int32Array(P.H).fill(-1);
   for (const p of P.layered()) {
     if (!(TORSO_TAGS as readonly string[]).includes(splitFrom(p.from)[1])) continue;
-    const m = P.alpha(p);
+    const { data } = P.alpha(p);
+    const end = p.x + p.w;
     for (let y = p.y; y < p.y + p.h; y++) {
-      for (let x = p.x; x < p.x + p.w; x++) {
-        if (!m.data[y * P.W + x]) continue;
-        if (lo[y] < 0 || x < lo[y]) lo[y] = x;
-        if (x > hi[y]) hi[y] = x;
-      }
+      const row = y * P.W;
+      let first = p.x;
+      while (first < end && !data[row + first]) first++;
+      if (first >= end) continue;
+      let last = end - 1;
+      while (last > first && !data[row + last]) last--;
+      if (lo[y] < 0 || first < lo[y]) lo[y] = first;
+      if (last > hi[y]) hi[y] = last;
     }
   }
   return { lo, hi };

@@ -17,6 +17,7 @@ import {
   type ReplayRow,
   rolesProblem,
   selectionSchedule,
+  untestedIntervals,
 } from '../../src/autoreplay.ts';
 import { PartsError, type Problem, problemLine } from '../../src/errors.ts';
 import { rigImages, rigParts } from '../../fixtures/rig.ts';
@@ -467,5 +468,26 @@ export function runAutoSelectionCases(
       readFileSync(join(bis.out, 'mesh_report.json'), 'utf8') !== readFileSync(join(mul.out, 'mesh_report.json'), 'utf8'),
     `bisection row keys ${bRow === undefined ? 'none' : Object.keys(bRow).join(',')}; probe keys ${[...new Set(bProbeKeys)].join(' | ')}; the policy's report differs: ${bis !== null && mul !== null && existsSync(join(bis.out, 'mesh_report.json')) && existsSync(join(mul.out, 'mesh_report.json')) && readFileSync(join(bis.out, 'mesh_report.json'), 'utf8') !== readFileSync(join(mul.out, 'mesh_report.json'), 'utf8')}`,
     'issue #148 work item 5: keep existing behaviour and bytes when the policy is not selected — the byte comparison against main is the PR\'s; here the shape of the bisection\'s row is held',
+  );
+
+  // MO1867: the step numbers cross uint32, while the relative gaps fit.
+  const lo1867 = 2 ** 32 - 64;
+  const hi1867 = lo1867 + 129;
+  const tested1867 = new Set([lo1867 + 128, lo1867 + 65, lo1867 + 1, lo1867 + 64]);
+  const noisy1867 = new Set([...tested1867, lo1867, hi1867, lo1867 - 1, hi1867 + 1, lo1867 + 16.5, NaN, Infinity]);
+  const more1867 = new Set([...noisy1867, lo1867 + 2]);
+  const clean1867 = JSON.stringify(untestedIntervals(lo1867, hi1867, tested1867));
+  const gaps1867 = JSON.stringify(untestedIntervals(lo1867, hi1867, noisy1867));
+  const shifted1867 = JSON.stringify(untestedIntervals(lo1867, hi1867, more1867));
+  const lowProbe1867 = nextIntervalProbe(lo1867, hi1867, noisy1867);
+  const highProbe1867 = nextIntervalProbe(lo1867, hi1867, more1867);
+  say(
+    'MO1867_SPARSE_REPLAY_GAPS_KEEP_WIDE_STEP_NUMBERS_AND_IGNORE_NON_STEPS',
+    clean1867 === JSON.stringify([[lo1867 + 2, lo1867 + 63], [lo1867 + 66, lo1867 + 127]]) &&
+      gaps1867 === clean1867 &&
+      shifted1867 === JSON.stringify([[lo1867 + 3, lo1867 + 63], [lo1867 + 66, lo1867 + 127]]) &&
+      lowProbe1867 === lo1867 + 32 && highProbe1867 === lo1867 + 96,
+    `gaps ${clean1867}, with noise ${gaps1867}, after one more tested step ${shifted1867}; probes ${lowProbe1867} / ${highProbe1867}`,
+    'the first and last steps are tested; the two remaining gaps tie until a valid probe shortens the lower gap',
   );
 }

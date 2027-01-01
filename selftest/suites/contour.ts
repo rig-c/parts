@@ -29,6 +29,7 @@ import {
   blockOutline,
   blocks,
   BOTTLE,
+  BRIDGE_BASE,
   BUILDING,
   CONCAVE,
   type ContourCase,
@@ -949,6 +950,21 @@ export function runContourSuite(deps: ContourSuiteDependencies): number {
       contourTopologyProblems('faint-at-line', line110.vertices, line110.triangles, line110.hull).length === 0,
     line110 === null ? `refused: ${contourCodes(contourOf(FAINT_AT_LINE))}` : `bridges ${JSON.stringify(line110.report.bridges)}; covered ${line110.report.coveredArtPixels}; stray ${line110.report.strayIslands}`,
     `FAINT with the 3x3 island at alpha 64: "every pixel under ${FAINT_ALPHA}" no longer holds, so it is a third silhouette and is bridged; no faint key is written`,
+  );
+
+  // CT1867 — tied distances use unit and vertex order, including a rejected earlier pair.
+  const bridgeOrder = (extraLeftGap: number): number[][] | undefined => {
+    const mask = blocks(48, 30, [[20, 10, 10, 10], [6 - extraLeftGap, 10, 8, 10], [36, 10, 8, 10]]);
+    const mesh = built(contourMesh('three-islands', mask, BRIDGE_BASE));
+    return mesh?.report.bridges?.joins.map(({ unit, pair, span }) => [unit, pair, ...span]);
+  };
+  const tiedBridges = JSON.stringify(bridgeOrder(0));
+  const widerLeftGap = JSON.stringify(bridgeOrder(1));
+  say(
+    'CT1867_BRIDGE_RANK_COUNTS_REJECTED_TIES_AND_DISTANCE_PRECEDES_UNIT_ORDER',
+    tiedBridges === '[[1,2,6,6],[2,1,6,6]]' && widerLeftGap === '[[2,1,6,6],[1,2,7,7]]',
+    `[unit, pair, ...span]: tied gaps ${tiedBridges}; wider left gap ${widerLeftGap}`,
+    'The 100-px centre starts the ring; the left 80-px island comes first among equal areas in raster order. Both gaps are 6 px. Left top to top is collinear and counts as rank 1; left bottom to bottom joins at rank 2. Moving the left island 1 px farther puts the right join first.',
   );
 
   runContourGrowthControls(say, built, has, deps);

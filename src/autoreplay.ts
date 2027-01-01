@@ -311,6 +311,33 @@ export type MultiIntervalTermination =
  */
 export function untestedIntervals(lo: number, hi: number, tested: ReadonlySet<number>): Array<[number, number]> {
   const out: Array<[number, number]> = [];
+  const width = hi - lo - 1;
+  const count = tested.size;
+  if (width > 4 * count && Number.isSafeInteger(lo) && Number.isSafeInteger(hi)) {
+    if (count === 0) return [[lo + 1, hi - 1]];
+    // Mark tested offsets and skip zero words. Bound the bitset to eight words
+    // per tested step, and check the offset before using uint32 bit operations.
+    if (width <= 256 * count && width <= 2 ** 32) {
+      const words = new Uint32Array(Math.ceil(width / 32));
+      for (const step of tested) {
+        if (step <= lo || step >= hi || !Number.isInteger(step)) continue;
+        const offset = step - lo - 1;
+        words[offset >>> 5] |= 1 << (offset & 31);
+      }
+      let first = lo + 1;
+      for (let word = 0; word < words.length; word++) {
+        let bits = words[word];
+        while (bits !== 0) {
+          const step = lo + 1 + (word * 32 + 31 - Math.clz32(bits & -bits));
+          if (first < step) out.push([first, step - 1]);
+          first = step + 1;
+          bits &= bits - 1;
+        }
+      }
+      if (first < hi) out.push([first, hi - 1]);
+      return out;
+    }
+  }
   let start: number | null = null;
   for (let s = lo + 1; s < hi; s++) {
     if (!tested.has(s)) {

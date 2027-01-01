@@ -406,6 +406,62 @@ interface BridgeUnit {
   islands: number[];
 }
 
+/** Heapify all pair indices once, then visit only the ranks the bridge search needs. */
+function* rankedBridgePairs(
+  hx: readonly number[],
+  hy: readonly number[],
+  units: readonly BridgeUnit[],
+  waiting: readonly number[],
+  pairCount: number,
+): Generator<[unit: number, position: number, vertex: number]> {
+  const distances = new Float64Array(pairCount);
+  const heap = new Uint32Array(pairCount);
+  const starts = new Uint32Array(waiting.length + 1);
+  let index = 0;
+  for (const [waitingIndex, k] of waiting.entries()) {
+    const unit = units[k];
+    for (let p = 0; p < hx.length; p++) {
+      for (let j = 0; j < unit.hx.length; j++) {
+        const dx = hx[p] - unit.hx[j];
+        const dy = hy[p] - unit.hy[j];
+        distances[index] = dx * dx + dy * dy;
+        heap[index] = index;
+        index++;
+      }
+    }
+    starts[waitingIndex + 1] = index;
+  }
+  // Pair indices increase in (unit, ring position, vertex) order. Grid squared distances are exact doubles.
+  const before = (a: number, b: number): boolean =>
+    distances[a] < distances[b] || (distances[a] === distances[b] && a < b);
+  const siftDown = (hole: number, length: number, pair: number): void => {
+    for (let child = 2 * hole + 1; child < length; child = 2 * hole + 1) {
+      if (child + 1 < length && before(heap[child + 1], heap[child])) child++;
+      if (!before(heap[child], pair)) break;
+      heap[hole] = heap[child];
+      hole = child;
+    }
+    heap[hole] = pair;
+  };
+  for (let p = Math.floor(pairCount / 2) - 1; p >= 0; p--) siftDown(p, pairCount, heap[p]);
+  for (let length = pairCount; length > 0;) {
+    const pair = heap[0];
+    let low = 0;
+    let high = waiting.length;
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (pair < starts[mid]) high = mid;
+      else low = mid;
+    }
+    const k = waiting[low];
+    const local = pair - starts[low];
+    const hull = units[k].hx.length;
+    yield [k, Math.floor(local / hull), local % hull];
+    length--;
+    if (length > 0) siftDown(0, length, heap[length]);
+  }
+}
+
 /**
  * The bridged mesh (issue #326, Stage B; `bridges: true`). Stage A (`docs/evidence/island-draft.md`) measured the
  * join this builds by hand: rig-c reads one closed outline per mesh, and a bridge is what a join costs.
@@ -557,19 +613,10 @@ function bridgedMesh(part: string, mask: AlphaMask, params: ContourParams, comp:
   while (joinedUnits.length < units.length) {
     const R = ring.length;
     const waiting = units.map((_u, k) => k).filter((k) => !joinedUnits.includes(k));
-    // Every pair of a joined outline vertex and a waiting unit's: nearest first, then the waiting unit, the ring position, the unit's vertex.
-    const pairs: Array<[number, number, number, number]> = [];
-    for (const k of waiting) {
-      const B = units[k];
-      for (let p = 0; p < R; p++) {
-        for (let j = 0; j < B.hx.length; j++) {
-          const dx = X(ring[p]) - B.hx[j];
-          const dy = Y(ring[p]) - B.hy[j];
-          pairs.push([dx * dx + dy * dy, k, p, j]);
-        }
-      }
-    }
-    pairs.sort((s, t) => s[0] - t[0] || s[1] - t[1] || s[2] - t[2] || s[3] - t[3]);
+    const pairCount = R * waiting.reduce((n, k) => n + units[k].hx.length, 0);
+    // Preserve Bun's Array.push overflow at the former pair limit, before a heap index could wrap.
+    if (pairCount > 0xffff_ffff) throw new RangeError('Length exceeded the maximum array length');
+    const pairs = rankedBridgePairs(ring.map(X), ring.map(Y), units, waiting, pairCount);
     // Every outline edge of every unit, for the crossing test: the joined ring's and every waiting unit's.
     const edges: Array<[Ref, Ref]> = [];
     for (let i = 0; i < R; i++) edges.push([ring[i], ring[(i + 1) % R]]);
@@ -578,8 +625,9 @@ function bridgedMesh(part: string, mask: AlphaMask, params: ContourParams, comp:
     for (let u = 0; u < units.length; u++) for (let i = 0; i < units[u].hx.length; i++) others.push([u, i]);
     const same = (p: Ref, q: Ref): boolean => p[0] === q[0] && p[1] === q[1];
     let taken: { k: number; p: number; j: number; rank: number; ring: Ref[] } | null = null;
-    for (let rank = 0; rank < pairs.length && taken === null; rank++) {
-      const [, k, p, j] = pairs[rank];
+    let rank = 0;
+    for (const [k, p, j] of pairs) {
+      rank++;
       const HB = units[k].hx.length;
       const a = ring[p];
       const a2 = ring[(p + 1) % R];
@@ -597,6 +645,7 @@ function bridgedMesh(part: string, mask: AlphaMask, params: ContourParams, comp:
       const trial = assemble(next, [...joinedUnits, k], [...quads, [a, a2, b, bp]]);
       if (contourTopologyProblems(part, trial.vertices, counterClockwiseInSpineWorld(canonicalTriangles(trial.tri)), next.length).length > 0) continue;
       taken = { k, p, j, rank, ring: next };
+      break;
     }
     if (taken === null) {
       const px = (k: number): number => units[k].islands.reduce((t, x) => t + x, 0);
@@ -604,7 +653,7 @@ function bridgedMesh(part: string, mask: AlphaMask, params: ContourParams, comp:
         {
           code: 'CONTOUR_BRIDGE',
           object,
-          detail: `its ${units.length} grown silhouettes cannot all be joined: of the ${pairs.length} pairs of a vertex on the outline joined so far (${R} vertices round ${joinedUnits.map(px).join(' + ')} art px) and one on a silhouette still apart (${waiting.map(px).join(', ')} art px), none gives a bridge quad wound as the mesh that crosses no outline, holds no other vertex and leaves one closed outline; a bridge is required, because rig-c takes one closed outline per mesh — lower the tolerance (a simplified outline can cut across a neighbour), or keep the lattice mode for this part`,
+          detail: `its ${units.length} grown silhouettes cannot all be joined: of the ${pairCount} pairs of a vertex on the outline joined so far (${R} vertices round ${joinedUnits.map(px).join(' + ')} art px) and one on a silhouette still apart (${waiting.map(px).join(', ')} art px), none gives a bridge quad wound as the mesh that crosses no outline, holds no other vertex and leaves one closed outline; a bridge is required, because rig-c takes one closed outline per mesh — lower the tolerance (a simplified outline can cut across a neighbour), or keep the lattice mode for this part`,
         },
       ];
     }
@@ -616,7 +665,7 @@ function bridgedMesh(part: string, mask: AlphaMask, params: ContourParams, comp:
     const bp: Ref = [k, (taken.j - 1 + HB) % HB];
     const len = (s: Ref, t: Ref): number => r6(Math.sqrt((X(s) - X(t)) ** 2 + (Y(s) - Y(t)) ** 2) / GRID);
     const twice = ori(a, b, bp) + ori(a, bp, a2);
-    joins.push({ unit: k, span: [len(a, b), len(bp, a2)], area: twice / 2 / (GRID * GRID), pair: taken.rank + 1 });
+    joins.push({ unit: k, span: [len(a, b), len(bp, a2)], area: twice / 2 / (GRID * GRID), pair: taken.rank });
     quads.push([a, a2, b, bp]);
     ring = taken.ring;
     joinedUnits.push(k);
