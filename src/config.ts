@@ -1,12 +1,11 @@
 import type { EditedParts } from './editedparts.ts';
 import { hiddenExtentNameProblems, type HiddenExtentDeclaration } from './hiddenextent.ts';
-import { occluderFileProblems, occluderNameProblems, type OccluderDeclaration } from './occluders.ts';
+import { occluderFileProblems, type OccluderDeclaration } from './occluders.ts';
 import type { SeamRule } from './seamrule.ts';
 import { DEFAULT_PROJECT_RULE, type Ground, type ProjectRule } from './projectrule.ts';
 import type { TakeDeclaration } from './takeregion.ts';
 import { paintingExtensionProblems, type PaintingExtension } from './paintingextension.ts';
-import { edgeSplitProblems, type EdgeSplit } from './edgesplit.ts';
-import { baseAnchorProblems } from './baseanchor.ts';
+import type { EdgeSplit } from './edgesplit.ts';
 import type { DepthConfig } from './depthsheets.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
@@ -16,33 +15,18 @@ import { motionSeamProblems, type MotionSeamDeclaration } from './motionseams.ts
 import { REQUIREMENTS_SPEC, type RequirementsFile } from './requirements.ts';
 import { setupPaintingFilePath } from './setuppainting.ts';
 import type { ClothRecipes } from './cloth.ts';
-import { GRID, MAX_SIDE } from './contour.ts';
-import { foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { setFocusProblems } from './setfocus.ts';
-import { parseReceiptProducer } from './receiptproducer.ts';
-import { type EditorReceipts, SHA256_PATTERN, SHA256_RULE } from './editreceipt.ts';
+import { type Problem, refuseIfAny } from './errors.ts';
+import type { EditorReceipts } from './editreceipt.ts';
 import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, SKELETON_NAMES } from './skeleton.ts';
-import { AUTHOR_LABEL_RULE, AUTHOR_PREFIX, readLayerTag } from './tags.ts';
 import type { TurnSpec } from './turn.ts';
-import { FLOOR_FORMS, type FloorForm } from './weights.ts';
-import { isRecordKey, type Json, Check, show, partNameOk, isPlainObject } from './config-check.ts';
+import { isRecordKey, type Json, Check, show, isPlainObject } from './config-check.ts';
 import {
-  type Point,
   type RegionSpec,
   type Generation,
   type SeeThrough,
-  CROP_EDGES,
-  type CropEdge,
-  PATCH_ALPHAS,
   type Assemble,
   type BoneEntry,
   type MeshSpec,
-  type WeightRule,
-  WEIGHT_RULES,
-  DEFAULT_BUST_ALPHA,
-  DEFAULT_BUST_CLEARANCE,
-  DEFAULT_BUST_BONE_R,
-  DEFAULT_BUST_BONE_L,
   type Motion,
   ANIMATIONS_FROM_SPEC,
   type AnimationsFrom,
@@ -50,11 +34,10 @@ import {
   type ConfigStop,
   type Limb,
   type WaistDeclaration,
-  SINGLE_PROPS,
   ROOT_BONE,
 } from './config-model.ts';
-import { rawRegionBone, explicitBoneNames } from './config-binding.ts';
-import { isDoorKey, checkConstraints } from './config-constraints.ts';
+import { rawRegionBone } from './config-binding.ts';
+import { checkConstraints } from './config-constraints.ts';
 import {
   attachedParts,
   hasAlternateFaceSet,
@@ -67,10 +50,39 @@ import {
 import { repeatedKeys } from './config-json.ts';
 import { rememberControlSkeleton, type ControlPose } from './config-control.ts';
 import { checkOccluderFiles, readConfigBytes, readConfigFile } from './config-files.ts';
-import { checkAssembleRules, checkHeadBox, checkKeepUnderOccluders, checkProposedRigScale, checkRunTag, checkScene } from './config-assembly.ts';
-import { checkCoverage, checkGather, checkYieldRefused, explicitIslandSlotNames, finalLayerPartNames, type LimbNames } from './config-coverage.ts';
-import { bustClearanceDetail, checkLatticeStray } from './config-mesh.ts';
-import { checkBlinkGroups, eachMotionEntry, refuseSharedTargets } from './config-motion.ts';
+import {
+  checkAssembleRules,
+  checkHeadBox,
+  checkKeepUnderOccluders,
+  checkProposedRigScale,
+  checkScene,
+} from './config-assembly.ts';
+import {
+  checkCoverage,
+  checkGather,
+  checkYieldRefused,
+  explicitIslandSlotNames,
+  finalLayerPartNames,
+  type LimbNames,
+} from './config-coverage.ts';
+import { bustClearanceDetail } from './config-mesh.ts';
+import { type ImageReaders, checkGeneration, checkArmSplit, checkDepthConfig } from './config-image-validation.ts';
+import {
+  type AssemblySourceReaders,
+  checkPaintingExtensions,
+  checkEdgeSplits,
+  checkRequiredHiddenExtent,
+  checkOccluders,
+  checkTakeLayers,
+  checkEditedParts,
+  checkEditorReceipts,
+} from './config-assembly-sources.ts';
+import { type AssemblyPlanReaders, validateAssemblePlan } from './config-assembly-plan.ts';
+import { type AlternateReaders, checkAlternates } from './config-alternates.ts';
+import type { MeshShapeReaders } from './config-mesh-shape.ts';
+import { type MeshReaders, checkMeshes } from './config-mesh-validation.ts';
+import { type LimbReaders, checkLimbs } from './config-limb-validation.ts';
+import { type IdleReaders, checkMotion, checkStops } from './config-idle-validation.ts';
 
 export { bustClearanceDetail };
 export { cloneConfig, controlSkeletonOf, type ControlPose, type ControlSkeleton } from './config-control.ts';
@@ -494,10 +506,10 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
   const top = c.object('config', raw, required, TOP_KEYS.filter((k) => !required.includes(k)));
   if (top === null) refuseIfAny(c.problems);
   const t = top as Record<string, Json>;
-  if ('depth' in t) checkDepthConfig(c, t.depth);
+  if ('depth' in t) checkDepthConfig(imageReaders, c, t.depth);
   if ('waist' in t) checkWaistDeclaration(c, t.waist);
   if ('key' in t) c.string('config.key', t.key);
-  if ('generation' in t) checkGeneration(c, t.generation);
+  if ('generation' in t) checkGeneration(imageReaders, c, t.generation);
   else if (needed.includes('generation')) {
     c.fail(
       'CONFIG_FIELD_PRESENT',
@@ -519,13 +531,13 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
           c.fail('CONFIG_FIELD_TYPE', 'config.assemble.stage_map', `is ${show(a.stage_map)}; true or false is required`);
         }
         checkKeepUnderOccluders(c, a, null);
-        checkRequiredHiddenExtent(c, a, null);
-        checkOccluders(c, a, null, base);
-        if ('extend_painting' in a) checkPaintingExtensions(c, a.extend_painting);
-        if ('edge_splits' in a) checkEdgeSplits(c, a.edge_splits, Array.isArray(a.plan) ? new Set(a.plan.filter((r): r is Json[] => Array.isArray(r) && typeof r[0] === 'string').map(r => r[0] as string)) : null);
-        if ('take' in a) checkTakeLayers(c, a.take, null, a);
-        if ('editor_receipts' in a) checkEditorReceipts(c, a.editor_receipts);
-        if ('edited_parts' in a) checkEditedParts(c, a.edited_parts, a.plan);
+        checkRequiredHiddenExtent(assemblySourceReaders, c, a, null);
+        checkOccluders(assemblySourceReaders, c, a, null, base === null ? undefined : declarations => occluderFileProblems(declarations, base));
+        if ('extend_painting' in a) checkPaintingExtensions(assemblySourceReaders, c, a.extend_painting);
+        if ('edge_splits' in a) checkEdgeSplits(assemblySourceReaders, c, a.edge_splits, Array.isArray(a.plan) ? new Set(a.plan.filter((r): r is Json[] => Array.isArray(r) && typeof r[0] === 'string').map(r => r[0] as string)) : null);
+        if ('take' in a) checkTakeLayers(assemblySourceReaders, c, a.take, null, a);
+        if ('editor_receipts' in a) checkEditorReceipts(assemblySourceReaders, c, a.editor_receipts);
+        if ('edited_parts' in a) checkEditedParts(assemblySourceReaders, c, a.edited_parts, a.plan);
         checkYieldRefused(c, a);
       }
     }
@@ -548,14 +560,14 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
     if ('limbs' in t) {
       if (!('bones' in t)) c.fail('CONFIG_FIELD_PRESENT', 'config.bones', 'is absent; config.limbs names bones, and each joint is its bone\'s origin, so assemble reads the bones with the limbs');
       names = 'bones' in t ? checkBones(c, t.bones) : null;
-      limbs = checkLimbs(c, t.limbs, made, names);
+      limbs = checkLimbs(limbReaders, c, t.limbs, made, names);
     }
     if (isPlainObject(t.assemble) && 'alternates' in t.assemble) {
-      checkAlternates(c, t.assemble.alternates, made, limbs, names?.bones ?? null, names?.chains ?? null, t.regions, t.meshes);
+      checkAlternates(alternateReaders, c, t.assemble.alternates, made, limbs, names?.bones ?? null, names?.chains ?? null, t.regions, t.meshes);
     }
     const output = new Set([...made.parts.filter(n => !limbs?.consumed.has(n)), ...made.patches, ...made.cuts, ...(limbs?.parts.keys() ?? [])]);
     if (isPlainObject(t.assemble)) checkYieldRefused(c, t.assemble, new Set([...finalLayerPartNames(made.parts, made.cuts, limbs), ...made.patches]), limbs);
-    if (isPlainObject(t.assemble) && 'extend_painting' in t.assemble) checkPaintingExtensions(c, t.assemble.extend_painting, new Set([...output].filter(n => !made.patches.includes(n) && !limbs?.consumed.has(n))));
+    if (isPlainObject(t.assemble) && 'extend_painting' in t.assemble) checkPaintingExtensions(assemblySourceReaders, c, t.assemble.extend_painting, new Set([...output].filter(n => !made.patches.includes(n) && !limbs?.consumed.has(n))));
     if ('motion_seams' in t) {
       c.problems.push(...motionSeamProblems(t.motion_seams, output, 'config.motion_seams', 'CONFIG_MOTION_SEAM'));
     }
@@ -720,30 +732,30 @@ function parseConfigFrom(raw: Json, base: string | null): { config: CharacterCon
   const top = c.object('config', raw, required, TOP_KEYS.filter((k) => !required.includes(k)));
   if (top === null) refuseIfAny(c.problems);
   const t = top as Record<string, Json>;
-  if ('depth' in t) checkDepthConfig(c, t.depth);
+  if ('depth' in t) checkDepthConfig(imageReaders, c, t.depth);
   if ('waist' in t) checkWaistDeclaration(c, t.waist);
   if ('key' in t) c.string('config.key', t.key);
-  if ('generation' in t) checkGeneration(c, t.generation);
+  if ('generation' in t) checkGeneration(imageReaders, c, t.generation);
   if ('seethrough' in t) checkSeeThrough(c, t.seethrough);
   const { parts, patches, cuts } = 'assemble' in t ? checkAssemble(c, t.assemble, 'full') : { parts: [], patches: [], cuts: [] };
   if ('assemble' in t) checkOccluderFiles(c, t.assemble, base);
   checkProposedRigScale(c, t);
   const names = 'bones' in t ? checkBones(c, t.bones) : { bones: new Set<string>([ROOT_BONE]), chains: new Map<string, number>(), parents: new Map<string, string>() };
-  const limbs = 'limbs' in t ? checkLimbs(c, t.limbs, { parts, patches, cuts }, 'bones' in t ? names : null) : null;
+  const limbs = 'limbs' in t ? checkLimbs(limbReaders, c, t.limbs, { parts, patches, cuts }, 'bones' in t ? names : null) : null;
   if (isPlainObject(t.assemble) && 'alternates' in t.assemble) {
-    checkAlternates(c, t.assemble.alternates, { parts, patches, cuts }, limbs, names.bones, names.chains, t.regions, t.meshes);
+    checkAlternates(alternateReaders, c, t.assemble.alternates, { parts, patches, cuts }, limbs, names.bones, names.chains, t.regions, t.meshes);
   }
   if (isPlainObject(t.assemble)) {
     const output = finalLayerPartNames(parts, cuts, limbs);
     checkYieldRefused(c, t.assemble, new Set([...output, ...patches]), limbs);
-    if ('extend_painting' in t.assemble) checkPaintingExtensions(c, t.assemble.extend_painting, output);
+    if ('extend_painting' in t.assemble) checkPaintingExtensions(assemblySourceReaders, c, t.assemble.extend_painting, output);
   }
-  if ('meshes' in t) checkMeshes(c, t.meshes, names.bones, names.chains, t.stops);
+  if ('meshes' in t) checkMeshes(meshReaders, c, t.meshes, names.bones, names.chains, t.stops);
   if ('regions' in t) checkRegions(c, t.regions, names.bones);
   if ('meshes' in t && 'regions' in t && 'assemble' in t) checkCoverage(c, [...parts, ...cuts], patches, t.meshes, t.regions, limbs);
-  if ('motion' in t) checkMotion(c, t.motion, names.bones, names.chains, 'regions' in t ? t.regions : undefined);
+  if ('motion' in t) checkMotion(idleReaders, c, t.motion, names.bones, names.chains, 'regions' in t ? t.regions : undefined);
   if ('constraints' in t) checkConstraints(c, t.constraints, names.bones, names.parents);
-  if ('stops' in t) checkStops(c, t.stops, names.bones, names.chains);
+  if ('stops' in t) checkStops(idleReaders, c, t.stops, names.bones, names.chains);
   if ('waist' in t && isPlainObject(t.waist)) {
     for (const field of ['upper', 'lower'] as const) if (typeof t.waist[field] === 'string' && !names.bones.has(t.waist[field])) c.fail('CONFIG_WAIST_BINDING', `config.waist.${field}`, `names ${JSON.stringify(t.waist[field])}; a declared bone is required`);
     for (const [field, map] of [['top', t.meshes], ['bottom', t.regions]] as const) if (typeof t.waist[field] === 'string' && (!isPlainObject(map) || !Object.hasOwn(map, t.waist[field]))) c.fail('CONFIG_WAIST_BINDING', `config.waist.${field}`, `names ${JSON.stringify(t.waist[field])}; ${field === 'top' ? 'a declared mesh' : 'a declared region'} is required`);
@@ -911,14 +923,14 @@ export function parseProposalSections(raw: Json): SkeletonSections & { limbs?: R
       const taken = isPlainObject(top.limbs)
         ? Object.values(top.limbs).flatMap((l) => (isPlainObject(l) && Array.isArray(l.segments) ? l.segments.flatMap((sg) => (isPlainObject(sg) && typeof sg.from === 'string' ? [sg.from] : [])) : []))
         : [];
-      checkLimbs(c, top.limbs, { parts: [...new Set(taken)], patches: [], cuts: [] }, names, false);
+      checkLimbs(limbReaders, c, top.limbs, { parts: [...new Set(taken)], patches: [], cuts: [] }, names, false);
     }
-    if ('meshes' in top) checkMeshes(c, top.meshes, names.bones, names.chains, top.stops);
+    if ('meshes' in top) checkMeshes(meshReaders, c, top.meshes, names.bones, names.chains, top.stops);
     if ('regions' in top) checkRegions(c, top.regions, names.bones);
     if ('motion_seams' in top) c.problems.push(...motionSeamProblems(top.motion_seams, attachedParts(top.meshes, top.regions), 'config.motion_seams', 'CONFIG_MOTION_SEAM'));
-    if ('motion' in top) checkMotion(c, top.motion, names.bones, names.chains, 'regions' in top ? top.regions : undefined);
+    if ('motion' in top) checkMotion(idleReaders, c, top.motion, names.bones, names.chains, 'regions' in top ? top.regions : undefined);
     if ('constraints' in top) checkConstraints(c, top.constraints, names.bones, names.parents);
-    if ('stops' in top) checkStops(c, top.stops, names.bones, names.chains);
+    if ('stops' in top) checkStops(idleReaders, c, top.stops, names.bones, names.chains);
     if ('proposed_rig_scale' in top) c.number('config.proposed_rig_scale', top.proposed_rig_scale, 'positive');
     if ('notes' in top && c.array('config.notes', top.notes, false)) (top.notes as Json[]).forEach((n, i) => c.string(`config.notes[${i}]`, n, false));
   }
@@ -926,96 +938,8 @@ export function parseProposalSections(raw: Json): SkeletonSections & { limbs?: R
   return raw as SkeletonSections & { limbs?: Record<string, Limb>; constraints?: ConfigConstraint[]; stops?: ConfigStop[]; proposed_rig_scale?: number; motion_seams?: MotionSeamDeclaration[] };
 }
 
-/**
- * `motion.blink.still`: part name -> `{row, bone}`. The part must be a region
- * whose bone the blink's `eyes` names — a cut on anything else holds nothing
- * still that was moving — and `bone` must be declared and must not be one of
- * the blink's eyes, or the still piece would blink with the rest.
- */
-function checkBlinkStill(c: Check, v: Json, eyes: Json, bones: Set<string>, regions: Json): void {
-  const at = 'config.motion.blink.still';
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
-    c.fail('CONFIG_FIELD_TYPE', at, `is ${show(v)}; an object of part name -> {row, bone} is required`);
-    return;
-  }
-  const eyeList = Array.isArray(eyes) ? eyes.filter((e): e is string => typeof e === 'string') : [];
-  const regionOf = typeof regions === 'object' && regions !== null && !Array.isArray(regions) ? (regions as Record<string, Json>) : {};
-  for (const [part, entry] of Object.entries(v as Record<string, Json>)) {
-    const e = c.object(`${at}.${part}`, entry, ['row', 'bone'], []);
-    if (e === null) continue;
-    if ('row' in e) c.int(`${at}.${part}.row`, e.row, 0);
-    if ('bone' in e) {
-      if (typeof e.bone !== 'string' || !bones.has(e.bone)) c.fail('CONFIG_NAME_RESOLVES', `${at}.${part}.bone`, `is ${show(e.bone)}; a declared bone is required`);
-      else if (eyeList.includes(e.bone)) {
-        c.fail('CONFIG_STILL_OFF_THE_BLINK', `${at}.${part}.bone`, `is "${e.bone}", which config.motion.blink.eyes names, so the still piece would blink too; a bone the blink does not key is required (the eye bone's parent, as propose writes it)`);
-      }
-    }
-    const rb = Object.prototype.hasOwnProperty.call(regionOf, part) ? rawRegionBone(regionOf[part]) : undefined;
-    if (typeof rb !== 'string') {
-      c.fail('CONFIG_NAME_RESOLVES', `${at}.${part}`, `names "${part}", which config.regions does not attach; a region part is required — a mesh is not cut`);
-    } else if (!eyeList.includes(rb)) {
-      c.fail(
-        'CONFIG_STILL_OFF_THE_BLINK',
-        `${at}.${part}`,
-        `names a region on "${rb}", which config.motion.blink.eyes (${eyeList.join(', ') || 'none'}) does not name, so the blink never moves it and there is nothing to hold still; a region on a blinking eye bone is required`,
-      );
-    }
-  }
-}
-
 /** The fields every generation block carries; `pose` or `control` is required besides, checked below. */
 const GENERATION_REQUIRED = ['checkpoint', 'loras', 'trigger', 'identity', 'sampler', 'costume', 'negative_extra', 'style', 'negative_pose', 'latent', 'seed'] as const;
-
-function checkGeneration(c: Check, v: Json): void {
-  const g = c.object('config.generation', v, GENERATION_REQUIRED, ['pose', 'control']);
-  if (g === null) return;
-  const p = 'config.generation';
-  for (const key of ['checkpoint', 'identity', 'costume', 'style', 'negative_pose'] as const) if (key in g) c.string(`${p}.${key}`, g[key]);
-  for (const key of ['trigger', 'negative_extra'] as const) if (key in g) c.string(`${p}.${key}`, g[key], false);
-  if ('pose' in g) c.string(`${p}.pose`, g.pose);
-  if ('seed' in g) c.int(`${p}.seed`, g.seed, 0);
-  if ('latent' in g) {
-    const l = g.latent;
-    if (!(Array.isArray(l) && l.length === 2 && l.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0))) {
-      c.fail('CONFIG_FIELD_TYPE', `${p}.latent`, `is ${show(l)}; [width, height] in positive integers is required`);
-    }
-  }
-  if ('loras' in g && c.array(`${p}.loras`, g.loras, false)) {
-    (g.loras as Json[]).forEach((lo, i) => {
-      const o = c.object(`${p}.loras[${i}]`, lo, ['name', 'strength'], ['strength_clip']);
-      if (o === null) return;
-      if ('name' in o) c.string(`${p}.loras[${i}].name`, o.name);
-      if ('strength' in o) c.number(`${p}.loras[${i}].strength`, o.strength);
-      if ('strength_clip' in o) c.number(`${p}.loras[${i}].strength_clip`, o.strength_clip);
-    });
-  }
-  if ('sampler' in g) {
-    const s = c.object(`${p}.sampler`, g.sampler, ['steps', 'cfg', 'sampler', 'scheduler'], []);
-    if (s !== null) {
-      if ('steps' in s) c.int(`${p}.sampler.steps`, s.steps, 1);
-      if ('cfg' in s) c.number(`${p}.sampler.cfg`, s.cfg, 'positive');
-      if ('sampler' in s) c.string(`${p}.sampler.sampler`, s.sampler);
-      if ('scheduler' in s) c.string(`${p}.sampler.scheduler`, s.scheduler);
-    }
-  }
-  if ('control' in g) {
-    const k = c.object(`${p}.control`, g.control, ['skeleton', 'strength', 'end_percent'], ['model']);
-    if (k !== null) {
-      if ('skeleton' in k && (typeof k.skeleton !== 'string' || k.skeleton === '')) {
-        c.fail('CONFIG_FIELD_TYPE', `${p}.control.skeleton`, `is ${show(k.skeleton)}; ${SKELETON_NAMES.map((n) => `"${n}"`).join(' or ')}, or the path of a pose file relative to the config's directory, is required`);
-      } else if ('skeleton' in k && !isSkeletonName(k.skeleton) && !('pose' in g)) {
-        // A pose file is points only; the built-ins' words are theirs, and none is guessed for a file.
-        c.fail('CONFIG_FIELD_PRESENT', `${p}.pose`, `is absent, and generation.control.skeleton names a pose file (${show(k.skeleton)}), which carries no words; the pose words are required from generation.pose`);
-      }
-      if ('strength' in k) c.number(`${p}.control.strength`, k.strength, 'non-negative');
-      if ('end_percent' in k) c.number(`${p}.control.end_percent`, k.end_percent, 'unit');
-      if ('model' in k) c.string(`${p}.control.model`, k.model);
-    }
-  }
-  if (!('pose' in g) && !('control' in g)) {
-    c.fail('CONFIG_FIELD_PRESENT', `${p}.pose`, 'is absent and so is generation.control; the pose words come from one of them, and neither is guessed');
-  }
-}
 
 function checkSeeThrough(c: Check, v: Json): void {
   const s = c.object('config.seethrough', v, ['resolution'], ['steps', 'seed', 'offload', 'head_box', 'arm_split']);
@@ -1026,765 +950,18 @@ function checkSeeThrough(c: Check, v: Json): void {
   if ('seed' in s) c.int(`${p}.seed`, s.seed, 0);
   if ('offload' in s && typeof s.offload !== 'boolean') c.fail('CONFIG_FIELD_TYPE', `${p}.offload`, `is ${show(s.offload)}; true or false is required`);
   if ('head_box' in s) checkHeadBox(c, `${p}.head_box`, s.head_box);
-  if ('arm_split' in s) checkArmSplit(c, `${p}.arm_split`, s.arm_split, res);
-}
-
-function checkArmSplit(c: Check, path: string, v: Json, resolution: number | null): void {
-  const a = c.object(path, v, ['order'], ['x', 'line']);
-  if (a === null) return;
-  if (!('x' in a) && !('line' in a)) {
-    c.fail('CONFIG_FIELD_PRESENT', path, 'has neither x nor line; a split column ("x") or a polyline ("line") is required to separate the arms');
-  } else if ('x' in a && 'line' in a) {
-    c.fail('CONFIG_FIELD_TYPE', `${path}.line`, 'is set alongside x; give either a split column ("x") or a polyline ("line"), not both');
-  }
-  if ('x' in a && c.number(`${path}.x`, a.x, 'non-negative')) {
-    const x = a.x as number;
-    if (resolution !== null && x > resolution) {
-      c.fail('CONFIG_FIELD_TYPE', `${path}.x`, `is ${x}; a column inside the ${resolution}x${resolution} run canvas (0 <= x <= ${resolution}) is required`);
-    }
-  }
-  if ('line' in a) {
-    const l = a.line;
-    if (!Array.isArray(l) || l.length < 2) {
-      c.fail('CONFIG_FIELD_TYPE', `${path}.line`, `is ${show(l)}; an array of at least 2 [x, y] points in run pixels is required`);
-    } else {
-      l.forEach((pt, i) => {
-        const ok = Array.isArray(pt) && pt.length === 2 && pt.every((n) => typeof n === 'number' && Number.isFinite(n));
-        if (!ok) {
-          c.fail('CONFIG_FIELD_TYPE', `${path}.line[${i}]`, `is ${show(pt)}; a point [x, y] in run pixels is required`);
-          return;
-        }
-        const [px, py] = pt as [number, number];
-        if (px < 0 || py < 0 || (resolution !== null && (px > resolution || py > resolution))) {
-          c.fail(
-            'CONFIG_FIELD_TYPE',
-            `${path}.line[${i}]`,
-            `is [${px}, ${py}]; ${resolution !== null ? `a point inside the ${resolution}x${resolution} run canvas (0 <= x, y <= ${resolution})` : 'x >= 0 and y >= 0'} is required`,
-          );
-        }
-      });
-    }
-  }
-  if ('order' in a) {
-    const o = a.order;
-    const valid =
-      Array.isArray(o) &&
-      o.length === 2 &&
-      ((o[0] === 'handwear-r' && o[1] === 'handwear-l') || (o[0] === 'handwear-l' && o[1] === 'handwear-r'));
-    if (!valid) {
-      c.fail('CONFIG_FIELD_TYPE', `${path}.order`, `is ${show(o)}; ["handwear-r", "handwear-l"] or ["handwear-l", "handwear-r"] (back to front) is required`);
-    }
-  }
-}
-
-/**
- * Returns the plan's part names, in plan order, the patches' names, in patch
- * order, and the names the cuts make (`into`), in cut order. `plan` is left
- * out of the generic presence check so that its absence says which command
- * writes one — the step a config without a plan has most likely skipped.
- */
-/** Validate at the early door too; resolve against the plan once that door reads it. */
-/** Spell the object schema at the config door, then share semantic checks with assemble. */
-function checkPaintingExtensions(c: Check, value: Json, names: ReadonlySet<string> | null = null): void {
-  const at = 'config.assemble.extend_painting';
-  if (c.array(at, value, false)) (value as Json[]).forEach((entry, i) => {
-    c.object(`${at}[${i}]`, entry, ['part', 'band', 'max_distance'], ['min_held_alpha', 'order']);
-  });
-  for (const p of paintingExtensionProblems(value, names)) {
-    if (!c.problems.some(old => old.code === p.code && old.object === p.object)) c.problems.push(p);
-  }
-}
-
-function checkEdgeSplits(c: Check, value: Json, names: ReadonlySet<string> | null = null): void {
-  const at = 'config.assemble.edge_splits';
-  if (c.array(at, value, false)) (value as Json[]).forEach((entry, i) => {
-    c.object(`${at}[${i}]`, entry, ['over', 'under', 'band'], []);
-  });
-  for (const p of edgeSplitProblems(value, names)) {
-    if (!c.problems.some(old => old.code === p.code && old.object === p.object)) c.problems.push(p);
-  }
-}
-
-function checkRequiredHiddenExtent(c: Check, a: Record<string, Json>, names: readonly string[] | null): void {
-  if (!('require_hidden_extent' in a)) return;
-  const at = 'config.assemble.require_hidden_extent';
-  if (!c.array(at, a.require_hidden_extent, false)) return;
-  const declarations: HiddenExtentDeclaration[] = [];
-  (a.require_hidden_extent as Json[]).forEach((value, i) => {
-    const row = c.object(`${at}[${i}]`, value, ['part', 'occluder'], []);
-    if (row === null) return;
-    const partOk = c.string(`${at}[${i}].part`, row.part);
-    const coverOk = c.string(`${at}[${i}].occluder`, row.occluder);
-    if (partOk && coverOk) declarations.push({ part: row.part as string, occluder: row.occluder as string });
-  });
-  c.problems.push(...hiddenExtentNameProblems(declarations, names));
-}
-
-/**
- * Issue #1230 / #1241 / #1246 / #1251 / #1259: `config.assemble.occluders`, `[{image, sha256, under, over?, rgb_within, plate?, part?, grow?, guard?}]`.
- * Shape at every door; `under`, `over` and `part` resolved against the plan where the door reads it; the file and its
- * sha256 where the door knows the config's directory (`checkOccluderFiles`). Returns the declared `part` names, in order.
- */
-function checkOccluders(c: Check, a: Record<string, Json>, names: readonly string[] | null, base: string | null): string[] {
-  if (!('occluders' in a)) return [];
-  const at = 'config.assemble.occluders';
-  if (!c.array(at, a.occluders, false)) return [];
-  const declarations: OccluderDeclaration[] = [];
-  const partNames: string[] = [];
-  (a.occluders as Json[]).forEach((value, i) => {
-    const p = `${at}[${i}]`;
-    const row = c.object(p, value, ['image', 'sha256', 'under', 'rgb_within'], ['over', 'plate', 'part', 'grow', 'guard']);
-    if (row === null) return;
-    const imageOk = c.string(`${p}.image`, row.image);
-    const shaOk = typeof row.sha256 === 'string' && SHA256_PATTERN.test(row.sha256);
-    if (!shaOk) c.fail('CONFIG_FIELD_TYPE', `${p}.sha256`, `is ${show(row.sha256)}; ${SHA256_RULE} is required`);
-    let underOk = c.array(`${p}.under`, row.under, true);
-    if (underOk) (row.under as Json[]).forEach((name, j) => { if (!c.string(`${p}.under[${j}]`, name)) underOk = false; });
-    let overOk = true;
-    if ('over' in row) {
-      overOk = c.array(`${p}.over`, row.over, true);
-      if (overOk) (row.over as Json[]).forEach((name, j) => { if (!c.string(`${p}.over[${j}]`, name)) overOk = false; });
-    }
-    const rgbOk = typeof row.rgb_within === 'number' && Number.isInteger(row.rgb_within) && row.rgb_within >= 0 && row.rgb_within <= 255;
-    if (!rgbOk) c.fail('CONFIG_FIELD_TYPE', `${p}.rgb_within`, `is ${show(row.rgb_within)}; an integer from 0 to 255 is required`);
-    const plateOk = !('plate' in row) || c.string(`${p}.plate`, row.plate);
-    let partOk = true;
-    let partName: string | undefined;
-    if ('part' in row) {
-      partOk = c.string(`${p}.part`, row.part);
-      if (partOk) {
-        partName = row.part as string;
-        if (!partNameOk(partName)) {
-          c.fail('CONFIG_PART_NAME', `${p}.part`, `names the part ${show(partName)}; a part name is a file name, so it may not be empty, start with "." or hold a slash`);
-          partOk = false;
-        } else {
-          partNames.push(partName);
-        }
-      }
-    }
-    let growOk = true;
-    let growVal: number | undefined;
-    if ('grow' in row) {
-      growOk = typeof row.grow === 'number' && Number.isInteger(row.grow) && row.grow >= 0;
-      if (!growOk) c.fail('CONFIG_FIELD_TYPE', `${p}.grow`, `is ${show(row.grow)}; a non-negative integer is required`);
-      else growVal = row.grow as number;
-    }
-    let guardOk = true;
-    let guardVal: number | undefined;
-    if ('guard' in row) {
-      guardOk = typeof row.guard === 'number' && Number.isInteger(row.guard) && row.guard >= 0;
-      if (!guardOk) c.fail('CONFIG_FIELD_TYPE', `${p}.guard`, `is ${show(row.guard)}; a non-negative integer is required`);
-      else guardVal = row.guard as number;
-    }
-    if (imageOk && shaOk && underOk && overOk && rgbOk && plateOk && partOk && growOk && guardOk) {
-      declarations.push({ image: row.image as string, sha256: row.sha256 as string, under: row.under as string[], ...('over' in row ? { over: row.over as string[] } : {}), rgb_within: row.rgb_within as number, ...('plate' in row ? { plate: row.plate as string } : {}), ...(partName !== undefined ? { part: partName } : {}), ...(growVal !== undefined ? { grow: growVal } : {}), ...(guardVal !== undefined ? { guard: guardVal } : {}) });
-    }
-  });
-  c.problems.push(...occluderNameProblems(declarations, names));
-  if (base !== null) c.problems.push(...occluderFileProblems(declarations, base));
-  return partNames;
-}
-
-function checkTakeLayers(c: Check, value: Json, plan: string[] | null = null, assemble?: Record<string, Json>): void {
-  const at = 'config.assemble.take';
-  if (!c.array(at, value, false)) return;
-  const seen = new Set<string>();
-  (value as Json[]).forEach((v, i) => {
-    const p = `${at}[${i}]`;
-    const split = isPlainObject(v) && ('occluder' in v || ('tag' in v && !('tags' in v)));
-    const region = !split && isPlainObject(v) && ('part' in v || 'seed' in v);
-    const o = split
-      ? c.object(p, v, ['run', 'run_dir', 'st_input', 'part', 'tag', 'occluder'], ['crop'])
-      : region
-        ? c.object(p, v, ['run', 'run_dir', 'st_input', 'part', 'seed'], ['reference', 'crop'])
-        : c.object(p, v, ['run', 'run_dir', 'st_input', 'tags'], ['crop']);
-    if (o === null) return;
-    if (o.run !== 'full' && o.run !== 'head') c.fail('CONFIG_FIELD_TYPE', p + '.run', '"full" or "head" is required');
-    for (const k of ['run_dir', 'st_input']) c.string(`${p}.${k}`, o[k]);
-    if ('crop' in o) {
-      const crop = c.object(`${p}.crop`, o.crop, ['box', 'resample'], []);
-      if (crop !== null) {
-        const box = crop.box;
-        if (!(Array.isArray(box) && box.length === 4 && box.every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) && box[2] > box[0] && box[3] > box[1])) c.fail('CONFIG_FIELD_TYPE', `${p}.crop.box`, 'requires [left, top, right, bottom], nonnegative safe integers with positive width/height in source-painting pixels');
-        if (crop.resample !== 'bilinear') c.fail('CONFIG_FIELD_TYPE', `${p}.crop.resample`, '"bilinear" is required explicitly');
-      }
-    }
-    if (split) {
-      const partName = c.string(`${p}.part`, o.part) ? o.part : null;
-      if (partName !== null && plan !== null && !plan.includes(partName)) {
-        c.fail('CONFIG_NAME_RESOLVES', `${p}.part`, `names "${partName}"; a part named in assemble.plan is required`);
-      }
-      const reading = typeof o.tag === 'string' ? readLayerTag(o.tag) : null;
-      if (reading === null || reading.group === 'author') {
-        c.fail('CONFIG_TAG_KNOWN', `${p}.tag`, 'a See-through tag is required; author layers do not carry a See-through role');
-      } else if (partName !== null && plan !== null && plan.includes(partName) && Array.isArray(assemble?.plan)) {
-        const row = assemble.plan.find((r): r is Json[] => Array.isArray(r) && r[0] === partName);
-        if (row !== undefined && (row[1] !== o.run || row[2] !== o.tag)) {
-          c.fail('CONFIG_NAME_RESOLVES', `${p}.tag`, `is "${String(o.run)}:${String(o.tag)}" for part "${partName}"; assemble.plan declares ["${partName}", "${String(row[1])}", "${String(row[2])}"]`);
-        }
-      }
-      const tagKey = `${String(o.run)}:${String(o.tag)}`;
-      const partKey = `${String(o.run)}:part:${String(o.part)}`;
-      if (seen.has(tagKey) || seen.has(partKey)) {
-        c.fail('CONFIG_TAKE_UNIQUE', `${p}.tag`, `names ${tagKey} again; one donor per target tag is required`);
-      }
-      seen.add(tagKey);
-      seen.add(partKey);
-      const occOk = c.int(`${p}.occluder`, o.occluder, 0);
-      if (occOk && partName !== null && assemble !== undefined) {
-        const occluders = Array.isArray(assemble.occluders) ? assemble.occluders : [];
-        const idx = o.occluder as number;
-        const entry = occluders[idx];
-        const under = isPlainObject(entry) && Array.isArray(entry.under) ? entry.under : null;
-        const over = isPlainObject(entry) && Array.isArray(entry.over) ? entry.over : [];
-        if (!isPlainObject(entry) || under === null) {
-          c.fail('ASSEMBLE_TAKE_SPLIT_OCCLUDER', `${p}.occluder`, `index ${idx} does not exist in config.assemble.occluders (${occluders.length} declared); a valid occluder index is required`);
-        } else if (over.includes(partName)) {
-          c.fail('ASSEMBLE_TAKE_SPLIT_OCCLUDER', `${p}.part`, `names "${partName}", which is in config.assemble.occluders[${idx}].over; a split take is for a part under the occluder, not in its over`);
-        } else if (!under.includes(partName)) {
-          c.fail('ASSEMBLE_TAKE_SPLIT_OCCLUDER', `${p}.part`, `names "${partName}", which is not in config.assemble.occluders[${idx}].under; a part declared under that occluder is required`);
-        }
-      }
-      return;
-    }
-    if (region) {
-      if (o.reference !== undefined) {
-        const r = c.object(`${p}.reference`, o.reference, ['sha256'], ['source', 'painting']);
-        if (r !== null) {
-          if (typeof r.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.sha256)) c.fail('CONFIG_FIELD_TYPE', `${p}.reference.sha256`, 'a lowercase SHA-256 of the reference PNG bytes is required');
-          if ((r.source === true) === (typeof r.painting === 'string') || ('source' in r && r.source !== true)) c.fail('CONFIG_FIELD_TYPE', `${p}.reference`, 'exactly one of source: true or painting is required');
-          if ('painting' in r) c.string(`${p}.reference.painting`, r.painting);
-        }
-      }
-      if (c.string(`${p}.part`, o.part) && plan !== null && !plan.includes(o.part)) {
-        c.fail('CONFIG_NAME_RESOLVES', `${p}.part`, `names "${o.part}"; a part named in assemble.plan is required`);
-      }
-      const key = `${String(o.run)}:part:${String(o.part)}`;
-      if (seen.has(key)) c.fail('CONFIG_TAKE_UNIQUE', `${p}.part`, `names ${key} again; one donor per target part is required`);
-      seen.add(key);
-      const seed = o.seed;
-      if (!(Array.isArray(seed) && seed.length === 2 && seed.every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0))) {
-        c.fail('CONFIG_FIELD_TYPE', `${p}.seed`, 'requires [x, y], nonnegative safe integers in target-run canvas pixels');
-      }
-      return;
-    }
-    if (!c.array(p + '.tags', o.tags, true)) return;
-    (o.tags as Json[]).forEach((tag, j) => {
-      const reading = typeof tag === 'string' ? readLayerTag(tag) : null;
-      if (reading === null || reading.group === 'author') c.fail('CONFIG_TAG_KNOWN', `${p}.tags[${j}]`, 'a See-through tag is required; author layers do not carry a See-through role');
-      const key = `${String(o.run)}:${String(tag)}`;
-      if (seen.has(key)) c.fail('CONFIG_TAKE_UNIQUE', `${p}.tags[${j}]`, `names ${key} again; one donor per target tag is required`);
-      seen.add(key);
-    });
-  });
+  if ('arm_split' in s) checkArmSplit(imageReaders, c, `${p}.arm_split`, s.arm_split, res);
 }
 
 /** Shared receipt shape validation for config and scene input doors. */
 export function editorReceiptProblems(value: unknown, at: string): Problem[] {
   const c = new Check();
-  checkEditorReceipts(c, value, at);
+  checkEditorReceipts(assemblySourceReaders, c, value, at);
   return c.problems;
 }
 
-/** Whole-file rig-space receipts; file/baseline verification is at assemble. */
-function checkEditedParts(c: Check, value: Json, plan: Json | undefined): void {
-  const at = 'config.assemble.edited_parts';
-  const absolute = (path: string): boolean => isAbsolute(path) || /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path);
-  const o = c.object(at, value, ['dir', 'receipts'], []);
-  if (o === null) return;
-  if (typeof o.dir === 'string' && o.dir.trim().length === 0 && o.dir !== '') c.fail('CONFIG_FIELD_TYPE', at + '.dir', 'is blank; a non-empty directory is required');
-  if ('dir' in o && c.string(at + '.dir', o.dir) && absolute(o.dir as string)) c.fail('CONFIG_FIELD_TYPE', at + '.dir', 'is absolute; a directory relative to the config is required');
-  if (!('receipts' in o) || !c.array(at + '.receipts', o.receipts, false)) return;
-  const names = Array.isArray(plan) ? new Set(plan.filter((r): r is Json[] => Array.isArray(r) && typeof r[0] === 'string').map(r => r[0] as string)) : null;
-  const seen = new Map<string, number>();
-  (o.receipts as Json[]).forEach((value, i) => {
-    const p = at + '.receipts[' + i + ']';
-    const r = c.object(p, value, ['part', 'file', 'sha256', 'from_sha256'], ['editor', 'producer']);
-    if (r === null) return;
-    if (!('editor' in r) && !('producer' in r)) c.fail('CONFIG_FIELD_PRESENT', p, 'requires either editor or producer');
-    if ('editor' in r && 'producer' in r) c.fail('CONFIG_KEY_KNOWN', p + '.producer', 'cannot accompany editor; one producer declaration is required');
-    if ('producer' in r) {
-      try { parseReceiptProducer(r.producer, p + '.producer'); }
-      catch (error) {
-        if (!(error instanceof PartsError)) throw error;
-        c.problems.push(...error.problems);
-      }
-    }
-    if ('part' in r && c.string(p + '.part', r.part)) {
-      const part = r.part as string;
-      if (seen.has(part)) c.fail('ASSEMBLE_EDITED_PART_DUPLICATE', p + '.part', `names "${part}" again (first at receipts[${seen.get(part)}]); one receipt per part is required`);
-      else seen.set(part, i);
-      if (names !== null && !names.has(part)) c.fail('ASSEMBLE_EDITED_PART_UNKNOWN', p + '.part', `names "${part}"; an existing assemble.plan part is required`);
-    }
-    if ('file' in r && c.string(p + '.file', r.file) && absolute(r.file as string)) c.fail('CONFIG_FIELD_TYPE', p + '.file', 'is absolute; a PNG path relative to edited_parts.dir is required');
-    if ('editor' in r) c.string(p + '.editor', r.editor);
-    for (const key of ['part', 'file', 'editor'] as const) if (typeof r[key] === 'string' && (r[key] as string).trim().length === 0 && r[key] !== '') c.fail('CONFIG_FIELD_TYPE', p + '.' + key, 'is blank; a non-empty value is required');
-    for (const key of ['sha256', 'from_sha256'] as const) if (key in r && (typeof r[key] !== 'string' || !SHA256_PATTERN.test(r[key] as string))) c.fail('CONFIG_FIELD_TYPE', p + '.' + key, `is ${show(r[key])}; ${SHA256_RULE} is required`);
-  });
-}
-
-/** Existing source-image receipts keep their own config-relative file contract. */
-function checkEditorReceipts(c: Check, value: Json, at = 'config.assemble.editor_receipts'): void {
-  const o = c.object(at, value, ['receipts'], ['required', 'trace_parts']);
-  if (o === null) return;
-  for (const k of ['required', 'trace_parts'] as const) {
-    if (k in o && typeof o[k] !== 'boolean') c.fail('CONFIG_FIELD_TYPE', `${at}.${k}`, `is ${show(o[k])}; true or false is required`);
-  }
-  if (!('receipts' in o) || !c.array(`${at}.receipts`, o.receipts, false)) return;
-  const seen = new Map<string, number>();
-  (o.receipts as Json[]).forEach((v, i) => {
-    const p = `${at}.receipts[${i}]`;
-    const r = c.object(p, v, ['file', 'sha256', 'from_sha256', 'editor'], []);
-    if (r === null) return;
-    if ('file' in r && c.string(`${p}.file`, r.file)) {
-      const file = r.file as string;
-      if (seen.has(file)) c.fail('CONFIG_EDITOR_RECEIPT', `${p}.file`, `names "${file}" again (first at receipts[${seen.get(file)}]); one receipt per file is required`);
-      else seen.set(file, i);
-    }
-    for (const k of ['sha256', 'from_sha256'] as const) {
-      if (k in r && (typeof r[k] !== 'string' || !SHA256_PATTERN.test(r[k] as string))) c.fail('CONFIG_FIELD_TYPE', `${p}.${k}`, `is ${show(r[k])}; ${SHA256_RULE} is required`);
-    }
-    if ('editor' in r) c.string(`${p}.editor`, r.editor);
-    if (typeof r.sha256 === 'string' && r.sha256 === r.from_sha256) c.fail('CONFIG_EDITOR_RECEIPT', `${p}.from_sha256`, `is ${r.from_sha256}, the receipt's own sha256; the bytes the edit started from are required, and an edit that left the bytes unchanged is not an edit`);
-  });
-}
-
 function checkAssemble(c: Check, v: Json, door: 'assemble' | 'full'): { parts: string[]; patches: string[]; cuts: string[] } {
-  const required = sectionRequired(door, 'assemble');
-  const a = c.object('config.assemble', v, required.filter((k) => k !== 'plan'), ['plan', 'extend_below_crop', 'patches', 'cuts', 'alternates', 'head_face_underfill', 'yield_refused', 'stage_map', 'keep_under_occluders', 'require_hidden_extent', 'extend_painting', 'edge_splits', 'take', 'seam', 'project', 'ground', 'editor_receipts', 'edited_parts', 'occluders']);
-  if (a === null) return { parts: [], patches: [], cuts: [] };
-  checkAssembleRules(c, a);
-  if (required.includes('plan') && !('plan' in a)) {
-    c.fail('CONFIG_FIELD_PRESENT', 'config.assemble.plan', 'is absent and required; `assemble --propose-plan` prints one from the two runs — paste its plan and extend_below_crop into config.assemble');
-  }
-  const p = 'config.assemble';
-  if ('rig_scale' in a) c.number(`${p}.rig_scale`, a.rig_scale, 'positive');
-  if ('head_face_underfill' in a && typeof a.head_face_underfill !== 'boolean') {
-    c.fail('CONFIG_FIELD_TYPE', `${p}.head_face_underfill`, `is ${show(a.head_face_underfill)}; true or false is required`);
-  }
-  if ('stage_map' in a && typeof a.stage_map !== 'boolean') {
-    c.fail('CONFIG_FIELD_TYPE', `${p}.stage_map`, `is ${show(a.stage_map)}; true or false is required`);
-  }
-  const parts: string[] = [];
-  if ('plan' in a && c.array(`${p}.plan`, a.plan, true)) {
-    const seenPart = new Map<string, number>();
-    const seenSource = new Map<string, number>();
-    (a.plan as Json[]).forEach((entry, i) => {
-      const at = `${p}.plan[${i}]`;
-      if (!(Array.isArray(entry) && entry.length === 3 && typeof entry[0] === 'string')) {
-        c.fail('CONFIG_FIELD_TYPE', at, `is ${show(entry)}; [part name, "full" | "head", tag] is required`);
-        return;
-      }
-      const [name, run, tag] = entry as [string, Json, Json];
-      if (!partNameOk(name)) c.fail('CONFIG_PART_NAME', at, `names the part ${show(name)}; a part name is a file name, so it may not be empty, start with "." or hold a slash`);
-      checkRunTag(c, at, run, tag);
-      if (seenPart.has(name)) c.fail('CONFIG_PART_UNIQUE', at, `names the part "${name}" again (first at plan[${seenPart.get(name)}]); each part is one layer`);
-      else seenPart.set(name, i);
-      const source = `${String(run)}:${String(tag)}`;
-      if (seenSource.has(source)) c.fail('CONFIG_PART_UNIQUE', at, `takes ${source} again (first at plan[${seenSource.get(source)}]); one layer makes one part`);
-      else seenSource.set(source, i);
-      parts.push(name);
-    });
-  }
-  checkKeepUnderOccluders(c, a, parts);
-  checkRequiredHiddenExtent(c, a, parts);
-  const occluderParts = checkOccluders(c, a, parts, null);
-  if ('extend_painting' in a) checkPaintingExtensions(c, a.extend_painting);
-  if ('edge_splits' in a) checkEdgeSplits(c, a.edge_splits, new Set(parts));
-  if ('take' in a) checkTakeLayers(c, a.take, parts, a);
-  if ('editor_receipts' in a) checkEditorReceipts(c, a.editor_receipts);
-  if ('edited_parts' in a) checkEditedParts(c, a.edited_parts, a.plan);
-  if ('extend_below_crop' in a && c.array(`${p}.extend_below_crop`, a.extend_below_crop, false)) {
-    (a.extend_below_crop as Json[]).forEach((entry, i) => {
-      const at = `${p}.extend_below_crop[${i}]`;
-      const e = c.object(at, entry, ['part', 'run', 'tag'], ['edges']);
-      if (e === null) return;
-      checkRunTag(c, at, e.run, e.tag);
-      if ('edges' in e && c.array(`${at}.edges`, e.edges, true)) {
-        const edges = e.edges as Json[];
-        edges.forEach((edge, j) => {
-          if (typeof edge !== 'string' || !CROP_EDGES.includes(edge as CropEdge)) c.fail('CONFIG_FIELD_TYPE', `${at}.edges[${j}]`, `is ${show(edge)}; left, right, top or bottom is required`);
-          else if (edges.indexOf(edge) !== j) c.fail('CONFIG_FIELD_TYPE', `${at}.edges[${j}]`, `repeats ${show(edge)}; each crop edge is declared once`);
-        });
-        const row = Array.isArray(a.plan) ? a.plan.find(row => Array.isArray(row) && row[0] === e.part) as Json[] | undefined : undefined;
-        if (e.run !== 'full' || row?.[1] !== 'head' || row?.[2] !== e.tag) c.fail('CONFIG_NAME_RESOLVES', at, 'explicit crop edges require a head-run plan part and the full-run layer of the same tag');
-      }
-      if (typeof e.part !== 'string' || !parts.includes(e.part)) {
-        c.fail('CONFIG_NAME_RESOLVES', `${at}.part`, `is ${show(e.part)}; a part named in assemble.plan is required`);
-      }
-    });
-  }
-  const patches = [...('patches' in a ? checkPatches(c, a.patches, parts, occluderParts) : []), ...occluderParts];
-  const cuts = 'cuts' in a ? checkCuts(c, a.cuts, parts, patches) : [];
-  return { parts, patches, cuts };
-}
-
-/**
- * `assemble.cuts` (issue #170): each entry `{from, into, polygon, draw, overlap}`
- * and optionally `under` (issue #193, a non-empty path string; the assemble
- * stage reads the file) and `under_fill` (issue #360, the one value
- * `"colour"`; whether the cut has an under to fill with is the assemble
- * stage's to judge, since a hidden-art layer can be one), refused field by field. `from` must be a plan part — a cut of a patch or of
- * another cut's piece is refused, so every piece's provenance is one layer and
- * one polygon. `into` is a new part name: not a plan part, not a patch, not
- * another cut's. Returns the names the cuts make, in order.
- */
-function checkCuts(c: Check, v: Json, plan: string[], patches: string[], p = 'config.assemble.cuts'): string[] {
-  const names: string[] = [];
-  if (!c.array(p, v, false)) return names;
-  const seen = new Map<string, number>();
-  (v as Json[]).forEach((entry, i) => {
-    const at = `${p}[${i}]`;
-    const e = c.object(at, entry, ['from', 'into', 'polygon', 'draw', 'overlap'], ['under', 'under_fill']);
-    if (e === null) return;
-    if ('under' in e) {
-      if (typeof e.under === 'object' && e.under !== null && !Array.isArray(e.under)) {
-        const u = c.object(`${at}.under`, e.under, ['plate'], []);
-        if (u !== null && 'plate' in u) c.string(`${at}.under.plate`, u.plate);
-      } else if (!(typeof e.under === 'string' && e.under !== '')) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.under`, `is ${show(e.under)}; a non-empty path to a PNG or {"plate": "<dir>"} is required, relative to the config's directory — the image of what lies under the piece, in rig pixels over the polygon's bounding box, or a comfy plate --mode occluder output directory`);
-      }
-    }
-    if ('under_fill' in e && e.under_fill !== 'colour') {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.under_fill`, `is ${show(e.under_fill)}; "colour" is required — the base takes the under's colour and keeps the alpha the cut removed, so its silhouette does not grow; leave under_fill out for the under's colour and alpha`);
-    }
-    if ('overlap' in e && !(typeof e.overlap === 'number' && Number.isInteger(e.overlap) && e.overlap >= 0)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.overlap`, `is ${show(e.overlap)}; a non-negative integer of rig pixels is required — the band inside the cut's edge the part keeps under the piece, 0 for none`);
-    }
-    if ('from' in e && (typeof e.from !== 'string' || !plan.includes(e.from))) {
-      c.fail('CONFIG_NAME_RESOLVES', `${at}.from`, `is ${show(e.from)}; a part named in assemble.plan is required — a cut takes pixels out of one plan part's layer`);
-    }
-    if ('into' in e && c.string(`${at}.into`, e.into)) {
-      const name = e.into;
-      if (!partNameOk(name)) c.fail('CONFIG_PART_NAME', `${at}.into`, `names the part ${show(name)}; a part name is a file name, so it may not be empty, start with "." or hold a slash`);
-      if (plan.includes(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.into`, `names the part "${name}", which assemble.plan[${plan.indexOf(name)}] already makes; a cut makes a part of its own`);
-      else if (patches.includes(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.into`, `names the part "${name}", which assemble.patches[${patches.indexOf(name)}] already makes; a cut makes a part of its own`);
-      else if (seen.has(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.into`, `names the part "${name}" again (first at cuts[${seen.get(name)}])`);
-      else seen.set(name, i);
-      names.push(name);
-    }
-    if ('polygon' in e) {
-      const g = e.polygon;
-      const point = (q: Json): boolean => Array.isArray(q) && q.length === 2 && q.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0);
-      if (!(Array.isArray(g) && g.length >= 3 && g.every(point))) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.polygon`, `is ${show(g)}; at least three [x, y] points in non-negative integer rig pixels are required`);
-      }
-    }
-    if ('draw' in e) {
-      const d = e.draw;
-      if (d === 'back' || d === 'front') return;
-      if (typeof d === 'object' && d !== null && !Array.isArray(d)) {
-        const o = c.object(`${at}.draw`, d, ['before'], []);
-        if (o !== null && 'before' in o && (typeof o.before !== 'string' || !plan.includes(o.before))) {
-          c.fail('CONFIG_NAME_RESOLVES', `${at}.draw.before`, `is ${show(o.before)}; a part named in assemble.plan is required`);
-        }
-        return;
-      }
-      c.fail('CONFIG_FIELD_TYPE', `${at}.draw`, `is ${show(d)}; "back", "front" or {"before": "<plan part>"} is required`);
-    }
-  });
-  return names;
-}
-
-function checkAlternates(
-  c: Check,
-  v: Json,
-  made: { parts: string[]; patches: string[]; cuts: string[] },
-  limbs: LimbNames | null,
-  bones: Set<string> | null = null,
-  chains: Map<string, number> | null = null,
-  regions: Json = undefined,
-  meshes: Json = undefined,
-): void {
-  const p = 'config.assemble.alternates';
-  if (!c.array(p, v, true)) return;
-  const baseSlots = new Set<string>([
-    ...made.parts.filter((n) => !(limbs?.consumed.has(n) ?? false)),
-    ...made.patches,
-    ...made.cuts,
-    ...(limbs?.parts.keys() ?? []),
-  ]);
-  const allSlots = new Set<string>([
-    ...baseSlots,
-    ...explicitIslandSlotNames(baseSlots, meshes),
-  ]);
-  const seenNames = new Map<string, { index: number; name: string }>();
-  (v as Json[]).forEach((entry, i) => {
-    const at = `${p}[${i}]`;
-    const e = c.object(at, entry, ['name'], ['source', 'full', 'head', 'parts', 'hides', 'head_box', 'cuts', 'skeleton', 'anchor', 'drawn', 'tips', 'front', 'layers', 'focus', 'base_anchor']);
-    if (e === null) return;
-    if ('name' in e && c.string(`${at}.name`, e.name)) {
-      if (!partNameOk(e.name)) c.fail('CONFIG_PART_NAME', `${at}.name`, `names the set ${show(e.name)}; a set name is a file prefix, so it may not be empty, start with "." or hold a slash`);
-      if (seenNames.has(foldName(e.name))) c.fail('CONFIG_PART_UNIQUE', `${at}.name`, `names the set "${e.name}" again (first at alternates[${seenNames.get(foldName(e.name))!.index}] ("${seenNames.get(foldName(e.name))!.name}"))`);
-      else seenNames.set(foldName(e.name), { index: i, name: e.name });
-    }
-    for (const k of ['source', 'full', 'head', 'skeleton'] as const) {
-      if (k in e) c.string(`${at}.${k}`, e[k]);
-    }
-    if ('focus' in e) c.problems.push(...setFocusProblems(e.focus, `${at} (set ${show(e.name)}).focus`));
-    if ('anchor' in e) {
-      if (!('skeleton' in e)) c.fail('CONFIG_FIELD_PRESENT', `${at}.skeleton`, 'is absent; anchor registers a skeleton set and requires its skeleton file');
-      const a = e.anchor;
-      if (!isPlainObject(a) || Object.keys(a).length < 1 || Object.keys(a).length > 2) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.anchor`, `is ${show(a)}; one or two keypoint name -> declared base bone entries are required`);
-      } else for (const [keypoint, bone] of Object.entries(a)) {
-        if (!(KEYPOINT_NAMES as readonly string[]).includes(keypoint)) c.fail('CONFIG_KEY_KNOWN', `${at}.anchor.${keypoint}`, `is not a body-18 keypoint; one of ${KEYPOINT_NAMES.join(', ')} is required`);
-        if (typeof bone !== 'string' || (bones !== null && !bones.has(bone))) c.fail('CONFIG_NAME_RESOLVES', `${at}.anchor.${keypoint}`, `names ${show(bone)}; a bone config.bones declares is required`);
-      }
-    }
-    if ('drawn' in e) {
-      const d = e.drawn;
-      if (!isPlainObject(d) || Object.keys(d).length === 0) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.drawn`, `is ${show(d)}; a non-empty object of bone name -> drawn world angle in Spine degrees is required`);
-      } else {
-        for (const [bName, deg] of Object.entries(d)) {
-          if (bones !== null && !bones.has(bName)) {
-            c.fail('CONFIG_NAME_RESOLVES', `${at}.drawn.${bName}`, `names "${bName}", which config.bones does not declare`);
-          }
-          c.number(`${at}.drawn.${bName}`, deg);
-        }
-      }
-    }
-    if ('tips' in e) {
-      if (!isPlainObject(e.tips) || Object.keys(e.tips).length === 0) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.tips`, `is ${show(e.tips)}; a non-empty object of declared bone name -> [x, y] in full source-crop pixels is required`);
-      } else for (const [bone, point] of Object.entries(e.tips)) {
-        const path = `${at}.tips.${bone}`;
-        if (bones !== null && (bone === ROOT_BONE || !bones.has(bone))) c.fail('CONFIG_NAME_RESOLVES', path, `names "${bone}", which config.bones does not declare as a single bone or expanded chain link`);
-        if (!Array.isArray(point) || point.length !== 2 || !point.every((n) => typeof n === 'number' && Number.isFinite(n))) {
-          c.fail('CONFIG_FIELD_TYPE', path, `is ${show(point)}; a finite point [x, y] in full source-crop pixels is required`);
-        }
-      }
-    }
-    if ('head_box' in e) checkHeadBox(c, `${at}.head_box`, e.head_box);
-    const altCuts = 'cuts' in e ? checkCuts(c, e.cuts, made.parts, [], `${at}.cuts`) : [];
-    let cutsConsumedLimb = false;
-    if (limbs !== null && 'cuts' in e && Array.isArray(e.cuts)) {
-      e.cuts.forEach((ce, ci) => {
-        if (!isPlainObject(ce) || typeof ce.from !== 'string') return;
-        const byLimb = limbs.consumed.get(ce.from);
-        if (byLimb !== undefined) {
-          cutsConsumedLimb = true;
-          const segList = (limbs.chains.get(byLimb)?.parts ?? []).map((s) => `"${s}"`).join(', ');
-          c.fail(
-            'CONFIG_LIMB_SET_JOINTS',
-            `${at}.cuts[${ci}].from`,
-            `cuts "${ce.from}", which config.limbs.${byLimb} cuts at the base's joints into ${segList}; a gesture set over a limb chain is cut at the base's joints and may not declare its own polygon cuts for that layer`,
-          );
-        }
-      });
-    }
-    const validParts = new Set<string>([...allSlots, ...altCuts]);
-    const seenParts = new Set<string>();
-    if ('parts' in e && c.array(`${at}.parts`, e.parts, true)) {
-      (e.parts as Json[]).forEach((pn, k) => {
-        if (!c.string(`${at}.parts[${k}]`, pn)) return;
-        const byLimb = limbs?.consumed.get(pn);
-        if (byLimb !== undefined) {
-          const segList = (limbs?.chains.get(byLimb)?.parts ?? []).map((s) => `"${s}"`).join(', ');
-          c.fail(
-            'CONFIG_LIMB_SET_JOINTS',
-            `${at}.parts[${k}]`,
-            `names "${pn}", which config.limbs.${byLimb} cuts at the base's joints into ${segList}; a gesture set covers the limb chain's segment parts at the base's joints, not the unsplit layer`,
-          );
-        } else if (!validParts.has(pn)) {
-          c.fail('CONFIG_NAME_RESOLVES', `${at}.parts[${k}]`, `is ${show(pn)}; a slot of the base rig (or a part made by this alternate's cuts) is required`);
-        } else if (seenParts.has(pn)) {
-          c.fail('CONFIG_PART_UNIQUE', `${at}.parts[${k}]`, `repeats "${pn}"; each covered part is named once`);
-        } else seenParts.add(pn);
-      });
-    }
-    const seenHides = new Set<string>();
-    if ('hides' in e && c.array(`${at}.hides`, e.hides, false)) {
-      (e.hides as Json[]).forEach((hn, k) => {
-        if (!c.string(`${at}.hides[${k}]`, hn)) return;
-        const byLimb = limbs?.consumed.get(hn);
-        if (byLimb !== undefined) {
-          const segList = (limbs?.chains.get(byLimb)?.parts ?? []).map((s) => `"${s}"`).join(', ');
-          c.fail(
-            'CONFIG_LIMB_SET_JOINTS',
-            `${at}.hides[${k}]`,
-            `names "${hn}", which config.limbs.${byLimb} cuts at the base's joints into ${segList}; a gesture set covers the limb chain's segment parts at the base's joints, not the unsplit layer`,
-          );
-        } else if (!allSlots.has(hn)) {
-          c.fail('CONFIG_NAME_RESOLVES', `${at}.hides[${k}]`, `is ${show(hn)}; a slot of the base rig is required`);
-        } else if (seenHides.has(hn)) {
-          c.fail('CONFIG_PART_UNIQUE', `${at}.hides[${k}]`, `repeats "${hn}"; each hidden slot is named once`);
-        } else seenHides.add(hn);
-      });
-    }
-    if ('layers' in e) {
-      if (!isPlainObject(e.layers)) c.fail('CONFIG_FIELD_TYPE', `${at}.layers`, `is ${show(e.layers)}; an object of covered part -> layer name is required`);
-      else for (const [part, layer] of Object.entries(e.layers)) {
-        const path = `${at}.layers.${part}`;
-        const covered = ('parts' in e ? seenParts : allSlots).has(part) && !seenHides.has(part);
-        if (!covered) c.fail('CONFIG_SET_LAYERS', path, `names "${part}", which the set does not cover; name a covered, nonhidden part`);
-        if (limbs?.parts.get(part)?.band !== undefined) c.fail('CONFIG_SET_LAYERS', path, `names generated band "${part}"; select the shared layer through its rigid segment parts, not a separate band layer`);
-        if (made.patches.includes(part)) c.fail('CONFIG_SET_LAYERS', path, `names the painting patch "${part}", which has no run layer source; declare a layer-backed plan part instead`);
-        if (typeof layer !== 'string' || readLayerTag(layer) === null) c.fail('CONFIG_TAG_KNOWN', path, `is ${show(layer)}; a See-through v3 tag or "${AUTHOR_PREFIX}<label>" is required; ${AUTHOR_LABEL_RULE}`);
-      }
-    }
-    if ('base_anchor' in e) c.problems.push(...baseAnchorProblems(e.base_anchor, `${at}.base_anchor`, new Set([...('parts' in e ? seenParts : baseSlots)].filter(n => !seenHides.has(n))), new Set(made.patches), isPlainObject(regions) ? new Set(Object.keys(regions).filter(n => !isPlainObject(meshes) || !Object.hasOwn(meshes, n))) : undefined));
-    // Issue #664: a part the set draws on its front slot is one the set covers and a limb declares a front slot for.
-    if ('front' in e) {
-      if (!Array.isArray(e.front) || e.front.length === 0) {
-        c.fail('CONFIG_SET_FRONT', `${at}.front`, `is ${show(e.front)}; a nonempty list of covered limb segment parts with a declared front slot is required`);
-      } else {
-        const seenFront = new Set<string>();
-        (e.front as Json[]).forEach((fn, k) => {
-          if (!c.string(`${at}.front[${k}]`, fn)) return;
-          const declaredBy = limbs?.front.get(fn);
-          const covered = 'parts' in e && seenParts.has(fn) && !seenHides.has(fn);
-          if (seenFront.has(fn)) c.fail('CONFIG_SET_FRONT', `${at}.front[${k}]`, `repeats "${fn}"; each front part is named once`);
-          else if (!covered) {
-            c.fail('CONFIG_SET_FRONT', `${at}.front[${k}]`, `names "${fn}", which this set does not cover${'parts' in e ? ` (its parts less its hides: ${[...seenParts].filter((q) => !seenHides.has(q)).map((q) => `"${q}"`).join(', ') || 'none'})` : ' (a set without parts is a full set; front slots are for a subset set over a limb)'}; a set draws on a front slot only the parts it covers`);
-          } else if (declaredBy === undefined) {
-            const declared = [...(limbs?.front.keys() ?? [])].map((q) => `"${q}"`).join(', ') || 'none';
-            c.fail('CONFIG_SET_FRONT', `${at}.front[${k}]`, `names "${fn}", which no config.limbs.<limb>.front.parts lists (front slots declared: ${declared}); declare the front slot on its limb first`);
-          }
-          seenFront.add(fn);
-        });
-      }
-    }
-    if ('parts' in e && limbs !== null) {
-      for (const [limbName, chain] of limbs.chains) {
-        const coveredSegs = chain.parts.filter((sp) => seenParts.has(sp) && !seenHides.has(sp));
-        const hiddenSegs = chain.parts.filter((sp) => seenHides.has(sp));
-        const bands = [...limbs.parts].filter(([, p]) => p.band?.limb === limbName).map(([name]) => name);
-        const selectedBands = bands.filter((n) => seenParts.has(n)), hiddenBands = bands.filter((n) => seenHides.has(n));
-        if ((coveredSegs.length > 0 || hiddenSegs.length > 0 || selectedBands.length > 0 || hiddenBands.length > 0) && (coveredSegs.length !== chain.parts.length || hiddenBands.length > 0)) {
-          c.fail(
-            'CONFIG_LIMB_SET_JOINTS',
-            `${at}.parts`,
-            `covers [${coveredSegs.map((s) => `"${s}"`).join(', ')}]${hiddenSegs.length > 0 ? ` (and hides [${hiddenSegs.map((s) => `"${s}"`).join(', ')}])` : ''} of config.limbs.${limbName}, which cuts at the base's joints into [${chain.parts.map((s) => `"${s}"`).join(', ')}]; a gesture set over a limb chain must cover all ${chain.parts.length} of its segment parts so it is cut at the base's joints${hiddenBands.length === 0 ? '' : `; generated bands [${hiddenBands.join(', ')}] cannot be hidden independently`}`,
-          );
-        } else if (coveredSegs.length === chain.parts.length && !cutsConsumedLimb && 'cuts' in e && Array.isArray(e.cuts) && e.cuts.length > 0) {
-          c.fail(
-            'CONFIG_LIMB_SET_JOINTS',
-            `${at}.cuts`,
-            `declares custom polygon cuts on a gesture set covering config.limbs.${limbName}; a gesture set is cut at the base's joints and declares no cuts of its own`,
-          );
-        }
-      }
-    }
-    if ('parts' in e && 'drawn' in e && isPlainObject(e.drawn)) {
-      const activeParts = [...seenParts].filter((pn) => !seenHides.has(pn));
-      const coveredBones = new Set<string>();
-      let allPartsResolved = activeParts.length > 0;
-      for (const pn of activeParts) {
-        const limbSeg = limbs?.parts.get(pn);
-        if (limbSeg !== undefined) {
-          coveredBones.add(limbSeg.bone);
-          if (limbSeg.band !== undefined) coveredBones.add(limbSeg.band.upper);
-        } else if (isPlainObject(regions) && typeof rawRegionBone(regions[pn]) === 'string') {
-          coveredBones.add(rawRegionBone(regions[pn]) as string);
-        } else if (isPlainObject(meshes) && isPlainObject(meshes[pn])) {
-          const m = meshes[pn] as Record<string, Json>;
-          if (Array.isArray(m.segments)) {
-            for (const s of m.segments) {
-              if (typeof s === 'string') {
-                const links = chains?.get(s);
-                if (links !== undefined) {
-                  for (let lk = 0; lk < links; lk++) coveredBones.add(`${s}${lk}`);
-                } else {
-                  coveredBones.add(s);
-                }
-              } else if (Array.isArray(s) && typeof s[0] === 'string') {
-                coveredBones.add(s[0]);
-              }
-            }
-          }
-          if (isPlainObject(m.contour)) {
-            if (Array.isArray(m.contour.regions)) {
-              for (const rg of m.contour.regions) if (isPlainObject(rg) && typeof rg.bone === 'string') coveredBones.add(rg.bone);
-            }
-            if (isPlainObject(m.contour.bust)) {
-              coveredBones.add(typeof m.contour.bust.bone_r === 'string' ? m.contour.bust.bone_r : DEFAULT_BUST_BONE_R);
-              coveredBones.add(typeof m.contour.bust.bone_l === 'string' ? m.contour.bust.bone_l : DEFAULT_BUST_BONE_L);
-            }
-          }
-          if (isPlainObject(m.auto) && Array.isArray(m.auto.regions)) {
-            for (const rg of m.auto.regions) if (isPlainObject(rg) && typeof rg.bone === 'string') coveredBones.add(rg.bone);
-          }
-        } else {
-          allPartsResolved = false;
-        }
-      }
-      if (allPartsResolved) {
-        const coveredList = [...coveredBones].map((b) => `"${b}"`).join(', ') || 'none';
-        for (const bName of Object.keys(e.drawn)) {
-          if ((bones === null || bones.has(bName)) && !coveredBones.has(bName)) {
-            c.fail(
-              'CONFIG_SET_COVERS_BONE',
-              `${at}.drawn.${bName}`,
-              `names "${bName}", which alternate set "${String(e.name ?? '')}" does not cover (covered bones: ${coveredList}); a subset set may state drawn angles only for the bones its covered parts ride`,
-            );
-          }
-        }
-      }
-    }
-  });
-}
-
-/**
- * `assemble.patches`: each entry `{name, box, alpha, draw}`, refused field by
- * field. What the config alone cannot know — whether the box lies inside the
- * rig, whether the rule leaves any pixel — the assemble stage refuses
- * (`ASSEMBLE_PATCH_BOX_INSIDE`, `ASSEMBLE_PATCH_OPAQUE`). Returns the patch
- * names, in order.
- */
-function checkPatches(c: Check, v: Json, plan: string[], occluderParts: readonly string[] = []): string[] {
-  const p = 'config.assemble.patches';
-  const names: string[] = [];
-  if (!c.array(p, v, false)) return names;
-  const seen = new Map<string, number>();
-  (v as Json[]).forEach((entry, i) => {
-    const at = `${p}[${i}]`;
-    // `bone` is the field a reader expects here, and the answer is a place
-    // that already exists: one place for a region's bone, not two.
-    let fields = entry;
-    if (typeof entry === 'object' && entry !== null && !Array.isArray(entry) && 'bone' in entry) {
-      c.fail('CONFIG_KEY_KNOWN', `${at}.bone`, 'is not a field here; a patch is a region, and the bone a region rides is config.regions.<name> — write it there');
-      const { bone: _bone, ...rest } = entry as Record<string, Json>;
-      fields = rest;
-    }
-    const e = c.object(at, fields, ['name', 'box', 'alpha', 'draw'], []);
-    if (e === null) return;
-    if ('name' in e && c.string(`${at}.name`, e.name)) {
-      const name = e.name;
-      if (!partNameOk(name)) c.fail('CONFIG_PART_NAME', `${at}.name`, `names the part ${show(name)}; a part name is a file name, so it may not be empty, start with "." or hold a slash`);
-      if (plan.includes(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.name`, `names the part "${name}", which assemble.plan[${plan.indexOf(name)}] already makes; a patch is a part of its own`);
-      else if (occluderParts.includes(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.name`, `names the part "${name}", which assemble.occluders already makes; a patch is a part of its own`);
-      else if (seen.has(name)) c.fail('CONFIG_PART_UNIQUE', `${at}.name`, `names the part "${name}" again (first at patches[${seen.get(name)}])`);
-      else seen.set(name, i);
-      names.push(name);
-    }
-    if ('box' in e) {
-      const b = e.box;
-      const ints = Array.isArray(b) && b.length === 4 && b.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0);
-      if (!ints) c.fail('CONFIG_FIELD_TYPE', `${at}.box`, `is ${show(b)}; [x0, y0, x1, y1] in non-negative integer rig pixels is required`);
-      else {
-        const [x0, y0, x1, y1] = b as number[];
-        if (!(x1 > x0 && y1 > y0)) c.fail('CONFIG_PATCH_BOX', `${at}.box`, `is [${x0}, ${y0}, ${x1}, ${y1}], ${x1 - x0}x${y1 - y0}; a non-empty box is required (x1 > x0 and y1 > y0; x1 and y1 are exclusive)`);
-      }
-    }
-    if ('alpha' in e && !(PATCH_ALPHAS as readonly Json[]).includes(e.alpha)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.alpha`, `is ${show(e.alpha)}; one of ${PATCH_ALPHAS.map((r) => `"${r}"`).join(', ')} is required — "silhouette" takes the painting's figure inside the box, "box" the whole box`);
-    }
-    if ('draw' in e) {
-      const d = e.draw;
-      if (d === 'back' || d === 'front') return;
-      if (typeof d === 'object' && d !== null && !Array.isArray(d)) {
-        const o = c.object(`${at}.draw`, d, ['before'], []);
-        if (o !== null && 'before' in o && (typeof o.before !== 'string' || !plan.includes(o.before))) {
-          c.fail('CONFIG_NAME_RESOLVES', `${at}.draw.before`, `is ${show(o.before)}; a part named in assemble.plan is required`);
-        }
-        return;
-      }
-      c.fail('CONFIG_FIELD_TYPE', `${at}.draw`, `is ${show(d)}; "back", "front" or {"before": "<plan part>"} is required`);
-    }
-  });
-  return names;
+  return validateAssemblePlan(assemblyPlanReaders, c, v, sectionRequired(door, 'assemble'));
 }
 
 function checkBones(c: Check, v: Json): { bones: Set<string>; chains: Map<string, number>; parents: Map<string, string> } {
@@ -1794,593 +971,8 @@ function checkBones(c: Check, v: Json): { bones: Set<string>; chains: Map<string
   });
 }
 
-function checkMeshes(c: Check, v: Json, bones: Set<string>, chains: Map<string, number>, stops: Json): void {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.meshes', `is ${show(v)}; an object of part name -> mesh is required`);
-    return;
-  }
-  for (const [part, spec] of Object.entries(v as Record<string, Json>)) {
-    const at = `config.meshes.${part}`;
-    // The known keys keep their old order (grid, r, segments) with contour after them, and `r` and `segments` are
-    // required in the place and words the object check uses, so a lattice mesh's refusals read as they did.
-    const m = c.object(at, spec, [], ['grid', 'r', 'segments', 'contour', 'auto', 'exponent', 'rule', 'ribs', 'influences', 'stray', 'influence', 'gather', 'explicit', 'fixed_above']);
-    if (m === null) continue;
-    checkGather(c, at, m);
-    if ('fixed_above' in m) {
-      const path = `${at}.fixed_above`;
-      const hold = c.object(path, m.fixed_above, ['row', 'bones'], []);
-      if ('auto' in m || 'explicit' in m || m.rule === 'heat') {
-        c.fail('CONFIG_FIELD_TYPE', path, 'requires a distance lattice, distance contour, or influence mesh');
-      }
-      if (hold !== null) {
-        if ('row' in hold) c.number(`${path}.row`, hold.row);
-        if ('bones' in hold && c.array(`${path}.bones`, hold.bones, true)) {
-          const segments = Array.isArray(m.segments) ? m.segments : [];
-          for (const bone of hold.bones as Json[]) {
-            if (typeof bone !== 'string' || !bones.has(bone) || !segments.some((segment) => segment === bone || (Array.isArray(segment) && segment[0] === bone))) {
-              c.fail('CONFIG_NAME_RESOLVES', `${path}.bones`, `names ${show(bone)}, which must be a fixed bone in this mesh's segments`);
-            }
-          }
-        }
-      }
-    }
-    if ('explicit' in m) {
-      checkExplicit(c, at, m, explicitBoneNames(bones, chains, stops), part);
-      continue;
-    }
-    // issue #378: the influence mode weights by rig-c's own pull, so `r` (the distance rule's softening) is not one of its
-    // fields — it is refused there below, and required in every other mode as it always was.
-    for (const key of 'influence' in m ? ['segments'] : ['r', 'segments']) if (!(key in m)) c.fail('CONFIG_FIELD_PRESENT', `${at}.${key}`, 'is absent and required');
-    const modes = ['grid', 'contour', 'auto', 'influence'].filter((k) => k in m);
-    if (modes.length === 2 && !modes.includes('auto') && !modes.includes('influence')) {
-      c.fail('CONFIG_MESH_MODE', at, 'has both grid (the lattice) and contour; exactly one is required — a mesh is one or the other');
-    } else if (modes.length > 1) {
-      c.fail('CONFIG_MESH_MODE', at, `has ${modes.join(' and ')}; exactly one of grid (the lattice), contour (the outline mode), auto (the automatic mode) and influence (rig-c's segments lattice and pull) is required — a mesh is one of them`);
-    } else if (modes.length === 0) {
-      c.fail('CONFIG_MESH_MODE', at, 'has neither grid (the lattice cell size, px) nor contour (the outline mode) nor auto (the automatic mode) nor influence (rig-c\'s segments lattice and pull); exactly one is required');
-    }
-    if ('influence' in m) checkInfluence(c, at, m);
-    if ('grid' in m) c.int(`${at}.grid`, m.grid, 1);
-    if ('contour' in m) checkContour(c, `${at}.contour`, m.contour, bones);
-    if ('auto' in m) checkAuto(c, `${at}.auto`, m.auto, bones);
-    if ('r' in m) c.number(`${at}.r`, m.r, 'non-negative');
-    // issue #161: the distance rule's exponent, in every mode; absent is 2 (src/weights.ts), nothing is filled in here.
-    if ('exponent' in m) c.number(`${at}.exponent`, m.exponent, 'positive');
-    if ('rule' in m && !WEIGHT_RULES.includes(m.rule as WeightRule)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.rule`, `is ${show(m.rule)}; "distance" (the distance rule, what an absent rule means) or "heat" (bone heat over the part's silhouette) is required`);
-    }
-    // issue #161: the exponent is the distance rule's; bone heat has none, so declaring both is refused rather than ignored.
-    if ('exponent' in m && m.rule === 'heat') {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.exponent`, `is ${show(m.exponent)} on a mesh that declares rule "heat"; the exponent belongs to the distance rule (w = 1/(d + r)^exponent) and bone heat reads none — remove exponent, or declare rule "distance"`);
-    }
-    if ('segments' in m && c.array(`${at}.segments`, m.segments, true)) {
-      (m.segments as Json[]).forEach((s, i) => {
-        const sp = `${at}.segments[${i}]`;
-        if (typeof s === 'string') {
-          if (!chains.has(s) && !bones.has(s)) c.fail('CONFIG_NAME_RESOLVES', sp, `names "${s}", which is neither a chain nor a bone`);
-          return;
-        }
-        if (!(Array.isArray(s) && s.length === 3 && typeof s[0] === 'string')) {
-          c.fail('CONFIG_FIELD_TYPE', sp, `is ${show(s)}; a chain name, a bone name, or [bone, [x, y], [x, y]] is required`);
-          return;
-        }
-        if (!bones.has(s[0] as string)) c.fail('CONFIG_NAME_RESOLVES', `${sp}[0]`, `names "${String(s[0])}", which is not a bone`);
-        c.point(`${sp}[1]`, s[1]);
-        c.point(`${sp}[2]`, s[2]);
-      });
-    }
-    if ('ribs' in m) checkRibs(c, `${at}.ribs`, m, chains);
-    if ('influences' in m) checkMeshInfluences(c, `${at}.influences`, m);
-    if ('stray' in m) checkLatticeStray(c, `${at}.stray`, m);
-    if ('auto' in m && typeof m.auto === 'object' && m.auto !== null && !Array.isArray(m.auto) && 'stimulus' in m.auto) {
-      checkStimulus(c, `${at}.auto.stimulus`, (m.auto as Record<string, Json>).stimulus, m, chains);
-    }
-  }
-}
-
-/** Checks one explicit mesh payload (`uvs`, `triangles`, `hull`, `weights`), either on `explicit` or on `explicit.islands[i]`. */
-function checkExplicitPayload(c: Check, where: string, o: Record<string, Json>, m: Record<string, Json>, bones: Set<string>): void {
-  const uvs = Array.isArray(o.uvs) ? o.uvs : [];
-  if ('uvs' in o && c.array(`${where}.uvs`, o.uvs, true)) {
-    uvs.forEach((v, i) => c.number(`${where}.uvs[${i}]`, v));
-    if (uvs.length % 2 !== 0) c.fail('CONFIG_EXPLICIT_SHAPE', `${where}.uvs`, `has ${uvs.length} numbers; x/y pairs are required`);
-  }
-  if ('triangles' in o && c.array(`${where}.triangles`, o.triangles, true)) {
-    o.triangles.forEach((v, i) => {
-      if (c.int(`${where}.triangles[${i}]`, v, 0) && v >= uvs.length / 2) c.fail('CONFIG_EXPLICIT_SHAPE', `${where}.triangles[${i}]`, `is ${v}; the payload has ${uvs.length / 2} vertices`);
-    });
-    if (o.triangles.length % 3 !== 0) c.fail('CONFIG_EXPLICIT_SHAPE', `${where}.triangles`, `has ${o.triangles.length} indices; triples are required`);
-  }
-  if ('hull' in o && c.int(`${where}.hull`, o.hull, 1) && o.hull > uvs.length / 2) c.fail('CONFIG_EXPLICIT_SHAPE', `${where}.hull`, `is ${o.hull}; the payload has ${uvs.length / 2} vertices`);
-  if ('weights' in o && c.array(`${where}.weights`, o.weights, true)) {
-    if (o.weights.length !== uvs.length / 2) c.fail('CONFIG_EXPLICIT_SHAPE', `${where}.weights`, `has ${o.weights.length} rows for ${uvs.length / 2} vertices; one row per vertex is required`);
-    o.weights.forEach((row, i) => {
-      const atRow = `${where}.weights[${i}]`;
-      if (!c.array(atRow, row, true)) return;
-      row.forEach((v, j) => {
-        const atWeight = `${atRow}[${j}]`, w = c.object(atWeight, v, ['bone', 'x', 'y', 'weight'], []);
-        if (w === null) return;
-        if ('bone' in w && c.string(`${atWeight}.bone`, w.bone)) {
-          if (!bones.has(w.bone)) c.fail('CONFIG_NAME_RESOLVES', `${atWeight}.bone`, `names "${w.bone}", which is not a bone`);
-          else if (Array.isArray(m.segments) && !m.segments.includes(w.bone)) c.fail('CONFIG_NAME_RESOLVES', `${atWeight}.bone`, `names "${w.bone}", which this explicit mesh's segments do not declare`);
-        }
-        for (const k of ['x', 'y', 'weight']) if (k in w) c.number(`${atWeight}.${k}`, w[k]);
-      });
-    });
-  }
-}
-
-/** The loader checks the payload's shape and names; rig-c's mandatory gate owns mesh validity. */
-function checkExplicit(c: Check, at: string, m: Record<string, Json>, bones: Set<string>, part: string): void {
-  for (const k of ['grid', 'r', 'contour', 'auto', 'exponent', 'rule', 'ribs', 'influences', 'stray', 'influence']) {
-    if (k in m) c.fail('CONFIG_EXPLICIT_MODE', `${at}.${k}`, 'is declared beside explicit, which transfers an accepted payload without generation; remove the generator field');
-  }
-  if (!('segments' in m)) c.fail('CONFIG_FIELD_PRESENT', `${at}.segments`, 'is absent and required: direct bone names, first the slot bone');
-  else if (c.array(`${at}.segments`, m.segments, true)) m.segments.forEach((bone, i) => {
-    if (c.string(`${at}.segments[${i}]`, bone) && !bones.has(bone)) c.fail('CONFIG_NAME_RESOLVES', `${at}.segments[${i}]`, `names "${bone}", which is not a bone; explicit segments name bones directly, not chains`);
-  });
-  const where = `${at}.explicit`;
-  const o = c.object(where, m.explicit, ['image_sha256', 'region_sha256'], ['uvs', 'triangles', 'hull', 'weights', 'islands']);
-  if (o === null) return;
-  for (const k of ['image_sha256', 'region_sha256']) if (k in o && !(typeof o[k] === 'string' && /^[0-9a-f]{64}$/.test(o[k] as string))) {
-    c.fail('CONFIG_EXPLICIT_HASH', `${where}.${k}`, 'requires exactly 64 lowercase hexadecimal SHA-256 digits; derive it from the accepted part image and region');
-  }
-  const singleKeys = ['uvs', 'triangles', 'hull', 'weights'].filter((k) => k in o);
-  if ('islands' in o) {
-    for (const k of singleKeys) {
-      c.fail('CONFIG_EXPLICIT_ISLANDS', `${where}.${k}`, 'is declared beside islands; state either a single-slot payload (uvs, triangles, hull, weights) or islands, not both');
-    }
-    if (!Array.isArray(o.islands)) {
-      c.fail('CONFIG_FIELD_TYPE', `${where}.islands`, `is ${show(o.islands)}; an array of at least 2 island payloads is required`);
-      return;
-    }
-    if (o.islands.length < 2) {
-      c.fail('CONFIG_EXPLICIT_ISLANDS', `${where}.islands`, `has ${o.islands.length} entry; at least 2 islands ("${part}", "${part}__island2", ...) are required — use uvs, triangles, hull, weights directly for a single-slot part`);
-    }
-    o.islands.forEach((entry, i) => {
-      const atIsl = `${where}.islands[${i}]`;
-      const isl = c.object(atIsl, entry, ['slot', 'uvs', 'triangles', 'hull', 'weights'], ['bone', 'before']);
-      if (isl === null) return;
-      const expectedSlot = i === 0 ? part : `${part}__island${i + 1}`;
-      if ('slot' in isl && c.string(`${atIsl}.slot`, isl.slot) && isl.slot !== expectedSlot) {
-        c.fail('CONFIG_EXPLICIT_ISLAND_SLOT', `${atIsl}.slot`, `is "${isl.slot}"; island ${i + 1} of "${part}" must be named "${expectedSlot}"`);
-      }
-      if ('bone' in isl && c.string(`${atIsl}.bone`, isl.bone)) {
-        if (!bones.has(isl.bone)) c.fail('CONFIG_NAME_RESOLVES', `${atIsl}.bone`, `names "${isl.bone}", which is not a bone`);
-        else if (Array.isArray(m.segments) && !m.segments.includes(isl.bone)) c.fail('CONFIG_NAME_RESOLVES', `${atIsl}.bone`, `names "${isl.bone}", which this explicit mesh's segments do not declare`);
-      }
-      if ('before' in isl) {
-        if (i === 0) c.fail('CONFIG_EXPLICIT_ISLANDS', `${atIsl}.before`, `is declared on island 1 ("${part}"), which takes its draw position from assemble.plan; only "${part}__island2" and later may declare before`);
-        else c.string(`${atIsl}.before`, isl.before);
-      }
-      checkExplicitPayload(c, atIsl, isl, m, bones);
-    });
-    return;
-  }
-  for (const k of ['uvs', 'triangles', 'hull', 'weights']) if (!(k in o)) c.fail('CONFIG_FIELD_PRESENT', `${where}.${k}`, 'is absent and required');
-  checkExplicitPayload(c, where, o, m, bones);
-}
-
 /** The fields of the distance rule and of the other modes, which an influence mesh does not read (issue #378). */
 export const INFLUENCE_FOREIGN_FIELDS = ['r', 'exponent', 'rule', 'influences', 'stray', 'ribs'] as const;
-
-/**
- * `meshes.<part>.influence` (issue #378): rig-c's `segments` lattice over the part (`cell`, px) and its `influence`
- * pull (`radius` px, `across`, `max`, `shape`, AUTHORING §3.4.7 in rig-c), every field required and none defaulted.
- * A field of the distance rule or of another mode beside it is refused by name (`CONFIG_INFLUENCE_MODE`) rather
- * than read by nothing. Whether `radius` reaches the part's farthest vertex is the rig stage's to measure, against
- * the lattice it builds (`RIG_INFLUENCE_REACH`, `src/rig.ts`).
- */
-function checkInfluence(c: Check, at: string, m: Record<string, Json>): void {
-  for (const k of INFLUENCE_FOREIGN_FIELDS) {
-    if (k in m) c.fail('CONFIG_INFLUENCE_MODE', `${at}.${k}`, `is ${show(m[k])} on an influence mesh; it pulls each vertex by rig-c's influence (radius, across, max, shape), which reads no ${k} — remove ${k}`);
-  }
-  const o = c.object(`${at}.influence`, m.influence, ['cell', 'radius', 'across', 'max', 'shape'], ['hold_tip']);
-  if (o === null) return;
-  // Issue #615: one spelling — true smooths the held fork, absent leaves the shares as pulled; false would be a second
-  // spelling of absent, and a mesh_report row that echoes it would differ from the one written before the field existed.
-  if ('hold_tip' in o && o.hold_tip !== true) c.fail('CONFIG_FIELD_TYPE', `${at}.influence.hold_tip`, `is ${show(o.hold_tip)}; true (the pulled shares smoothed across the held fork, capped at max) is required — remove hold_tip to keep the shares as rig-c pulls them`);
-  if ('cell' in o) c.int(`${at}.influence.cell`, o.cell, 1);
-  if ('radius' in o) c.number(`${at}.influence.radius`, o.radius, 'positive');
-  if ('across' in o && typeof o.across !== 'boolean') c.fail('CONFIG_FIELD_TYPE', `${at}.influence.across`, `is ${show(o.across)}; true (every link within radius pulls, across the segments entries) or false (only the links of the entry nearest the vertex) is required`);
-  if ('max' in o) c.int(`${at}.influence.max`, o.max, 1);
-  if ('shape' in o && o.shape !== 'linear' && o.shape !== 'smooth') c.fail('CONFIG_FIELD_TYPE', `${at}.influence.shape`, `is ${show(o.shape)}; "linear" (1 - x) or "smooth" (1 - x²(3 - 2x)) is required`);
-}
-
-/**
- * `meshes.<part>.auto.stimulus` (issue #196): a declared bend, `{ chain,
- * degrees }` or a non-empty list of them, for a part no idle key deforms (a
- * part only a physics constraint moves). Each `chain` must be one this mesh's
- * `segments` name — the bend is measured on the bones the part is weighted to
- * — and named once; `degrees` a number above 0, the rotation each link of the
- * chain takes about its joint, both signs measured (`src/automotion.ts`).
- * Nothing is defaulted: absent, no stimulus is declared and the stage is the
- * one it was before the field existed.
- */
-function checkStimulus(c: Check, at: string, v: Json, m: Record<string, Json>, chains: Map<string, number>): void {
-  const list = Array.isArray(v) ? v : [v];
-  if (Array.isArray(v) && v.length === 0) {
-    c.fail('CONFIG_FIELD_TYPE', at, 'is []; { chain, degrees } or a non-empty list of them is required — remove stimulus to declare none');
-    return;
-  }
-  const named = new Set((Array.isArray(m.segments) ? m.segments : []).filter((s): s is string => typeof s === 'string' && chains.has(s)));
-  const seen = new Set<string>();
-  list.forEach((e, i) => {
-    const eat = Array.isArray(v) ? `${at}[${i}]` : at;
-    const o = c.object(eat, e, ['chain', 'degrees'], []);
-    if (o === null) return;
-    if ('chain' in o) {
-      if (typeof o.chain !== 'string') {
-        c.fail('CONFIG_FIELD_TYPE', `${eat}.chain`, `is ${show(o.chain)}; the name of a chain this mesh's segments name is required`);
-      } else if (!named.has(o.chain)) {
-        c.fail(
-          'CONFIG_NAME_RESOLVES',
-          `${eat}.chain`,
-          `names "${o.chain}", which ${chains.has(o.chain) ? "is a chain this mesh's segments do not name" : 'is not a chain config.bones declares'}; a chain among this mesh's segments is required${named.size > 0 ? ` (${[...named].join(', ')})` : ' (it names none)'} — a bend of bones the part is not weighted to moves none of it`,
-        );
-      } else if (seen.has(o.chain)) {
-        c.fail('CONFIG_FIELD_TYPE', `${eat}.chain`, `names "${o.chain}" a second time; each chain is bent once, by its one declared degrees`);
-      } else seen.add(o.chain);
-    }
-    if ('degrees' in o) c.number(`${eat}.degrees`, o.degrees, 'positive');
-  });
-}
-
-/**
- * `meshes.<part>.influences` (issue #284): the lattice and contour modes' cut, the author's per mesh —
- * `maxInfluences`, a whole number 1 or more or `null` (no cap), and `floor`, `"cut"` or `"continuous"` (`FloorForm`,
- * `src/weights.ts`). Either may be absent (4, and the cut); an object naming neither is refused, since it would
- * declare nothing. The automatic mode states its cap and floor in `auto.influences`, which rig-c's reduction is
- * handed, so this field beside `auto` is refused by name (`CONFIG_INFLUENCES_MODE`) rather than read by nothing.
- */
-function checkMeshInfluences(c: Check, at: string, m: Record<string, Json>): void {
-  if ('auto' in m) {
-    c.fail('CONFIG_INFLUENCES_MODE', at, `is ${show(m.influences)} on an automatic mesh (auto); the automatic mode states its cap and floor in auto.influences (maxInfluences, minWeight), which rig-c's reduction is handed — declare them there, or remove influences`);
-    return;
-  }
-  const l = c.object(at, m.influences, [], ['maxInfluences', 'floor']);
-  if (l === null) return;
-  if (!('maxInfluences' in l) && !('floor' in l)) c.fail('CONFIG_FIELD_TYPE', at, `is ${show(m.influences)}, which names neither maxInfluences nor floor; remove influences to keep the cap of 4 and the cut at 0.03`);
-  if ('maxInfluences' in l && l.maxInfluences !== null && !(typeof l.maxInfluences === 'number' && Number.isInteger(l.maxInfluences) && l.maxInfluences >= 1)) {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.maxInfluences`, `is ${show(l.maxInfluences)}; an integer at or above 1, or null (no cap: every bone the mesh's segments name), is required`);
-  }
-  if ('floor' in l && !FLOOR_FORMS.includes(l.floor as FloorForm)) {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.floor`, `is ${show(l.floor)}; "cut" (shares under 0.03 dropped, what an absent floor means) or "continuous" (0.03 subtracted from every share, those at or below 0 dropped) is required`);
-  }
-}
-
-/**
- * `meshes.<part>.ribs` (issue #188): an object of chain name → `{ stations }`.
- * Each key must be a chain this mesh's `segments` name (a rib is placed along
- * a chain the mesh is weighted to), `stations` a whole number, 0 or more, and
- * the mesh one of the two modes that place vertices where declared; a lattice
- * that declares ribs is refused (`CONFIG_RIBS_MODE`), and so is an object that
- * names no chain, which would place nothing. Where a rib falls is decided at
- * the rig stage, against the part's art (`src/contour.ts`, `placeRibs`).
- */
-function checkRibs(c: Check, at: string, m: Record<string, Json>, chains: Map<string, number>): void {
-  if ('grid' in m) {
-    c.fail('CONFIG_RIBS_MODE', at, "is declared on a lattice mesh (grid); ribs are placed by the contour and auto modes, whose vertices go where they are declared — a lattice's vertices are its grid's corners, which no row can move; declare contour or auto, or remove ribs");
-  }
-  const v = m.ribs;
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
-    c.fail('CONFIG_FIELD_TYPE', at, `is ${show(v)}; an object of chain name -> { stations } is required`);
-    return;
-  }
-  const named = new Set((Array.isArray(m.segments) ? m.segments : []).filter((s): s is string => typeof s === 'string' && chains.has(s)));
-  const keys = Object.keys(v).filter((k) => !isDoorKey(k));
-  if (keys.length === 0) c.fail('CONFIG_FIELD_TYPE', at, 'names no chain; one or more chains this mesh\'s segments name are required — remove ribs to place none');
-  for (const k of keys) {
-    const kat = `${at}.${k}`;
-    if (!named.has(k)) {
-      c.fail('CONFIG_NAME_RESOLVES', kat, `names "${k}", which ${chains.has(k) ? "is a chain this mesh's segments do not name" : 'is not a chain config.bones declares'}; a chain among this mesh's segments is required${named.size > 0 ? ` (${[...named].join(', ')})` : ' (it names none)'}`);
-    }
-    const r = c.object(kat, (v as Record<string, Json>)[k], ['stations'], []);
-    if (r !== null && 'stations' in r) c.int(`${kat}.stations`, r.stations, 0);
-  }
-}
-
-/**
- * `meshes.<part>.contour` (issue #84). `tolerance`, `margin` and `spacing` are
- * required — nothing is defaulted; `maxEdge`, `budget`, `stray` and `regions` are
- * optional, and an absent one is "none", not a guessed value. What the outline
- * itself refuses (a band that folds a polygon, a spacing whose keep radius
- * snaps to nothing) is `src/contour.ts`'s, at the rig stage, in its words;
- * what is read here is the shape of the block, the bone each region names, and
- * the grid every region number must sit on.
- */
-function checkContour(c: Check, at: string, v: Json, bones: Set<string>): void {
-  const o = c.object(at, v, ['tolerance', 'margin', 'spacing'], ['maxEdge', 'budget', 'stray', 'bridges', 'regions', 'bust']);
-  if (o === null) return;
-  if ('tolerance' in o) c.number(`${at}.tolerance`, o.tolerance, 'non-negative');
-  if ('margin' in o && c.number(`${at}.margin`, o.margin, 'non-negative') && (o.margin as number) > 0 && (o.margin as number) < 1) {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.margin`, `is ${o.margin as number}; 0, or 1 px or more, is required — the outline's silhouette grows by the pixels whose centre lies within the margin of an art pixel's centre, and none lies closer than 1 px, so a margin under 1 px would add nothing`);
-  }
-  if ('spacing' in o) c.number(`${at}.spacing`, o.spacing, 'positive');
-  if ('maxEdge' in o) c.number(`${at}.maxEdge`, o.maxEdge, 'positive');
-  if ('budget' in o) c.int(`${at}.budget`, o.budget, 3);
-  if ('stray' in o) c.int(`${at}.stray`, o.stray, 0);
-  if ('bridges' in o && o.bridges !== true) c.fail('CONFIG_FIELD_TYPE', `${at}.bridges`, `is ${show(o.bridges)}; true is required (every island joined into one outline by bridges, issue #326) — remove the field for the one-island rule`);
-  const onGrid = (path: string, n: Json, rule: 'any' | 'positive' | 'non-negative'): void => {
-    if (!c.number(path, n, rule)) return;
-    const v2 = n as number;
-    if (!Number.isInteger(v2 * GRID) || Math.abs(v2) > MAX_SIDE) {
-      c.fail('CONFIG_FIELD_TYPE', path, `is ${v2}; a multiple of 1/${GRID} px within ±${MAX_SIDE} px is required — a region's weight is 1 inside it and 0 past its band, and those two are decided exactly on that grid`);
-    }
-  };
-  const names = new Set<string>();
-  if ('regions' in o && c.array(`${at}.regions`, o.regions, false)) {
-    (o.regions as Json[]).forEach((rv, i) => {
-      const rat = `${at}.regions[${i}]`;
-      const shape = typeof rv === 'object' && rv !== null && !Array.isArray(rv) ? (rv as Record<string, Json>).shape : undefined;
-      const own = shape === 'circle' ? ['cx', 'cy', 'r'] : shape === 'polygon' ? ['points'] : [];
-      const r = c.object(rat, rv, ['name', 'shape', 'bone', 'spacing', 'band', ...own], ['cover', 'falloff']);
-      if (r === null) return;
-      if ('shape' in r && own.length === 0) c.fail('CONFIG_FIELD_TYPE', `${rat}.shape`, `is ${show(r.shape)}; "circle" (with cx, cy, r) or "polygon" (with points) is required`);
-      if ('name' in r && c.string(`${rat}.name`, r.name)) {
-        if (names.has(r.name)) c.fail('CONFIG_REGION_NAME_UNIQUE', `${rat}.name`, `"${r.name}" is declared twice in this mesh; each region needs its own name`);
-        names.add(r.name);
-      }
-      if ('bone' in r && (typeof r.bone !== 'string' || !bones.has(r.bone))) {
-        c.fail('CONFIG_NAME_RESOLVES', `${rat}.bone`, `is ${show(r.bone)}; a bone config.bones declares is required — the region's control bone`);
-      }
-      if ('cover' in r && (typeof r.cover !== 'string' || r.cover.length === 0)) {
-        c.fail('CONFIG_FIELD_TYPE', `${rat}.cover`, `is ${show(r.cover)}; a non-empty part name is required`);
-      }
-      if ('falloff' in r && r.falloff !== 'linear') {
-        c.fail('CONFIG_FIELD_TYPE', `${rat}.falloff`, `is ${show(r.falloff)}; "linear" is required for the legacy ramp, or leave falloff out to ease the outer half of the band`);
-      }
-      if ('spacing' in r) c.number(`${rat}.spacing`, r.spacing, 'positive');
-      if ('band' in r) onGrid(`${rat}.band`, r.band, 'non-negative');
-      if (shape === 'circle') {
-        if ('cx' in r) onGrid(`${rat}.cx`, r.cx, 'any');
-        if ('cy' in r) onGrid(`${rat}.cy`, r.cy, 'any');
-        if ('r' in r) onGrid(`${rat}.r`, r.r, 'positive');
-      }
-      if (shape === 'polygon' && 'points' in r && c.array(`${rat}.points`, r.points, true)) {
-        const pts = r.points as Json[];
-        if (pts.length < 3) c.fail('CONFIG_FIELD_TYPE', `${rat}.points`, `has ${pts.length} point(s); 3 or more [x, y] in rig pixels are required`);
-        pts.forEach((p, k) => {
-          if (!c.point(`${rat}.points[${k}]`, p)) return;
-          onGrid(`${rat}.points[${k}][0]`, (p as Point)[0], 'any');
-          onGrid(`${rat}.points[${k}][1]`, (p as Point)[1], 'any');
-        });
-      }
-    });
-  }
-  if ('bust' in o) {
-    const bat = `${at}.bust`;
-    const b = c.object(bat, o.bust, ['apex_r', 'apex_l', 'cleavage'], ['alpha', 'clearance', 'bone_r', 'bone_l', 'spacing']);
-    if (b === null) return;
-    for (const dup of ['bust_r', 'bust_l'] as const) {
-      if (names.has(dup)) {
-        c.fail('CONFIG_REGION_NAME_UNIQUE', bat, `"${dup}" is declared in both ${at}.regions and ${bat}; give either ${bat} or hand-written bust_r/bust_l in ${at}.regions, not both`);
-      }
-    }
-    let ptsOk = true;
-    for (const k of ['apex_r', 'apex_l', 'cleavage'] as const) {
-      if (!(k in b)) {
-        ptsOk = false;
-        continue;
-      }
-      if (!c.point(`${bat}.${k}`, b[k])) {
-        ptsOk = false;
-        continue;
-      }
-      onGrid(`${bat}.${k}[0]`, (b[k] as Point)[0], 'any');
-      onGrid(`${bat}.${k}[1]`, (b[k] as Point)[1], 'any');
-    }
-    let alpha = DEFAULT_BUST_ALPHA;
-    let alphaOk = true;
-    if ('alpha' in b) {
-      if (!c.number(`${bat}.alpha`, b.alpha, 'positive')) alphaOk = false;
-      else if ((b.alpha as number) >= 1) {
-        c.fail('CONFIG_FIELD_TYPE', `${bat}.alpha`, `is ${b.alpha as number}; a core ratio in (0, 1) is required (default ${DEFAULT_BUST_ALPHA})`);
-        alphaOk = false;
-      } else alpha = b.alpha as number;
-    }
-    let clearance = DEFAULT_BUST_CLEARANCE;
-    let clearanceOk = true;
-    if ('clearance' in b) {
-      if (!c.number(`${bat}.clearance`, b.clearance, 'any')) clearanceOk = false;
-      else clearance = b.clearance as number;
-    }
-    if ('spacing' in b) c.number(`${bat}.spacing`, b.spacing, 'positive');
-    for (const [k, def, regName] of [
-      ['bone_r', DEFAULT_BUST_BONE_R, 'bust_r'],
-      ['bone_l', DEFAULT_BUST_BONE_L, 'bust_l'],
-    ] as const) {
-      const bone = k in b ? b[k] : def;
-      if (typeof bone !== 'string' || !bones.has(bone)) {
-        c.fail('CONFIG_NAME_RESOLVES', `${bat}.${k}`, `is ${show(bone)}; a bone config.bones declares is required — ${regName}'s control bone`);
-      }
-    }
-    if (ptsOk && alphaOk && clearanceOk) {
-      const detail = bustClearanceDetail({ apex_r: b.apex_r as Point, apex_l: b.apex_l as Point, cleavage: b.cleavage as Point }, alpha, clearance);
-      if (detail !== null) c.fail('CONFIG_BUST_CLEARANCE', `${bat}.clearance`, detail);
-    }
-  }
-}
-
-/**
- * `meshes.<part>.auto` (issue #126, item 2). Every number is required and
- * read as rig-c's contract types it (docs/MESH_REDUCTION.md §1, §5, §6):
- * nothing is defaulted, nothing is read off the image. The two absences that
- * mean something are stated: `protect` and each of its fields may be left out
- * — `hull` is then false (P20, the default the agreement fixed for parts's
- * policy), each list empty and `weightJump` null (no such protection, which
- * the report echoes) — and `regions` and `source.stray` may be left out, as in
- * the contour mode. `motion` is required (issue #126 item 3), and inside it
- * `maxLocalDeformation`; `maxStretch`, `minStretch`, `deformMayFold` and
- * `gradation` may be left out (`AutoMotionSpec`). What only rig-c can judge (a region bound under one
- * texel, a region outside the art, a protected vertex index the source does
- * not have) is its refusal at the rig stage, in its words.
- */
-function checkAuto(c: Check, at: string, v: Json, bones: Set<string>): void {
-  const o = c.object(at, v, ['source', 'sourceBounds', 'targets', 'influences', 'budget', 'minArtSamples', 'motion'], ['protect', 'regions', 'boundaryRuns', 'retriangulate', 'removalOrder', 'stimulus']);
-  if (o === null) return;
-  // Stage B (rigc#1271): three opt-ins, each absent = not sent; a value is exactly one rig-c accepts, or it is refused by name.
-  if ('boundaryRuns' in o) {
-    const b = c.object(`${at}.boundaryRuns`, o.boundaryRuns, ['maxVertices'], []);
-    if (b !== null && 'maxVertices' in b) c.int(`${at}.boundaryRuns.maxVertices`, b.maxVertices, 2);
-  }
-  if ('retriangulate' in o && o.retriangulate !== 'delaunay') {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.retriangulate`, `is ${show(o.retriangulate)}; "delaunay" is required (the one post-pass rig-c offers), or leave the field out for the triangles the removals leave`);
-  }
-  if ('removalOrder' in o && o.removalOrder !== 'deformation-load') {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.removalOrder`, `is ${show(o.removalOrder)}; "deformation-load" is required (the one order rig-c offers besides its default), or leave the field out for ascending source index`);
-  }
-  if ('motion' in o) {
-    const m = c.object(`${at}.motion`, o.motion, ['maxLocalDeformation'], ['maxStretch', 'minStretch', 'deformMayFold', 'gradation', 'selection', 'residual']);
-    if (m !== null) {
-      // issue #126 (rigc#1295): the skinning residual veto, opt-in; its bound is the author's number, never defaulted.
-      if ('residual' in m) {
-        const res = c.object(`${at}.motion.residual`, m.residual, ['maxResidual'], []);
-        if (res !== null && 'maxResidual' in res) c.number(`${at}.motion.residual.maxResidual`, res.maxResidual, 'non-negative');
-      }
-      // issue #148: the multi-interval selection, opt-in; its budget is the author's whole number, never defaulted.
-      if ('selection' in m) {
-        const sel = c.object(`${at}.motion.selection`, m.selection, ['policy', 'maxProbes'], []);
-        if (sel !== null) {
-          if ('policy' in sel && sel.policy !== 'multi-interval') {
-            c.fail('CONFIG_FIELD_TYPE', `${at}.motion.selection.policy`, `is ${show(sel.policy)}; "multi-interval" is required (the one policy besides the bisection), or leave selection out for the bisection`);
-          }
-          if ('maxProbes' in sel) c.int(`${at}.motion.selection.maxProbes`, sel.maxProbes, 1);
-        }
-      }
-      // rigc#1291: the author's G, a number at or above 0, or null (sent as null: Δ not measured); never derived.
-      if ('gradation' in m && m.gradation !== null) c.number(`${at}.motion.gradation`, m.gradation, 'non-negative');
-      if ('maxLocalDeformation' in m) c.number(`${at}.motion.maxLocalDeformation`, m.maxLocalDeformation, 'non-negative');
-      if ('maxStretch' in m) c.number(`${at}.motion.maxStretch`, m.maxStretch, 'non-negative');
-      if ('minStretch' in m) c.number(`${at}.motion.minStretch`, m.minStretch, 'non-negative');
-      if ('deformMayFold' in m && typeof m.deformMayFold !== 'boolean') c.fail('CONFIG_FIELD_TYPE', `${at}.motion.deformMayFold`, `is ${show(m.deformMayFold)}; true or false is required`);
-    }
-  }
-  if ('source' in o) {
-    const s = c.object(`${at}.source`, o.source, ['tolerance', 'margin', 'spacing'], ['stray']);
-    if (s !== null) {
-      if ('tolerance' in s) c.number(`${at}.source.tolerance`, s.tolerance, 'non-negative');
-      if ('margin' in s && c.number(`${at}.source.margin`, s.margin, 'non-negative') && (s.margin as number) > 0 && (s.margin as number) < 1) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.source.margin`, `is ${s.margin as number}; 0, or 1 px or more, is required — the source's silhouette grows by the pixels whose centre lies within the margin of an art pixel's centre, and none lies closer than 1 px`);
-      }
-      if ('spacing' in s) c.number(`${at}.source.spacing`, s.spacing, 'positive');
-      if ('stray' in s) c.int(`${at}.source.stray`, s.stray, 0);
-    }
-  }
-  const fit = (path: string, f: Json): void => {
-    const b = c.object(path, f, ['minCoverage', 'maxOvershoot', 'maxUndercut'], []);
-    if (b === null) return;
-    if ('minCoverage' in b) c.number(`${path}.minCoverage`, b.minCoverage, 'unit');
-    // A bound may be declared absent with null: rig-c (from 2.21.0) measures
-    // and reports it as `undeclared` and gates nothing on it. Left out, it is
-    // refused above (CONFIG_FIELD_PRESENT), as rig-c refuses it too.
-    for (const k of ['maxOvershoot', 'maxUndercut'] as const) {
-      if (!(k in b) || b[k] === null) continue;
-      const v = b[k];
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
-        c.fail('CONFIG_FIELD_TYPE', `${path}.${k}`, `is ${show(v)}; a number at or above 0, or null (declared absent: measured and reported, not bounded), is required`);
-      }
-    }
-  };
-  if ('sourceBounds' in o) fit(`${at}.sourceBounds`, o.sourceBounds);
-  if ('targets' in o) {
-    const t = c.object(`${at}.targets`, o.targets, ['artFit', 'maxBoundaryDeviation'], ['minAngle']);
-    if (t !== null) {
-      if ('artFit' in t) fit(`${at}.targets.artFit`, t.artFit);
-      if ('maxBoundaryDeviation' in t) c.number(`${at}.targets.maxBoundaryDeviation`, t.maxBoundaryDeviation, 'non-negative');
-      if ('minAngle' in t) c.number(`${at}.targets.minAngle`, t.minAngle, 'non-negative');
-    }
-  }
-  if ('influences' in o) {
-    const l = c.object(`${at}.influences`, o.influences, ['maxInfluences', 'minWeight'], []);
-    if (l !== null) {
-      if ('maxInfluences' in l) c.int(`${at}.influences.maxInfluences`, l.maxInfluences, 1);
-      if ('minWeight' in l && c.number(`${at}.influences.minWeight`, l.minWeight, 'non-negative') && (l.minWeight as number) >= 1) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.influences.minWeight`, `is ${l.minWeight as number}; a share at or above 0 and below 1 is required (0 drops only shares that are 0 on the weight grid)`);
-      }
-    }
-  }
-  if ('budget' in o) {
-    const b = c.object(`${at}.budget`, o.budget, ['maxCandidates'], []);
-    if (b !== null && 'maxCandidates' in b) c.int(`${at}.budget.maxCandidates`, b.maxCandidates, 0);
-  }
-  if ('minArtSamples' in o) c.int(`${at}.minArtSamples`, o.minArtSamples, 1);
-  const names = new Set<string>();
-  if ('regions' in o && c.array(`${at}.regions`, o.regions, false)) {
-    (o.regions as Json[]).forEach((rv, i) => {
-      const rat = `${at}.regions[${i}]`;
-      const shape = typeof rv === 'object' && rv !== null && !Array.isArray(rv) ? (rv as Record<string, Json>).shape : undefined;
-      const own = shape === 'circle' ? ['cx', 'cy', 'r'] : shape === 'polygon' ? ['points'] : [];
-      const r = c.object(rat, rv, ['name', 'shape', 'maxEdgeLength', 'transition', 'grade', 'minArtSamples', ...own], ['bone', 'band']);
-      if (r === null) return;
-      // issue #155: `bone` and `band` together are the weight-and-density form, neither is the density-only form; one alone is refused.
-      if ('band' in r && !('bone' in r)) {
-        c.fail('CONFIG_REGION_BAND_NEEDS_BONE', `${rat}.band`, `is ${show(r.band)} and the region names no bone; a band is the falloff of a bone's weight — add "bone", or leave "band" out for a density-only region`);
-      }
-      if ('bone' in r && !('band' in r)) {
-        c.fail('CONFIG_REGION_BONE_NEEDS_BAND', `${rat}.bone`, `is ${show(r.bone)} and the region declares no band; a region that weights a bone needs the band its weight falls off across (0 for a hard edge) — add "band", or leave "bone" out for a density-only region`);
-      }
-      if ('shape' in r && own.length === 0) c.fail('CONFIG_FIELD_TYPE', `${rat}.shape`, `is ${show(r.shape)}; "circle" (with cx, cy, r) or "polygon" (with points) is required`);
-      if ('name' in r && c.string(`${rat}.name`, r.name)) {
-        if (names.has(r.name)) c.fail('CONFIG_REGION_NAME_UNIQUE', `${rat}.name`, `"${r.name}" is declared twice in this mesh; each region needs its own name`);
-        names.add(r.name);
-      }
-      if ('bone' in r && (typeof r.bone !== 'string' || !bones.has(r.bone))) {
-        c.fail('CONFIG_NAME_RESOLVES', `${rat}.bone`, `is ${show(r.bone)}; a bone config.bones declares is required — the region's control bone`);
-      }
-      const onGrid = (path: string, n: Json, rule: 'any' | 'positive' | 'non-negative'): void => {
-        if (!c.number(path, n, rule)) return;
-        const v2 = n as number;
-        if (!Number.isInteger(v2 * GRID) || Math.abs(v2) > MAX_SIDE) {
-          c.fail('CONFIG_FIELD_TYPE', path, `is ${v2}; a multiple of 1/${GRID} px within ±${MAX_SIDE} px is required — a region's weight is 1 inside it and 0 past its band, and those two are decided exactly on that grid`);
-        }
-      };
-      if ('band' in r) onGrid(`${rat}.band`, r.band, 'non-negative');
-      if ('maxEdgeLength' in r) c.number(`${rat}.maxEdgeLength`, r.maxEdgeLength, 'positive');
-      if ('transition' in r) c.number(`${rat}.transition`, r.transition, 'non-negative');
-      if ('grade' in r) c.number(`${rat}.grade`, r.grade, 'non-negative');
-      if ('minArtSamples' in r) c.int(`${rat}.minArtSamples`, r.minArtSamples, 1);
-      if (shape === 'circle') {
-        if ('cx' in r) onGrid(`${rat}.cx`, r.cx, 'any');
-        if ('cy' in r) onGrid(`${rat}.cy`, r.cy, 'any');
-        if ('r' in r) onGrid(`${rat}.r`, r.r, 'positive');
-      }
-      if (shape === 'polygon' && 'points' in r && c.array(`${rat}.points`, r.points, true)) {
-        const pts = r.points as Json[];
-        if (pts.length < 3) c.fail('CONFIG_FIELD_TYPE', `${rat}.points`, `has ${pts.length} point(s); 3 or more [x, y] in rig pixels are required`);
-        pts.forEach((p, k) => {
-          if (!c.point(`${rat}.points[${k}]`, p)) return;
-          onGrid(`${rat}.points[${k}][0]`, (p as Point)[0], 'any');
-          onGrid(`${rat}.points[${k}][1]`, (p as Point)[1], 'any');
-        });
-      }
-    });
-  }
-  if ('protect' in o) {
-    const p = c.object(`${at}.protect`, o.protect, [], ['hull', 'vertices', 'edges', 'regionBoundaries', 'weightJump', 'influences']);
-    if (p === null) return;
-    if ('hull' in p && typeof p.hull !== 'boolean') c.fail('CONFIG_FIELD_TYPE', `${at}.protect.hull`, `is ${show(p.hull)}; true or false is required`);
-    if ('vertices' in p && c.array(`${at}.protect.vertices`, p.vertices, false)) (p.vertices as Json[]).forEach((n, k) => c.int(`${at}.protect.vertices[${k}]`, n, 0));
-    if ('edges' in p && c.array(`${at}.protect.edges`, p.edges, false)) {
-      (p.edges as Json[]).forEach((e, k) => {
-        if (!(Array.isArray(e) && e.length === 2 && e.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0))) {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.protect.edges[${k}]`, `is ${show(e)}; a pair of source vertex indices [a, b] is required`);
-        }
-      });
-    }
-    if ('regionBoundaries' in p && c.array(`${at}.protect.regionBoundaries`, p.regionBoundaries, false)) {
-      (p.regionBoundaries as Json[]).forEach((n, k) => {
-        if (typeof n !== 'string' || !names.has(n)) c.fail('CONFIG_NAME_RESOLVES', `${at}.protect.regionBoundaries[${k}]`, `is ${show(n)}; the name of a region this mesh declares is required`);
-      });
-    }
-    if ('weightJump' in p && p.weightJump !== null) c.number(`${at}.protect.weightJump`, p.weightJump, 'non-negative');
-    if ('influences' in p && c.array(`${at}.protect.influences`, p.influences, false)) {
-      (p.influences as Json[]).forEach((n, k) => {
-        if (typeof n !== 'string' || !bones.has(n)) c.fail('CONFIG_NAME_RESOLVES', `${at}.protect.influences[${k}]`, `is ${show(n)}; a bone config.bones declares is required`);
-      });
-    }
-  }
-}
 
 function checkRegions(c: Check, v: Json, bones: Set<string>): void {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) {
@@ -2399,424 +991,6 @@ function checkRegions(c: Check, v: Json, bones: Set<string>): void {
     // does not declare says which.
     else if (!bones.has(bone)) c.fail('CONFIG_NAME_RESOLVES', `config.regions.${part}`, `names the bone ${show(bone)} for the part "${part}", which config.bones does not declare; a declared bone is required`);
   }
-}
-
-/**
- * `config.limbs` (issue #349): `{<limb>: {segments: [{part, from, bone}, {part,
- * from, bone, joint, range?, cap?}, …]}}`, upper segment first. Refused field
- * by field: `part` a new part name (`CONFIG_PART_NAME`, `CONFIG_PART_UNIQUE`
- * against the plan, the patches, the cuts and every other limb part); `from`
- * a plan part or a cut's piece (`CONFIG_NAME_RESOLVES`), the segments of one
- * limb that take one part consecutive (`CONFIG_LIMB_FROM_RUN`: the cut
- * between them is a joint line, and a joint line has two sides); `bone` a
- * declared bone, each segment's bone the child of the one before
- * (`CONFIG_LIMB_BONES_CHAIN`: a bend is a rotation of the lower bone about
- * the joint, its origin); the first segment has no joint, every other names
- * one (`CONFIG_KEY_KNOWN`, `CONFIG_FIELD_PRESENT`); `range` two finite
- * degrees `[min, max]` with `min <= 0 <= max` (`CONFIG_LIMB_RANGE`: the range
- * is measured from rest, so rest is in it); `cap` a non-empty path; `edge`
- * `"feather"` (issue #360), the one value its field takes, and `cap_shape`
- * `"disc"` (issue #360) or `"ball"` (issue #579) — absent is the hard cut and
- * the layer's half-disc (`CONFIG_FIELD_TYPE` on any other); `cut_band` a whole number of px, 1 or
- * more (`CONFIG_FIELD_TYPE`), on a segment that takes the segment above's
- * part (`CONFIG_KEY_KNOWN`: between two layers nothing is cut). A limb
- * has two segments or more. With `names` null (no `bones`), bones are not
- * resolved. Returns the limb parts and the parts the limbs take.
- */
-function checkLimbs(c: Check, v: Json, made: { parts: string[]; patches: string[]; cuts: string[] }, names: { bones: Set<string>; parents: Map<string, string> } | null, resolveLayoutParts = true): LimbNames {
-  const out: LimbNames = { parts: new Map(), consumed: new Map(), chains: new Map(), front: new Map() };
-  if (!isPlainObject(v)) {
-    c.fail('CONFIG_FIELD_TYPE', 'config.limbs', `is ${show(v)}; an object of limb name -> {"segments": [...]} is required`);
-    return out;
-  }
-  const sources = new Set([...made.parts, ...made.cuts]);
-  const firstAt = new Map<string, string>();
-  const limbFroms = new Map<string, Set<string>>();
-  const splitLimbs: string[] = [];
-  for (const [limb, spec] of Object.entries(v)) {
-    const at = `config.limbs.${limb}`;
-    const o = c.object(at, spec, ['segments'], ['split', 'layout', 'front']);
-    if (o === null) continue;
-    if ('split' in o) {
-      const sp = c.object(`${at}.split`, o.split, [], ['line', 'edge']);
-      if (sp !== null) {
-        const hasLine = 'line' in sp;
-        const hasEdge = 'edge' in sp;
-        if ((hasLine && hasEdge) || (!hasLine && !hasEdge)) {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.split`, `is ${show(o.split)}; either "line" (a polyline of two or more [x, y] points in rig px) or "edge": "painting" is required, not both and not neither`);
-        } else if (hasLine) {
-          const pts = sp.line;
-          const ok =
-            Array.isArray(pts) &&
-            pts.length >= 2 &&
-            pts.every((p) => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && Number.isFinite(p[0]) && typeof p[1] === 'number' && Number.isFinite(p[1]));
-          if (!ok) {
-            c.fail('CONFIG_FIELD_TYPE', `${at}.split.line`, `is ${show(pts)}; an array of two or more [x, y] points in rig px is required`);
-          } else {
-            const typed = pts as Array<[number, number]>;
-            if (typed.every((p) => p[0] === typed[0][0] && p[1] === typed[0][1])) {
-              c.fail('CONFIG_FIELD_TYPE', `${at}.split.line`, `is ${show(pts)}; a polyline with non-zero length is required — all points stand on [${typed[0].join(', ')}]`);
-            } else splitLimbs.push(limb);
-          }
-        } else if (sp.edge !== 'painting') {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.split.edge`, `is ${show(sp.edge)}; "painting" is required — traces the covering limb's edge across the crossing from the painting's own stroke or silhouette`);
-        } else splitLimbs.push(limb);
-      }
-    }
-    if (!('segments' in o)) continue;
-    if (!Array.isArray(o.segments) || o.segments.length < 2) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.segments`, `is ${show(o.segments)}; an array of two segments or more, upper first, is required — a limb is cut at a joint, and a joint has a segment on each side`);
-      continue;
-    }
-    const segs = o.segments as Json[];
-    const segParts: Array<string | null> = [];
-    const froms: Array<string | null> = [];
-    const bones: Array<string | null> = [];
-    segs.forEach((entry, i) => {
-      const sat = `${at}.segments[${i}]`;
-      const e = c.object(sat, entry, ['part', 'from', 'bone'], ['joint', 'range', 'cap', 'edge', 'cap_shape', 'cut_band', 'hybrid']);
-      segParts.push(null);
-      froms.push(null);
-      bones.push(null);
-      if (e === null) return;
-      // The upper segment sits below no joint; every other sits below one, which it names.
-      if (i === 0) {
-        for (const k of ['joint', 'range', 'cap', 'edge', 'cap_shape', 'cut_band', 'hybrid'].filter((q) => q in e)) c.fail('CONFIG_KEY_KNOWN', `${sat}.${k}`, `is not a field on the upper segment; it sits below no joint, so ${k} belongs to the segment below the joint it names (segments[1] and on)`);
-      } else if (!('joint' in e)) c.fail('CONFIG_FIELD_PRESENT', `${sat}.joint`, 'is absent and required; a segment after the first sits below a joint, at its bone\'s origin, and names it');
-      if ('part' in e && c.string(`${sat}.part`, e.part)) {
-        const name = e.part;
-        if (!partNameOk(name)) c.fail('CONFIG_PART_NAME', `${sat}.part`, `names the part ${show(name)}; a part name is a file name, so it may not be empty, start with "." or hold a slash`);
-        else if (made.parts.includes(name) || made.patches.includes(name) || made.cuts.includes(name)) {
-          c.fail('CONFIG_PART_UNIQUE', `${sat}.part`, `names the part "${name}", which ${made.parts.includes(name) ? 'assemble.plan' : made.patches.includes(name) ? 'assemble.patches' : 'assemble.cuts'} already makes; a limb segment makes a part of its own`);
-        } else if (firstAt.has(name)) c.fail('CONFIG_PART_UNIQUE', `${sat}.part`, `names the part "${name}" again (first at ${firstAt.get(name)})`);
-        else {
-          firstAt.set(name, sat);
-          segParts[i] = name;
-          if ('bone' in e && typeof e.bone === 'string') out.parts.set(name, { bone: e.bone, at: `config.limbs.${limb} segment ${i}` });
-        }
-      }
-      if ('hybrid' in e && i > 0) {
-        const h = c.object(`${sat}.hybrid`, e.hybrid, ['part'], ['width']);
-        if (h !== null) {
-          if (c.string(`${sat}.hybrid.part`, h.part)) {
-            if (!partNameOk(h.part)) c.fail('CONFIG_PART_NAME', `${sat}.hybrid.part`, `is ${show(h.part)}; a part filename is required`);
-            else if (firstAt.has(h.part) || [...made.parts, ...made.patches, ...made.cuts].includes(h.part)) c.fail('CONFIG_PART_UNIQUE', `${sat}.hybrid.part`, `names "${h.part}", already produced; a unique band name is required`);
-            else {
-              firstAt.set(h.part, `${sat}.hybrid`);
-              if (typeof e.bone === 'string' && typeof bones[i - 1] === 'string') out.parts.set(h.part, { bone: e.bone, at: `${sat}.hybrid`, band: { limb, upper: bones[i - 1] as string } });
-            }
-          }
-          if ('width' in h && !(typeof h.width === 'number' && Number.isFinite(h.width) && h.width > 0)) c.fail('CONFIG_FIELD_TYPE', `${sat}.hybrid.width`, `is ${show(h.width)}; finite full axial width above 0 rig px is required`);
-        }
-        for (const field of ['cap', 'cap_shape', 'edge', 'cut_band']) if (field in e) c.fail('CONFIG_HYBRID_CUT', `${sat}.${field}`, 'is declared with hybrid; the band replaces the cut and cap, so remove the cut option');
-        if (e.from !== froms[i - 1]) c.fail('CONFIG_HYBRID_SOURCE', `${sat}.from`, `is ${show(e.from)}; the upper source ${show(froms[i - 1])} is required for one continuous band`);
-      }
-      if ('from' in e) {
-        if (typeof e.from !== 'string' || !sources.has(e.from)) {
-          c.fail('CONFIG_NAME_RESOLVES', `${sat}.from`, `is ${show(e.from)}; a part named in assemble.plan or made by an assemble.cuts entry is required — the layer the segment's pixels are cut from`);
-        } else {
-          froms[i] = e.from;
-          if (!out.consumed.has(e.from)) out.consumed.set(e.from, limb);
-        }
-      }
-      if ('bone' in e && c.string(`${sat}.bone`, e.bone)) {
-        if (names !== null && !names.bones.has(e.bone)) c.fail('CONFIG_NAME_RESOLVES', `${sat}.bone`, `is "${e.bone}"; a bone config.bones declares is required (a chain's links are <chain>0, <chain>1, …)`);
-        else bones[i] = e.bone;
-      }
-      if ('joint' in e) c.string(`${sat}.joint`, e.joint);
-      if ('range' in e) {
-        const r = e.range;
-        const ok = Array.isArray(r) && r.length === 2 && r.every((n) => typeof n === 'number' && Number.isFinite(n));
-        if (!ok) c.fail('CONFIG_FIELD_TYPE', `${sat}.range`, `is ${show(r)}; [min, max], two finite numbers of degrees from rest, is required`);
-        else {
-          const [lo, hi] = r as [number, number];
-          if (!(lo <= 0 && 0 <= hi)) c.fail('CONFIG_LIMB_RANGE', `${sat}.range`, `is [${lo}, ${hi}]; min <= 0 <= max is required — the range is the bend from rest, and rest (0) is a pose the joint takes`);
-        }
-      }
-      if ('cap' in e && !(typeof e.cap === 'string' && e.cap !== '')) {
-        c.fail('CONFIG_FIELD_TYPE', `${sat}.cap`, `is ${show(e.cap)}; a non-empty path to a PNG is required, relative to the config's directory — the cap's image over the box assemble's limb line prints`);
-      }
-      // Issue #360: the cut's geometry at the joint, each field one value; absent is the hard cut and the layer's half-disc.
-      if ('edge' in e && e.edge !== 'feather') {
-        c.fail('CONFIG_FIELD_TYPE', `${sat}.edge`, `is ${show(e.edge)}; "feather" is required — the upper piece fades out across the cap instead of stopping at the joint line; leave edge out for the hard cut`);
-      }
-      if ('cap_shape' in e && e.cap_shape !== 'disc' && e.cap_shape !== 'ball') {
-        c.fail('CONFIG_FIELD_TYPE', `${sat}.cap_shape`, `is ${show(e.cap_shape)}; "disc" or "ball" is required — "disc" the cap a disc of the limb's half-width about the joint, filled from the art, the upper segment's included; "ball" that disc on both sides of the joint line, its lower half written into the lower piece from the cap image where the piece's layer is transparent (issue #579); leave cap_shape out for the layer's half-disc of half the limb's width`);
-      }
-      // Issue #360 (item 14): the band the cut is placed in, whole px, on a joint whose two segments take one part.
-      if ('cut_band' in e && i > 0) {
-        if (!(typeof e.cut_band === 'number' && Number.isInteger(e.cut_band) && e.cut_band >= 1)) {
-          c.fail('CONFIG_FIELD_TYPE', `${sat}.cut_band`, `is ${show(e.cut_band)}; a whole number of rig px, 1 or more, is required — the half-width of the band about the joint line the cut is placed in (the line there that crosses the fewest stroke pixels); leave cut_band out to cut at the joint line`);
-        } else if (typeof e.from === 'string' && typeof froms[i - 1] === 'string' && froms[i - 1] !== e.from) {
-          c.fail('CONFIG_KEY_KNOWN', `${sat}.cut_band`, `is not a field on a segment whose from ("${e.from}") is not the segment above's ("${String(froms[i - 1])}"); no line is cut between two layers — each segment takes its own part whole — so there is no cut to place`);
-        }
-      }
-    });
-    out.chains.set(limb, {
-      parts: segParts.filter((q): q is string => q !== null),
-      bones: bones.filter((q): q is string => q !== null),
-      froms: [...new Set(froms.filter((q): q is string => q !== null))],
-    });
-    limbFroms.set(limb, new Set(froms.filter((f): f is string => f !== null)));
-    froms.forEach((f, i) => {
-      if (f === null || i === 0 || froms[i - 1] === f) return;
-      const back = froms.slice(0, i - 1).lastIndexOf(f);
-      if (back >= 0) {
-        c.fail('CONFIG_LIMB_FROM_RUN', `${at}.segments[${i}].from`, `is "${f}", which segments[${back}] takes too with another part between them; the segments that take one part must be consecutive — the cut between two of them is the joint line, and it has two sides`);
-      }
-    });
-    if (names !== null) {
-      bones.forEach((b, i) => {
-        if (i === 0 || b === null || bones[i - 1] === null) return;
-        const parent = names.parents.get(b);
-        if (parent !== bones[i - 1]) {
-          c.fail('CONFIG_LIMB_BONES_CHAIN', `${at}.segments[${i}].bone`, `is "${b}", whose parent is ${parent === undefined ? 'not declared' : `"${parent}"`}; "${bones[i - 1]}", the bone of segments[${i - 1}], is required — the lower segment turns about the joint on a bone that hangs from the upper's`);
-        }
-      });
-    }
-  }
-  for (const limb of splitLimbs) {
-    const myFroms = limbFroms.get(limb) ?? new Set<string>();
-    if (myFroms.size === 0) continue;
-    const sharers = [...limbFroms.entries()].filter(([other, fs]) => other !== limb && [...myFroms].some((f) => fs.has(f)));
-    if (sharers.length === 0) {
-      c.fail('CONFIG_FIELD_TYPE', `config.limbs.${limb}.split`, `is declared on "${limb}", whose from part(s) (${[...myFroms].map((f) => `"${f}"`).join(', ')}) no other limb takes; a per-limb split divides a part shared by two limbs`);
-    } else {
-      const otherSplit = sharers.find(([other]) => splitLimbs.includes(other));
-      if (otherSplit !== undefined) {
-        const sharedFrom = [...myFroms].find((f) => otherSplit[1].has(f)) as string;
-        c.fail('CONFIG_FIELD_TYPE', `config.limbs.${limb}.split`, `is declared on "${limb}" and on "${otherSplit[0]}", which both take "${sharedFrom}"; declare split on the covering limb alone`);
-      }
-    }
-  }
-  checkLimbLayouts(c, v, made, out, resolveLayoutParts);
-  checkLimbFronts(c, v, made, out, resolveLayoutParts);
-  return out;
-}
-
-/**
- * Issue #664: `config.limbs.<limb>.front` — `parts` a nonempty list of this
- * limb's own segment parts, each once (`CONFIG_FRONT_SCOPE`); `after` one
- * produced part, the same notion {@link checkLimbLayouts} holds a part target
- * to, and not a part of this limb (`CONFIG_FRONT_NAME`). A front slot and an
- * explicit layout are not composed: a config declaring both, on one limb or on
- * two, is refused (`CONFIG_FRONT_LAYOUT`).
- */
-function checkLimbFronts(c: Check, limbs: Record<string, Json>, made: { parts: string[]; patches: string[]; cuts: string[] }, names: LimbNames, resolveParts: boolean): void {
-  const produced = new Set([...made.parts, ...made.patches, ...made.cuts].filter((n) => !names.consumed.has(n)));
-  for (const n of names.parts.keys()) produced.add(n);
-  const layouts = Object.entries(limbs).filter(([, raw]) => isPlainObject(raw) && 'layout' in raw).map(([l]) => l);
-  for (const [limb, raw] of Object.entries(limbs)) {
-    if (!isPlainObject(raw) || !('front' in raw)) continue;
-    const at = `config.limbs.${limb}.front`;
-    if (layouts.length > 0) {
-      c.fail(
-        'CONFIG_FRONT_LAYOUT',
-        at,
-        `is declared while ${layouts.map((l) => `config.limbs.${l}.layout`).join(', ')} ${layouts.length === 1 ? 'is' : 'are'} declared; version 1 of front slots does not compose with an explicit limb layout (issue #647) — the layout's adjacency proof would have to move the front slots too — so declare one or the other on a rig`,
-      );
-    }
-    const f = c.object(at, raw.front, ['parts', 'after'], []);
-    if (f === null) continue;
-    const own = names.chains.get(limb)?.parts ?? [];
-    if ('parts' in f) {
-      const ps = f.parts;
-      if (!Array.isArray(ps) || ps.length === 0 || !ps.every((p) => typeof p === 'string' && own.includes(p))) {
-        c.fail('CONFIG_FRONT_SCOPE', `${at}.parts`, `is ${show(ps)}; a nonempty list of this limb's own segment parts (${own.join(', ')}) is required — a front slot is a second slot for one of its segments`);
-      } else if (new Set(ps).size !== ps.length) {
-        c.fail('CONFIG_FRONT_SCOPE', `${at}.parts`, `is ${show(ps)}; each segment part is named once`);
-      } else {
-        for (const p of ps as string[]) {
-          names.front.set(p, limb);
-          // The front slot is named <part>_front; a part already made under that name would take the same slot name.
-          if (produced.has(`${p}_front`)) c.fail('CONFIG_FRONT_NAME', `${at}.parts`, `names "${p}", whose front slot "${p}_front" is the name of a part this config already makes; rename that part, since a slot name is held once`);
-        }
-      }
-    }
-    if ('after' in f && c.string(`${at}.after`, f.after)) {
-      const n = f.after;
-      if (own.includes(n)) {
-        c.fail('CONFIG_FRONT_NAME', `${at}.after`, `names "${n}", a segment part of this same limb; a front slot is placed after a part the limb is drawn behind, never after its own segment`);
-      } else if (resolveParts && !produced.has(n)) {
-        const consumed = names.consumed.get(n);
-        c.fail('CONFIG_FRONT_NAME', `${at}.after`, `names "${n}"; a produced part (${[...produced].join(', ')}) is required${consumed === undefined ? '' : `; "${n}" is consumed by limb "${consumed}" into ${names.chains.get(consumed)?.parts.join(', ')}`}`);
-      }
-    }
-  }
-}
-
-/** Validate after every limb is known; a declaration may refer forward by name. */
-function checkLimbLayouts(c: Check, limbs: Record<string, Json>, made: { parts: string[]; patches: string[]; cuts: string[] }, names: LimbNames, resolveParts: boolean): void {
-  const produced = new Set([...made.parts, ...made.patches, ...made.cuts].filter((n) => !names.consumed.has(n)));
-  for (const n of names.parts.keys()) produced.add(n);
-  for (const [limb, raw] of Object.entries(limbs)) {
-    if (!isPlainObject(raw) || !('layout' in raw)) continue;
-    const at = `config.limbs.${limb}.layout`;
-    const l = c.object(at, raw.layout, [], ['before', 'after', 'parts']);
-    if (l === null) continue;
-    const sides = ['before', 'after'].filter((s) => s in l);
-    if (sides.length !== 1) c.fail('CONFIG_LAYOUT_TARGET', at, 'exactly one of before or after is required; it means immediate setup-slot adjacency');
-    for (const side of sides) {
-      const t = c.object(`${at}.${side}`, l[side], [], ['limb', 'part']);
-      if (t === null) continue;
-      const keys = ['limb', 'part'].filter((k) => k in t);
-      if (keys.length !== 1) { c.fail('CONFIG_LAYOUT_TARGET', `${at}.${side}`, 'exactly one typed target, {limb: name} or {part: name}, is required'); continue; }
-      const k = keys[0], n = t[k];
-      if (!c.string(`${at}.${side}.${k}`, n)) continue;
-      if (k === 'limb' ? !Object.hasOwn(limbs, n) : resolveParts && !produced.has(n)) {
-        const consumed = names.consumed.get(n);
-        c.fail('CONFIG_LAYOUT_NAME', `${at}.${side}.${k}`, `names "${n}"; ${k === 'limb' ? `a declared limb (${Object.keys(limbs).join(', ')})` : `a produced part (${[...produced].join(', ')})`} is required${consumed === undefined ? '' : `; "${n}" is consumed by limb "${consumed}" into ${names.chains.get(consumed)?.parts.join(', ')}`}`);
-      }
-    }
-    if (!('parts' in l)) continue;
-    const own = names.chains.get(limb)?.parts ?? [];
-    if (!Array.isArray(l.parts) || l.parts.length === 0 || !l.parts.every((p) => typeof p === 'string' && own.includes(p))) {
-      c.fail('CONFIG_LAYOUT_SCOPE', `${at}.parts`, `is ${show(l.parts)}; a nonempty list of this limb's source-bound segment parts (${own.join(', ')}) is required; rider names are not selectors`);
-      continue;
-    }
-    const positions = l.parts.map((p) => own.indexOf(p as string)).sort((a, b) => a - b);
-    if (new Set(positions).size !== positions.length || positions.some((p, i) => i > 0 && p !== positions[i - 1] + 1)) {
-      c.fail('CONFIG_LAYOUT_SCOPE', `${at}.parts`, `is ${show(l.parts)}; distinct consecutive segment-part references in ${own.join(', ')} are required`);
-    }
-  }
-}
-
-function checkMotion(c: Check, v: Json, bones: Set<string>, chains: Map<string, number>, regions: Json): void {
-  const m = c.object('config.motion', v, ['duration', 'tracks'], ['blink', 'animations_from']);
-  if (m === null) return;
-  const p = 'config.motion';
-  if ('animations_from' in m) c.string(`${p}.animations_from`, m.animations_from);
-  // Every bone property the idle will key, and the tracks that key it, in the
-  // order idleMotion writes them: single and chain tracks, then the eyes
-  // group, then the brows group.
-  const claims = new Map<string, string[]>();
-  const claim = (target: string, by: string): void => {
-    claims.set(target, [...(claims.get(target) ?? []), by]);
-  };
-  const duration = 'duration' in m && c.number(`${p}.duration`, m.duration, 'positive') ? (m.duration as number) : null;
-  const periodFits = (at: string, period: Json): void => {
-    if (!c.number(at, period, 'positive') || duration === null) return;
-    const cycles = duration / period;
-    if (Math.abs(cycles - Math.round(cycles)) > 1e-9) {
-      c.fail(
-        'CONFIG_PERIOD_DIVIDES_DURATION',
-        at,
-        `is ${period} s against a ${duration} s idle, ${cycles.toFixed(4)} cycles; a whole number of cycles is required or the loop's last frame is not its first`,
-      );
-    }
-  };
-  if ('tracks' in m && c.array(`${p}.tracks`, m.tracks, false)) {
-    eachMotionEntry(c, `${p}.tracks`, m.tracks, (tr, i) => {
-      const at = `${p}.tracks[${i}]`;
-      if (typeof tr === 'object' && tr !== null && 'chain' in tr) {
-        const t = c.object(at, tr, ['chain', 'amps', 'period', 'phase', 'lag'], []);
-        if (t === null) return;
-        if ('period' in t) periodFits(`${at}.period`, t.period);
-        if ('phase' in t) c.number(`${at}.phase`, t.phase);
-        if ('lag' in t) c.number(`${at}.lag`, t.lag);
-        const links = typeof t.chain === 'string' ? chains.get(t.chain) : undefined;
-        if (links === undefined) c.fail('CONFIG_NAME_RESOLVES', `${at}.chain`, `is ${show(t.chain)}; a chain declared in config.bones is required`);
-        // A chain track keys rotate on every link (idleMotion), one link per point.
-        else for (let k = 0; k < links; k++) claim(`${String(t.chain)}${k}.rotate`, `${at} (chain "${String(t.chain)}", link ${k})`);
-        if ('amps' in t && c.array(`${at}.amps`, t.amps, true)) {
-          const amps = t.amps as Json[];
-          eachMotionEntry(c, `${at}.amps`, amps, (a, k) => c.number(`${at}.amps[${k}]`, a));
-          if (links !== undefined && amps.length !== links) {
-            c.fail('CONFIG_AMPS_MATCH_CHAIN', `${at}.amps`, `holds ${amps.length} amplitude(s) for the ${links}-link chain "${String(t.chain)}"; one per link is required`);
-          }
-        }
-        return;
-      }
-      const t = c.object(at, tr, ['bone', 'prop', 'amp', 'period', 'phase'], ['base']);
-      if (t === null) return;
-      if (typeof t.bone !== 'string' || !bones.has(t.bone)) c.fail('CONFIG_NAME_RESOLVES', `${at}.bone`, `is ${show(t.bone)}; a declared bone is required`);
-      if ('prop' in t && !(SINGLE_PROPS as readonly string[]).includes(t.prop as string)) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.prop`, `is ${show(t.prop)}; one of ${SINGLE_PROPS.join(', ')} is required`);
-      } else if ('prop' in t && typeof t.bone === 'string' && bones.has(t.bone)) claim(`${t.bone}.${String(t.prop)}`, at);
-      if ('amp' in t) c.number(`${at}.amp`, t.amp);
-      if ('period' in t) periodFits(`${at}.period`, t.period);
-      if ('phase' in t) c.number(`${at}.phase`, t.phase);
-      if ('base' in t) c.number(`${at}.base`, t.base);
-    });
-  }
-  if ('blink' in m) {
-    const b = c.object(`${p}.blink`, m.blink, ['t', 'eyes', 'squash'], ['brows', 'brow_drop', 'still', 'more']);
-    if (b === null) return refuseSharedTargets(c, claims);
-    checkBlinkGroups(c, p, b, bones, claim);
-    if ('still' in b) {
-      const start = c.problems.length;
-      checkBlinkStill(c, b.still, b.eyes, bones, regions);
-      // All blinks use the same groups and cut-offs. Keep scalar diagnostics
-      // unchanged; for multiple blinks name each entry owning a failed cut.
-      if (Array.isArray(b.more) && b.more.length > 0) {
-        const stillProblems = c.problems.splice(start);
-        for (const problem of stillProblems) {
-          if (problem.code !== 'CONFIG_STILL_OFF_THE_BLINK') { c.problems.push(problem); continue; }
-          for (let i = 0; i <= b.more.length; i++) c.problems.push({ ...problem, object: `${problem.object} (${i === 0 ? `${p}.blink.t` : `${p}.blink.more[${i - 1}]`})` });
-        }
-      }
-    }
-  }
-  refuseSharedTargets(c, claims);
-}
-
-/**
- * `config.stops` (issue #404): rig-c 2.56.0's `RigStop` entries, each holding
- * a swinging chain off a leg bone (`against`). `chain` resolves against the
- * chains `config.bones` declares; `links` (when given) and `against` resolve
- * against the bones `config.bones` declares (`CONFIG_NAME_RESOLVES`).
- */
-function checkStops(c: Check, v: Json, bones: Set<string>, chains: Map<string, number>): void {
-  const p = 'config.stops';
-  if (!c.array(p, v, false)) return;
-  const declaredBones = [...bones].join(', ');
-  const declaredChains = [...chains.keys()].join(', ') || 'none';
-  eachMotionEntry(c, p, v, (entry, i) => {
-    const at = `${p}[${i}]`;
-    const o = c.object(at, entry, ['chain', 'against', 'at', 'inward', 'outward'], ['links', 'lower']);
-    if (o === null) return;
-    let chainLinks: number | undefined;
-    if ('chain' in o && c.string(`${at}.chain`, o.chain)) {
-      chainLinks = chains.get(o.chain);
-      if (chainLinks === undefined) {
-        c.fail('CONFIG_NAME_RESOLVES', `${at}.chain`, `names "${o.chain}", which config.bones does not declare as a chain; the chains that exist: ${declaredChains}`);
-      }
-    }
-    let linkCount = chainLinks ?? 0;
-    if ('links' in o && c.array(`${at}.links`, o.links, true)) {
-      const list = o.links as Json[];
-      linkCount = list.length;
-      eachMotionEntry(c, `${at}.links`, list, (l, k) => {
-        if (c.string(`${at}.links[${k}]`, l) && !bones.has(l)) {
-          c.fail('CONFIG_NAME_RESOLVES', `${at}.links[${k}]`, `names "${l}", which config.bones does not declare; the bones that exist: ${declaredBones}`);
-        }
-      });
-    }
-    if ('against' in o && c.string(`${at}.against`, o.against) && !bones.has(o.against)) {
-      c.fail('CONFIG_NAME_RESOLVES', `${at}.against`, `names "${o.against}", which config.bones does not declare; the bones that exist: ${declaredBones}`);
-    }
-    if ('at' in o) c.point(`${at}.at`, o.at);
-    const inward = 'inward' in o && c.number(`${at}.inward`, o.inward) ? (o.inward as number) : null;
-    const outward = 'outward' in o && c.number(`${at}.outward`, o.outward) ? (o.outward as number) : null;
-    if (inward !== null && outward !== null && inward > outward) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.inward`, `is ${inward}, above outward ${outward}; inward <= outward is required`);
-    }
-    if ('lower' in o) {
-      const lo = c.object(`${at}.lower`, o.lower, ['inward', 'outward'], []);
-      if (lo !== null) {
-        const li = 'inward' in lo && c.number(`${at}.lower.inward`, lo.inward) ? (lo.inward as number) : null;
-        const loOut = 'outward' in lo && c.number(`${at}.lower.outward`, lo.outward) ? (lo.outward as number) : null;
-        if (li !== null && loOut !== null && li > loOut) {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.lower.inward`, `is ${li}, above lower.outward ${loOut}; inward <= outward is required`);
-        }
-      }
-      if (linkCount === 1) {
-        c.fail('CONFIG_FIELD_TYPE', `${at}.lower`, `is ${show(o.lower)} on a 1-link stop; lower holds the links below the first, so leave lower out when links has 1 bone`);
-      }
-    } else if (linkCount > 1) {
-      c.fail('CONFIG_FIELD_PRESENT', `${at}.lower`, `is absent and required when the stop holds ${linkCount} links (more than 1); state lower: { inward, outward } for the links below the first`);
-    }
-  });
 }
 
 function checkCloth(c: Check, v: Json): void {
@@ -2841,7 +1015,7 @@ export function loadClothConfig(path: string): { key: string; cloth: ClothRecipe
   const top = c.object('config', raw, required, TOP_KEYS.filter((k) => !required.includes(k)));
   if (top === null) refuseIfAny(c.problems);
   const t = top as Record<string, Json>;
-  if ('depth' in t) checkDepthConfig(c, t.depth);
+  if ('depth' in t) checkDepthConfig(imageReaders, c, t.depth);
   if ('waist' in t) checkWaistDeclaration(c, t.waist);
   if ('key' in t) c.string('config.key', t.key);
   if ('cloth' in t) checkCloth(c, t.cloth);
@@ -2861,33 +1035,6 @@ const turnReaders: TurnReaders = {
   band: (c, path, value) => c.object(path, value, [], ['yaw', 'pitch']),
 };
 
-/** #773: all scalar units and user polarity are authored, never inferred. */
-function checkDepthConfig(c: Check, raw: Json): void {
-  const d = c.object('config.depth', raw, [], ['zScale', 'full', 'head']);
-  if (d === null) return;
-  const scale = (path: string, v: Json | undefined): void => {
-    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) c.fail('DEPTH_ZSCALE_REQUIRED', path, `is ${show(v)}; positive finite authored world units are required`);
-  };
-  if ('zScale' in d) scale('config.depth.zScale', d.zScale);
-  const sheet = (path: string, value: Json): void => {
-    const q = c.object(path, value, ['image'], ['near', 'zScale']);
-    if (q === null) return;
-    if ('image' in q) c.string(`${path}.image`, q.image);
-    if (q.near !== 'black' && q.near !== 'white') c.fail('DEPTH_NEAR_REQUIRED', `${path}.near`, `is ${show(q.near)}; a user sheet must declare black or white, with no guessed convention`);
-    scale(`${path}.zScale`, q.zScale);
-  };
-  for (const run of ['full', 'head']) if (run in d) {
-    const path = `config.depth.${run}`, q = c.object(path, d[run], [], ['layers', 'atlas']);
-    if (q === null) continue;
-    if ('atlas' in q) sheet(`${path}.atlas`, q.atlas);
-    if ('layers' in q) {
-      if (!isPlainObject(q.layers)) c.fail('CONFIG_FIELD_TYPE', `${path}.layers`, 'requires an object keyed by exact source layer name');
-      else for (const [layer, value] of Object.entries(q.layers)) sheet(`${path}.layers.${layer}`, value);
-    }
-    if ('atlas' in q && isPlainObject(q.layers) && Object.keys(q.layers).length > 0) c.fail('DEPTH_SOURCE_AMBIGUOUS', path, 'declares canvas and per-layer sheets together; choose one fallback explicitly');
-  }
-}
-
 /** The operation has no implicit selector, fitted position or tuning coefficient. */
 function checkWaistDeclaration(c: Check, raw: Json): void {
   const fields = ['top', 'bottom', 'upper', 'lower', 'bone', 'constraint'] as const;
@@ -2896,3 +1043,106 @@ function checkWaistDeclaration(c: Check, raw: Json): void {
   for (const field of fields) if (field in o) c.string(`config.waist.${field}`, o[field]);
   for (const [a, b] of [['top', 'bottom'], ['upper', 'lower']] as const) if (typeof o[a] === 'string' && o[a] === o[b]) c.fail('CONFIG_WAIST_BINDING', `config.waist.${a}`, `matches ${b} ${JSON.stringify(o[b])}; two distinct names are required`);
 }
+
+// Keep object key lists at the loader entry for TY14's field inventory.
+// Validators invoke the readers where each shape is checked, preserving problem order.
+const imageReaders: ImageReaders = {
+  generation: (c, value) => c.object('config.generation', value, GENERATION_REQUIRED, ['pose', 'control']),
+  lora: (c, path, value) => c.object(path, value, ['name', 'strength'], ['strength_clip']),
+  sampler: (c, path, value) => c.object(path, value, ['steps', 'cfg', 'sampler', 'scheduler'], []),
+  control: (c, path, value) => c.object(path, value, ['skeleton', 'strength', 'end_percent'], ['model']),
+  armSplit: (c, path, value) => c.object(path, value, ['order'], ['x', 'line']),
+  depth: (c, value) => c.object('config.depth', value, [], ['zScale', 'full', 'head']),
+  depthSheet: (c, path, value) => c.object(path, value, ['image'], ['near', 'zScale']),
+  depthRun: (c, path, value) => c.object(path, value, [], ['layers', 'atlas']),
+};
+
+const assemblySourceReaders: AssemblySourceReaders = {
+  hiddenExtentNameProblems,
+  paintingExtensionProblems,
+  paintingExtension: (c, path, value) => c.object(path, value, ['part', 'band', 'max_distance'], ['min_held_alpha', 'order']),
+  edgeSplit: (c, path, value) => c.object(path, value, ['over', 'under', 'band'], []),
+  hiddenExtent: (c, path, value) => c.object(path, value, ['part', 'occluder'], []),
+  occluder: (c, path, value) => c.object(path, value, ['image', 'sha256', 'under', 'rgb_within'], ['over', 'plate', 'part', 'grow', 'guard']),
+  occluderTake: (c, path, value) => c.object(path, value, ['run', 'run_dir', 'st_input', 'part', 'tag', 'occluder'], ['crop']),
+  partTake: (c, path, value) => c.object(path, value, ['run', 'run_dir', 'st_input', 'part', 'seed'], ['reference', 'crop']),
+  tagTake: (c, path, value) => c.object(path, value, ['run', 'run_dir', 'st_input', 'tags'], ['crop']),
+  takeCrop: (c, path, value) => c.object(path, value, ['box', 'resample'], []),
+  takeReference: (c, path, value) => c.object(path, value, ['sha256'], ['source', 'painting']),
+  editedParts: (c, path, value) => c.object(path, value, ['dir', 'receipts'], []),
+  editedPartReceipt: (c, path, value) => c.object(path, value, ['part', 'file', 'sha256', 'from_sha256'], ['editor', 'producer']),
+  editorReceipts: (c, path, value) => c.object(path, value, ['receipts'], ['required', 'trace_parts']),
+  editorReceipt: (c, path, value) => c.object(path, value, ['file', 'sha256', 'from_sha256', 'editor'], []),
+};
+
+const assemblyPlanReaders: AssemblyPlanReaders = {
+  sources: assemblySourceReaders,
+  assemble: (c, value, required) => c.object('config.assemble', value, required.filter((k) => k !== 'plan'), ['plan', 'extend_below_crop', 'patches', 'cuts', 'alternates', 'head_face_underfill', 'yield_refused', 'stage_map', 'keep_under_occluders', 'require_hidden_extent', 'extend_painting', 'edge_splits', 'take', 'seam', 'project', 'ground', 'editor_receipts', 'edited_parts', 'occluders']),
+  extendBelowCrop: (c, path, value) => c.object(path, value, ['part', 'run', 'tag'], ['edges']),
+  cut: (c, path, value) => c.object(path, value, ['from', 'into', 'polygon', 'draw', 'overlap'], ['under', 'under_fill']),
+  cutUnder: (c, path, value) => c.object(path, value, ['plate'], []),
+  cutDraw: (c, path, value) => c.object(path, value, ['before'], []),
+  patch: (c, path, value) => c.object(path, value, ['name', 'box', 'alpha', 'draw'], []),
+  patchDraw: (c, path, value) => c.object(path, value, ['before'], []),
+};
+
+const alternateReaders: AlternateReaders = {
+  cuts: assemblyPlanReaders,
+  alternate: (c, path, value) => c.object(path, value, ['name'], ['source', 'full', 'head', 'parts', 'hides', 'head_box', 'cuts', 'skeleton', 'anchor', 'drawn', 'tips', 'front', 'layers', 'focus', 'base_anchor']),
+};
+
+const meshShapeReaders: MeshShapeReaders = {
+  contour: (c, path, value) => c.object(path, value, ['tolerance', 'margin', 'spacing'], ['maxEdge', 'budget', 'stray', 'bridges', 'regions', 'bust']),
+  contourRegion: (c, path, value, own) => c.object(path, value, ['name', 'shape', 'bone', 'spacing', 'band', ...own], ['cover', 'falloff']),
+  bust: (c, path, value) => c.object(path, value, ['apex_r', 'apex_l', 'cleavage'], ['alpha', 'clearance', 'bone_r', 'bone_l', 'spacing']),
+  automatic: (c, path, value) => c.object(path, value, ['source', 'sourceBounds', 'targets', 'influences', 'budget', 'minArtSamples', 'motion'], ['protect', 'regions', 'boundaryRuns', 'retriangulate', 'removalOrder', 'stimulus']),
+  boundaryRuns: (c, path, value) => c.object(path, value, ['maxVertices'], []),
+  autoMotion: (c, path, value) => c.object(path, value, ['maxLocalDeformation'], ['maxStretch', 'minStretch', 'deformMayFold', 'gradation', 'selection', 'residual']),
+  residual: (c, at, m) => c.object(`${at}.motion.residual`, m.residual, ['maxResidual'], []),
+  selection: (c, path, value) => c.object(path, value, ['policy', 'maxProbes'], []),
+  autoSource: (c, path, value) => c.object(path, value, ['tolerance', 'margin', 'spacing'], ['stray']),
+  fit: (c, path, value) => c.object(path, value, ['minCoverage', 'maxOvershoot', 'maxUndercut'], []),
+  targets: (c, path, value) => c.object(path, value, ['artFit', 'maxBoundaryDeviation'], ['minAngle']),
+  autoInfluences: (c, path, value) => c.object(path, value, ['maxInfluences', 'minWeight'], []),
+  budget: (c, at, o) => c.object(`${at}.budget`, o.budget, ['maxCandidates'], []),
+  autoRegion: (c, path, value, own) => c.object(path, value, ['name', 'shape', 'maxEdgeLength', 'transition', 'grade', 'minArtSamples', ...own], ['bone', 'band']),
+  protect: (c, path, value) => c.object(path, value, [], ['hull', 'vertices', 'edges', 'regionBoundaries', 'weightJump', 'influences']),
+  shapeFields: (shape) => {
+    const own = shape === 'circle' ? ['cx', 'cy', 'r'] : shape === 'polygon' ? ['points'] : [];
+    return own;
+  },
+};
+
+const meshReaders: MeshReaders = {
+  shape: meshShapeReaders,
+  foreignInfluenceFields: INFLUENCE_FOREIGN_FIELDS,
+  mesh: (c, path, value) => c.object(path, value, [], ['grid', 'r', 'segments', 'contour', 'auto', 'exponent', 'rule', 'ribs', 'influences', 'stray', 'influence', 'gather', 'explicit', 'fixed_above']),
+  fixedAbove: (c, path, value) => c.object(path, value, ['row', 'bones'], []),
+  vertexWeight: (c, path, value) => c.object(path, value, ['bone', 'x', 'y', 'weight'], []),
+  explicit: (c, path, value) => c.object(path, value, ['image_sha256', 'region_sha256'], ['uvs', 'triangles', 'hull', 'weights', 'islands']),
+  island: (c, path, value) => c.object(path, value, ['slot', 'uvs', 'triangles', 'hull', 'weights'], ['bone', 'before']),
+  influence: (c, path, value) => c.object(path, value, ['cell', 'radius', 'across', 'max', 'shape'], ['hold_tip']),
+  stimulus: (c, path, value) => c.object(path, value, ['chain', 'degrees'], []),
+  influenceLimit: (c, path, value) => c.object(path, value, [], ['maxInfluences', 'floor']),
+  rib: (c, path, value) => c.object(path, value, ['stations'], []),
+};
+
+const limbReaders: LimbReaders = {
+  limb: (c, path, value) => c.object(path, value, ['segments'], ['split', 'layout', 'front']),
+  split: (c, path, value) => c.object(path, value, [], ['line', 'edge']),
+  segment: (c, path, value) => c.object(path, value, ['part', 'from', 'bone'], ['joint', 'range', 'cap', 'edge', 'cap_shape', 'cut_band', 'hybrid']),
+  hybrid: (c, path, value) => c.object(path, value, ['part'], ['width']),
+  front: (c, path, value) => c.object(path, value, ['parts', 'after'], []),
+  layout: (c, path, value) => c.object(path, value, [], ['before', 'after', 'parts']),
+  layoutTarget: (c, path, value) => c.object(path, value, [], ['limb', 'part']),
+};
+
+const idleReaders: IdleReaders = {
+  blinkStill: (c, path, value) => c.object(path, value, ['row', 'bone'], []),
+  motion: (c, value) => c.object('config.motion', value, ['duration', 'tracks'], ['blink', 'animations_from']),
+  chainTrack: (c, path, value) => c.object(path, value, ['chain', 'amps', 'period', 'phase', 'lag'], []),
+  singleTrack: (c, path, value) => c.object(path, value, ['bone', 'prop', 'amp', 'period', 'phase'], ['base']),
+  blink: (c, path, value) => c.object(path, value, ['t', 'eyes', 'squash'], ['brows', 'brow_drop', 'still', 'more']),
+  stop: (c, path, value) => c.object(path, value, ['chain', 'against', 'at', 'inward', 'outward'], ['links', 'lower']),
+  stopLower: (c, path, value) => c.object(path, value, ['inward', 'outward'], []),
+};

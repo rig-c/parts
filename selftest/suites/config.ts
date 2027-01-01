@@ -64,6 +64,23 @@ function runConfigSuite(
   const { say, bad } = counter();
   {
     const raw = minimalConfig();
+    const { plan } = raw.assemble as { plan: unknown[] };
+    const valid = parseConfig(raw).key;
+    const tail = plan.length++;
+    const sparse = refusals(() => parseConfig(raw));
+    plan.length = tail;
+    Object.setPrototypeOf(plan, [plan[0]]);
+    delete plan[0];
+    const inherited = refusals(() => parseConfig(raw));
+    const missing = (error: typeof sparse, index: number) => error?.problems.some(p =>
+      p.code === 'CONFIG_FIELD_PRESENT' && p.object === `config.assemble.plan[${index}]`);
+    say('CF1843_PLAN_ENTRIES_ARE_OWN_AND_DENSE',
+      valid === raw.key && !!missing(sparse, tail) && !!missing(inherited, 0),
+      `tail ${codes(sparse)}, inherited ${codes(inherited)}`,
+      'a missing last entry has no dependent part to expose it, and inherited entries disappear when copied by own keys');
+  }
+  {
+    const raw = minimalConfig();
     const bones = raw.bones as Record<string, unknown>[];
     const recipe = { links: 2, wind: [0, 1], gravity: [0, 1] };
     const cloth = { 'back hair': recipe };

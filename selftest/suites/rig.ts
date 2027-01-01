@@ -801,6 +801,37 @@ export function runRigSuite(dependencies: RigSuiteDependencies): number {
     'a patch has no tag and no bone segments of its own; it rides one bone as a region, and a mesh over it is a config that disagrees with parts.json about what the part is',
   );
 
+  {
+    const plants: [string, (cfg: CharacterConfig, parts: PartsFile) => void, string, string][] = [
+      ['PARENT', cfg => {
+        Object.setPrototypeOf(cfg.bones[0], { parent: 'root' });
+        Reflect.deleteProperty(cfg.bones[0], 'parent');
+      }, 'CONFIG_FIELD_PRESENT', 'config.bones[0].parent'],
+      ['HOLE', cfg => { cfg.bones.length++; }, 'CONFIG_FIELD_PRESENT', 'config.bones[3]'],
+      ['POINT', cfg => {
+        if ('points' in cfg.bones[1]) Reflect.deleteProperty(cfg.bones[1].points, '1');
+      }, 'CONFIG_FIELD_PRESENT', 'config.bones[1].points[1]'],
+      ['ORIGIN', cfg => { Reflect.deleteProperty(cfg.bones[0], 'at'); }, 'RIG_BONE_FINITE', 'config.bones[0].at'],
+      ['MESH', cfg => { Reflect.set(cfg.meshes, 'cloth', null); }, 'CONFIG_FIELD_TYPE', 'config.meshes.cloth'],
+      ['TRACK', cfg => {
+        cfg.motion.tracks.push({ bone: 'hem0', prop: 'rotate', amp: 3, period: 4, phase: 0 });
+      }, 'CONFIG_BONE_PROPERTY_KEYED_ONCE', 'bone property "hem0.rotate"'],
+      ['RANGE', cfg => {
+        cfg.bones.push({ name: 'far', parent: 'root', at: [-Number.MAX_VALUE, 20] });
+        cfg.bones.push({ name: 'child', parent: 'far', at: [Number.MAX_VALUE, 20] });
+      }, 'RIG_BONE_FINITE', 'config.bones[4].at'],
+      ['BOX', (_, parts) => { parts.parts[1].x = Number.MAX_VALUE; }, 'PARTS_BOX_INSIDE_RIG', 'part "eye"'],
+    ];
+    for (const [name, plant, code, object] of plants) {
+      const cfg = rigCfg(), parts = rigParts();
+      plant(cfg, parts);
+      const error = refusals(() => buildRig(cfg, parts, rigImages()));
+      say(`RG1843_DIRECT_${name}`, r.rig.bones.some(b => b.name === 'hem0_ctl') &&
+        error !== null && error.problems.some(p => p.code === code && p.object === object),
+        `${name} -> ${codes(error)}`, 'post-parse edits must fail by name before a rig with invalid geometry or duplicate timelines escapes');
+    }
+  }
+
   // Mutate after parsing so a loader refusal cannot stand in for the compiler.
   const bonePlants: Array<[string, (bones: CharacterConfig['bones']) => void, string, string]> = [
     ['SELF', b => { b[0].parent = 'body'; }, 'RIG_BONE_PARENT', '[0].parent'],
