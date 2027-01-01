@@ -9,8 +9,13 @@ import { ACCEPTABLE_BARS, barsNotMet, foldBonesText, LIMB_LINE, limbLine, rigcRu
   weightStepText, SEAM_MEAN_BAR, SEAM_PX_BAR, STRESS_LINE, stressPlan, SWEEP_LINE, type SweepLine,
   type SweepPose,
 } from '../../src/check.ts';
-import { type Point } from '../../src/config.ts';
+import { motionSeamSelectionWith, type MotionRootSetupRow, type MotionSeamPair } from '../../src/check-motion.ts';
+import { MOTION_CELLS_FILE, hashMotionSeamCellSidecar, readMotionSeamCellSidecar, writeMotionSeamCellSidecar,
+  type MotionCellSidecar, type MotionSeamRequired,
+} from '../../src/check-motion-cells.ts';
+import { ROOT_BONE, type Point } from '../../src/config.ts';
 import { cropToSpineY } from '../../src/coords.ts';
+import { partsTagged } from '../../src/instruments.ts';
 import { influences, meshLimits } from '../../src/weights.ts';
 import { PartsError, type Problem } from '../../src/errors.ts';
 import { OPAQUE_ALPHA_ABOVE } from '../../src/layers.ts';
@@ -23,6 +28,55 @@ import { PRINTED_LINE_LIMIT, codes, fixtureChildDiagnostics, onlyFailedCheckBar,
 } from '../../selftest.ts';
 import { summaryMatchesBarOutcomes } from './check-shared.ts';
 import { SWEEP_FULL } from './check-sweep.ts';
+
+function motionRootAndCellControls(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const pixel = { x: 0, y: 0, w: 1, h: 1, opaque_px: 1, projected_core_px: 0, source_px_taken: 0, refused_drift_px: 0, merged_px: 0, seam_override_px: 0 };
+  const parts: PartsFile = { rig_size: [1, 1], scale_rig_per_source: 1, ghost_px: {}, parts: [
+    { ...pixel, name: 'body', from: 'full:topwear' },
+    { ...pixel, name: 'arm', from: 'full:handwear-r', limb: { name: 'arm', of: 'arm', bone: 'arm_bone', segment: 0 } },
+  ] };
+  const bindings = { body: { body: { type: 'region' } }, arm: { arm: { type: 'region' } } };
+  const rig = { bones: [{ name: ROOT_BONE }, { name: 'arm_bone', parent: ROOT_BONE }], skins: { default: bindings },
+    slots: [{ name: 'body', bone: ROOT_BONE, attachment: 'body' }, { name: 'arm', bone: 'arm_bone', attachment: 'arm' }] };
+  const setup = (pairs: readonly MotionSeamPair[]): MotionRootSetupRow[] => pairs.map(p => ({ pair: p.pair, drawn: 1, banded: 1, status: 'read' }));
+  const select = (input: Record<string, unknown>, readSetup = setup) => motionSeamSelectionWith(() => [], partsTagged, ROOT_BONE, parts, [], input, readSetup);
+  const own = select(rig);
+  const inherited = refusals(() => select({ ...rig, skins: { default: { ...bindings, body: Object.create(bindings.body) as object } } }));
+  const badRow = refusals(() => select(rig, () => [null as unknown as MotionRootSetupRow]));
+  const validRoot = own.pairs.length === 1 && own.pairs[0].root?.parent === ROOT_BONE;
+  say('CK1861_MOTION_INHERITED_SETUP_DRAWING', validRoot && inherited?.problems.some(p => p.code === 'CHECK_MOTION_SEAM_ROOT' && p.detail.includes('named setup attachment')) === true,
+    `own root ${validRoot}; ${codes(inherited)}`, 'An own default-skin attachment proves the named drawing. A prototype property cannot supply that drawing.');
+  say('CK1861_MOTION_INVALID_SETUP_ROW', validRoot && badRow?.problems.some(p => p.code === 'CHECK_MOTION_SEAM_ROOT' && p.detail.includes('unreadable')) === true,
+    `own root ${validRoot}; ${codes(badRow)}`, 'A stock setup row can prove overlap. A null in the row array must refuse by the root rule.');
+
+  const identity = { animation: 'idle', index: 0, time: 0, px: 1, cell: 1, box: [0, 0, 1, 1] as [number, number, number, number] };
+  const cell = { x: 0.5, y: 0.5, setupTop: null, setupUnder: null, class: 'background' as const };
+  const evidence: MotionCellSidecar = { spec: 'rig-parts-seam-cells/1', frames: [{ ...identity, pair: 'body|arm', cells: [cell] }] };
+  const frame = { ...identity, cells_index: 0, classes: { figure: 0, background: 1, other: 0 } };
+  const pair: MotionSeamRequired['pairs'][number] = { pair: 'body|arm', class: 'body-root', frames: 1, background_frames: 1, max_px: 1, open_frames: [frame] };
+  const path = join(dir, MOTION_CELLS_FILE);
+  const write = (doc: MotionCellSidecar): MotionSeamRequired => {
+    writeMotionSeamCellSidecar(path, doc);
+    return { status: 'FAIL', mode: 'gap-open', bar_px: 0, pairs: [pair], failed: 1, cells: { path: MOTION_CELLS_FILE, sha256: hashMotionSeamCellSidecar(doc) } };
+  };
+  const required = write(evidence);
+  const read = readMotionSeamCellSidecar(dir, required, 7);
+  const linked = read?.frames.length === 1 && read.frames[0].cells[0]?.class === 'background';
+  const controls: ReadonlyArray<readonly [string, () => unknown, string]> = [
+    ['SPARSE_INLINE_PAIRS', () => readMotionSeamCellSidecar(dir, { ...required, pairs: new Array<MotionSeamRequired['pairs'][number]>(1) }), 'requires a declared pair row'],
+    ['INHERITED_CLASS_COUNTS', () => readMotionSeamCellSidecar(dir, { ...required, pairs: [{ ...pair,
+      open_frames: [{ ...frame, classes: Object.create(frame.classes) as typeof frame.classes }] }] }), 'must sum to gapOpen px'],
+    ['EXTREME_CHUNK_SIZE', () => readMotionSeamCellSidecar(dir, required, Number.MAX_VALUE), 'safe integer range'],
+    ['SPARSE_EVIDENCE_FRAME', () => hashMotionSeamCellSidecar({ ...evidence, frames: new Array<MotionCellSidecar['frames'][number]>(1) }), 'requires a cell evidence frame'],
+    ['CONTRADICTORY_CELL_CLASS', () => readMotionSeamCellSidecar(dir, write({ ...evidence,
+      frames: [{ ...evidence.frames[0], cells: [{ ...cell, setupTop: 'body' }] }] })), 'requires finite world centres'],
+  ];
+  for (const [name, run, detail] of controls) {
+    const planted = refusals(run);
+    say(`CK1861_MOTION_${name}`, linked && planted?.problems.some(p => p.code === 'FRAMES_SIDECAR' && p.detail.includes(detail)) === true,
+      `linked background cell ${linked}; ${codes(planted)}`, 'A valid digest and linked frame read one background cell. The planted boundary must refuse by name.');
+  }
+}
 
 /**
  * Issue #360 (unit B): the cut's geometry at a joint, read by SEAM_OVER_RANGE. SEAM_OVER_RANGE's arm (x 12..41,
@@ -241,6 +295,7 @@ function runDiscCheckCases(report: FixtureCaseReporter): void {
 function runLimbCheckCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   const dir = temp('limb-check');
   try {
+    motionRootAndCellControls(dir, say);
     writeRun(join(dir, 'full'), LIMB_FULL);
     writeRun(join(dir, 'head'), FRAMED_HEAD);
     writeFileSync(join(dir, 'painting.png'), encodePngBytes(flatPainting()));

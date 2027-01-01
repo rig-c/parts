@@ -4,7 +4,8 @@ import { clothRecipe } from '../../fixtures/cloth.ts';
 import { type writeProposeFixture as originalWriteProposeFixture } from '../../fixtures/propose.ts';
 import { minimalConfig } from '../../fixtures/synthetic.ts';
 import {
-  contourRegionsOf, loadClothConfig, loadConfig, loadEarlyConfig, parseConfig, parseEarlyConfig,
+  type ContourBustSpec, contourRegionsOf, deriveBustRegions, explicitSlotBones,
+  loadClothConfig, loadConfig, loadEarlyConfig, parseConfig, parseEarlyConfig,
   parseProposalSections,
 } from '../../src/config.ts';
 import { PartsError, type Problem } from '../../src/errors.ts';
@@ -149,6 +150,39 @@ function runBustConfigControls(say: (name: string, ok: boolean, detail: string, 
     'issue #534: round(d_s - clearance) controls overlap; the unrounded lower-bound mutant and exact half must refuse, each printed candidate must load, infeasible geometry must not promise a passing number, and invalid numerical domains must return named refusals without searching',
   );
 
+  const landmarks: ContourBustSpec = { apex_r: [0, 0], apex_l: [40, 0], cleavage: [20, 0] };
+  const bustPath = 'config.meshes.<part>.contour.bust';
+  const raw = deriveBustRegions({ ...landmarks, clearance: 0 });
+  const modelBustCases = [
+    { fields: { ...landmarks, apex_r: Array<number>(2) }, code: 'CONFIG_FIELD_TYPE', field: 'apex_r' },
+    { fields: { apex_l: landmarks.apex_l, cleavage: landmarks.cleavage }, code: 'CONFIG_FIELD_PRESENT', field: 'apex_r' },
+    { fields: { ...landmarks, spacing: Infinity }, code: 'CONFIG_FIELD_TYPE', field: 'spacing' },
+    { fields: { ...landmarks, apex_l: [1e200, 0], cleavage: [5e199, 0] }, code: 'CONFIG_BUST_CLEARANCE', field: 'clearance' },
+  ];
+  const modelBustProblems = modelBustCases.map(({ fields }) => refusals(() => deriveBustRegions(fields as ContourBustSpec)));
+  say(
+    'CF1856_BUST_PROJECTION_REFUSES_MISSING_SPARSE_AND_NON_FINITE_GEOMETRY',
+    raw.every((region) => region.shape === 'circle' && region.r === 4 && region.band === 16) &&
+      modelBustCases.every(({ code, field }, i) => modelBustProblems[i]?.problems.length === 1 &&
+        modelBustProblems[i]?.problems[0].code === code && modelBustProblems[i]?.problems[0].object === `${bustPath}.${field}`),
+    `zero-clearance projection ${JSON.stringify(raw)}; planted ${modelBustProblems.map(codes).join('; ')}`,
+    'the direct projection preserves finite zero-clearance arithmetic and names each unusable landmark or non-finite result before returning circles',
+  );
+
+  const explicit = { image_sha256: '0'.repeat(64), region_sha256: '0'.repeat(64) };
+  const declaredSlotBones = explicitSlotBones({ segments: ['head'], explicit });
+  const missingSlot = refusals(() => explicitSlotBones({ segments: [], explicit }));
+  const inheritedSegments = Array<string>(1);
+  Object.setPrototypeOf(inheritedSegments, ['head']);
+  const inheritedSlot = refusals(() => explicitSlotBones({ segments: inheritedSegments, explicit }));
+  say(
+    'CF1856_EXPLICIT_SLOT_BINDING_REQUIRES_AN_OWN_PRIMARY_SEGMENT',
+    declaredSlotBones.join(',') === 'head' && [missingSlot, inheritedSlot].every((error) =>
+      error?.problems.length === 1 && error.problems[0].code === 'CONFIG_FIELD_PRESENT' &&
+      error.problems[0].object === 'config.meshes.<part>.segments[0]'),
+    `declared ${declaredSlotBones.join(',')}; missing ${codes(missingSlot)}; inherited ${codes(inheritedSlot)}`,
+    'a named explicit slot binding requires a declared first segment, including when an array prototype supplies an index',
+  );
 }
 
 /**

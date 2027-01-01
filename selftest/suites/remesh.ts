@@ -24,7 +24,10 @@ import {
   meshEditPayloadSha256, modelAttachmentHash, PROVENANCE_FILE, readInputCheck, type RemeshInput, type RemeshPlant,
   type RemeshProvenance, type RemeshResult, remeshStage, requestHeldProblems, targetAttachment, targetProblems,
 } from '../../src/remesh.ts';
-import { meshEditPositionProblems, type Vec } from '../../src/remeshdelta.ts';
+import {
+  applyMeshEdit, type DeltaInput, MESH_EDIT_SCHEMA, type MeshEditActValue, meshEditActProblems,
+  type MeshEditDocument, meshEditPositionProblems, readMeshEdit, type Vec,
+} from '../../src/remeshdelta.ts';
 import { retuneStage } from '../../src/retune.ts';
 import { type MeshAttachment, PAD, rigJsonText, type RigSpec } from '../../src/rig.ts';
 import { runRemeshGateCopyChecks } from '../../tools/check_revision_chain.ts';
@@ -89,6 +92,133 @@ function meshEditDigestBytes(edit: unknown): string {
   return JSON.stringify(ordered(edit));
 }
 
+function remeshDeltaBoundaryCases(say: ReturnType<typeof counter>['say']): void {
+  const input = (): DeltaInput => ({
+    part: 'square', box: [PAD, PAD], rigSize: [16, 16],
+    world: new Map([['root', { a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0, worldRotation: 0 }]]),
+    attachment: {
+      type: 'mesh', image: 'square.png', width: 8, height: 8, hull: 4,
+      uvs: [0, 0, 0, 1, 1, 1, 1, 0], triangles: [0, 1, 2, 0, 2, 3],
+      weights: [[-8, 16], [-8, 8], [0, 8], [0, 16]].map(([x, y]) => [{ bone: 'root', x, y, weight: 1 }]),
+    },
+  });
+  const source = { vertexCount: 4, triangleCount: 2, hullLength: 4, hash: '0'.repeat(64) };
+  const legacy = (ops: MeshEditDocument['ops']): MeshEditDocument => ({
+    schema: MESH_EDIT_SCHEMA, slot: 'square', skin: 'default', attachment: 'square',
+    basis: 'setup', units: 'crop px', preview: 'producer retriangulates', source, ops,
+  });
+  const signed = (ops: MeshEditDocument['ops']): MeshEditActValue => ({
+    slot: 'square', skin: 'default', attachment: 'square', basis: 'setup', ops,
+    source: { ...source, frame: { width: 16, height: 16 }, positions: [[0, 0], [0, 8], [8, 8], [8, 0]] },
+  });
+  const split = (a: number, b: number): MeshEditDocument['ops'] => [{ op: 'add', at: [4, 4], onEdge: [a, b] }];
+  const move = (x: number): MeshEditDocument['ops'] => [{ op: 'move', v: 0, from: [x, 0], to: [1, 1] }];
+  const read = (ops: MeshEditDocument['ops']) => readMeshEdit(JSON.stringify(legacy(ops)), 'edit');
+  const apply = (ops: MeshEditDocument['ops'], target = input()) => applyMeshEdit(target, legacy(ops), 'edit');
+  const run = (action: () => ReturnType<typeof applyMeshEdit>): string => {
+    try {
+      const result = action();
+      return Array.isArray(result) ? result.map(p => `${p.code} at ${p.object}`).join('; ') : 'replayed';
+    } catch (err) {
+      return `threw ${err instanceof Error ? err.name : String(err)}`;
+    }
+  };
+  const named = (problems: ReturnType<typeof meshEditActProblems>, code: string, object: string): boolean =>
+    problems.length === 1 && problems[0].code === code && problems[0].object === object;
+
+  const distinct = read(split(0, 2));
+  const repeated = read(split(0, 0));
+  const signedRepeated = meshEditActProblems(signed(split(0, 0)), 'edit');
+  say('RM1855_SPLIT_REQUIRES_DISTINCT_ENDPOINTS',
+    distinct.doc !== null && meshEditActProblems(signed(split(0, 2)), 'edit').length === 0 &&
+      repeated.doc === null && named(repeated.problems, 'REMESH_DELTA_OP', 'edit ops[0]') &&
+      named(signedRepeated, 'REMESH_DELTA_OP', 'edit ops[0]'),
+    `legacy ${repeated.problems.map(p => p.code).join(', ')}; signed ${signedRepeated.map(p => p.code).join(', ')}`,
+    'a split must name two distinct endpoints in either edit form');
+
+  const free = signed([{ op: 'add', at: [2, 3] }]);
+  const add = free.ops[0];
+  const before = meshEditActProblems(free, 'edit');
+  const inherited = Object.getOwnPropertyDescriptor(Object.prototype, 'onEdge');
+  let inheritedResult: string;
+  try {
+    Object.defineProperty(Object.prototype, 'onEdge', {
+      configurable: true, get() { throw new Error('read an inherited field'); },
+    });
+    inheritedResult = meshEditActProblems(free, 'edit').map(p => p.code).join(', ');
+  } catch (err) {
+    inheritedResult = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (inherited === undefined) Reflect.deleteProperty(Object.prototype, 'onEdge');
+    else Object.defineProperty(Object.prototype, 'onEdge', inherited);
+  }
+  Object.defineProperty(add, 'onEdge', { value: undefined, enumerable: true });
+  const ownUndefined = meshEditActProblems(free, 'edit');
+  say('RM1856_SIGNED_SPLIT_FIELD_MUST_BE_OWN_DATA',
+    before.length === 0 && inheritedResult === '' && named(ownUndefined, 'REMESH_DELTA_OP', 'edit ops[0]'),
+    `inherited ${inheritedResult || 'ignored'}; explicit undefined ${ownUndefined.map(p => p.code).join(', ')}`,
+    'a free edit reads only its own optional fields and explicit signed data must have their declared shape');
+
+  const sparse = move(0);
+  Reflect.deleteProperty(sparse, 0);
+  const opResults = [run(() => apply(sparse)), run(() => apply(move(NaN)))];
+  const good = apply(move(0));
+  say('RM1857_REPLAY_REQUIRES_DENSE_FINITE_OPS',
+    !Array.isArray(good) && good.attachment.uvs[0] === 0.125 && good.attachment.weights[0][0].x === -7 &&
+      opResults.every(p => p === 'REMESH_DELTA_OP at edit ops[0]'), opResults.join('; '),
+    'a valid move rebinds its vertex and neither a sparse op nor NaN may bypass replay');
+
+  const liveEdge = apply([{ op: 'edge', a: 0, b: 2 }]);
+  const deadRefs = [apply([{ op: 'remove', v: 4 }]), apply([{ op: 'edge', a: 4, b: 2 }]), apply([{ op: 'edge', a: 0, b: 4 }])];
+  say('RM1861_REMOVE_AND_CONSTRAIN_REQUIRE_LIVE_VERTICES',
+    !Array.isArray(liveEdge) && liveEdge.applied.constrained === 1 &&
+      deadRefs.every(p => Array.isArray(p) && named(p, 'REMESH_DELTA_OP', 'edit ops[0]') && p[0].detail.includes('vertex 4, which is out of range')),
+    deadRefs.map(p => Array.isArray(p) ? p[0]?.detail : 'replayed').join('; '),
+    'Removal and both constraint endpoints must resolve before examining the triangle fan or searching for crossing edges.');
+
+  const missing = input();
+  Reflect.deleteProperty(missing.attachment.weights, 1);
+  const nonfinite = input();
+  nonfinite.attachment.weights[0][0].x = NaN;
+  const singular = input();
+  singular.world = new Map([['root', { a: 0, b: 0, c: 0, d: 1, worldX: 0, worldY: 0, worldRotation: 0 }]]);
+  const bindingResults = [missing, nonfinite, singular].map(target => run(() => apply(move(0), target)));
+  say('RM1858_REPLAY_NAMES_INVALID_SOURCE_BINDINGS',
+    !Array.isArray(good) &&
+      bindingResults[0] === 'REMESH_DELTA_SOURCE at rig.json skins.default.square.square weights[1]' &&
+      bindingResults[1] === 'REMESH_DELTA_SOURCE at rig.json skins.default.square.square weights[0][0]' &&
+      bindingResults[2] === "REMESH_DELTA_SOURCE at square's weights", bindingResults.join('; '),
+    'replay compares and rebinds finite coordinates only when the source row and setup frame can supply them');
+
+  const missingIndex = input();
+  missingIndex.attachment.triangles[2] = 99;
+  const repeatedTriangle = input();
+  repeatedTriangle.attachment.triangles = [0, 1, 2, 0, 1, 2];
+  const extreme = input();
+  extreme.attachment.height = Number.MAX_VALUE;
+  const topologyResults = [missingIndex, repeatedTriangle, extreme].map(target => run(() => apply([], target)));
+  say('RM1859_REPLAY_CHECKS_TRIANGLE_REFS_AND_GRID_BEFORE_PREDICATES',
+    !Array.isArray(good) &&
+      topologyResults[0] === 'REMESH_DELTA_TOPOLOGY at rig.json skins.default.square.square triangle 0' &&
+      topologyResults[1] === 'REMESH_DELTA_TOPOLOGY at rig.json skins.default.square.square triangle 1' &&
+      topologyResults[2] === 'REMESH_DELTA_TOPOLOGY at rig.json skins.default.square.square vertex 1', topologyResults.join('; '),
+    'valid source triangles each own one side of an edge and only name live vertices on the bounded predicate grid');
+
+  const orphan = input();
+  orphan.attachment.uvs.push(0.5, 0.5);
+  orphan.attachment.weights.push([{ bone: 'root', x: -4, y: 12, weight: 1 }]);
+  const massless = input();
+  for (const [weight] of massless.attachment.weights) weight.weight = 0;
+  const removed: MeshEditDocument['ops'] = [{ op: 'remove', v: 4 }];
+  const incidence = run(() => apply(removed, orphan));
+  const mass = run(() => apply(split(0, 2), massless));
+  say('RM1860_REPLAY_REQUIRES_A_VERTEX_FAN_AND_BLEND_MASS',
+    run(() => apply([...split(0, 2), ...removed])) === 'replayed' &&
+      incidence === 'REMESH_DELTA_OP at edit ops[0]' && mass === 'REMESH_DELTA_OP at edit ops[0]',
+    `missing fan ${incidence}; zero mass ${mass}`,
+    'a split and removal consume an existing triangle fan and nonzero interpolated shares');
+}
+
 function runRemeshCases(
   {
     checkSideDrift, codes, draftPathFixture, readJsonFile, refusals, REMESH_GRID_REQUEST,
@@ -98,6 +228,7 @@ function runRemeshCases(
 ): number {
   section('remesh: one part of a gated rig re-fitted under a requested entry, every other byte kept, a new revision (issue #495)');
   const { say, bad } = counter();
+  remeshDeltaBoundaryCases(say);
   const root = temp('remesh');
   const rigc = suiteRigc();
   const runner: RigcRunner = (args) => {

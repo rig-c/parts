@@ -7,6 +7,7 @@ import { motionSeamLines } from '../../src/build.ts';
 import { MERGED_STAGE, mergedCores, type MergedRigOptions, mergedStack, writeMergedCheckRig } from '../../fixtures/checkrig.ts';
 import { ERROR_LIMIT as ASSEMBLE_ERROR_LIMIT } from '../../src/assemble.ts';
 import { blackRig, motionSeamLine, readCheckInputs, SOURCE_LINE, sourceFigures, sourceSizeProblem } from '../../src/check.ts';
+import { canonicalDenominator, seamCanonicalViewport, seamSourceAttachment, seamUnionViewport, SeamSupportError, type SeamFigures } from '../../src/check-pixels.ts';
 import { encodePngBytes, newRaster, type Raster } from '../../src/raster/index.ts';
 import { ROOT, checkBarIs, codes, failLine, isDriveRecord, readJsonFile, refusals, runCli, writeCheckRig } from '../../selftest.ts';
 import { CHECK_KEYS, listing, summaryMatchesBarOutcomes } from './check-shared.ts';
@@ -22,6 +23,49 @@ import { CHECK_KEYS, listing, summaryMatchesBarOutcomes } from './check-shared.t
  * stack is one colour is drawn exactly; any other may not be.
  */
 const SOURCE_REACH = 3;
+
+function runPixelBoundaryCases(say: Parameters<typeof runSourceCases>[1]): void {
+  const stage = { x: -0.5, y: 0, width: 1, height: 1 };
+  const viewport = { ...stage, scale: 1, pixelWidth: 1, pixelHeight: 1 };
+  const pin = { pinned: { by: '--viewport', outside: [] } };
+  const state = { state: 'base', bounds: { minX: -0.5, minY: 0, maxX: 0.5, maxY: 1 } };
+  const sparse = [state];
+  sparse.length = 2;
+  const scaled = { ...viewport, scale: 3, pixelWidth: 3, pixelHeight: 3 };
+  const seam: SeamFigures = { denominator: 1, mean: 0, over40: 0, over80: 0, border: null, counted: [], countedDiff: [], map: { sx: 1, sy: 1, tx: 0, ty: 0 } };
+  const planted = [
+    refusals(() => seamUnionViewport(stage, sparse)),
+    refusals(() => seamCanonicalViewport(stage, viewport, Object.create(pin))),
+    refusals(() => seamCanonicalViewport(stage, scaled, pin, scaled)),
+    refusals(() => canonicalDenominator({ ...seam, denominator: Number.NaN })),
+  ];
+  say('CK1861_VISUAL_PIXEL_GRID_REQUIRES_OWN_FINITE_EVIDENCE',
+    JSON.stringify(seamUnionViewport(stage, [state])) === JSON.stringify(viewport) &&
+    JSON.stringify(seamCanonicalViewport(stage, viewport, pin)) === JSON.stringify(viewport) && canonicalDenominator(seam) === 1 &&
+    planted.every((error, i) => error?.problems.length === 1 && error.problems[0].code === (i === 3 ? 'CHECK_SEAM_SUPPORT' : 'CHECK_SEAM_DOMAIN')),
+    planted.map(codes).join(' | '), 'the one-cell twin reads normally; sparse states, inherited pin metadata, a scaled pin and a nonfinite denominator refuse by name');
+
+  const drawing = { image: 'paint' };
+  const rig = { skins: { default: { slot: { ink: drawing } } } };
+  const sourceCases = [
+    [{ skins: Object.create({ default: rig.skins.default }) }, 'SOURCE_SKIN_UNSUPPORTED'],
+    [{ skins: { default: { slot: { ink: Object.create(drawing) } } } }, 'SOURCE_MAPPING_UNSUPPORTED'],
+    [{ skins: { default: { slot: { ink: drawing, duplicate: { ...drawing, name: 'ink' } } } } }, 'SOURCE_ATTACHMENT_AMBIGUOUS'],
+    [{ skins: { default: { slot: {} } } }, 'SOURCE_ATTACHMENT_MISSING'],
+  ] as const;
+  const actual = sourceCases.map(([input]) => {
+    try {
+      seamSourceAttachment(input, 'slot', 'ink');
+      return 'accepted';
+    } catch (error) {
+      if (!(error instanceof SeamSupportError)) throw error;
+      return error.reason.code;
+    }
+  });
+  say('CK1861_VISUAL_PIXEL_SOURCE_RESOLVES_ONE_OWN_DRAWING',
+    seamSourceAttachment(rig, 'slot', 'ink') === drawing && sourceCases.every(([, code], i) => code === actual[i]),
+    actual.join(' | '), 'the authored default-skin drawing resolves by name; inherited, ambiguous and missing source evidence is refused');
+}
 
 /** Whether every pixel of `img` within `r` of (x, y) is (x, y)'s colour; a window that leaves the image is not uniform. */
 function uniformAround(img: Raster, x: number, y: number, r: number): boolean {
@@ -71,6 +115,7 @@ function sourceBounds(drawn: Raster, painting: Raster): { upper: number; lower: 
 
 /** Issue #77: check on a merged rig with no parts.json, with and without an idle, against a painting by --source. */
 function runSourceCases(dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void, defaultRun: { status: number; out: string }, defaultFig: Record<string, unknown> | null): void {
+  runPixelBoundaryCases(say);
   const lineOf = (o: string, name: string): string => o.split('\n').find((l) => l.startsWith(`  ${name}: `))?.trim() ?? `no ${name} line`;
   const summaryOf = (o: string): string => o.split('\n').find((l) => l.startsWith('check: '))?.trim() ?? 'no check: line';
   const merged = (label: string, opts: MergedRigOptions, painting: Raster = mergedStack({ plate: opts.plate })) => {

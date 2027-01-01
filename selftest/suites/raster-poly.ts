@@ -56,5 +56,41 @@ export function runPolySuite(): number {
     `(3,0) (7,4) (0,4) -> ${rowsOf(slant).join('/')}; required ${expectSlant.join('/')} (row 3: the edge is at x = 0.75, the span starts at 1)`,
     'the rows were also measured against cv2.fillPoly on this triangle; the left-end rounding is the one detail that decides whether a mesh edge pixel counts as covered',
   );
+  // The outline at x = 11 lies outside the image. Only the span can set x = 8
+  // on rows 3 to 5. Below the bridge at y = 2, the notch splits each row.
+  const storage = new Uint8Array(74);
+  const notch: Mask = { width: 9, height: 8, data: storage.subarray(1, -1) };
+  notch.data[4 * notch.width + 4] = 1; // An existing pixel inside the notch.
+  notch.data[7 * notch.width + 8] = 1; // An existing pixel below the polygon.
+  const filled = fillPoly(notch, [
+    [-2, -1], [11, -1], [11, 6], [6, 6], [6, 2], [2, 2], [2, 6], [-2, 6],
+  ]);
+  const expectNotch = [
+    '#########', '#########', '#########', '###...###',
+    '###.#.###', '###...###', '###...###', '........#',
+  ];
+  const missingEnd = { ...notch, data: notch.data.slice() };
+  missingEnd.data[3 * notch.width + 8] = 0;
+  say(
+    'PL04_CLIPPED_SPANS_INCLUDE_THE_LAST_PIXEL_AND_KEEP_THE_NOTCH',
+    filled === notch && storage[0] === 0 && storage[storage.length - 1] === 0 &&
+      sameRows(notch, expectNotch) && !sameRows(missingEnd, expectNotch),
+    `clipped notch -> ${rowsOf(notch).join('/')}; required ${expectNotch.join('/')}; planted miss at (8,3)`,
+    'span ends are inclusive, and separate spans leave the pixels between them alone',
+  );
+
+  // The vertical edge at x = 4 is collected before the diagonal at x = 4 - y.
+  // Row 2 includes x = 3, which is painted only by the span.
+  const reversed: Mask = { width: 5, height: 5, data: new Uint8Array(25) };
+  fillPoly(reversed, [[4, 4], [4, 0], [0, 4]]);
+  const expectReversed = ['....#', '...##', '..###', '.####', '#####'];
+  const missingInterior = { ...reversed, data: reversed.data.slice() };
+  missingInterior.data[2 * reversed.width + 3] = 0;
+  say(
+    'PL05_TWO_CROSSINGS_ARE_PAIRED_LEFT_TO_RIGHT',
+    sameRows(reversed, expectReversed) && !sameRows(missingInterior, expectReversed),
+    `right edge first -> ${rowsOf(reversed).join('/')}; required ${expectReversed.join('/')}; planted miss at (3,2)`,
+    'the two crossings must be ordered before rounding the left and right ends',
+  );
   return bad();
 }

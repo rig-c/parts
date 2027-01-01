@@ -1,6 +1,8 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { CAP_FROM_IMAGE, CAP_FROM_LAYER, CAP_FROM_UPPER, excludeCapPixel, readIslands, type CapFrom } from '../../src/assemble-ownership.ts';
+import { coveredMask, errorMask, measurePinholes, uncoveredHoles } from '../../src/assemble-recomposite.ts';
 import { PartsError } from '../../src/errors.ts';
 import { breathHeat, heatField, readSine } from '../../src/instruments.ts';
 import { bonePlaces, limbPolyline } from '../../src/limbs.ts';
@@ -14,13 +16,99 @@ import {
   recomposite, recompositeErrorMap, visibilityCounts,
 } from '../../src/assemble.ts';
 import { type Patch } from '../../src/config.ts';
-import { encodePngBytes, newMask, newRaster, type Raster } from '../../src/raster/index.ts';
+import type { CapRecord, PartRecord } from '../../src/parts.ts';
+import { connectedComponents, encodePngBytes, newMask, newRaster, type Raster } from '../../src/raster/index.ts';
 import type { AssembleSuiteDependencies, FixtureCaseReporter } from '../../selftest.ts';
 
 export function runAssemblyInputControls(
   say: FixtureCaseReporter,
   { codes, refusals }: Pick<AssembleSuiteDependencies, 'codes' | 'refusals'>,
 ): void {
+  {
+    const cap = (): CapRecord => ({ at: [0, 0], box: [0, 0, 1, 1], width: 2, radius: 1, layer_px: 1, missing_px: 0 });
+    const from = (code: number): CapFrom => ({ box: [0, 0, 1, 1], codes: Uint8Array.of(code) });
+    const sparse = from(CAP_FROM_LAYER);
+    Reflect.deleteProperty(sparse.box, '1');
+    const malformed: Array<[CapFrom, number, CapRecord]> = [
+      [{ ...from(CAP_FROM_LAYER), codes: new Uint8Array() }, 0, cap()],
+      [Object.create(from(CAP_FROM_LAYER)), 0, cap()],
+      [sparse, 0, cap()],
+      [from(255), 0, cap()],
+      [from(CAP_FROM_IMAGE), 0, cap()],
+      [from(CAP_FROM_LAYER), 0, { ...cap(), layer_px: 0 }],
+      [from(CAP_FROM_LAYER), NaN, cap()],
+      [{ ...from(CAP_FROM_LAYER), box: [0, 0, Number.MAX_SAFE_INTEGER, 2] }, 0, cap()],
+    ];
+    const planted = malformed.map(([ledger, x, record]) => {
+      const counters = { ...record };
+      const saved = ledger.codes.slice();
+      const error = refusals(() => excludeCapPixel(record, ledger, x, 0));
+      return { error, unchanged: isDeepStrictEqual(record, counters) && isDeepStrictEqual(ledger.codes, saved) };
+    });
+    const good = { ...cap(), upper_px: 1 };
+    const layer = from(CAP_FROM_LAYER);
+    const upper = from(CAP_FROM_UPPER);
+    excludeCapPixel(good, layer, 1, 0);
+    const clipped = good.layer_px === 1 && layer.codes[0] === CAP_FROM_LAYER;
+    excludeCapPixel(good, layer, 0, 0);
+    excludeCapPixel(good, layer, 0, 0);
+    excludeCapPixel(good, upper, 0, 0);
+    say('AS1859_CAP_LEDGER_REFUSES_BEFORE_MUTATING_COUNTS',
+      clipped && good.layer_px === 0 && !Object.hasOwn(good, 'upper_px') && good.excluded_px === 2 &&
+      layer.codes[0] === 0 && upper.codes[0] === 0 &&
+      planted.every(({ error, unchanged }) => unchanged && error?.problems[0].code === 'ASSEMBLE_CAP_LEDGER'),
+      planted.map(({ error }) => codes(error)).join(', '), 'Out-of-box and cleared pixels leave the ledger alone. Every malformed input leaves both the codes and the cap counts intact.');
+  }
+  {
+    const cc = connectedComponents({ width: 3, height: 1, data: Uint8Array.of(1, 0, 1) }, 8);
+    const read = readIslands(cc, 3, 1, 1);
+    const bad = [
+      ...[NaN, -0.1, 1.1].map((share) => refusals(() => readIslands(cc, 3, 1, share))),
+      refusals(() => readIslands(cc, 2, 1, 1)),
+    ];
+    say('AS1859_ISLAND_INPUT_REFUSES_BAD_FLOORS_AND_LABEL_GRID',
+      read.candidates.join(',') === '1,2' && read.floor === 1 && bad.every((error) => error?.problems[0].code === 'ASSEMBLE_ISLAND_INPUT'),
+      bad.map(codes).join(', '), 'Two equal islands both meet the floor at a share of one. A missing label or invalid share cannot establish ownership.');
+  }
+  {
+    const painting = newRaster(2, 2);
+    painting.data.fill(255);
+    const image = newRaster(1, 1);
+    image.data.set([0, 0, 0, 255]);
+    const record: PartRecord = { name: 'ink', from: 'full:ink', x: 1, y: 0, w: 1, h: 1, opaque_px: 1,
+      projected_core_px: 0, source_px_taken: 0, refused_drift_px: 0, merged_px: 0, seam_override_px: 0 };
+    const part = (x: number, y: number): PlacedPart => ({ image, record: { ...record, x, y } });
+    const placed = [part(1, 0)];
+    const canvas = recomposite(placed, 2, 2);
+    const edgeHole = uncoveredHoles(canvas, painting, [part(0, 0), part(2, 0)]);
+    const pinPainting = newRaster(5, 5);
+    pinPainting.data.fill(255);
+    pinPainting.data.set([0, 0, 0, 255], (2 * 5 + 2) * 4);
+    const ring = newRaster(3, 3);
+    ring.data.fill(255);
+    ring.data[4 * 4 + 3] = 0;
+    const pinholes = measurePinholes(pinPainting, [
+      { image: ring, record: { ...record, x: 1, y: 1, w: 3, h: 3 } },
+      part(7, 1), // Linear indexing would incorrectly fill (2,2).
+    ]);
+    const errors = [
+      refusals(() => errorMask({ ...painting, width: 1, height: 4 }, painting)),
+      refusals(() => errorMask({ ...painting, data: painting.data.slice(1) }, painting)),
+      refusals(() => errorMask(painting, painting, Uint8Array.of(1))),
+      refusals(() => errorMask(painting, painting, null, NaN)),
+      refusals(() => coveredMask(Array<PlacedPart>(1), 2, 2)),
+      refusals(() => recomposite([part(Infinity, 0)], 2, 2)),
+      refusals(() => coveredMask([], Number.MAX_SAFE_INTEGER, 2)),
+      refusals(() => coveredMask([{ image, record: { ...record, w: 2 } }], 2, 2)),
+    ];
+    say('AS1859_RECOMPOSITE_CLIPS_AND_REFUSES_BAD_GRIDS',
+      coveredMask(placed, 2, 2).join(',') === '0,1,0,0' && errorMask(canvas, painting).join(',') === '0,1,0,0' &&
+      coveredMask([part(2, 0), part(-1, 1)], 2, 2).every((covered) => covered === 0) &&
+      edgeHole.count === 1 && edgeHole.holes[0].borders.length === 1 && edgeHole.holes[0].borders[0].px === 1 &&
+      pinholes.length === 1 && pinholes[0].px === 1 && pinholes[0].x === 2 && pinholes[0].y === 2 &&
+      errors.every((error) => error?.problems[0].code === 'ASSEMBLE_RECOMPOSITE_GRID'),
+      errors.map(codes).join(', '), 'Coverage and compositing agree on the clipped box. Missing pixels, invalid dimensions and unsafe offsets cannot produce a good score.');
+  }
   {
     const patch: Patch = { name: 'ink', box: [0, 0, 1, 1], alpha: 'box', draw: 'front' };
     const image = newRaster(1, 1);
