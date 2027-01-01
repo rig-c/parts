@@ -13,8 +13,9 @@ import {
   carrierExcitation, type IdleGeometry, TIP_INSTRUMENT, TIP_REST_RATIO_CEILING, type TipUnmeasuredReason,
 } from '../../src/check.ts';
 import {
-  blinkTracks, type BoneWorld, chainToward, crossingOf, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
+  blinkTracks, type BoneWorld, chainFigures, chainToward, crossingOf, halfTravels, stillReading, stillTolerance, STILL_ROUNDINGS, ulpOf,
 } from '../../src/instruments.ts';
+import { bindChains } from '../../src/check-judgements-chains.ts';
 import { placedArt } from '../../src/requirements.ts';
 import { IDLE_FPS, type MotionKey, type MotionSpec } from '../../src/motion.ts';
 import { cropToSpineY } from '../../src/coords.ts';
@@ -29,7 +30,36 @@ import {
 } from '../../selftest.ts';
 import { checkFixtureLine } from './check-fixture-line.ts';
 
+function runOffChainIndexControl(say: ReturnType<typeof counter>['say']): void {
+  const { offChainClause } = bindChains({
+    chainFigures, chainToward, halfTravels,
+    chainsCarrying: () => ({ found: [['chain', 'link']], bound: new Set<string>() }),
+  });
+  const bones = [
+    { name: 'chain' }, { name: 'link', parent: 'chain' }, { name: 'leaf', parent: 'link' },
+    { name: 'outside' }, { name: 'cycle-a', parent: 'cycle-b' }, { name: 'cycle-b', parent: 'cycle-a' },
+  ];
+  const weights = [
+    [{ bone: 'leaf', weight: 0.25 }, { bone: 'outside', weight: 0.125 }, { bone: 'outside', weight: 0.5 }],
+    [{ bone: 'leaf', weight: 0.75 }, { bone: 'cycle-a', weight: 0.125 }, { bone: 'outside', weight: 0 }],
+    null,
+    [{ bone: 'outside', weight: 0.375 }, { bone: 'cycle-a', weight: -1 }, { bone: 'bad', weight: 'invalid' }],
+  ];
+  const skins = { default: { cloth: { cloth: { weights } } } };
+  const inherited = offChainClause({ bones, skins }, {}, 'cloth');
+  const moved = bones.map((b) => b.name === 'leaf' ? { ...b, parent: 'outside' } : b);
+  const detached = offChainClause({ bones: moved, skins }, {}, 'cloth');
+  const outside = '"outside" (3 of 4 vertices, largest weight 0.5), "cycle-a" (1 of 4 vertices, largest weight 0.125)';
+  const clause = (list: string): string =>
+    `it is weighted off the chain to ${list} — drop the segment on each of those bones in \`meshes.cloth.segments\`, or grow the chain's amplitudes toward the tip`;
+  say('CK1874_OFF_CHAIN_MEMBERSHIP_FOLLOWS_ANCESTRY_FOR_EACH_PART_READ',
+    inherited === clause(outside) && detached === clause(`"leaf" (2 of 4 vertices, largest weight 0.75), ${outside}`),
+    JSON.stringify({ inherited, detached }),
+    'reused influences preserve count and order, and moving a leaf off its carrying chain changes the next read (issue #1874)');
+}
+
 function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['say']): void {
+  runOffChainIndexControl(say);
   // Issue #1304: a closed-key run ends when the target opens, even if a
   // later run reaches the same minimum. These keys are independent of rig's writer.
   const twoKeys1304: MotionKey[] = [

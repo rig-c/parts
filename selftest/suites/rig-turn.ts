@@ -18,6 +18,7 @@ import { deltaRow } from '../../src/remesh.ts';
 import { pyRound } from '../../src/round.ts';
 import { readTag, type TagReading } from '../../src/tags.ts';
 import { buildDepth25DTurnGroup } from '../../src/turn-group.ts';
+import { coupleTurnBand, type TurnBandDial, type TurnBandTuple } from '../../src/turnband.ts';
 import type { GeometryBone, RigSuiteDependencies } from '../../selftest.ts';
 import { modelBoundNames, worldDeg } from './rig-world.ts';
 
@@ -288,6 +289,49 @@ function runTurnGroupBoundaryCases(
     'own depth and region lookups preserve explicit zero and use the dedicated carrier when the part has no declared region');
 }
 
+function runTurnBandSampleCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const head = (x: number, y: number, weight = 1) => ({ bone: 'head', x, y, weight });
+  const mesh = {
+    part: 'collar', slot: 'collar', attachment: 'collar',
+    triangles: [0, 1, 2],
+    weights: [[head(0, 0)], [head(4, 0, 0.5), { bone: 'body', x: 4, y: 0, weight: 0.5 }], [head(0, 4)]],
+    contourBandVertices: [undefined, 0, undefined],
+  };
+  const frame = { a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0, worldRotation: 0 };
+  const groups = new Map([['head', 'head'], ['body', 'body']] as const);
+  const frames = new Map([['head', frame], ['body', frame]]);
+  const start = Array<number>(8).fill(0);
+  const middle = start.slice();
+  const end = start.slice();
+  middle[4] = -0.5;
+  end[4] = -12;
+  const bodyKeys = [{ t: 0, vertices: start }, { t: 1.25, vertices: middle }, { t: 2, vertices: end }];
+  const dials: TurnBandDial[] = [
+    { slider: 'yaw', maxDeg: 2, scale: 0.5, group: 'head',
+      deform: [{ slot: mesh.slot, attachment: mesh.attachment, keys: [{ t: 0, vertices: start }] }] },
+    { slider: 'body', maxDeg: 2, scale: 0.5, group: 'body',
+      deform: [{ slot: mesh.slot, attachment: mesh.attachment, keys: bodyKeys }] },
+  ];
+  const combinations = [0, 2, -2, 2].map(value => {
+    const inputs: TurnBandTuple = [{ slider: 'yaw', value: 2 }, { slider: 'body', value }];
+    return { inputs };
+  });
+  const reports = coupleTurnBand(mesh, [{ name: 'rim', bone: 'body' }], 'body', groups, frames, dials, combinations);
+  const report = reports[0];
+  // The target doubled area is 16 * 0.02 * 1.05. Moving x from -2 to 0.084
+  // needs a body share of (4 - 0.084) / 12, applied to both authored offsets.
+  say(
+    'RG1874_CACHED_TURN_SAMPLES_KEEP_TIME_ORDER_AND_CANDIDATE_EDITS',
+    reports.length === 1 && report?.outcome === 'adjusted' && report.region === 'rim' &&
+      report.vertices_adjusted === 1 && report.triggering_tuples.length === 2 &&
+      report.triggering_tuples[0] === combinations[1].inputs && report.triggering_tuples[1] === combinations[3].inputs &&
+      bodyKeys[0].vertices === start && bodyKeys[1].vertices[4] === -0.326333 && bodyKeys[2].vertices[4] === -7.832 &&
+      middle[4] === -0.5 && end[4] === -12,
+    `${reports.map(row => row.outcome)}; hits ${report?.triggering_tuples.map(tuple => tuple[1].value)}; offsets ${bodyKeys.map(key => key.vertices[4])}`,
+    'the interpolated and first poses stay clear, both endpoint folds are reported in order, and the rounded repair is checked against the edited keys',
+  );
+}
+
 /**
  * Issue #251 at the rig stage: the turn control on the rig fixture, with a
  * physics constraint on `hem1` so the idle and a physics step both run on the
@@ -314,6 +358,7 @@ export function runTurnRigCases(
   >,
 ): void {
   runTurnGroupBoundaryCases(say);
+  runTurnBandSampleCases(say);
   // Direct producer calls have no config or parts reader in front of them.
   {
     const key = { t: 0, derive: { kind: 'yaw', degrees: 1, depth: 0 } };

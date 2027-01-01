@@ -257,7 +257,10 @@ export interface TreeBone {
 
 /** The bone's ancestry from its root down to the bone, or null when the list does not hold it (or its parents loop). */
 export function ancestry(bones: readonly TreeBone[], name: string): string[] | null {
-  const parent = new Map(bones.map((b) => [b.name, b.parent ?? null]));
+  return ancestryFromParents(new Map(bones.map((b) => [b.name, b.parent ?? null])), name);
+}
+
+function ancestryFromParents(parent: ReadonlyMap<string, string | null>, name: string): string[] | null {
   if (!parent.has(name)) return null;
   const up: string[] = [];
   const seen = new Set<string>();
@@ -278,11 +281,12 @@ export function ancestry(bones: readonly TreeBone[], name: string): string[] | n
  * slot's bone stops by its name. Measured first in Stage A (`tools/auto_envelope_survey.ts`, which reads this one).
  */
 export function lowestCommonAncestor(bones: readonly TreeBone[], slot: string, bound: readonly string[]): { reference: string } | { stop: EnvelopeStop } {
-  const own = ancestry(bones, slot);
+  const parent = new Map(bones.map((b) => [b.name, b.parent ?? null]));
+  const own = ancestryFromParents(parent, slot);
   if (own === null) return { stop: { bone: slot, code: 'ENVELOPE_BONE_UNKNOWN', detail: `the slot's bone "${slot}" is not a bone of the rig` } };
   let common = own;
   for (const b of [...new Set(bound)].sort()) {
-    const up = ancestry(bones, b);
+    const up = ancestryFromParents(parent, b);
     if (up === null) continue;
     let k = 0;
     while (k < common.length && k < up.length && common[k] === up[k]) k++;

@@ -9,7 +9,29 @@ import {
 } from '../../tools/auto_envelope_survey.ts';
 import type { FixtureCaseReporter } from '../../selftest.ts';
 
+function runAncestryIndexControl(say: FixtureCaseReporter): void {
+  const bones = [
+    { name: 'root' }, { name: 'arm', parent: 'root' },
+    { name: 'tip', parent: 'root' }, { name: 'tip', parent: 'arm' },
+    { name: 'cycle-a', parent: 'cycle-b' }, { name: 'cycle-b', parent: 'cycle-a' },
+    { name: 'z-detached', parent: 'undeclared' },
+  ];
+  const tip = ancestry(bones, 'tip');
+  const common = lowestCommonAncestor(bones, 'tip', ['unknown', 'arm', 'cycle-a', 'arm']);
+  const cyclic = lowestCommonAncestor(bones, 'cycle-a', ['root']);
+  const detached = lowestCommonAncestor(bones, 'tip', ['z-detached', 'root']);
+  say('EB05_THE_SHARED_PARENT_INDEX_KEEPS_LAST_DECLARATIONS_CYCLES_AND_LATE_FOREST_STOPS',
+    JSON.stringify(tip) === '["root","arm","tip"]' && ancestry(bones, 'cycle-a') === null &&
+      'reference' in common && common.reference === 'arm' &&
+      'stop' in cyclic && cyclic.stop.code === 'ENVELOPE_BONE_UNKNOWN' && cyclic.stop.bone === 'cycle-a' &&
+      'stop' in detached && detached.stop.code === 'ENVELOPE_BONE_NOT_BELOW_REFERENCE' && detached.stop.bone === 'z-detached' &&
+      detached.stop.detail.includes('(its ancestry: undeclared > z-detached; the slot\'s: root > arm > tip)'),
+    JSON.stringify({ tip, common, cyclic, detached }),
+    'the last parent wins, a cyclic bound path is skipped, and a late detached path still stops after the common prefix reaches the root (issue #1874)');
+}
+
 export function runAutoMeshEnvelopeControls(say: FixtureCaseReporter): void {
+  runAncestryIndexControl(say);
   // ---------------------------------------------------------------------------
   // Issue #165 Stage A: tools/auto_envelope_survey.ts's instruments (EV01-EV06), each on a hand-built input.
   // ---------------------------------------------------------------------------

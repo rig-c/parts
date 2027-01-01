@@ -310,12 +310,21 @@ export function motionGates(
   });
 }
 
+function firstByPart<T extends { part: string }>(rows: readonly T[]): Map<string, T> {
+  const byPart = new Map<string, T>();
+  // Keep the first row, as the stage's report lookup has always done.
+  for (const row of rows) if (!byPart.has(row.part)) byPart.set(row.part, row);
+  return byPart;
+}
+
 /** The mesh report as written: each automatic row with the motion gate's rows in place of "unmeasured", and its `compare` document after `quality_report`. */
 export function withMotion(rows: readonly MeshReport[], runs: readonly MotionGateRun[], cases: readonly AutoMotionCase[], replays: ReadonlyMap<string, ReplayRow | MultiIntervalRow> = new Map()): MeshReport[] {
+  let runsByPart: Map<string, MotionGateRun> | undefined;
+  let casesByPart: Map<string, AutoMotionCase> | undefined;
   return rows.map((m) => {
     if (!('mode' in m) || m.mode !== 'auto') return m;
-    const run = runs.find((r) => r.part === m.part);
-    const c = cases.find((x) => x.part === m.part);
+    const run = (runsByPart ??= firstByPart(runs)).get(m.part);
+    const c = (casesByPart ??= firstByPart(cases)).get(m.part);
     if (run === undefined || run.report === null || c === undefined || c.motion === undefined) return m;
     const replay = replays.get(m.part);
     if (replay === undefined) {

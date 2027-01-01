@@ -5,6 +5,7 @@ import fs, {
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, sep } from 'node:path';
+import type { MeshQualityReport } from '@rig-c/core/mesh';
 import { RIGC_RENDER_RUN_FILE } from '../../fixtures/rigc_run_clock.ts';
 import { runRigcRunClockChecks } from '../../fixtures/rigc_run_clock_checks.ts';
 import { COINCIDE_LINE, type SupportReport } from '../../src/coincide.ts';
@@ -20,7 +21,9 @@ import {
 } from '../../fixtures/assemble_fixture.ts';
 import { scaleAlternateSkeleton } from '../../src/build-alternate-pose.ts';
 import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
-import { artifactPaths, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP } from '../../src/build.ts';
+import type { AutoMotionCase } from '../../src/automotion.ts';
+import { artifactPaths, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP, withMotion, type MotionGateRun } from '../../src/build.ts';
+import type { AutoMeshReport } from '../../src/rig.ts';
 import { assemble, sourceInRig } from '../../src/assemble.ts';
 import {
   BUILD_REPORT_FILE, findRigc, type PackLine, packageRigc, parsePackLines, PARTS_HOME_SENTENCE, rigcRunnerAt,
@@ -71,6 +74,32 @@ export function runBuildSuite({
   };
   const dir = temp('build');
   try {
+    {
+      const part = 'cloth';
+      const report: MeshQualityReport = {
+        spec: 'mesh-quality-report/1', operation: 'compare',
+        effective: {
+          preset: null, attachments: [], sourceBounds: null, referenceArtFit: null, candidateArtFit: null,
+          targets: null, referenceHull: null, motionBounds: null, protect: null, influences: null,
+          boneOrder: null, schedule: null, budget: null,
+        },
+        poser: null, motionRequired: true, sourceCounts: null, reference: null, candidates: [], termination: null,
+      };
+      const row = { part, mode: 'auto', deformation: 'unmeasured', quality_report: report } as AutoMeshReport;
+      const refused: MotionGateRun = { part, report: null, reference: null, problems: [], notCompared: null, referenceModel: null };
+      const measured = { ...refused, report };
+      const bounds = [0.25, 0.75].map(maxLocalDeformation => ({ part, motion: { maxLocalDeformation } }) as AutoMotionCase);
+      const [untouched] = withMotion([row], [refused, measured], bounds);
+      const [written] = withMotion([row], [measured, refused], bounds);
+      const boundsWritten = 'mode' in written && written.mode === 'auto' && typeof written.deformation !== 'string'
+        ? written.deformation.bounds.maxLocalDeformation
+        : undefined;
+      say('BU1874_MOTION_REPORT_USES_FIRST_RUN_AND_FIRST_CASE_FOR_EACH_PART',
+        untouched === row && boundsWritten === 0.25,
+        `first run without a report preserved the row: ${untouched === row}; first case wrote bound ${boundsWritten}`,
+        'a later same-part run or case cannot replace the first entry, including a run without a report');
+    }
+
     const pathControl = join(dir, 'artifact-path-control');
     const pathBuild = join(pathControl, 'build');
     const pathOutside = join(pathControl, 'outside');
