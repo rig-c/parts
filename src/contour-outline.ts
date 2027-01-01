@@ -35,6 +35,20 @@ export function marginDisc(margin: number): Array<[number, number]> {
   return out;
 }
 
+/** Half-widths for nonnegative row offsets, bounded by the largest offsets the mask can contain. */
+function discHalfWidths(margin: number, w: number, h: number): number[] {
+  const r = Math.floor(margin);
+  const maxDy = Math.min(r, h - 1);
+  let dx = Math.min(r, w - 1);
+  const widths: number[] = [];
+  for (let dy = 0; dy <= maxDy; dy++) {
+    // The width cannot increase as the vertical offset grows, and dx = 0 always fits.
+    while (!withinMarginSquared(dx * dx + dy * dy, margin)) dx--;
+    widths.push(dx);
+  }
+  return widths;
+}
+
 /** The silhouette grown by the margin, and what each step added (see {@link growSilhouette}). */
 export interface GrownSilhouette {
   mask: Mask;
@@ -72,8 +86,9 @@ function pinchPixels(data: Uint8Array, w: number, h: number): number[] {
  *    measures overshoot in, so every grown pixel has an overshoot of at most
  *    the margin. The pixel of F nearest to a pixel outside it is on F's edge
  *    (a pixel of F whose four neighbours are all in F has one strictly nearer
- *    to the outside pixel), so stamping the {@link marginDisc} at the edge
- *    pixels of F is exact. Margin 0 grows nothing.
+ *    to the outside pixel), so stamping the disc at the edge pixels of F is
+ *    exact. Each disc row is a contiguous span, clipped to the mask's row.
+ *    Margin 0 grows nothing.
  * 2. **Pinch fill.** Growth can leave two grown pixels meeting only at a
  *    corner (a 1 px crack running diagonally between two strands), which
  *    rig-c's tracer refuses. Every such pinch is the growth's: F has none
@@ -92,17 +107,19 @@ function pinchPixels(data: Uint8Array, w: number, h: number): number[] {
 export function growSilhouette(filled: Mask, margin: number): GrownSilhouette {
   const { width: w, height: h, data } = filled;
   const out = new Uint8Array(data);
-  const disc = marginDisc(margin);
-  if (disc.length > 1) {
+  if (margin >= 1 && w > 0 && h > 0) {
+    const widths = discHalfWidths(margin, w, h);
+    const maxDy = widths.length - 1;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
         if (!data[i]) continue;
         if (x > 0 && data[i - 1] && x < w - 1 && data[i + 1] && y > 0 && data[i - w] && y < h - 1 && data[i + w]) continue;
-        for (const [dx, dy] of disc) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx >= 0 && ny >= 0 && nx < w && ny < h) out[ny * w + nx] = 1;
+        const last = Math.min(h - 1, y + maxDy);
+        for (let ny = Math.max(0, y - maxDy); ny <= last; ny++) {
+          const dx = widths[Math.abs(ny - y)];
+          const row = ny * w;
+          out.fill(1, row + Math.max(0, x - dx), row + Math.min(w, x + dx + 1));
         }
       }
     }
