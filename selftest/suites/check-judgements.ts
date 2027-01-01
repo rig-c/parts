@@ -451,6 +451,22 @@ function runCheckJudgementCases(dir: string, say: ReturnType<typeof counter>['sa
       inherited1308?.driver === 'chest' && physics1308?.driver === 'chest',
     JSON.stringify({ static: static1308, ancestor: ancestor1308, inherited: inherited1308, physics: physics1308 }),
     'the measurement takes no motion/key input: a 2-unit inherited translation and a 90-degree physics pose count; the nearest measured moving bone is named');
+  const sample1870 = geometry1308();
+  const noise1870 = { name: 'other', a: 0, b: 0, c: 0, d: 0, worldX: 0, worldY: 0 };
+  const frames1870 = (name: string): IdleGeometry => ({
+    ...sample1870, frameBones: [
+      sample1870.frameBones[0],
+      [...pose1308({ chest: { worldY: 2 } }), noise1870, { ...noise1870, name }],
+      sample1870.frameBones[2],
+    ],
+  });
+  const clutter1870 = carrierExcitation(ctlLayer, frames1870('other'), 'chest');
+  const duplicateCarrier1870 = carrierExcitation(ctlLayer, frames1870('chest'), 'chest');
+  say('CK1870_EXCITATION_REQUIRES_EXACTLY_ONE_MATCH_PER_FRAME_1870CHECKS',
+    clutter1870?.driver === 'chest' && duplicateCarrier1870 === null,
+    `unrelated duplicate: ${JSON.stringify(clutter1870)}; duplicate carrier: ${JSON.stringify(duplicateCarrier1870)}`,
+    'a repeated unrelated row leaves the carrier measurement readable; a second row with the carrier name makes the sampled frame ambiguous');
+
   const affine1308 = [
     { a: 0, b: -1, c: 1, d: 0 }, { a: 2 }, { d: 2 }, { b: 0.25 }, { c: 0.25 },
   ].map(change => carrierExcitation(ctlLayer, geometry1308({ chest: change }), 'chest'));

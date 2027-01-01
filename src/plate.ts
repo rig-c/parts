@@ -486,9 +486,10 @@ export function clipClassifiedProps(source: FigureMask, grown?: FigureMask): Pla
 /** The mask as the PNG written beside the plate and uploaded to the box: opaque white inside, opaque black outside (LoadImageMask reads its red channel). */
 export function maskImage(mask: FigureMask): Raster {
   const r = newRaster(mask.width, mask.height);
+  const white = Uint8ClampedArray.of(255, 255, 255, 255);
+  const black = Uint8ClampedArray.of(0, 0, 0, 255);
   for (let p = 0; p < mask.inside.length; p++) {
-    const v = mask.inside[p] === 1 ? 255 : 0;
-    r.data.set([v, v, v, 255], p * 4);
+    r.data.set(mask.inside[p] === 1 ? white : black, p * 4);
   }
   return r;
 }
@@ -502,9 +503,14 @@ export function maskImage(mask: FigureMask): Raster {
 export function pasteInside(painting: Raster, inpainted: Raster, mask: FigureMask): Raster {
   const out = newRaster(painting.width, painting.height);
   out.data.set(painting.data);
+  const pixel = Uint8ClampedArray.of(0, 0, 0, 255);
   for (let p = 0; p < mask.inside.length; p++) {
     if (mask.inside[p] !== 1) continue;
-    out.data.set([inpainted.data[p * 4], inpainted.data[p * 4 + 1], inpainted.data[p * 4 + 2], 255], p * 4);
+    const offset = p * 4;
+    pixel[0] = inpainted.data[offset];
+    pixel[1] = inpainted.data[offset + 1];
+    pixel[2] = inpainted.data[offset + 2];
+    out.data.set(pixel, offset);
   }
   return out;
 }

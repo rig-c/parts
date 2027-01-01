@@ -54,6 +54,27 @@ function runClothProposeControls(
     'issue #364, comment 2 item 8: links shorten toward the tip; the rule is q^j with q = ratio^(1/(links-1)), and ratio 1 is the planted negative that must give equal links',
   );
 
+  const described = draftTrees(
+    {
+      prefix: 'cloth_', parent: 'hip', rootY: 0, tipY: 175, xAt: () => -0.5, fallbackX: () => 0, frame: 'cloth', edges: 'both',
+    },
+    { chains: 1, links: 3, split: { at: 1, into: 2 }, length_ratio: 0.2500004, wind: [0, 0], gravity: [0, 0] },
+  );
+  const [trunk, left, right] = described;
+  const signedZero = Object.is(trunk?.points[0]?.[0], -0);
+  const fork = trunk?.tipWhy;
+  const leftRow = left?.why[1];
+  const rightRow = right?.why[1];
+  const rowTwo = "link 2's row: the root row + 0.8571 of the span to the tip row (lengths in the ratio 0.25 last to first)";
+  say(
+    'PR_DRAFT_TREE_NOTES_KEEP_BRANCH_SHARE_AND_ROUNDING_1870PIXELS',
+    described.length === 3 && signedZero && fork === "link 1's row, the fork, 0.5 of the way across cloth (tree 0 of 1, the centre of its cell)" &&
+    leftRow === `${rowTwo}, 0.25 of the way across cloth in the 24-row band there (branch 0 of 2 of tree 0)` &&
+    rightRow === `${rowTwo}, 0.75 of the way across cloth in the 24-row band there (branch 1 of 2 of tree 0)`,
+    `fork and branch rows ${JSON.stringify([fork, leftRow, rightRow])}, negative zero ${signedZero}`,
+    "The fork's branches have distinct quarter-cell shares. The planted sub-precision ratio and negative half-pixel retain their rounded text and signed zero.",
+  );
+
   const dir = temp('cloth-propose');
   try {
     writeProposeFixture(dir, CLOTH_PARTS, CLOTH_RIG);

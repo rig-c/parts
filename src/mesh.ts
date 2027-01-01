@@ -127,15 +127,18 @@ export function oneLoop(start: Mask, maxPasses: number = ONE_LOOP_PASSES): OneLo
     if (islands > 1) {
       let main = 1;
       for (let k = 2; k < comp.count; k++) if (comp.stats[k].area > comp.stats[main].area) main = k;
-      const members = (label: number): Array<[number, number]> => {
-        const out: Array<[number, number]> = [];
-        for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (comp.labels[j * nx + i] === label) out.push([j, i]);
-        return out;
-      };
-      const mainCells = members(main);
+      // Group in row-major order so the nearest-pair scan keeps its original ties.
+      const members: Array<Array<[number, number]>> = Array.from({ length: comp.count }, () => []);
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+          const label = comp.labels[j * nx + i];
+          if (label !== 0) members[label].push([j, i]);
+        }
+      }
+      const mainCells = members[main];
       for (let k = 1; k < comp.count; k++) {
         if (k === main) continue;
-        const other = members(k);
+        const other = members[k];
         let best = Infinity;
         let a = 0;
         let b = 0;
@@ -251,20 +254,21 @@ export function triangulate(lattice: Lattice, cells: Mask, passes: number): Latt
   }
   // Boundary edges: used by exactly one triangle, counted in first-seen order
   // (the reference's Counter), then adjacency in that same order.
-  const edgeCount = new Map<string, { a: number; b: number; n: number }>();
+  const edgeCount = new Map<number | string, { a: number; b: number; n: number }>();
+  const countEdge = (p: number, q: number): void => {
+    const a = Math.min(p, q);
+    const b = Math.max(p, q);
+    // Vertex indices fit in this radix. Keep exact string keys beyond safe integers.
+    const packed = a * pts.length + b;
+    const key = a >= 0 && Number.isSafeInteger(packed) ? packed : `${a},${b}`;
+    const e = edgeCount.get(key);
+    if (e === undefined) edgeCount.set(key, { a, b, n: 1 });
+    else e.n++;
+  };
   for (let t = 0; t < tri.length; t += 3) {
-    for (const [p, q] of [
-      [tri[t], tri[t + 1]],
-      [tri[t + 1], tri[t + 2]],
-      [tri[t + 2], tri[t]],
-    ]) {
-      const a = Math.min(p, q);
-      const b = Math.max(p, q);
-      const key = `${a},${b}`;
-      const e = edgeCount.get(key);
-      if (e === undefined) edgeCount.set(key, { a, b, n: 1 });
-      else e.n++;
-    }
+    countEdge(tri[t], tri[t + 1]);
+    countEdge(tri[t + 1], tri[t + 2]);
+    countEdge(tri[t + 2], tri[t]);
   }
   const adj = new Map<number, number[]>();
   const link = (p: number, q: number): void => {

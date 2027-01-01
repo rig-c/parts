@@ -235,9 +235,14 @@ export function carrierExcitation(rig: Record<string, unknown>, geo: IdleGeometr
   chain.reverse();
   const fields = ['worldX', 'worldY', 'a', 'c', 'b', 'd'] as const;
   const world = (rows: unknown, name: string): BoneWorld | null => {
-    const matches = Array.isArray(rows) ? rows.filter(isRecord).filter(b => b.name === name) : [];
-    if (matches.length !== 1) return null;
-    const b = matches[0];
+    if (!Array.isArray(rows)) return null;
+    let b: Record<string, unknown> | undefined;
+    for (const row of rows) {
+      if (!isRecord(row) || row.name !== name) continue;
+      if (b !== undefined) return null;
+      b = row;
+    }
+    if (b === undefined) return null;
     if (!fields.every(key => typeof b[key] === 'number' && Number.isFinite(b[key]))) return null;
     const m = b as unknown as BoneWorld;
     const det = m.a * m.d - m.b * m.c;

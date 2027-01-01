@@ -3,7 +3,7 @@ import { parseConfig } from '../../src/config.ts';
 import { cropToSpineY } from '../../src/coords.ts';
 import { contourMesh, contourTopologyProblems, delaunayViolations } from '../../src/contour.ts';
 import { blocks, BUILDING, CONVEX } from '../../fixtures/contour.ts';
-import { ART_ALPHA, counterClockwiseInSpineWorld, latticeMesh } from '../../src/mesh.ts';
+import { ART_ALPHA, counterClockwiseInSpineWorld, latticeMesh, oneLoop } from '../../src/mesh.ts';
 import { type AlphaMask, measureMeshQuality } from '@rig-c/core/mesh';
 import { autoReductionInput, autoSource } from '../../src/automesh.ts';
 import { syntheticPolicy } from '../../fixtures/automesh.ts';
@@ -97,6 +97,28 @@ export function runWindingSuite({ autoRigConfig, buildRig }: WindingSuiteDepende
     latReads.every((x) => typeof x.r !== 'string' && x.r.flipped === 0) && latReads[0].T === 12 && typeof latPlant !== 'string' && latPlant.flipped === 1 && latPlant.at === 5,
     `rig-c's MQ_ORIENTATION, lattice at grid 8: ${latReads.map((x) => `${x.name} T ${x.T}: ${read(x.r)}`).join('; ')}; cloth with triangle 5 turned back (planted): ${read(latPlant)}`,
     'the cloth block, 16x8 padded to 24x16, is 3x2 cells of grid 8 and two triangles each: 12, every one counter-clockwise (0 flipped) by the winding\'s definition; turning one back is exactly one flipped triangle, named by its index',
+  );
+
+  // Equal-length bridges between the two columns must choose the top row.
+  const bridge1870 = (data: Uint8Array) => oneLoop({ width: 3, height: 2, data }, 1);
+  const upper1870 = bridge1870(Uint8Array.of(1, 0, 1, 1, 0, 1));
+  const topOnly1870 = bridge1870(Uint8Array.of(1, 0, 1, 0, 0, 0));
+  say(
+    'WD_LOOP_BRIDGE_PRESERVES_FIRST_ROW_MAJOR_PAIR_1870MESHES',
+    upper1870.passes === 1 && !upper1870.settled && upper1870.cells.data.join('') === '111101' &&
+      topOnly1870.cells.data.join('') === '111000',
+    `parallel columns: ${upper1870.cells.data.join('')}; top row only: ${topOnly1870.cells.data.join('')}`,
+    'the parallel columns tie at the top and bottom rows; row-major order chooses the top endpoints, and a one-pass limit exposes exactly which row received the bridge',
+  );
+
+  const joined1870 = latticeMesh('joined cells', { width: 2, height: 1, data: Uint8Array.of(1, 1) }, 1);
+  say(
+    'WD_LATTICE_SHARED_EDGE_PRESERVES_HULL_AND_TRIANGLE_ORDER_1870MESHES',
+    !('code' in joined1870) && joined1870.hull === 6 && joined1870.loops === 1 && joined1870.pinchedVertices === 0 &&
+      JSON.stringify(joined1870.vertices) === '[[0,0],[1,0],[2,0],[2,1],[1,1],[0,1]]' &&
+      joined1870.triangles.join(',') === '0,4,1,0,5,4,1,4,2,2,4,3',
+    JSON.stringify(joined1870),
+    'two horizontal cells share the internal edge; the outline starts at the first top-left vertex and the two cells use opposite diagonals',
   );
 
   // WD02 — the contour mesh.
