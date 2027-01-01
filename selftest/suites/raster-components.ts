@@ -57,5 +57,29 @@ export function runComponentsSuite(): number {
     `connectivity 6: ${refusedConn ?? 'accepted'}; a pixel of 2: ${refusedBinary ?? 'accepted'}`,
     'a threshold is a decision the caller makes visibly; a mask op that quietly treated 2 as 1 would hide one',
   );
+
+  // The middle row joins three provisional labels through diagonal neighbors.
+  const bridge8 = connectedComponents(maskOf(['#.#.#', '.#.#.', '....#']), 8);
+  const gap8 = connectedComponents(maskOf(['#.#.#', '.#...', '....#']), 8);
+  const joined8 = bridge8.stats[1];
+  say(
+    'CC06_DIAGONAL_BRIDGES_MERGE_EARLIER_LABELS',
+    bridge8.count === 2 && bridge8.labels.join('') === '101010101000001' &&
+      joined8.area === 6 && joined8.cx === 14 / 6 && joined8.cy === 4 / 6 &&
+      gap8.count === 4 && gap8.labels.join('') === '101020100000003',
+    `diagonal bridge labels ${bridge8.labels.join('')}, area ${joined8.area}, centroid ${joined8.cx},${joined8.cy}; gap labels ${gap8.labels.join('')}`,
+    'the two middle-row pixels join the three top pixels, and the bottom-right pixel touches the second bridge; removing that bridge leaves the two rightmost pixels isolated',
+  );
+
+  // The final two pixels straddle a row boundary in the flat array.
+  const bridge4 = connectedComponents(maskOf(['#.#.#', '###..', '....#', '#....']), 4);
+  const gap4 = connectedComponents(maskOf(['#.#.#', '#.#..', '....#', '#....']), 4);
+  say(
+    'CC07_ORTHOGONAL_BRIDGE_MERGES_WITHOUT_WRAPPING_ROWS',
+    bridge4.count === 5 && bridge4.labels.join('') === '10102111000000340000' &&
+      gap4.count === 6 && gap4.labels.join('') === '10203102000000450000',
+    `orthogonal bridge labels ${bridge4.labels.join('')}; gap labels ${gap4.labels.join('')}`,
+    'the center pixel on the second row joins the left two top pixels; removing it splits them, and the row boundary keeps the last two pixels separate in both masks',
+  );
   return bad();
 }

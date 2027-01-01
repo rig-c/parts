@@ -20,26 +20,40 @@ export function alphaComposite(dst: Raster, src: Raster, x = 0, y = 0): Raster {
     throw new RasterError(`alphaComposite: offset ${x},${y} is not integral`);
   }
   const out: Raster = { width: dst.width, height: dst.height, data: new Uint8ClampedArray(dst.data) };
-  for (let sy = 0; sy < src.height; sy++) {
-    const dy = sy + y;
-    if (dy < 0 || dy >= dst.height) continue;
-    for (let sx = 0; sx < src.width; sx++) {
-      const dx = sx + x;
-      if (dx < 0 || dx >= dst.width) continue;
-      const s = (sy * src.width + sx) * 4;
-      const d = (dy * dst.width + dx) * 4;
-      const sa = src.data[s + 3];
+  const sxStart = Math.max(0, -x);
+  const syStart = Math.max(0, -y);
+  const sxEnd = Math.min(src.width, dst.width - x);
+  const syEnd = Math.min(src.height, dst.height - y);
+  if (sxStart >= sxEnd || syStart >= syEnd) return out;
+
+  const srcData = src.data;
+  const outData = out.data;
+  const rowBytes = (sxEnd - sxStart) * 4;
+  for (let sy = syStart; sy < syEnd; sy++) {
+    const srcRow = (sy * src.width + sxStart) * 4;
+    const dstRow = ((sy + y) * dst.width + (sxStart + x)) * 4;
+    const srcRowEnd = srcRow + rowBytes;
+    for (let s = srcRow, d = dstRow; s < srcRowEnd; s += 4, d += 4) {
+      const sa = srcData[s + 3];
       if (sa === 0) continue;
-      const da = out.data[d + 3];
+      const da = outData[d + 3];
       const blend = da * (255 - sa);
+      if (blend === 0) {
+        // An opaque source or transparent destination gives full weight to src.
+        outData[d] = srcData[s];
+        outData[d + 1] = srcData[s + 1];
+        outData[d + 2] = srcData[s + 2];
+        outData[d + 3] = sa;
+        continue;
+      }
       const outa255 = sa * 255 + blend;
       const coef1 = Math.floor((sa * 255 * 255 * (1 << PRECISION_BITS)) / outa255);
       const coef2 = 255 * (1 << PRECISION_BITS) - coef1;
       for (let c = 0; c < 3; c++) {
-        const t = src.data[s + c] * coef1 + out.data[d + c] * coef2;
-        out.data[d + c] = shiftForDiv255(t + (0x80 << PRECISION_BITS)) >>> PRECISION_BITS;
+        const t = srcData[s + c] * coef1 + outData[d + c] * coef2;
+        outData[d + c] = shiftForDiv255(t + (0x80 << PRECISION_BITS)) >>> PRECISION_BITS;
       }
-      out.data[d + 3] = shiftForDiv255(outa255 + 0x80);
+      outData[d + 3] = shiftForDiv255(outa255 + 0x80);
     }
   }
   return out;
@@ -73,7 +87,12 @@ export function pad(
     throw new RasterError(`pad: margins ${left},${top},${right},${bottom} are not four non-negative integers`);
   }
   const out = newRaster(src.width + left + right, src.height + top + bottom);
-  for (let i = 0; i < out.width * out.height; i++) out.data.set(fill, i * 4);
+  const pixels = new Uint32Array(out.data.buffer);
+  if (pixels.length > 0) {
+    // Let the clamped view convert one pixel, then repeat its native byte order.
+    out.data.set(fill);
+    if (pixels[0] !== 0) pixels.fill(pixels[0], 1);
+  }
   for (let r = 0; r < src.height; r++) {
     out.data.set(src.data.subarray(r * src.width * 4, (r + 1) * src.width * 4), ((r + top) * out.width + left) * 4);
   }
