@@ -114,12 +114,12 @@ export function checkCuts(frame: Frame, plan: readonly PlanEntry[], patches: rea
       return;
     }
     const box = underBox(q.polygon);
-    if (!Number.isSafeInteger(u.width) || !Number.isSafeInteger(u.height) || u.width !== box.w || u.height !== box.h ||
-        !(u.data instanceof Uint8ClampedArray) || u.data.length !== u.width * u.height * 4) {
+    const validData = u.data instanceof Uint8ClampedArray && u.data.length === u.width * u.height * 4;
+    if (!Number.isSafeInteger(u.width) || !Number.isSafeInteger(u.height) || u.width !== box.w || u.height !== box.h || !validData) {
       patchProblems.push({
         code: 'ASSEMBLE_UNDER_SIZE',
         object,
-        detail: `${showCutUnder(q.under)} is ${u.width}x${u.height} with ${u.data?.length} bytes; the polygon's bounding box is ${box.w}x${box.h} at ${box.x0},${box.y0} (least and greatest polygon x and y, in rig pixels), and an image of exactly that size with four RGBA bytes per pixel is required — its pixel (i, j) is rig pixel (${box.x0} + i, ${box.y0} + j)`,
+        detail: `${showCutUnder(q.under)} is ${u.width}x${u.height}${validData ? '' : ` with ${u.data?.length} bytes`}; the polygon's bounding box is ${box.w}x${box.h} at ${box.x0},${box.y0} (least and greatest polygon x and y, in rig pixels), and an image of exactly that size${validData ? '' : ' with four RGBA bytes per pixel'} is required — its pixel (i, j) is rig pixel (${box.x0} + i, ${box.y0} + j)`,
       });
     }
     const at = order0.findIndex((d) => 'cut' in d && d.cut === i);

@@ -495,7 +495,7 @@ export function runCheckPackingFlagControls(
       cloth: { status: 'SKIP' } as Parameters<typeof warningsClause>[0]['cloth'],
       figures: { slider_stretch: { rows: sparseRows } } as Parameters<typeof warningsClause>[0]['figures'],
     });
-    const reqDir1903 = join(tmpdir(), `rig-parts-ck1903-${process.pid}`);
+    const reqDir1903 = join(dir, 'ck1903');
     fs.mkdirSync(reqDir1903, { recursive: true });
     let reqArrErr: ReturnType<typeof refusals> = null;
     try {
