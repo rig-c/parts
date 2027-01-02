@@ -801,6 +801,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'tools/check_corepointer.ts', suites: ['core-pointer', 'tree'], why: 'called by core-pointer suite' },
   { pattern: 'tools/check_cut_material.ts', suites: ['requirements', 'tree'], why: 'called by requirements suite' },
   { pattern: 'tools/check_depthmaps.ts', suites: ['depth-maps', 'tree'], jobs: ['expected-files'], why: 'synthetic depth-maps and public recorded depth controls' },
+  { pattern: 'tools/depthmaps_checks_*.ts', suites: ['depth-maps', 'tree'], jobs: ['expected-files'], why: 'synthetic depth-maps and public recorded depth control helpers' },
   { pattern: 'tools/check_depthsheets.ts', suites: ['layers-wrapper', 'rig', 'comfy', 'tree'], why: 'called by layers-wrapper, rig, comfy' },
   { pattern: 'tools/check_diffcomponents.ts', suites: ['cli', 'assemble', 'assemble-examples', 'tree'], why: 'called by cli, assemble, assemble-examples' },
   { pattern: 'tools/check_diffdrafts.ts', suites: ['cli', 'assemble', 'tree'], why: 'called by cli and assemble' },
