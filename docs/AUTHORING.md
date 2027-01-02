@@ -11518,7 +11518,7 @@ Internal `SeamSupport.drawings` never enters check JSON. Named requirement
 | `WIND_BAND.pairs` | `WIND_BAND.pairs` | 'pair' | finding when !holdsAll; otherwise evidence | [p.a, p.b] | [check-wind-band.ts:188](../src/check-wind-band.ts#L188) |
 | `WIND_BAND.pairs[].steps` | `WIND_BAND.pairs[].steps` | 'pair' | finding when !s.holds; otherwise evidence | [p.a, p.b] | [check-wind-band.ts:199](../src/check-wind-band.ts#L199) |
 | `figure_openings.openings` | `figure_openings.openings` | 'pair' | finding | [ps.under, ps.above] | [check-motion-openings.ts:313](../src/check-motion-openings.ts#L313) |
-| `loop_physics` | `loop_physics` | 'rig' | evidence | [] | [check.ts:2524](../src/check.ts#L2524) |
+| `loop_physics` | `loop_physics` | 'rig' | evidence | [] | [check.ts:2499](../src/check.ts#L2499) |
 | `requirements.lines.* (bone)` | `requirements.lines.*` | 'rig' | finding when line.status === 'FAIL'; otherwise evidence | [] | [check-requirements.ts:161](../src/check-requirements.ts#L161) |
 | `requirements.lines.* (seam)` | `requirements.lines.*` | 'pair' | finding when line.status === 'FAIL'; otherwise evidence | [r.part, r.neighbour] | [check-requirements.ts:161](../src/check-requirements.ts#L161) |
 | `requirements.lines.* (stretch)` | `requirements.lines.*` | part when the supplied mapping resolves a piece; otherwise rig | finding when line.status === 'FAIL'; otherwise evidence | resolved piece for r.slot; otherwise [] | [check-requirements.ts:161](../src/check-requirements.ts#L161) |
@@ -11527,7 +11527,7 @@ Internal `SeamSupport.drawings` never enters check JSON. Named requirement
 | `seam_pairs` | `seam_pairs`; `seam_scope.whole_pairs`; `sets.*.seam_pairs`; `sets.*.seam_scope.whole_pairs`; `characters.*.seam_pairs`; `characters.*.seam_scope.whole_pairs` | subjects.length === 0 ? 'rig' : subjects.length === 1 ? 'part' : 'pair' | evidence | subjects | [check-pixels-population.ts:244](../src/check-pixels-population.ts#L244) |
 | `seam_scope.changes` | `seam_scope.changes`; `sets.*.seam_scope.changes`; `characters.*.seam_scope.changes` | 'rig' | evidence | [] | [check-pixels-support.ts:132](../src/check-pixels-support.ts#L132) |
 | `seam_scope.domain.states` | `seam_scope.domain.states`; `sets.*.seam_scope.domain.states`; `characters.*.seam_scope.domain.states` | 'rig' | evidence | [] | [check-setup.ts:83](../src/check-setup.ts#L83) |
-| `seam_scope.pairs` | `seam_scope.pairs`; `sets.*.seam_scope.pairs`; `characters.*.seam_scope.pairs` | subjects.length === 0 ? 'rig' : subjects.length === 1 ? 'part' : 'pair' | evidence | subjects | [check.ts:2320](../src/check.ts#L2320) |
+| `seam_scope.pairs` | `seam_scope.pairs`; `sets.*.seam_scope.pairs`; `characters.*.seam_scope.pairs` | subjects.length === 0 ? 'rig' : subjects.length === 1 ? 'part' : 'pair' | evidence | subjects | [check.ts:2336](../src/check.ts#L2336) |
 | `seam_scope.population.pairs` | `seam_scope.population.pairs`; `sets.*.seam_scope.population.pairs`; `characters.*.seam_scope.population.pairs` | 'pair' | evidence | row.parts | [check-pixels-population.ts:178](../src/check-pixels-population.ts#L178) |
 | `seam_scope.population.single_art` | `seam_scope.population.single_art`; `sets.*.seam_scope.population.single_art`; `characters.*.seam_scope.population.single_art` | 'part' | evidence | [row.part] | [check-pixels-population.ts:179](../src/check-pixels-population.ts#L179) |
 | `slider_stretch.rows` | `slider_stretch.rows` | 'rig' | finding when row.status === 'FAIL'; otherwise evidence | [] | [check-texture.ts:321](../src/check-texture.ts#L321) |

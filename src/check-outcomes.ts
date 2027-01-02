@@ -3,6 +3,11 @@ import { readBarStatus } from './check-bars.ts';
 import { isRecord } from './check-motion-frames.ts';
 import { FOLD_LINE, LEVEL_LINE, STRESS_LINE, LIMB_LINE, SWEEP_LINE, MOTION_SEAM_LINE } from './check-motion-bars.ts';
 
+/** Read only own properties so prototype fields cannot fabricate check outcomes. */
+function own(record: Readonly<Record<string, unknown>>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 /** A malformed reading cannot stand in for an omitted optional measurement. */
 export function checkBarStatus(spec: string, fig: Readonly<Record<string, unknown>>, id: CheckBarId): CheckBarOutcome['status'] {
   if (id === 'seam' && Object.hasOwn(fig, 'sets') && !isRecord(fig.sets)) return 'FAIL';
@@ -21,9 +26,9 @@ interface ReportLines {
 
 export function checkBarSkipReason(lines: ReportLines, fig: Readonly<Record<string, unknown>>, id: Exclude<CheckBarId, 'gate'>, readings: CheckBarSkipReasons): CheckBarSkipReason {
   const { ART_JOINT_LINE, CUT_MATERIAL_LINE, SETUP_PAINTING_LINE, BOUNDARY_COLOUR_LINE, BEHIND_SEAM_LINE } = lines;
-  const hasIdle = typeof fig.loop_max_diff === 'number';
-  const hasParts = typeof fig.seam_mean === 'number';
-  const hasAnimation = fig[FOLD_LINE] !== undefined;
+  const hasIdle = typeof own(fig, 'loop_max_diff') === 'number';
+  const hasParts = typeof own(fig, 'seam_mean') === 'number';
+  const hasAnimation = own(fig, FOLD_LINE) !== undefined;
   switch (id) {
     case 'loop': return hasIdle ? 'physics-omitted' : 'no-idle';
     case 'seam': return 'no-parts';
@@ -39,24 +44,25 @@ export function checkBarSkipReason(lines: ReportLines, fig: Readonly<Record<stri
       break;
     case 'CHAIN_LAG': return hasIdle ? 'no-comparable-tracks' : 'no-idle';
     case FOLD_LINE: return 'no-animation';
-    case LEVEL_LINE: return !hasAnimation ? 'no-animation' : !hasParts ? 'no-parts' : fig[id] === undefined ? 'no-hanging-footwear' : 'no-posed-footwear';
-    case STRESS_LINE: return !hasIdle ? 'no-idle' : !hasParts ? 'no-parts' : fig[id] === undefined ? 'no-handwear' : 'no-readable-binding';
+    case LEVEL_LINE: return !hasAnimation ? 'no-animation' : !hasParts ? 'no-parts' : own(fig, id) === undefined ? 'no-hanging-footwear' : 'no-posed-footwear';
+    case STRESS_LINE: return !hasIdle ? 'no-idle' : !hasParts ? 'no-parts' : own(fig, id) === undefined ? 'no-handwear' : 'no-readable-binding';
     case LIMB_LINE: return hasParts ? 'no-limb-segments' : 'no-parts';
     case SWEEP_LINE: return hasParts ? 'no-joint-range' : 'no-parts';
-    case ART_JOINT_LINE: return fig[id] === undefined ? 'undeclared' : 'no-limit';
+    case ART_JOINT_LINE: return own(fig, id) === undefined ? 'undeclared' : 'no-limit';
     case CUT_MATERIAL_LINE:
     case BOUNDARY_COLOUR_LINE:
       return 'undeclared';
     case SETUP_PAINTING_LINE: {
-      const painting = fig[id];
-      return isRecord(painting) && 'regions' in painting ? 'no-limit' : 'undeclared';
+      const painting = own(fig, id);
+      return isRecord(painting) && Object.hasOwn(painting, 'regions') ? 'no-limit' : 'undeclared';
     }
-    case BEHIND_SEAM_LINE: return fig[id] === undefined ? 'undeclared' : 'no-complete-threshold-reading';
+    case BEHIND_SEAM_LINE: return own(fig, id) === undefined ? 'undeclared' : 'no-complete-threshold-reading';
     case MOTION_SEAM_LINE: {
       if (!hasParts) return 'no-parts';
-      const motion = fig[id];
-      if (!isRecord(motion) || !isRecord(motion.roots)) return 'no-root-gate';
-      return Array.isArray(motion.animations) && motion.animations.length === 0 ? 'no-animation' : 'no-complete-root-reading';
+      const motion = own(fig, id);
+      if (!isRecord(motion) || !isRecord(own(motion, 'roots'))) return 'no-root-gate';
+      const anims = own(motion, 'animations');
+      return Array.isArray(anims) && anims.length === 0 ? 'no-animation' : 'no-complete-root-reading';
     }
   }
   const reason = readings[id];

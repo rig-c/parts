@@ -54,7 +54,7 @@ export function readBarStatus(loopSeamSpec: string, fig: Readonly<Record<string,
       }
       if (typeof diff !== 'number') return 'SKIP';
       if (diff !== LOOP_MAX_BAR) return 'FAIL';
-      return Array.isArray(fig.loop_physics) && fig.loop_physics.length > 0 ? 'SKIP' : 'PASS';
+      return Array.isArray(own(fig, 'loop_physics')) && (own(fig, 'loop_physics') as unknown[]).length > 0 ? 'SKIP' : 'PASS';
     }
     case 'seam': {
       const sets = own(fig, 'sets');
@@ -67,7 +67,7 @@ export function readBarStatus(loopSeamSpec: string, fig: Readonly<Record<string,
       const root = lineStatus(own(motion, 'roots'));
       const required = lineStatus(own(motion, 'required'));
       if (root === 'FAIL' || required === 'FAIL') return 'FAIL';
-      return required === 'PASS' || (motion.required === undefined && root === 'PASS') ? 'PASS' : 'SKIP';
+      return required === 'PASS' || (own(motion, 'required') === undefined && root === 'PASS') ? 'PASS' : 'SKIP';
     }
     default: {
       const line = own(fig, id);
@@ -80,11 +80,11 @@ export function readBarStatus(loopSeamSpec: string, fig: Readonly<Record<string,
 
 /** The declared requirements a `check.json` says were not PASS (FAIL or NOT MEASURABLE), by name, in the file's order; none without a `requirements` block. */
 export function requirementsNotPass(fig: Readonly<Record<string, unknown>>): string[] {
-  const block = fig.requirements;
-  if (typeof block !== 'object' || block === null) return [];
-  const lines = (block as { lines?: unknown }).lines;
-  if (typeof lines !== 'object' || lines === null) return [];
-  return Object.entries(lines as Record<string, unknown>)
+  const block = own(fig, 'requirements');
+  if (!isRecord(block)) return [];
+  const lines = own(block, 'lines');
+  if (!isRecord(lines)) return [];
+  return Object.entries(lines)
     .filter(([, l]) => lineStatus(l) !== 'PASS')
     .map(([n]) => n);
 }

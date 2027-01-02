@@ -513,7 +513,7 @@ export function runPolygonCutControls(
 
 export function runHemPatchControls(
   say: FixtureCaseReporter,
-  { fixtureInput, temp }: Pick<AssembleSuiteDependencies, 'fixtureInput' | 'temp'>,
+  { fixtureInput, refusals, temp }: Pick<AssembleSuiteDependencies, 'fixtureInput' | 'refusals' | 'temp'>,
 ): void {
   // assemble.patches over the planted hem hole (issue #28; fixtures/assemble_fixture.ts, *The hem fixture*).
   const hemDir = temp('assemble-hem');
@@ -579,6 +579,56 @@ export function runHemPatchControls(
       names === wantOrder,
       `back, back, before bottomwear and front patches over the plan topwear, bottomwear -> ${names}`,
       '"back" patches in their own order, each "before" patch immediately behind its plan part, "front" patches last: parts.json order is draw order, and the rig\'s slots follow it',
+    );
+
+    // Issue #1903: direct-input boundary controls for exclude mask length, keepUnderOccluders, depth own-keys, negative/sparse cut polygons, negative patch boxes, and short under buffers.
+    const shortMaskErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      exclude: [{ part: 'topwear', under: 'bottomwear', mask: { width: 64, height: 64, data: new Uint8Array(10) } }],
+    }));
+    const badKeepErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      keepUnderOccluders: ['topwear', , 'bottomwear'] as unknown as string[],
+    }));
+    const inheritedDepth = Object.create({ full: { tag: 'x' } }) as NonNullable<Parameters<typeof assemble>[0]['depth']>;
+    const depthOwnErr = refusals(() => assemble({ ...hemIn, seamRule: 'near-white', depth: inheritedDepth }));
+    const negPolyErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      cuts: [{ from: 'topwear', into: 't_cut', polygon: [[-1, 0], [10, 0], [10, 10]], draw: 'front', overlap: 0 }],
+    }));
+    const sparsePoly: Array<[number, number]> = [[0, 0], [10, 0], [10, 10]];
+    delete sparsePoly[1];
+    const sparsePolyErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      cuts: [{ from: 'topwear', into: 't_cut', polygon: sparsePoly, draw: 'front', overlap: 0 }],
+    }));
+    const negPatchErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      patches: [{ name: 'bad_neg', box: [-1, 0, 10, 10], alpha: 'box', draw: 'front' }],
+    }));
+    const shortUnderErr = refusals(() => assemble({
+      ...hemIn,
+      seamRule: 'near-white',
+      cuts: [{ from: 'topwear', into: 't_cut', polygon: [[20, 10], [22, 10], [22, 12], [20, 12]], draw: 'front', overlap: 0, under: 'u.png' }],
+      under: [{ width: 2, height: 2, data: new Uint8ClampedArray(4) }],
+    }));
+    const codeOf = (e: ReturnType<typeof refusals>): string => e?.problems[0]?.code ?? 'none';
+    say(
+      'AS1903_ASSEMBLE_DIRECT_INPUT_BOUNDARIES_REFUSE_SHORT_MASKS_BAD_POLYGONS_AND_INHERITED_DEPTH',
+      codeOf(shortMaskErr) === 'ASSEMBLE_RIG_SIZE' &&
+        codeOf(badKeepErr) === 'CONFIG_FIELD_TYPE' &&
+        codeOf(depthOwnErr) !== 'DEPTH_SOURCE_BASE' &&
+        codeOf(negPolyErr) === 'ASSEMBLE_CUT_INSIDE' &&
+        codeOf(sparsePolyErr) === 'ASSEMBLE_CUT_INSIDE' &&
+        codeOf(negPatchErr) === 'ASSEMBLE_PATCH_BOX_INSIDE' &&
+        codeOf(shortUnderErr) === 'ASSEMBLE_UNDER_SIZE',
+      `shortMask=${codeOf(shortMaskErr)} badKeep=${codeOf(badKeepErr)} depthOwn=${codeOf(depthOwnErr)} negPoly=${codeOf(negPolyErr)} sparsePoly=${codeOf(sparsePolyErr)} negPatch=${codeOf(negPatchErr)} shortUnder=${codeOf(shortUnderErr)}`,
+      'issue #1903: short exclude/under buffers, sparse/negative cut polygons, negative patch boxes, sparse keep_under_occluders, and inherited depth keys cannot bypass validation or silently erase pixels',
     );
   } finally {
     rmSync(hemDir, { recursive: true, force: true });

@@ -100,6 +100,7 @@
  * Pure: no clock, no randomness, no file access. The CLI reads and writes.
  */
 
+import { resolveSoftOcclusion } from './assemble-soft-occlusion.ts';
 import { projectAssemblyConfig, type AssemblySource } from './assembly-reading.ts';
 import { sourceCoverRun, type SourceCoverReading } from './sourcecover.ts';
 import { replaceEditedParts, type EditedPartContext } from './editedparts.ts';
@@ -197,7 +198,6 @@ import { type DrawSlot, drawOrder, type CutCount, underBox, cutFillMask, fillUnd
 import { limbOrder, limbBands, cutLimbs, boxOf } from './assemble-limbs.ts';
 import {
   type AssembleInput,
-  type SoftOcclusionReading,
   type AssembleResult,
   type PaintingEdgeReading,
 } from './assemble-readings.ts';
@@ -538,7 +538,7 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
     { sourceW: source.width, sourceH: source.height, resolution: input.resolution, headBox: input.headBox, rigScale: input.rigScale, ...(single ? { single: true } : {}) },
     { full: input.full, head: input.head },
   );
-  if (input.depthBase === undefined && (input.depth?.full !== undefined || input.depth?.head !== undefined)) refuseIfAny([{ code: 'DEPTH_SOURCE_BASE', object: 'assemble depthBase', detail: 'user sheet paths require the actual config-directory base; no process-cwd guess is made' }]);
+  if (input.depthBase === undefined && input.depth !== undefined && ((Object.hasOwn(input.depth, 'full') && input.depth.full !== undefined) || (Object.hasOwn(input.depth, 'head') && input.depth.head !== undefined))) refuseIfAny([{ code: 'DEPTH_SOURCE_BASE', object: 'assemble depthBase', detail: 'user sheet paths require the actual config-directory base; no process-cwd guess is made' }]);
   const depthInputProblems: Problem[] = [];
   const bind = (set: LayerSet, run: 'full' | 'head'): LayerSet => {
     try { return bindDepthRun(set, run, input.depth, input.depthBase ?? ''); }
@@ -650,6 +650,18 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   // Extend-only rasters are still projected/merged, but are never emitted as own sources.
   const readKeys = new Set(sourcePlan.map(([, run, tag]) => `${run}:${tag}`));
   const trackedKeys = visibility === undefined ? undefined : new Set([...readKeys, ...extend.map(e => `${e.run}:${e.tag}`)]);
+  if (input.keepUnderOccluders !== undefined) {
+    if (!Array.isArray(input.keepUnderOccluders)) {
+      refuseIfAny([{ code: 'CONFIG_FIELD_TYPE', object: 'config.assemble.keep_under_occluders', detail: 'an array of part names is required' }]);
+    }
+    const badKeep: Problem[] = [];
+    for (let i = 0; i < input.keepUnderOccluders.length; i++) {
+      if (!Object.hasOwn(input.keepUnderOccluders, i) || typeof input.keepUnderOccluders[i] !== 'string' || input.keepUnderOccluders[i].length === 0) {
+        badKeep.push({ code: 'CONFIG_FIELD_TYPE', object: `config.assemble.keep_under_occluders[${i}]`, detail: 'a non-empty part name string is required' });
+      }
+    }
+    refuseIfAny(badKeep);
+  }
   const restoreParts = new Set(input.keepUnderOccluders ?? []);
   const restoreKeys = new Set(input.plan.filter(([name]) => restoreParts.has(name)).map(([, run, tag]) => `${run}:${tag}`));
   const sourceCover: SourceCoverReading = { sources: [], parts: [] };
@@ -1144,6 +1156,25 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
 
   // Issue #587: unprotected pixels under base parts not replaced by the set still leave.
   // Issue #603: merged_px and cap counts lose exactly the pixels cleared from the PNG.
+  if (input.exclude !== undefined) {
+    if (!Array.isArray(input.exclude)) {
+      refuseIfAny([{ code: 'CONFIG_FIELD_TYPE', object: 'assemble.exclude', detail: 'an array of exclusion entries is required' }]);
+    }
+    const badEx: Problem[] = [];
+    for (let i = 0; i < input.exclude.length; i++) {
+      if (!Object.hasOwn(input.exclude, i)) {
+        badEx.push({ code: 'CONFIG_FIELD_TYPE', object: `assemble.exclude[${i}]`, detail: 'sparse exclusion entry is not allowed' });
+        continue;
+      }
+      const ex = input.exclude[i];
+      const m = ex?.mask;
+      if (!ex || typeof ex !== 'object' || m === null || typeof m !== 'object' ||
+          m.width !== W || m.height !== H || !(m.data instanceof Uint8Array) || m.data.length !== W * H) {
+        badEx.push({ code: 'ASSEMBLE_RIG_SIZE', object: `assemble.exclude[${i}]`, detail: `mask is ${m?.width}x${m?.height} with ${m?.data?.length} bytes; require ${W}x${H} Uint8Array with one byte per pixel` });
+      }
+    }
+    refuseIfAny(badEx);
+  }
   const excluded: ExcludedCount[] = [];
   for (const ex of input.exclude ?? []) {
     const d = order.find((q) => !('patch' in q) && pieceAt(q).name === ex.part);
@@ -1184,66 +1215,10 @@ function assembleParts(input: AssembleInput, targets?: ReadonlySet<string>, befo
   // #825: decide ownership on the final draw stack, after merges, cuts,
   // limb splits and exclusions. Restore only original own-layer samples:
   // no merge/ring, under-fill, cap, patch or authored replacement is borrowed.
-  refuseIfAny([...restoreParts].filter(name => !input.plan.some(([n]) => n === name)).map(name => ({ code: 'CONFIG_NAME_RESOLVES', object: 'config.assemble.keep_under_occluders', detail: `names "${name}"; a source part in assemble.plan is required` })));
-  const keptRetake: Array<Mask | null> = order.map(() => null);
-  const softOcclusion: SoftOcclusionReading[] = [];
-  const keepInOrder = order.map((d, i): Mask | null => {
-    const rootPart = rootPlanPartOfSlot(d);
-    const occKeep = rootPart === null ? undefined : occluderUnderKeepByPlanPart.get(rootPart);
-    const withOccKeep = (base: Mask | null): Mask | null => {
-      if (occKeep === undefined) return base;
-      const out = newMask(W, H);
-      if (base !== null) out.data.set(base.data);
-      for (let p = 0; p < W * H; p++) if (occKeep.data[p] === 1) out.data[p] = 1;
-      return out;
-    };
-    const limb = 'limb' in d ? limbKeep[d.limb] : null;
-    if ('patch' in d) return withOccKeep(limb);
-    const b = pieceAt(d).b, baseline = valueBaselines.get(b.key);
-    if (baseline === undefined || baseline === null) return withOccKeep(limb);
-    const enabled = restoreKeys.has(b.key);
-    const mask = enabled ? newMask(W, H) : limb;
-    if (enabled && limb !== null) mask!.data.set(limb.data);
-    const restored = enabled ? newMask(W, H) : null;
-    const sourcePart = input.plan.find(([, run, tag]) => `${run}:${tag}` === b.key)?.[0];
-    const reading: SoftOcclusionReading = { part: pieceAt(d).name, ...(sourcePart === undefined ? {} : { sourcePart }), from: b.key, changed: 0, kept: 0, front: [] };
-    const holders = new Map<string, number>();
-    for (let by = 0; by < baseline.image.height; by++) for (let bx = 0; bx < baseline.image.width; bx++) {
-      const p = (baseline.y + by) * W + baseline.x + bx;
-      if (b.trace.from[p] >= 0 || b.trace.ring.data[p] !== 0 || (b.region !== null && b.region.data[p] === 0)) continue;
-      const x = p % W - baseline.x, y = Math.floor(p / W) - baseline.y;
-      if (x < 0 || y < 0 || x >= baseline.image.width || y >= baseline.image.height) continue;
-      const q = (y * baseline.image.width + x) * 4, raw = baseline.image.data;
-      if (raw[q + 3] < CORE_ALPHA || b.r.data[p * 4 + 3] !== raw[q + 3]) continue;
-      const writer = b.writers?.[p] ?? 0;
-      if (!enabled && (writer !== AW.sourceProjection || rgbaEqual(b.r.data, p * 4, raw, q))) continue;
-      if (writer !== AW.sourceProjection && !rgbaEqual(b.r.data, p * 4, raw, q)) continue;
-      for (let j = stack.length - 1; j > i; j--) {
-        const alpha = stack[j].image.data[p * 4 + 3];
-        if (alpha === 0) continue;
-        if (alpha < CORE_ALPHA) {
-          const different = !rgbaEqual(b.r.data, p * 4, raw, q);
-          if (different) reading.changed++;
-          if (different || enabled) holders.set(stack[j].record.name, (holders.get(stack[j].record.name) ?? 0) + 1);
-          if (enabled) {
-            b.r.data.set(raw.subarray(q, q + 4), p * 4);
-            visibility?.copy(b.r, p, baseline.image, q / 4);
-            mask!.data[p] = 1;
-            restored!.data[p] = 1;
-            reading.kept++;
-          }
-        }
-        break;
-      }
-    }
-    keptRetake[i] = restored;
-    if (reading.changed > 0 || reading.kept > 0) {
-      reading.front = [...holders].map(([part, px]) => ({ part, px }));
-      softOcclusion.push(reading);
-    }
-    return withOccKeep(mask);
+  const { keptRetake, keepInOrder, retakeByName, softOcclusion } = resolveSoftOcclusion({
+    W, H, order, plan, restoreParts, restoreKeys, occluderUnderKeepByPlanPart,
+    limbKeep, valueBaselines, stack, pieceAt, rootPlanPartOfSlot, visibility,
   });
-  const retakeByName = new Map(order.flatMap((d, i) => 'patch' in d ? [] : [[pieceAt(d).name, keptRetake[i]] as const]));
   const patchWriters = patches.map((_, i) => new Int32Array(W * H).fill(patchIds[i]));
   const writersInOrder = order.map(d => 'patch' in d ? patchWriters[d.patch] : pieceAt(d).b.writers as Int32Array);
   const pushedBy = pushBackFringe(stack, srcr, seamRule, seamRule === 'silhouette' ? silhouette : null, featheredInOrder, keepInOrder, input.turnMovingPair ?? null, (i, p) => { writersInOrder[i][p] = AW.fringeRestore; });

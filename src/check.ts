@@ -1,3 +1,4 @@
+import { runBehindSeamsStage } from './check-stage-behind.ts';
 import { renderAnimationFolds, renderExtremes } from './check-animation-render.ts';
 import { lazyKeyedBuild, renderKeyedLoop, renderPackedIdle } from './check-idle-render.ts';
 import { bindReference } from './check-reference.ts';
@@ -239,7 +240,7 @@ import {
   measureBoundaryColour,
   type BoundaryColourMeasured,
 } from './boundarycolour.ts';
-import { BEHIND_SEAM_LINE, behindTurnAnimations, measureBehindSeams, type BehindSeamsMeasured } from './behindseams.ts';
+import { BEHIND_SEAM_LINE, type BehindSeamsMeasured } from './behindseams.ts';
 import { hasSourceStateMaps, measureSourceExposure, readSourceStateMaps, SOURCE_EXPOSURE_LINE, type SourceExposureMeasured } from './sourceexposure.ts';
 
 import { PHYSICS_CONTRIBUTES_LINE, measurePhysicsContribution, physicsLine, type PhysicsContributionLine } from './physicscontrib.ts';
@@ -863,10 +864,10 @@ export function readCheckInputs(
   let stage: StageBox | null = null;
   let rootBone: string | null = null;
   let standaloneComposed: { id: string; offset: [number, number]; scale: number } | null = null;
-  const slots = new Set((rig !== null && Array.isArray(rig.slots) ? rig.slots : []).filter(isRecord).map((s) => String(s.name)));
+  const slots = new Set((rig !== null && Array.isArray(rig.slots) ? rig.slots : []).filter((s, i, arr) => Object.hasOwn(arr, i) && isRecord(s) && Object.hasOwn(s, 'name') && typeof s.name === 'string' && s.name.length > 0).map((s) => (s as { name: string }).name));
   if (rig !== null) {
-    const s = rig.skeleton;
-    const nums = isRecord(s) && ['x', 'y', 'width', 'height'].every((k) => typeof s[k] === 'number' && Number.isFinite(s[k]));
+    const s = Object.hasOwn(rig, 'skeleton') ? rig.skeleton : undefined;
+    const nums = isRecord(s) && ['x', 'y', 'width', 'height'].every((k) => Object.hasOwn(s, k) && typeof s[k] === 'number' && Number.isFinite(s[k])) && (s.width as number) > 0 && (s.height as number) > 0;
     if (!nums) {
       problems.push({ code: 'CHECK_RIG_STAGE_PRESENT', object: `${rigPath} field "skeleton"`, detail: `is ${JSON.stringify(s)}; the stage box { x, y, width, height } is required — it is where parts.json's crop pixels sit in Spine's world` });
     } else {
@@ -894,9 +895,9 @@ export function readCheckInputs(
         }
       }
     }
-    const bones = rig.bones;
-    const first: unknown = Array.isArray(bones) ? bones[0] : undefined;
-    if (isRecord(first) && typeof first.name === 'string') rootBone = first.name;
+    const bones = Object.hasOwn(rig, 'bones') ? rig.bones : undefined;
+    const first: unknown = Array.isArray(bones) && Object.hasOwn(bones, 0) ? bones[0] : undefined;
+    if (isRecord(first) && Object.hasOwn(first, 'name') && typeof first.name === 'string' && first.name.length > 0) rootBone = first.name;
     else problems.push({ code: 'CHECK_RIG_ROOT_BONE', object: `${rigPath} field "bones"`, detail: 'has no first bone with a name; the setup-pose render keys the root bone' });
   }
   const composedCharacters: ResolvedComposedCharacter[] = [];
@@ -984,16 +985,16 @@ export function readCheckInputs(
   let idleDuration: number | null = null;
   let noIdle: string | null = null;
   if (motion !== null) {
-    const anims = motion.animations;
-    const idle = isRecord(anims) ? anims.idle : undefined;
+    const anims = Object.hasOwn(motion, 'animations') ? motion.animations : undefined;
+    const idle = isRecord(anims) && Object.hasOwn(anims, 'idle') ? anims.idle : undefined;
     if (idle === undefined) {
       noIdle = `no idle: motion.json field "animations" holds ${isRecord(anims) ? `[${Object.keys(anims).join(', ')}]` : JSON.stringify(anims) ?? 'nothing'} and no "idle", so there is no loop to close and no idle frame to read`;
     } else if (!isRecord(idle)) {
       problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle"`, detail: `is ${JSON.stringify(idle)}; an animation object is required — the loop is measured on it` });
-    } else if (typeof idle.duration === 'number' && !Number.isFinite(idle.duration)) {
+    } else if (Object.hasOwn(idle, 'duration') && typeof idle.duration === 'number' && !Number.isFinite(idle.duration)) {
       problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle" field "duration"`, detail: `is ${idle.duration}; a finite positive number of seconds is required` });
-    } else if (!(typeof idle.duration === 'number' && idle.duration > 0)) {
-      problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle" field "duration"`, detail: `is ${JSON.stringify(idle.duration)}; a positive number of seconds is required` });
+    } else if (!(Object.hasOwn(idle, 'duration') && typeof idle.duration === 'number' && idle.duration > 0)) {
+      problems.push({ code: 'CHECK_IDLE_PRESENT', object: `${motionPath} animation "idle" field "duration"`, detail: `is ${JSON.stringify(Object.hasOwn(idle, 'duration') ? idle.duration : undefined)}; a positive number of seconds is required` });
     } else idleDuration = idle.duration;
   }
   const source: SourceInput | null = hasComposedList || standaloneComposed !== null
@@ -1063,11 +1064,11 @@ export function stillRigForSet(
 export function boundaryColourSizeProblems(inp: CheckInputs): Problem[] {
   if (inp.parts === null) return [];
   const records = new Map(inp.parts.parts.map(p => [p.name, p]));
-  const imagesDir = typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : join(inp.rigDir, 'images');
+  const imagesDir = Object.hasOwn(inp.rig, 'images') && typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : join(inp.rigDir, 'images');
   const problems: Problem[] = [];
   const seen = new Set<string>();
-  const skins = isRecord(inp.rig.skins) ? inp.rig.skins : null;
-  const skin = skins !== null && isRecord(skins.default) ? skins.default : null;
+  const skins = Object.hasOwn(inp.rig, 'skins') && isRecord(inp.rig.skins) ? inp.rig.skins : null;
+  const skin = skins !== null && Object.hasOwn(skins, 'default') && isRecord(skins.default) ? skins.default : null;
   if (skin === null) return problems;
   for (const [slot, drawings] of Object.entries(skin)) {
     if (!isRecord(drawings)) continue;
@@ -1408,9 +1409,14 @@ export function warningsClause(r: Pick<CheckReport, 'motionSeam' | 'cloth' | 'fi
   const read = [...(r.motionSeam.status === 'SKIP' || (r.motionSeam.roots !== undefined && r.motionSeam.pairs.every(p => p.root !== undefined)) ? [] : [{ name: MOTION_SEAM_LINE, n: r.motionSeam.warnings }]), ...(r.cloth.status === 'SKIP' ? [] : [{ name: CLOTH_LINE, n: r.cloth.warnings }]), ...((r.figures[PHYSICS_CONTRIBUTES_LINE]?.warnings ?? 0) === 0 ? [] : [{ name: PHYSICS_CONTRIBUTES_LINE, n: r.figures[PHYSICS_CONTRIBUTES_LINE]?.warnings ?? 0 }]), ...(setupPaintingWarningCount(r.figures[SETUP_PAINTING_LINE]) === 0 ? [] : [{ name: SETUP_PAINTING_UNCOVERED_WARNING, n: setupPaintingWarningCount(r.figures[SETUP_PAINTING_LINE]) }])];
   const sliders = r.figures.slider_stretch;
   let sliderTally = '';
-  if (sliders !== undefined) {
+  if (sliders !== undefined && Array.isArray(sliders.rows)) {
     const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
-    for (const row of sliders.rows) counts[row.status]++;
+    for (let i = 0; i < sliders.rows.length; i++) {
+      if (!Object.hasOwn(sliders.rows, i)) continue;
+      const row = sliders.rows[i];
+      if (!isRecord(row) || !Object.hasOwn(row, 'status')) continue;
+      if (row.status === 'PASS' || row.status === 'FAIL' || row.status === 'SKIP') counts[row.status]++;
+    }
     if (counts.FAIL > 0) read.push({ name: SLIDER_STRETCH_RULE, n: counts.FAIL });
     sliderTally = `; ${SLIDER_STRETCH_RULE} advisory rows: ${counts.PASS} PASS, ${counts.FAIL} FAIL, ${counts.SKIP} SKIP`;
   }
@@ -1444,13 +1450,23 @@ export type CheckStatus = 'PASS' | 'FAIL' | 'SKIP' | 'WARN' | 'CLEAR' | 'REPORTE
  * {@link SWEEP_LINE}, {@link MOTION_SEAM_LINE}, {@link CLOTH_LINE}, {@link PHYSICS_CONTRIBUTES_LINE}, the reported lines, {@link SOURCE_LINE} and
  * {@link WIND_BAND_LINE}, each where the file writes it. The `requirements` block's lines are not bars and are not read here.
  */
+const KNOWN_CHECK_STATUSES = new Set<string>(['PASS', 'FAIL', 'SKIP', 'WARN', 'CLEAR', 'REPORTED', 'UNCLASSIFIED']);
+
 export function checkStatuses(fig: Omit<CheckFigures, 'spec' | 'bar_outcomes' | 'build'>): Record<string, CheckStatus> {
   const raw = fig as unknown as Record<string, unknown>;
   const out: Record<string, CheckStatus> = { gate: checkBarStatus(raw, 'gate'), loop: checkBarStatus(raw, 'loop'), seam: checkBarStatus(raw, 'seam') };
-  for (const n of JUDGEMENT_LINES) out[n] = fig[n].status;
+  for (const n of JUDGEMENT_LINES) {
+    const entry = Object.hasOwn(raw, n) ? raw[n] : undefined;
+    if (isRecord(entry) && Object.hasOwn(entry, 'status') && typeof entry.status === 'string' && KNOWN_CHECK_STATUSES.has(entry.status)) {
+      out[n] = entry.status as CheckStatus;
+    }
+  }
   for (const n of [FOLD_LINE, LEVEL_LINE, STRESS_LINE, LIMB_LINE, SWEEP_LINE, MOTION_SEAM_LINE, CLOTH_LINE, PHYSICS_CONTRIBUTES_LINE, ...REPORTED_LINES, 'figure_openings', SOURCE_LINE, WIND_BAND_LINE, COINCIDE_LINE, SETUP_SEAM_TRANSMISSION_LINE, ART_JOINT_LINE, SETUP_PAINTING_LINE, BOUNDARY_COLOUR_LINE, BEHIND_SEAM_LINE, SOURCE_EXPOSURE_LINE, CUT_MATERIAL_LINE] as const) {
-    const l = fig[n];
-    if (l !== undefined) out[n] = l.status;
+    if (!Object.hasOwn(raw, n)) continue;
+    const l = raw[n];
+    if (isRecord(l) && Object.hasOwn(l, 'status') && typeof l.status === 'string' && KNOWN_CHECK_STATUSES.has(l.status)) {
+      out[n] = l.status as CheckStatus;
+    }
   }
   return out;
 }
@@ -2397,53 +2413,12 @@ export function runCheck(
     : measureBoundaryColour(officialRenderer(), { build: buildDir, stage: inp.stage, parts: inp.parts, partsDir: inp.partsDir, imagesDir: typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : join(inp.rigDir, 'images'), rig: inp.rig, fps: IDLE_FPS }, boundaryDeclared, problems);
   // Read the same accepted build and full seam render. Until active-world and
   // alternate-skin pose binding is implemented, those modes are named unread.
-  const behindUnsupported = [
-    ...(env === null ? [] : ['--environment active-world pose binding is not measured']),
-    ...(set === undefined ? [] : ['--set skin binding is not measured']),
-    ...(allSets ? ['--all-sets skin binding is not measured'] : []),
-  ];
-  let behindSeams: BehindSeamsMeasured | null = null;
-  if (behindDeclared !== undefined) {
-    const turnDir = join(out, '_behind_seams_turn');
-    let turnScratch = false;
-    let turnBuild: { build?: string; reason?: string } | undefined;
-    try {
-      const active = behindDeclared.threshold !== undefined || behindDeclared.pairs?.some(p => p.threshold !== undefined) === true;
-      if (behindDeclared.turn === true && active && behindUnsupported.length === 0) {
-        const animations = behindTurnAnimations(inp.rig);
-        if (Object.keys(animations).length > 0) {
-          const original = inp.motion.animations;
-          if (original === null || typeof original !== 'object' || Array.isArray(original)) turnBuild = { reason: 'turn copy requires the accepted motion animation record' };
-          else if (Object.keys(animations).some(name => Object.hasOwn(original, name))) turnBuild = { reason: 'turn sample animation name collides with an accepted animation; no animation is replaced' };
-          else {
-            try {
-              turnScratch = true;
-              rmSync(turnDir, { recursive: true, force: true });
-              mkdirSync(turnDir, { recursive: true });
-              const images = typeof inp.rig.images === 'string' ? resolve(inp.rigDir, inp.rig.images) : inp.rig.images;
-              // Keep setup, constraints and sliders; append only the pose timelines.
-              writeFileSync(join(turnDir, 'rig.json'), JSON.stringify({ ...inp.rig, images }));
-              writeFileSync(join(turnDir, 'motion.json'), JSON.stringify({ ...inp.motion, animations: { ...original, ...animations } }));
-              const build = join(turnDir, 'build');
-              const built = rigc(['build', '--rig', join(turnDir, 'rig.json'), '--motion', join(turnDir, 'motion.json'), '--out', build, ...packedBuildArgs(mode)]);
-              const errors = buildGateLines(built.out).filter(line => line.includes('FAIL') || line.includes('compile error'));
-              const detail = (errors.length > 0 ? errors.join('; ') : built.out.trim() || 'no gate diagnostic returned').slice(0, 1200);
-              turnBuild = built.status === 0 ? { build } : { reason: `gated turn copy build refused (exit ${built.status}): ${detail}; no turn sample is available` };
-            } catch (e) { turnBuild = { reason: `gated turn copy unavailable: ${e instanceof Error ? e.message : String(e)}` }; }
-          }
-        }
-      }
-      const behindSlotOrder = (Array.isArray(inp.rig.slots) ? inp.rig.slots : []).filter(isRecord).map((sl) => String(sl.name));
-      behindSeams = measureBehindSeams(officialRenderer(), {
-        build: buildDir, rig: inp.rig, pairs: behindPairs, stockDir: behindStockDir, fps: IDLE_FPS,
-        recomposite: inp.parts === null ? null : { stage: inp.stage, raster: flatComposite(inp.parts, inp.partsDir, [255, 255, 255, 255], behindSlotOrder) },
-        ...(turnBuild === undefined ? {} : { turnBuild }),
-        ...(behindUnsupported.length === 0 ? {} : { unsupported: behindUnsupported.join('; ') }),
-      }, behindDeclared, problems);
-    } finally {
-      if (turnScratch) rmSync(turnDir, { recursive: true, force: true });
-    }
-  }
+  const behindSeams = runBehindSeamsStage({
+    out, buildDir, rigDir: inp.rigDir, rig: inp.rig, motion: inp.motion,
+    parts: inp.parts, partsDir: inp.partsDir, stage: inp.stage, env, set, allSets,
+    mode, fps: IDLE_FPS, behindDeclared, behindPairs, behindStockDir,
+    rigc, renderer: officialRenderer, flatComposite, problems,
+  });
 
   // Issue #1473: recorded-hidden and undecided source texels the poses show, where a part carries a map or a limit is declared.
   const exposureDeclared = reqFile?.source_exposure;
@@ -2729,8 +2704,16 @@ export interface RequirementsFileRecord {
 /** The {@link RequirementsFileRecord} of a file {@link readRequirements} has passed, read at `path` and recorded as `recorded`. */
 export function requirementsFileRecord(path: string, recorded: string): RequirementsFileRecord {
   const bytes = readFileSync(resolve(path));
-  const raw = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
-  return { ...inputFileRecord(bytes, recorded), keys: Object.keys(raw) };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch (err) {
+    refuseIfAny([{ code: 'CHECK_INPUT_IS_JSON', object: path, detail: `does not parse as JSON: ${(err as Error).message}` }]);
+  }
+  if (!isRecord(parsed)) {
+    refuseIfAny([{ code: 'CHECK_INPUT_IS_JSON', object: path, detail: 'a JSON object is required for requirementsFileRecord' }]);
+  }
+  return { ...inputFileRecord(bytes, recorded), keys: Object.keys(parsed as Record<string, unknown>) };
 }
 
 /**
