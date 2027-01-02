@@ -635,6 +635,8 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/build-requirements.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-sources.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
   { pattern: 'src/build-subsets.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'build, loop, and the rig and check stages used by compose and the recorded depth controls' },
+  { pattern: 'src/build-assemble-report.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'assemble stage report line formatters owned by build, loop, scene, depth-maps, and tree' },
+  { pattern: 'src/build-rig-lines.ts', suites: ['build', 'loop', 'scene', 'depth-maps', 'tree'], why: 'rig stage report line formatters owned by build, loop, scene, depth-maps, and tree' },
   { pattern: 'src/apng.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'APNG encoder owned by loop suite' },
   { pattern: 'src/gif.ts', suites: ['loop', 'readme-loop', 'tree'], why: 'GIF encoder owned by loop suite' },
   { pattern: 'src/palette.ts', suites: ['loop', 'tree'], why: 'palette quantizer owned by loop suite' },
@@ -650,6 +652,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'src/scene-placement.ts', suites: ['scene', 'tree'], why: 'named scene placement query entry' },
   { pattern: 'src/scene-camera.ts', suites: ['scene', 'requirements', 'tree'], why: 'camera coverage geometry' },
   { pattern: 'src/scene-idle.ts', suites: ['scene', 'requirements', 'tree'], why: 'idle repeat diagnostics' },
+  { pattern: 'src/scene-plates.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage plate validation owned by scene and requirements' },
+  { pattern: 'src/scene-clock.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage clock and with_idle validation owned by scene and requirements' },
+  { pattern: 'src/scene-order.ts', suites: ['scene', 'requirements', 'tree'], why: 'compose stage draw-order resolution owned by scene and requirements' },
   { pattern: 'src/compose-seams.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
   { pattern: 'src/compose-seams-build.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
   { pattern: 'src/compose-seams-format.ts', suites: ['scene', 'tree'], why: 'bound composed render, seam verdict and consumer validation owned by scene' },
@@ -966,8 +971,9 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
 ];
 
 export function matchPathRule(file: string, map: readonly MapRule[] = PATH_TO_SUITE_MAP): MapRule | null {
+  const normalized = file.replaceAll('\\', '/');
   for (const rule of map) {
-    if (new Bun.Glob(rule.pattern).match(file)) return rule;
+    if (new Bun.Glob(rule.pattern).match(normalized)) return rule;
   }
   return null;
 }

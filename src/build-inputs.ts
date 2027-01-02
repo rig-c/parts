@@ -5,6 +5,9 @@ import type { PackShape, PageEdges } from './check.ts';
 import type { PaintingAllocationEvent } from './paintingedges.ts';
 import type { IdleKeys, RigCommand } from './rig-model.ts';
 
+/** Where a stage's lines go. The commands hand it `console.log`; `build` hands it a prefixing wrapper. */
+export type Log = (line: string) => void;
+
 /** One `--alt <name>=<source>:<full>[:<head>]` argument (issue #454). */
 export interface AlternateCliInput {
   name: string;

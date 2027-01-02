@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PartsError } from '../../src/errors.ts';
 import { encodePngBytes, newRaster } from '../../src/raster/index.ts';
 import { type RegionAttachment, rigJsonText, type RigSpec } from '../../src/rig.ts';
-import { composeFromFiles, unprefixedNames, plateImageName } from '../../src/scene.ts';
+import { composeFromFiles, composeScene, loadScene, readCharacterBuild, unprefixedNames, plateImageName } from '../../src/scene.ts';
 import { writeFlatPlate, writeSceneBuild } from '../../fixtures/scene.ts';
 import type { FixtureCaseReporter, SceneSuiteDependencies } from '../../selftest.ts';
 
@@ -158,6 +158,65 @@ export function runScenePlateControls(
       const dropped = C === null ? [] : unprefixedNames(C.rig, C.motion, ['plain', 'reach'], false);
       say('SC72_PREFIX_TOTALITY_ADMITS_ONLY_DECLARED_PLATE_NAMES_AND_IMAGES', totality.length === 0 && dropped.some(s => s.includes('backdrop')),
         `declared ${totality.join(';') || 'none'}; omitted declaration ${dropped.length} misses`, why);
+
+      // Direct composeScene boundary controls for Round 2 Wave A (#1907).
+      const directScene = loadScene(scene(named()));
+      const plainBuild = readCharacterBuild(directScene.characters[0], [], [], false);
+      const reachBuild = readCharacterBuild(directScene.characters[1], [], [], false);
+      const opaqueBytes = readFileSync(join(dir, 'oversize.png'));
+      const opaqueLayer = { bytes: new Uint8Array(opaqueBytes), width: 120, height: 80 };
+      const middleBytes = readFileSync(join(dir, 'middle.png'));
+      const middleLayer = { bytes: new Uint8Array(middleBytes), width: 20, height: 14 };
+      const frontBytes = readFileSync(join(dir, 'front.png'));
+      const frontLayer = { bytes: new Uint8Array(frontBytes), width: 140, height: 90 };
+      const directLayers = [opaqueLayer, middleLayer, frontLayer];
+      const dupErr = refusals(() => composeScene(
+        { ...directScene, characters: [directScene.characters[0], { ...directScene.characters[1], id: directScene.characters[0].id }] },
+        [plainBuild, reachBuild], null, [], undefined, null, directLayers,
+      ));
+      const inheritedPlateBase = { plate: null };
+      const inheritedPlateScene = Object.assign(Object.create(inheritedPlateBase), directScene);
+      delete inheritedPlateScene.plate;
+      const inheritedPlateErr = refusals(() => composeScene(inheritedPlateScene, [plainBuild, reachBuild], null, [], undefined, null, directLayers));
+      const nanScaleErr = plainBuild === null || reachBuild === null ? null : refusals(() => composeScene(
+        directScene, [{ ...plainBuild, rigScale: Number.NaN }, { ...reachBuild, rigScale: Number.NaN }], null, [], undefined, null, directLayers,
+      ));
+      const nanDurErr = plainBuild === null || reachBuild === null ? null : refusals(() => composeScene(
+        directScene,
+        [
+          { ...plainBuild, motion: { ...plainBuild.motion, animations: { ...plainBuild.motion.animations, idle: { ...plainBuild.motion.animations.idle, duration: Number.NaN } } } },
+          { ...reachBuild, motion: { ...reachBuild.motion, animations: { ...reachBuild.motion.animations, idle: { ...reachBuild.motion.animations.idle, duration: Number.NaN } } } },
+        ],
+        null, [], undefined, null, directLayers,
+      ));
+      const zeroDurErr = plainBuild === null || reachBuild === null ? null : refusals(() => composeScene(
+        directScene,
+        [
+          { ...plainBuild, motion: { ...plainBuild.motion, animations: { ...plainBuild.motion.animations, idle: { ...plainBuild.motion.animations.idle, duration: 0 } } } },
+          { ...reachBuild, motion: { ...reachBuild.motion, animations: { ...reachBuild.motion.animations, idle: { ...reachBuild.motion.animations.idle, duration: 0 } } } },
+        ],
+        null, [], undefined, null, directLayers,
+      ));
+      const badRepeatErr = refusals(() => composeScene(
+        { ...directScene, characters: [{ ...directScene.characters[0], idle_repeats: 1.5 }, directScene.characters[1]], animations: { idle: { duration: 1, tracks: [] } } },
+        [plainBuild, reachBuild], null, [], undefined, null, directLayers,
+      ));
+      const inheritedOpaque = Object.assign(Object.create({ opaque_backdrop: true }), directScene.plates![0]);
+      delete inheritedOpaque.opaque_backdrop;
+      const inheritedOpaqueErr = refusals(() => composeScene(
+        { ...directScene, plates: [inheritedOpaque, directScene.plates![1], directScene.plates![2]] },
+        [plainBuild, reachBuild], null, [], undefined, null, directLayers,
+      ));
+      say('SC1907_DIRECT_SCENE_BOUNDARY_GUARDS_REFUSE_SILENT_BYPASSES',
+        has(dupErr, 'SCENE_ID_UNIQUE') &&
+          has(inheritedPlateErr, 'SCENE_FIELD_PRESENT', 'scene.plate') &&
+          has(nanScaleErr, 'SCENE_RIG_SCALE_AGREES') &&
+          has(nanDurErr, 'PHYSICS_CLIPS_MOTION') &&
+          has(zeroDurErr, 'SCENE_DURATION_AGREES') &&
+          has(badRepeatErr, 'SCENE_REPEAT_COUNT') &&
+          has(inheritedOpaqueErr, 'SCENE_PLATE_ALPHA'),
+        `dup=${codes(dupErr)} plate=${codes(inheritedPlateErr)} nanScale=${codes(nanScaleErr)} nanDur=${codes(nanDurErr)} zeroDur=${codes(zeroDurErr)} repeat=${codes(badRepeatErr)} opaque=${codes(inheritedOpaqueErr)}`,
+        'direct composeScene callers cannot bypass duplicate ids, inherited plate/opaque_backdrop, NaN rigScale/duration, zero duration, or non-integer idle_repeats');
     }
     // END named plate controls (#1345).
 }
