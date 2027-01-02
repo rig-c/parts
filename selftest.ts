@@ -3,9 +3,12 @@ import { blankRigcRunClock, RIGC_RENDER_RUN_FILE } from './fixtures/rigc_run_clo
 import './tools/check_row_guard.ts';
 import { validationContractControls } from './fixtures/validation_contract.ts';
 import { validationPinholeView } from './fixtures/validation_pinholes.ts';
-import { validationBuild, validationBuildSummary, validationStreams, validationStreamSummary, validValidationStreams, type ValidationStream, validationProducerReceipt, validationFiles, validationDigest, validationHead, validationInput, validationScope, VALIDATION_VARIANTS, type ValidationBuild } from './fixtures/validation_cache.ts';
+import { validationBuild, validationBuildSummary, validationStreams, validationStreamSummary, validationProducerReceipt, validationFiles, validationDigest, validationHead, validationInput, validationScope, VALIDATION_VARIANTS, type ValidationBuild } from './fixtures/validation_cache.ts';
 import type { ValidationVariant } from './fixtures/validation.ts';
-import { measureBoundaryColour } from './src/boundarycolour.ts';
+import { runWindWriteConfigFromCases as runWindWriteConfigFromCasesImpl, WC_ARRAYS, wcDiffPaths as wcDiffPathsImpl } from './selftest/suites/wind-write-config.ts';
+import { FLAT_FORM_RENDER_CEILING, flatFormLine, flatFormRender as flatFormRenderImpl, type FlatFormRender, wrapDegrees } from './selftest/suites/rig-flat-form.ts';
+import { runValidationBoundaryProbe as runValidationBoundaryProbeImpl, runValidationMeasurementsProbe as runValidationMeasurementsProbeImpl, runValidationReaderProbe as runValidationReaderProbeImpl, runValidationStatsProbe as runValidationStatsProbeImpl } from './selftest/suites/validation-probes.ts';
+import { LEGACY_SHARD_RECORD_SPEC, parseShardRecord as parseShardRecordImpl, recordFaults, type RecordedUnit, SHARD_RECORD_SPEC, shardFaults, type ShardRecord, workerClockText } from './selftest/suites/shard-record.ts';
 import { runTakeLayersSuite } from './selftest/suites/take-layers.ts';
 import { runJointContactSuite as runJointContactSuiteImpl } from './selftest/suites/joint-contact.ts';
 import { runLimbSlotSuite as runLimbSlotSuiteImpl } from './selftest/suites/limb-slots.ts';
@@ -75,7 +78,7 @@ import {
   runSceneSharedRootControl as runSceneSharedRootControlImpl,
   runSceneSuite as runSceneSuiteImpl,
 } from './selftest/suites/scene.ts';
-import { beginPhases, finishPhases, measurePhase, measurementPayloadValid, observerPids, observeFamily, unmeasuredFamily, type PhaseRecord, type FamilyPeak } from './scripts/selftest_measure.ts';
+import { beginPhases, finishPhases, measurePhase, observerPids, observeFamily, unmeasuredFamily, type PhaseRecord, type FamilyPeak } from './scripts/selftest_measure.ts';
 import {
   SELFTEST_FAMILY_LIMIT_BYTES, selftestFamilyRss, selftestPeakFinish, selftestPeakVerdict,
   startSelftestPeak, type SelftestRssRow,
@@ -179,7 +182,7 @@ import { BUILD_RUN_FILE, CHECK_RUN_FILE } from './src/runstamp.ts';
  * written before the rename keeps working.
  */
 import { mock } from 'bun:test';
-import fs, { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -196,8 +199,7 @@ import { type ProposeFixturePart, writeProposeFixture as originalWriteProposeFix
 // The runtime's own posing, for the one control that measures where a mesh's pixels go (PR14): a second opinion about a weighted vertex is what a measurement must not carry.
 import { writePsdFixture as originalWritePsdFixture, writeWrapperFixture as originalWriteWrapperFixture } from './fixtures/synthetic.ts';
 import { type AssembleInput, DEFAULT_PROJECT_RULE, drawOrder, type LimbPart, limbOrder, stageFields } from './src/assemble.ts';
-import { barsNotMet, BUILD_REPORT_FILE, DEFAULT_PACK_MODE, FOLD_LINE, type FoldsLine, GEOMETRY_FILE, IDLE_MAX_PX, JUDGEMENT_LINES, MOTION_SEAM_LINE, type MotionSeamLine, packageRigc, packedBuildArgs, readMotionSeamBackground, motionSeamRequired, REPORTED_LINES, rigcIdentity, type RigcRunner, rigcRunnerAt, type RigcSpawn, SEAM_PX_BAR, SEAM_PX_LEVEL, officialRenderer, withoutPhysics } from './src/check.ts';
-import { readRequirements } from './src/requirements.ts';
+import { barsNotMet, BUILD_REPORT_FILE, DEFAULT_PACK_MODE, FOLD_LINE, type FoldsLine, GEOMETRY_FILE, JUDGEMENT_LINES, packageRigc, packedBuildArgs, REPORTED_LINES, rigcIdentity, type RigcRunner, type RigcSpawn, SEAM_PX_BAR, SEAM_PX_LEVEL } from './src/check.ts';
 import { IDLE_FPS } from './src/motion.ts';
 import { ANIMATIONS_FROM_SPEC, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, type Cut, type Limb, loadConfig, type Patch, type PlanEntry, parseConfig } from './src/config.ts';
 import { blocks } from './fixtures/contour.ts';
@@ -206,10 +208,10 @@ import { deflate9 } from '@rig-c/core/plate';
 import { syntheticPolicy } from './fixtures/automesh.ts';
 import { withPolicyMotion } from './fixtures/automotion.ts';
 import { type AutoMotionCase } from './src/automotion.ts';
-import { PartsError, type Problem } from './src/errors.ts';
+import { PartsError } from './src/errors.ts';
 import { type Layer, type LayerSet, readWrapperLayers } from './src/layers.ts';
 import { PAINTING_RUN, type PartsFile, readFrom as originalReadFrom, readParts } from './src/parts.ts';
-import { encodePngBytes, newRaster, type Raster, readPng } from './src/raster/index.ts';
+import { newRaster, type Raster, readPng } from './src/raster/index.ts';
 import { type BoneBasis, PartSet, type Placement, type Proposal, propose, gridNote, figureGrid, partGrid, readPartSet as originalReadPartSet, DEFAULT_GRID_RULE, PROPOSAL_CONFIG_SECTIONS } from './src/propose.ts';
 import { parseKeypoints, type RigJoints, toRigJoints } from './src/keypoints.ts';
 import { type PoseName, POSES } from './fixtures/poses.ts';
@@ -814,147 +816,17 @@ function withValueAt(text: string, path: (string | number)[], value: unknown): s
  * proposal shows.
  */
 export function runWindWriteConfigFromCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  const input = validationInput(ROOT);
-  if (input === null) { validationHole('previous-recipe writer'); return; }
-  const dir = temp('wind-from');
-  try {
-    const wind = sampleView(join(dir, 'view'), 'authoring', input);
-    const inputs = join(wind, 'inputs');
-    const asm = runCli(['assemble', '--source', join(inputs, 'painting.png'), '--full', join(inputs, 'layers', 'full'), '--head', join(inputs, 'layers', 'head'), '--config', join(wind, 'config.json'), '--out', join(dir, 'asm')]);
-    const pdir = join(dir, 'asm', 'rig');
-    // The config and what it names by a relative path, beside each other, so the written config builds where it is.
-    for (const file of ['pose.json', 'requirements.json', 'animations.json', 'keypoints.json']) copyFileSync(join(wind, file), join(dir, file));
-    const trackedConfig = JSON.parse(readFileSync(join(wind, 'config.json'), 'utf8')) as { meshes: Record<string, unknown> };
-    trackedConfig.meshes.topwear = expectedContourProposal(wind, readPartSet(pdir)).meshes.topwear;
-    const tracked = JSON.stringify(trackedConfig, null, 2);
-    const fromConfig = join(dir, 'previous-config.json');
-    writeFileSync(fromConfig, tracked);
-    const changedText = withValueAt(tracked, ['cloth', 'bottomwear', 'links'], 4);
-    const changed = join(dir, 'config.json');
-    writeFileSync(changed, changedText);
-    const base = ['propose', '--parts', pdir, '--source', join(inputs, 'painting.png'), '--keypoints', join(wind, 'keypoints.json')];
-    const write = (cfg: string, name: string, extra: string[]): { r: { status: number; out: string }; at: string; text: string | null } => {
-      const at = join(dir, `${name}.json`);
-      const r = runCli([...base, '--cloth', cfg, '--out', join(dir, name), '--write-config', at, '--no-bust', 'synthetic fixture has no bust landmarks', ...extra]);
-      return { r, at, text: existsSync(at) ? readFileSync(at, 'utf8') : null };
-    };
-    const from = write(changed, 'from', ['--from', fromConfig]);
-    const without = write(changed, 'without', []);
-    const diff = from.text === null ? ['not written'] : wcDiffPaths(JSON.parse(changedText) as unknown, JSON.parse(from.text) as unknown);
-    const sections = new Set(diff.map((q) => q.replace(/\/\{[^}]*\}$/, '')));
-    const names = diff.map((q) => /\{([^}]*)\}$/.exec(q)?.[1] ?? '');
-    const confined = diff.length > 0 && [...sections].every((q) => ['/bones', '/constraints', '/motion/tracks'].includes(q)) && names.every((n) => n.startsWith('skirt'));
-    const vouched = /--from \S+: (\d+) entr(?:y|ies) taken as the previous recipe's draft/.exec(from.r.out)?.[1] ?? 'no count';
-    const wl = failLines(without.r.out);
-    const propAt = join(dir, 'from', 'proposal.json');
-    const prop = existsSync(propAt) ? (JSON.parse(readFileSync(propAt, 'utf8')) as Record<string, unknown>) : {};
-    const outObj = from.text === null ? {} : (JSON.parse(from.text) as Record<string, unknown>);
-    const rigKeys = ['bones', 'constraints', 'meshes', 'regions', 'limbs'];
-    const asProposed = from.text !== null && rigKeys.every((k) => canonJson(outObj[k]) === canonJson(prop[k])) && canonJson((outObj.motion as { tracks?: unknown } | undefined)?.tracks) === canonJson((prop.motion as { tracks?: unknown } | undefined)?.tracks);
-    say(
-      'CL213_ON_WIND_A_CHANGED_SKIRT_RECIPE_WITH_FROM_WRITES_ONLY_THE_SKIRTS_ENTRIES_AS_PROPOSED',
-      asm.status === 0 &&
-        from.r.status === 0 &&
-        from.text !== null &&
-        !from.text.includes(dir) &&
-        confined &&
-        asProposed &&
-        vouched !== 'no count' &&
-        without.r.status === 1 &&
-        wl.length > 0 &&
-        wl.every((l) => l.startsWith('FAIL  PROPOSE_WRITE_CONFIG_CONFLICT: ')) &&
-        without.text === null,
-      `assemble exit ${asm.status}; links 3 -> 4 with --from the tracked config: exit ${from.r.status}, ${vouched} entr(ies) taken as the previous recipe's draft; structural diff ${diff.length} path(s) in ${[...sections].join(', ')}, ${confined ? 'every one a skirt entry' : 'NOT CONFINED'}: ${diff.join(' ')}; ${rigKeys.join(', ')} and motion.tracks ${asProposed ? 'equal' : 'NOT equal to'} proposal.json's; without --from: exit ${without.r.status}, ${wl.length} FAIL line(s), first ${(wl[0] ?? 'none').slice(0, 200)}`,
-      "The actual sample recipe update changes only its skirt entries; the same update without --from is named as conflicts.",
-    );
-
-    const obj = JSON.parse(changedText) as { bones: Array<Record<string, unknown>> };
-    const bi = obj.bones.findIndex((b) => b.chain === 'skirt1_');
-    const tip = bi < 0 ? null : (obj.bones[bi].tip as number[]);
-    const handText = tip === null ? null : withValueAt(changedText, ['bones', bi, 'tip'], [tip[0] - 4, tip[1]]);
-    const handAt = join(dir, 'hand-config.json');
-    writeFileSync(handAt, handText ?? '{}');
-    const hand = write(handAt, 'hand', ['--from', fromConfig]);
-    const hl = failLines(hand.r.out);
-    say(
-      'CL214_ON_WIND_A_HAND_EDITED_SKIRT_BONE_IS_REFUSED_BY_NAME_IN_THE_FROM_RUN',
-      handText !== null &&
-        hand.r.status === 1 &&
-        hl.length === 1 &&
-        hl[0].startsWith(`FAIL  PROPOSE_WRITE_CONFIG_CONFLICT: config.bones[${bi}] "skirt1_" — `) &&
-        hl[0].includes("it equals neither the draft, the draft without the recipe, nor the previous recipe's draft") &&
-        hand.text === null &&
-        !existsSync(join(dir, 'hand', 'proposal.json')),
-      `skirt1_ tip ${tip === null ? 'none' : `[${tip.join(',')}] -> [${tip[0] - 4},${tip[1]}]`} by hand, --from the tracked config: exit ${hand.r.status}, ${hl.join(' | ') || 'no FAIL line'}; config ${hand.text === null ? 'not written' : 'WRITTEN'}`,
-      "An actual sample skirt tip edited by hand is refused by name under --from.",
-    );
-
-    // CL215: a --from write builds green — links 3 -> 2, whose write removes the previous recipe's third link.
-    const shorterText = withValueAt(tracked, ['cloth', 'bottomwear', 'links'], 2);
-    const shorter = join(dir, 'shorter-config.json');
-    writeFileSync(shorter, shorterText);
-    const sh = write(shorter, 'shorter', ['--from', fromConfig]);
-    const removed = /spliced in from the draft/.test(sh.r.out) ? ((/text with (.+) spliced in from the draft/.exec(sh.r.out)?.[1] ?? '').split(', ').filter((l) => l.endsWith(' removed'))) : [];
-    const shDiff = sh.text === null ? ['not written'] : wcDiffPaths(JSON.parse(shorterText) as unknown, JSON.parse(sh.text) as unknown);
-    const shConfined = shDiff.length > 0 && shDiff.every((q) => /^\/(bones|constraints|motion\/tracks)\/\{skirt[^}]*\}$/.test(q));
-    const built = sh.text === null ? { status: -1, out: '' } : runCli(['build', '--config', sh.at, '--source', join(inputs, 'painting.png'), '--full', join(inputs, 'layers', 'full'), '--head', join(inputs, 'layers', 'head'), '--out', join(dir, 'build')]);
-    const checkLine = built.out.split('\n').map((l) => l.replace(/^\[\w+\]\s*/, '').trim()).find((l) => l.startsWith('check: ')) ?? 'no check line';
-    say(
-      'CL215_ON_WIND_A_FROM_WRITE_BUILDS_GREEN_AND_REMOVES_THE_LINK_THE_CHANGE_TAKES_AWAY',
-      sh.r.status === 0 && sh.text !== null && shConfined && removed.length > 0 && removed.every((l) => l.includes('skirt')) && built.status === 0 && checkLine.startsWith('check: PASS'),
-      `links 3 -> 2 with --from the tracked config: exit ${sh.r.status}; structural diff ${shDiff.length} path(s), ${shConfined ? 'every one a skirt entry' : 'NOT CONFINED'}; ${removed.length} removed: ${removed.join(', ')}; build exit ${built.status}: "${checkLine}"`,
-      "The actual changed sample config builds through the full gate and removes exactly the links and constraints the recipe no longer declares.",
-    );
-
-    // CL224 (issue #630): the back hair's recipe dropped, the skirt's and the front hair's kept.
-    const keptObj = JSON.parse(tracked) as { cloth: Record<string, unknown> };
-    const keptCloth = { ...keptObj.cloth };
-    delete keptCloth['back hair'];
-    const dropText = withValueAt(tracked, ['cloth'], keptCloth);
-    const dropAt = join(dir, 'drop-config.json');
-    writeFileSync(dropAt, dropText);
-    const d1 = write(dropAt, 'drop', ['--from', fromConfig]);
-    const d2 = write(dropAt, 'drop-again', ['--from', fromConfig]);
-    const dPropAt = join(dir, 'drop', 'proposal.json');
-    const dProp = existsSync(dPropAt) ? (JSON.parse(readFileSync(dPropAt, 'utf8')) as Record<string, unknown>) : {};
-    const dObj = d1.text === null ? {} : (JSON.parse(d1.text) as Record<string, unknown>);
-    const dUnequal = [...rigKeys.filter((k) => canonJson(dObj[k]) !== canonJson(dProp[k])), ...(canonJson((dObj.motion as { tracks?: unknown } | undefined)?.tracks) === canonJson((dProp.motion as { tracks?: unknown } | undefined)?.tracks) ? [] : ['motion.tracks'])];
-    const dDiff = d1.text === null ? ['not written'] : wcDiffPaths(JSON.parse(dropText) as unknown, dObj);
-    // The kept tags' entries — the skirt's trees and the front hair's (bang_) chains, and their meshes — keep the tracked config's values.
-    const keptMoved = dDiff.filter((q) => /\{(skirt|bang_)[^}]*\}$/.test(q) || q.startsWith('/meshes/bottomwear') || q.startsWith('/meshes/hair_front'));
-    const dCount = /taken as the previous recipe's draft, (\d+) entr(?:y|ies) returned to the plain draft/.exec(d1.r.out)?.[1] ?? 'no count';
-    say(
-      'CL224_ON_WIND_A_DROPPED_BACK_HAIR_RECIPE_WRITES_THE_PROPOSAL_AND_KEEPS_THE_SKIRT_AND_FRONT_HAIR',
-      d1.r.status === 0 && d2.r.status === 0 && d1.text !== null && d1.text === d2.text && !d1.text.includes(dir) && dDiff.length > 0 && dUnequal.length === 0 && keptMoved.length === 0 && dCount !== 'no count' && Number(dCount) > 0,
-      `cloth["back hair"] dropped, --from the tracked config: exit ${d1.r.status}/${d2.r.status} (two runs ${d1.text !== null && d1.text === d2.text ? 'byte-identical' : 'DIFFER'}); ${rigKeys.join(', ')} and motion.tracks ${dUnequal.length === 0 ? 'equal' : `NOT equal at ${dUnequal.join(', ')}`} to proposal.json's; structural diff ${dDiff.length} path(s): ${dDiff.join(' ')}; kept tags' entries moved: ${keptMoved.length === 0 ? 'none' : keptMoved.join(' ')}; ${dCount} returned to the plain draft`,
-      "The actual dropped hair recipe retains the unchanged skirt/front-hair recipe entries and produces identical repeated writes.",
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  runWindWriteConfigFromCasesImpl({
+    ROOT, temp, sampleView, validationHole, runCli, readPartSet, expectedContourProposal, withValueAt, failLines, canonJson,
+  }, say);
 }
-
-/** The array sections `--write-config` splices entry by entry (issue #552), and what names an entry, as the selftest reads them. */
-const WC_ARRAYS: ReadonlyArray<{ path: string[]; id: (e: Record<string, unknown>) => string }> = [
-  { path: ['bones'], id: (e) => String(e.name ?? e.chain) },
-  { path: ['constraints'], id: (e) => String(e.name) },
-  { path: ['motion', 'tracks'], id: (e) => (e.chain !== undefined ? String(e.chain) : `${String(e.bone)} ${String(e.prop)}`) },
-];
 
 /**
  * Every JSON path where `a` and `b` differ, key order aside: objects member by member, the arrays of
  * {@link WC_ARRAYS} entry by entry by name (`/bones/{hip}`), any other array whole.
  */
 function wcDiffPaths(a: unknown, b: unknown, path: string[] = []): string[] {
-  const named = WC_ARRAYS.find((s) => s.path.join('/') === path.join('/'));
-  if (named !== undefined && (Array.isArray(a) || a === undefined) && (Array.isArray(b) || b === undefined) && (Array.isArray(a) || Array.isArray(b))) {
-    const ka = new Map(((a ?? []) as Record<string, unknown>[]).map((e) => [named.id(e), e]));
-    const kb = new Map(((b ?? []) as Record<string, unknown>[]).map((e) => [named.id(e), e]));
-    return [...new Set([...ka.keys(), ...kb.keys()])].filter((k) => canonJson(ka.get(k)) !== canonJson(kb.get(k))).map((k) => `/${path.join('/')}/{${k}}`);
-  }
-  const obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-  if (obj(a) && obj(b)) return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => wcDiffPaths(a[k], b[k], [...path, k]));
-  return canonJson(a) === canonJson(b) ? [] : [`/${path.join('/')}`];
+  return wcDiffPathsImpl(canonJson, a, b, path);
 }
 
 // ---------------------------------------------------------------------------
@@ -998,98 +870,8 @@ function filesUnder(dir: string): string[] {
  * float32 posing path that differs in the last bits. A ceiling of 1 fails the
  * 2 measured; 2 is that figure, so a 3-level pixel is over it.
  */
-const FLAT_FORM_RENDER_CEILING = 2;
-
-/** (-180, 180], test-side: the angle a region is drawn at. */
-function wrapDegrees(d: number): number {
-  const v = ((d % 360) + 360) % 360;
-  return v > 180 ? v - 360 : v;
-}
-
-interface FlatFormRender {
-  /** What was rendered: `still` (the setup pose) and/or `idle`. */
-  anims: readonly string[];
-  frames: number;
-  /** The largest per-frame max |d|, in levels. */
-  max: number;
-  /** Pixels at exactly 1 level, and above 1, over every frame. */
-  at1: number;
-  over1: number;
-  /** Each frame above 1 level, as `<set>/<file> <max>/<px above 1>`. */
-  overFrames: string[];
-}
-
 export function flatFormRender(dir: string, rigA: RigSpec, rigB: RigSpec, motion: unknown, images: string, anims: readonly string[] = ['still', 'idle']): FlatFormRender | string {
-  const plainA = withoutPhysics(rigA as unknown as Record<string, unknown>, motion as Record<string, unknown>);
-  const plainB = withoutPhysics(rigB as unknown as Record<string, unknown>, motion as Record<string, unknown>);
-  const a = (plainA === null ? rigA : plainA.rig) as unknown as RigSpec;
-  const b = (plainB === null ? rigB : plainB.rig) as unknown as RigSpec;
-  const m = JSON.parse(JSON.stringify(plainA === null ? motion : plainA.motion)) as { animations: Record<string, unknown> };
-  m.animations.still = { duration: 0.1, loop: true, note: 'the setup pose', tracks: [{ bone: a.bones[0].name, property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 0.1, v: [0] }] }] };
-  const rigc = suiteRigc();
-  const sets: Record<string, string[]> = {};
-  for (const [name, rig] of [['a', a], ['b', b]] as const) {
-    const d = join(dir, name);
-    mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, 'rig.json'), rigJsonText({ ...rig, images }));
-    writeFileSync(join(d, 'motion.json'), rigJsonText(m));
-    const buildBegan = performance.now();
-    const built = spawnSync(rigc, ['build', '--rig', join(d, 'rig.json'), '--motion', join(d, 'motion.json'), '--out', join(d, 'build'), ...packedBuildArgs(DEFAULT_PACK_MODE)], { encoding: 'utf8', maxBuffer: 1 << 28 });
-    if (rigA.name === 'validation_painting') validationProducerReceipt(validationScope(ROOT).cache, 'flat:build:' + name, (performance.now() - buildBegan) / 1000, built.status);
-    if (built.status !== 0) {
-      const why = `${built.stdout ?? ''}${built.stderr ?? ''}`.split('\n').filter((l) => /FAIL|rror/.test(l)).slice(0, 2);
-      return `${name}: rigc build exit ${built.status}: ${why.join(' | ')}`;
-    }
-    for (const anim of anims) {
-      const renderBegan = performance.now();
-      const r = spawnSync(rigc, ['render', '--candidate', join(d, 'build'), '--animation', anim, '--fps', String(anim === 'still' ? 10 : IDLE_FPS), '--max', String(IDLE_MAX_PX), '--out', join(d, anim)], { encoding: 'utf8', maxBuffer: 1 << 28 });
-      if (rigA.name === 'validation_painting') validationProducerReceipt(validationScope(ROOT).cache, 'flat:render:' + name + ':' + anim, (performance.now() - renderBegan) / 1000, r.status);
-      if (r.status !== 0) return `${name}: rigc render ${anim} exit ${r.status}`;
-      const sub = readdirSync(join(d, anim)).find((n) => n === anim || n.startsWith(`${anim}@`));
-      if (sub === undefined) return `${name}: rigc render ${anim} wrote no frame directory`;
-      sets[`${name}/${anim}`] = readdirSync(join(d, anim, sub))
-        .filter((f) => /^f\d+\.png$/.test(f))
-        .sort()
-        .map((f) => join(d, anim, sub, f));
-    }
-  }
-  const out: FlatFormRender = { anims, frames: 0, max: 0, at1: 0, over1: 0, overFrames: [] };
-  for (const anim of anims) {
-    const fa = sets[`a/${anim}`];
-    const fb = sets[`b/${anim}`];
-    if (fa.length === 0 || fa.length !== fb.length) return `${anim}: ${fa.length} frame(s) against ${fb.length}`;
-    for (let i = 0; i < fa.length; i++) {
-      const pa = readPng(fa[i]);
-      const pb = readPng(fb[i]);
-      // The render fits its grid to what is drawn, so a moved part can change the frame's size: no pixel is then comparable, and the frame counts as 255 levels apart.
-      if (pa.width !== pb.width || pa.height !== pb.height) {
-        out.frames++;
-        out.max = 255;
-        out.overFrames.push(`${anim}/${fa[i].split('/').pop()} ${pa.width}x${pa.height} against ${pb.width}x${pb.height}`);
-        continue;
-      }
-      let fmax = 0;
-      let fover = 0;
-      let firstBad = '';
-      for (let p = 0; p < pa.width * pa.height; p++) {
-        let d = 0;
-        for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(pa.data[p * 4 + c] - pb.data[p * 4 + c]));
-        if (d === 1) out.at1++;
-        if (d > 1) { fover++; if (firstBad === '') firstBad = ` at ${p % pa.width},${Math.floor(p / pa.width)} rgba ${Array.from(pa.data.subarray(p * 4, p * 4 + 4))} vs ${Array.from(pb.data.subarray(p * 4, p * 4 + 4))}`; }
-        fmax = Math.max(fmax, d);
-      }
-      out.frames++;
-      out.over1 += fover;
-      out.max = Math.max(out.max, fmax);
-      if (fmax > 1) out.overFrames.push(`${anim}/${fa[i].split('/').pop()} ${fmax}/${fover}${firstBad}`);
-    }
-  }
-  return out;
-}
-
-function flatFormLine(r: FlatFormRender | string): string {
-  if (typeof r === 'string') return `not compared: ${r}`;
-  return `${r.frames} frame(s) (${r.anims.map((a) => (a === 'still' ? 'setup pose' : a)).join(' + ')}), max |d| ${r.max} level(s), ${r.at1} px at 1, ${r.over1} px above 1${r.overFrames.length > 0 ? ` (${r.overFrames.join(', ')})` : ''}`;
+  return flatFormRenderImpl({ ROOT, suiteRigc }, dir, rigA, rigB, motion, images, anims);
 }
 
 export function runBoundaryDepthChecks(dir: string, say: (name: string, ok: boolean, detail: string) => void, compiled = true, gates = true): void {
@@ -2232,104 +2014,24 @@ function planMismatch(plan: ReadonlyArray<readonly [string, string, string]>, ex
   return [`${what}, parts.json ${got.length}; first difference at [${i}]: plan ${want[i] ?? 'ends'}, parts.json ${got[i] ?? 'ends'}`];
 }
 
+function validationProbeDeps() {
+  return { readJsonAt, refusals, codes, layerSetMismatch, planMismatch, runCli, sampleScratchConfig, meshStatsDiffs, suiteRigc, spawnRigc };
+}
+
 export function runValidationReaderProbe(input: string, out: string, dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  mkdirSync(dir, { recursive: true });
-  const parts = readParts(join(out, 'parts.json'));
-  const cfg = loadConfig(join(input, 'config.json'));
-  const seen = new Set<string>();
-  let layers = 0;
-  for (const run of ['full', 'head']) for (const layer of readWrapperLayers(join(input, 'inputs', 'layers', run)).layers) { seen.add(`${run}:${layer.name}`); layers++; }
-  const broken = join(dir, 'missing-png'); cpSync(join(input, 'inputs', 'layers', 'full'), broken, { recursive: true });
-  const manifest = readJsonAt(join(broken, 'layers.json')) as { layers: Array<{ name: string }> };
-  rmSync(join(broken, 'parts', `${manifest.layers[0].name}.png`));
-  const missing = refusals(() => readWrapperLayers(broken));
-  say('CO03_SAMPLE_INPUTS_READ_GREEN_AND_A_MISSING_PNG_IS_NAMED', layers > 0 && missing?.problems.some(p => p.code === 'LAYERS_PNG_PRESENT') === true,
-    `${layers} layers over two complete runs; missing-PNG defect ${codes(missing)}`, 'the real wrapper reader, with a missing-file defect on an independent input copy');
-  const dropped = new Set(seen); dropped.delete('full:topwear');
-  const extra = new Set([...seen, 'head:earwear']);
-  say('CO04_SAMPLE_LAYER_SET_MATCHES_PARTS_AND_DROPPED_OR_EXTRA_LAYERS_ARE_NAMED',
-    layerSetMismatch(seen, parts).length === 0 && layerSetMismatch(dropped, parts).length > 0 && layerSetMismatch(extra, parts).length > 0,
-    `${seen.size} layer identities; actual ghost/from comparison ${layerSetMismatch(seen, parts).join('; ') || 'equal'}; dropped and extra defects refused`, 'input readers and the gated producer independently account for every input layer');
-  const plan = cfg.assemble.plan;
-  const wrong = plan.map(row => row[0] === 'face' ? [row[0], row[1], 'nose'] as const : row);
-  const planOf = (entries: ReadonlyArray<readonly [string, string, string]>, wanted: PartsFile = parts, patches: readonly Patch[] = cfg.assemble.patches ?? [], limbs = cfg.limbs ?? {}): string[] => planMismatch(entries, wanted, patches, cfg.assemble.cuts ?? [], limbs);
-  say('CO05_SAMPLE_PLAN_MATCHES_PARTS_AND_WRONG_TAG_OR_MISSING_LIMBS_ARE_NAMED',
-    planOf(plan).length === 0 && planOf(wrong).length > 0 && planOf(plan, parts, [], {}).length > 0,
-    `actual plan ${planOf(plan).join('; ') || 'equal'}; wrong tag ${planOf(wrong).join('; ')}; omitted limbs ${planOf(plan, parts, [], {}).join('; ')}`, 'the plan reader uses the stage draw order and derives the limb pieces from the declared limbs');
-  const face = parts.parts.find(part => part.name === 'face');
-  if (face === undefined) throw new Error('validation patch control needs its face record');
-  const at = parts.parts.indexOf(face);
-  const patched: PartsFile = { ...parts, parts: [...parts.parts.slice(0, at), { ...face, name: 'gap', from: `${PAINTING_RUN}:gap` }, ...parts.parts.slice(at)] };
-  const patch: Patch = { name: 'gap', box: [face.x, face.y, face.x + face.w, face.y + face.h], alpha: 'box', draw: { before: 'face' } };
-  const unknown: PartsFile = { ...patched, parts: [...patched.parts, { ...face, name: 'earwear', from: 'head:earwear' }] };
-  say('EX01_SAMPLE_PAINTING_PATCH_HAS_ITS_DRAW_POSITION_AND_IS_NOT_A_LAYER',
-    planOf(plan, patched, [patch]).length === 0 && planOf(plan, patched, [{ ...patch, draw: 'front' }]).length > 0 &&
-      planOf(plan, patched, []).length > 0 && planOf(plan, patched, [{ ...patch, name: 'other' }]).length > 0 &&
-      layerSetMismatch(seen, patched).length === 0 && layerSetMismatch(seen, unknown).some(line => line.includes('earwear <- head:earwear')),
-    'face-record-derived painting patch: before-face agrees; front/absent/wrong-name defects refused; painting is no layer, an unseen source still is', 'the comparator controls use the sample records; no patch image is generated and no art is cut');
+  runValidationReaderProbeImpl(validationProbeDeps(), input, out, dir, say);
 }
 
 export function runValidationStatsProbe(input: string, out: string, dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  mkdirSync(dir, { recursive: true });
-  const expected = readJsonAt(join(out, 'rig', 'mesh_report.json')) as Array<{ part: string; vertices: number; triangles: number; mode?: string }>;
-  const started = performance.now();
-  const stats = runCli(['mesh-stats', '--config', join(input, 'config.json'), '--parts', out]);
-  const ms = performance.now() - started;
-  const raw = sampleScratchConfig(join(input, 'config.json'), dir);
-  const torso = (raw.meshes as Record<string, Record<string, unknown>>).topwear;
-  const contour = torso.contour as { spacing: number }; delete torso.contour; torso.grid = contour.spacing / 2;
-  const config = join(dir, 'lattice.json'); writeFileSync(config, JSON.stringify(raw));
-  const lattice = runCli(['mesh-stats', '--config', config, '--parts', out]);
-  const wrongStats = meshStatsDiffs(lattice.out, expected);
-  say('MS05_SAMPLE_GRID_AND_CONTOUR_COUNTS_MATCH_THE_GATED_REPORT_AND_WRONG_MODE_IS_NAMED',
-    stats.status === 0 && meshStatsDiffs(stats.out, expected).length === 0 && lattice.status === 0 && wrongStats.some(line => line.includes('mode')) && wrongStats.some(line => line.includes('triangles')),
-    `${stats.out.trim().replaceAll('\n', ' | ')}; planted lattice: ${wrongStats.join('; ')}`, 'the real CLI counts every configured mesh; its mode/count/total comparator rejects the wrong mode');
-  const quick = (elapsed: number): boolean => elapsed < 5000;
-  say('MS06_SAMPLE_MESH_STATS_RUNS_UNDER_5_S', stats.status === 0 && quick(ms) && !quick(5001), `${ms.toFixed(3)} ms including Bun; bound 5000 ms; planted 5001 ms refused by the same predicate`, 'ordinary-pool CLI wall clock, unchanged five-second bar');
+  runValidationStatsProbeImpl(validationProbeDeps(), input, out, dir, say);
 }
 
 export function runValidationBoundaryProbe(input: string, out: string, dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  mkdirSync(dir, { recursive: true });
-  const parts = readParts(join(out, 'parts.json'));
-  const rig = readJsonAt(join(out, 'rig', 'rig.json')) as RigSpec;
-  const declaration = readRequirements(join(input, 'requirements.json')).boundary_colour;
-  if (declaration === undefined) throw new Error('validation has no boundary declaration');
-  const boundaryInput = { build: join(out, 'check', 'build'), stage: rig.skeleton, parts, partsDir: join(out, 'parts'), imagesDir: join(out, 'rig', 'images'), rig: rig as unknown as Record<string, unknown>, fps: IDLE_FPS };
-  const problems: Problem[] = [];
-  const boundary = measureBoundaryColour(officialRenderer(), boundaryInput, declaration, problems);
-  const reference = join(dir, 'wrong-flat-reference'); cpSync(join(out, 'parts'), reference, { recursive: true });
-  for (const file of readdirSync(reference).filter(file => file.endsWith('.png'))) {
-    const path = join(reference, file), image = readPng(path);
-    for (let p = 0; p < image.width * image.height; p++) image.data.set([128, 128, 128], p * 4);
-    writeFileSync(path, encodePngBytes(image));
-  }
-  const wrongProblems: Problem[] = [];
-  const wrongBoundary = measureBoundaryColour(officialRenderer(), { ...boundaryInput, partsDir: reference }, declaration, wrongProblems);
-  say('CH942_SAMPLE_BOUNDARY_COLOUR_PASSES_AND_WRONG_FLAT_COLOUR_IS_NAMED',
-    boundary.status === 'PASS' && boundary.unmeasured.length === 0 && boundary.boundary_pairs > 0 && boundary.frames > 1 && problems.length === 0 &&
-      wrongBoundary.status === 'FAIL' && wrongProblems.some(problem => problem.code === 'CHECK_BOUNDARY_COLOUR_STEP'),
-    `positive ${boundary.status}, ${boundary.boundary_pairs} readings, worst ${boundary.worst?.excess}; monochrome-reference defect ${wrongBoundary.status}, worst ${wrongBoundary.worst?.excess}, ${wrongProblems.map(p => p.code).join(', ')}`, "The actual gated candidate passes the declared boundary allowance. An independent wrong-reference RGB copy is rejected in CH945.");
-  const check = readJsonAt(join(out, 'check', 'check.json')) as Record<string, unknown>;
-  const seams = check[MOTION_SEAM_LINE] as MotionSeamLine;
-  const dest = join(dir, 'seams');
-  const rendered = rigcRunnerAt(suiteRigc(), spawnRigc)(['render', '--candidate', join(out, 'check', 'build'), '--seam', seams.pairs.map(pair => `${pair.a}:${pair.b}`).join(','), '--fps', String(IDLE_FPS), '--max', '16', '--out', dest]);
-  const rows = rendered.status === 0 ? readMotionSeamBackground(dest, seams.animations, IDLE_FPS, seams.pairs) : [];
-  const failures: Problem[] = [], defectFailures: Problem[] = [];
-  const required = motionSeamRequired(seams, rows, 'validation requirements', failures);
-  const badRows = structuredClone(rows);
-  if (badRows[0] !== undefined) badRows[0].hits.push({ index: 0, time: 0, px: 1, cell: 1, box: [0, 0, 1, 1] });
-  const rejected = motionSeamRequired(seams, badRows, 'validation requirements', defectFailures);
-  say('CH913_SAMPLE_EVERY_DECLARED_SEAM_PAIR_HAS_ZERO_BACKGROUND_AND_ONE_CELL_IS_REFUSED',
-    required.status === 'PASS' && failures.length === 0 && required.pairs.filter(pair => pair.class === 'body-root').length === 1 && required.pairs.filter(pair => pair.class === 'internal-joint').length === 1 &&
-      rows.length === required.pairs.length * seams.animations.length && rows.every(row => row.status === 'read' && row.hits.length === 0 && row.frames === row.banded) &&
-      rejected.status === 'FAIL' && defectFailures.some(problem => problem.code === 'CHECK_SEAM_OVER_MOTION_REQUIRED'),
-    `${rows.length} stock rows across ${seams.animations.join(',')}; positive ${required.status}; planted single gapOpen cell ${rejected.status}: ${defectFailures.map(p => p.code + ' ' + p.object).join('; ')}`, "Stock rendered seam readings cover every declared sample pair and frame with zero background cells. The single-cell defect is exercised in CH945.");
+  runValidationBoundaryProbeImpl(validationProbeDeps(), input, out, dir, say);
 }
 
 export function runValidationMeasurementsProbe(input: string, out: string, dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
-  runValidationReaderProbe(input, out, join(dir, 'readers'), say);
-  runValidationStatsProbe(input, out, join(dir, 'stats'), say);
-  runValidationBoundaryProbe(input, out, join(dir, 'boundary'), say);
+  runValidationMeasurementsProbeImpl(validationProbeDeps(), input, out, dir, say);
 }
 
 function runCorpusSuite(dir: string | null): number | null {
@@ -3360,6 +3062,7 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/rig-constraints.ts',
   'selftest/suites/rig-contour.ts',
   'selftest/suites/rig-face.ts',
+  'selftest/suites/rig-flat-form.ts',
   'selftest/suites/rig-motion.ts',
   'selftest/suites/rig-stops.ts',
   'selftest/suites/rig-turn.ts',
@@ -3383,6 +3086,7 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/scene-physics.ts',
   'selftest/suites/scene-manifest.ts',
   'selftest/suites/scene-wind.ts',
+  'selftest/suites/shard-record.ts',
   'selftest/suites/tree-authoring.ts',
   'selftest/suites/tree-expected-form.ts',
   'selftest/suites/tree-release-alias.ts',
@@ -3393,6 +3097,8 @@ const SELFTEST_MODULE_FILES = [
   'selftest/suites/tree-ledger.ts',
   'selftest/suites/tree-names.ts',
   'selftest/suites/tree-source.ts',
+  'selftest/suites/validation-probes.ts',
+  'selftest/suites/wind-write-config.ts',
 ];
 
 const SUITES: ReadonlyArray<readonly [string, (corpus: string | null) => number | null]> = [
@@ -3810,142 +3516,9 @@ function startWorkers(order: readonly string[], jobs: number, launch: (key: stri
   return runs;
 }
 
-/**
- * Each worker's wall time, for the run's log (issue #395: the CI log carried no per-suite time, so which suites hold
- * the job's minutes could not be read off it). Written to stderr only: the tally observes stdout, nothing compares
- * stderr, and a time is the one thing two runs of the same tree never agree on. One line per suite in `keys` order:
- * its seconds, then when its worker started and ended, from the parent's start.
- */
-function workerClockText(keys: readonly string[], clock: ReadonlyMap<string, readonly [number, number]>, jobs: number, wallMs: number): string {
-  const s = (ms: number): string => (ms / 1000).toFixed(1);
-  const lines = [`selftest clock (stderr, never tallied): ${jobs} worker(s) at once on ${availableParallelism()} available core(s); every worker done at ${s(wallMs)} s`];
-  for (const key of keys) {
-    const at = clock.get(key);
-    lines.push(at === undefined ? `  clock  ${key}  no worker finished` : `  clock  ${key}  ${s(at[1] - at[0])} s  (+${s(at[0])} .. +${s(at[1])})`);
-  }
-  return `${lines.join('\n')}\n`;
-}
-
-/**
- * Where a partition of the run's units into shards is not every unit once (issue #395): a unit in no shard, a unit
- * placed twice, a name that is no unit, a shard named twice, a shard with no unit. Empty is agreement.
- */
-function shardFaults(shards: ReadonlyArray<readonly [string, readonly string[]]>, units: readonly string[]): string[] {
-  const faults: string[] = [];
-  const names = shards.map(([n]) => n);
-  const twiceNamed = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
-  if (twiceNamed.length > 0) faults.push(`the shard(s) ${twiceNamed.map((n) => `"${n}"`).join(', ')} are named twice`);
-  for (const [n, us] of shards) if (us.length === 0) faults.push(`the shard "${n}" holds no unit`);
-  const placed = shards.flatMap(([n, us]) => us.map((u) => [n, u] as const));
-  for (const u of units) {
-    const at = placed.filter(([, x]) => x === u).map(([n]) => `"${n}"`);
-    if (at.length === 0) faults.push(`the unit "${u}" is in no shard, so a sharded run would never run it`);
-    if (at.length > 1) faults.push(`the unit "${u}" is placed ${at.length} times (shard ${at.join(', ')}), so a sharded run would run it ${at.length} times`);
-  }
-  const unknown = placed.filter(([, u]) => !units.includes(u));
-  if (unknown.length > 0) faults.push(`the shard entr(ies) ${unknown.map(([n, u]) => `"${u}" in shard "${n}"`).join(', ')} are no unit of this run`);
-  return faults;
-}
-
-/** One unit's worker as a shard recorded it: the run, and when its worker started and ended, in ms from the shard's start. */
-interface RecordedUnit extends WorkerRun {
-  began: number;
-  ended: number;
-}
-
-/** One shard's record, as `--record` writes it and `--merge` reads it. */
-interface ShardRecord {
-  spec: string;
-  shard: string;
-  jobs: number;
-  cores: number;
-  peakLine?: string;
-  producerStreams?: ValidationStream[];
-  units: RecordedUnit[];
-}
-
-const SHARD_RECORD_SPEC = 'rig-parts-selftest-shard/2';
-const LEGACY_SHARD_RECORD_SPEC = 'rig-parts-selftest-shard/1';
-
 /** A shard record read from its text, or what is wrong with it. */
 function parseShardRecord(text: string): ShardRecord | string {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return 'not JSON';
-  }
-  if (typeof raw !== 'object' || raw === null) return 'not a JSON object';
-  const r = raw as Partial<ShardRecord>;
-  if (r.spec !== SHARD_RECORD_SPEC && r.spec !== LEGACY_SHARD_RECORD_SPEC) return `spec ${JSON.stringify(r.spec ?? null)}; one of "${LEGACY_SHARD_RECORD_SPEC}" or "${SHARD_RECORD_SPEC}" is required`;
-  if (typeof r.shard !== 'string' || typeof r.jobs !== 'number' || typeof r.cores !== 'number' || !Array.isArray(r.units)) return 'shard, jobs, cores or units is absent or of the wrong type';
-  if (r.peakLine !== undefined && typeof r.peakLine !== 'string') return 'peakLine is not a string';
-  if (r.producerStreams !== undefined && !validValidationStreams(r.producerStreams)) return 'producerStreams does not account for its producer rows';
-  if (r.producerStreams?.some(stream => stream.shard !== 'shard-' + r.shard)) return 'producerStreams names another shard';
-  for (const u of r.units as unknown[]) {
-    const x = (typeof u === 'object' && u !== null ? u : {}) as Partial<RecordedUnit>;
-    const ok =
-      typeof x.key === 'string' &&
-      (x.status === null || typeof x.status === 'number') &&
-      (x.signal === undefined || x.signal === null || typeof x.signal === 'string') &&
-      typeof x.stdout === 'string' &&
-      typeof x.stderr === 'string' &&
-      (x.result === null || typeof x.result === 'string') &&
-      typeof x.began === 'number' &&
-      typeof x.ended === 'number';
-    if (!ok) return `the unit entry ${JSON.stringify(x.key ?? null)} lacks one of key, status, stdout, stderr, result, began and ended, or holds one of the wrong type`;
-    if (x.measurement === undefined && r.spec === SHARD_RECORD_SPEC) return `the unit entry ${JSON.stringify(x.key)} lacks its required measurement`;
-    if (x.measurement === undefined) x.measurement = unitMeasurement(x as RecordedUnit);
-    if (typeof x.measurement !== 'object' || x.measurement === null ||
-      x.measurement.spec !== 'rig-parts-selftest-unit/1' || x.measurement.unit !== x.key ||
-      x.measurement.suite !== x.key?.split(UNIT_MARK)[0] ||
-      !Array.isArray(x.measurement.caseIds) || !x.measurement.caseIds.every(id => typeof id === 'string') ||
-      x.measurement.caseIds.join('\n') !== unitMeasurement(x as RecordedUnit).caseIds.join('\n') ||
-      !validMeasurementProfile(x.measurement.profile) ||
-      !measurementPayloadValid(x.measurement.family, x.measurement.phases)) return `the unit entry ${JSON.stringify(x.key)} has an invalid measurement payload or unit identity`;
-  }
-  return r as ShardRecord;
-}
-
-function validMeasurementProfile(profile: UnitMeasurement['profile']): boolean {
-  if (typeof profile !== 'object' || profile === null) return false;
-  if ('status' in profile) return profile.status === 'UNMEASURED';
-  return typeof profile.platform === 'string' && typeof profile.arch === 'string' && typeof profile.runtime === 'string' &&
-    Number.isSafeInteger(profile.jobs) && profile.jobs > 0 && Number.isSafeInteger(profile.cores) && profile.cores > 0 &&
-    profile.intervalMs === 200;
-}
-
-/**
- * Where a set of shard records is not one run of every unit once (issue #395): a shard with no record or with two, a
- * record for no shard, a record whose units are not its shard's, and — across every record — a unit recorded by no
- * shard or by two, and a recorded unit that is no unit of this run. Empty is agreement, and only then does the merge
- * replay anything.
- */
-function recordFaults(records: readonly ShardRecord[], shards: ReadonlyArray<readonly [string, readonly string[]]>, units: readonly string[]): string[] {
-  const faults: string[] = [];
-  for (const [n] of shards) {
-    const count = records.filter((r) => r.shard === n).length;
-    if (count === 0) faults.push(`the shard "${n}" left no record`);
-    if (count > 1) faults.push(`the shard "${n}" left ${count} records`);
-  }
-  for (const r of records) {
-    const def = shards.find(([n]) => n === r.shard);
-    if (def === undefined) {
-      faults.push(`a record names the shard "${r.shard}", which is no shard of this run`);
-      continue;
-    }
-    const ran = r.units.map((u) => u.key);
-    if ([...ran].sort().join('\n') !== [...def[1]].sort().join('\n')) faults.push(`the shard "${r.shard}" recorded ${ran.join(', ') || 'no unit'}, not its units ${def[1].join(', ')}`);
-  }
-  const recorded = records.flatMap((r) => r.units.map((u) => [r.shard, u.key] as const));
-  for (const u of units) {
-    const by = recorded.filter(([, k]) => k === u).map(([s]) => `"${s}"`);
-    if (by.length === 0) faults.push(`the unit "${u}" was recorded by no shard, so nothing it would have printed was read`);
-    if (by.length > 1) faults.push(`the unit "${u}" was recorded ${by.length} times (shard ${by.join(', ')}), so its lines would be counted ${by.length} times`);
-  }
-  const strangers = [...new Set(recorded.map(([, k]) => k).filter((k) => !units.includes(k)))];
-  if (strangers.length > 0) faults.push(`the record(s) hold ${strangers.map((k) => `"${k}"`).join(', ')}, which are no unit of this run`);
-  return faults;
+  return parseShardRecordImpl(text, UNIT_MARK, unitMeasurement);
 }
 
 /**
