@@ -377,10 +377,10 @@ export function composeScene(
     const where = `scene.characters[${i}] "${c.id}"`;
     const placement = describePlacement(c, b.artBox, bounds);
     let clippedBounds: SceneCharacterReport['clipped_bounds'];
-    if (placed.clip === 'nonfinite') {
-      problems.push(placed.problem);
-    } else if (c.canvas_clip === true) {
-      if (placed.clip === 'unused') {
+    if (c.canvas_clip === true) {
+      if (placed.clip === 'nonfinite') {
+        problems.push(placed.problem);
+      } else if (placed.clip === 'unused') {
         fail('SCENE_CHARACTER_CLIP_UNUSED', where, `${placement}, entirely within the ${canvas.width}x${canvas.height} canvas; canvas_clip requires overflow past at least one edge`);
       } else if (placed.clip === 'empty') {
         fail('SCENE_CHARACTER_CLIP_EMPTY', where, `${placement}; canvas_clip requires positive intersection width and height on the ${canvas.width}x${canvas.height} canvas`);

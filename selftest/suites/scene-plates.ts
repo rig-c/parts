@@ -189,6 +189,14 @@ export function runScenePlateControls(
         ],
         null, [], undefined, null, directLayers,
       ));
+      const zeroDurErr = plainBuild === null || reachBuild === null ? null : refusals(() => composeScene(
+        directScene,
+        [
+          { ...plainBuild, motion: { ...plainBuild.motion, animations: { ...plainBuild.motion.animations, idle: { ...plainBuild.motion.animations.idle, duration: 0 } } } },
+          { ...reachBuild, motion: { ...reachBuild.motion, animations: { ...reachBuild.motion.animations, idle: { ...reachBuild.motion.animations.idle, duration: 0 } } } },
+        ],
+        null, [], undefined, null, directLayers,
+      ));
       const badRepeatErr = refusals(() => composeScene(
         { ...directScene, characters: [{ ...directScene.characters[0], idle_repeats: 1.5 }, directScene.characters[1]], animations: { idle: { duration: 1, tracks: [] } } },
         [plainBuild, reachBuild], null, [], undefined, null, directLayers,
@@ -203,11 +211,12 @@ export function runScenePlateControls(
         has(dupErr, 'SCENE_ID_UNIQUE') &&
           has(inheritedPlateErr, 'SCENE_FIELD_PRESENT', 'scene.plate') &&
           has(nanScaleErr, 'SCENE_RIG_SCALE_AGREES') &&
-          has(nanDurErr, 'SCENE_DURATION_AGREES') &&
+          has(nanDurErr, 'PHYSICS_CLIPS_MOTION') &&
+          has(zeroDurErr, 'SCENE_DURATION_AGREES') &&
           has(badRepeatErr, 'SCENE_REPEAT_COUNT') &&
           has(inheritedOpaqueErr, 'SCENE_PLATE_ALPHA'),
-        `dup=${codes(dupErr)} plate=${codes(inheritedPlateErr)} nanScale=${codes(nanScaleErr)} nanDur=${codes(nanDurErr)} repeat=${codes(badRepeatErr)} opaque=${codes(inheritedOpaqueErr)}`,
-        'direct composeScene callers cannot bypass duplicate ids, inherited plate/opaque_backdrop, NaN rigScale/duration, or non-integer idle_repeats');
+        `dup=${codes(dupErr)} plate=${codes(inheritedPlateErr)} nanScale=${codes(nanScaleErr)} nanDur=${codes(nanDurErr)} zeroDur=${codes(zeroDurErr)} repeat=${codes(badRepeatErr)} opaque=${codes(inheritedOpaqueErr)}`,
+        'direct composeScene callers cannot bypass duplicate ids, inherited plate/opaque_backdrop, NaN rigScale/duration, zero duration, or non-integer idle_repeats');
     }
     // END named plate controls (#1345).
 }
