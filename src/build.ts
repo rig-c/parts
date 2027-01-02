@@ -42,15 +42,15 @@
  * as a {@link RigcRunner}, exactly as `src/check.ts` takes it.
  */
 import { changedAssemblyFields, effectiveAssemblyRules, projectAssemblyConfig, readProjectedAssemblyConfig, type AssemblyLimb, refuseStaleAssembly, type AssemblyRules } from './assembly-reading.ts';
-import { editedPartFrontColourLines, readEditedParts } from './editedparts.ts';
+import { readEditedParts } from './editedparts.ts';
 import { SOURCE_COVER_FILE, sourceCoverReport } from './sourcecover.ts';
-import { ownershipLines, provenanceLines, STAGE_MAP_FILE } from './provenance.ts';
+import { STAGE_MAP_FILE } from './provenance.ts';
 import { readSetupFigureMask } from './setupfiguremask.ts';
-import { EDGE_RESIDUAL_FILE, edgeResidualLines } from './edgeresidual.ts';
+import { EDGE_RESIDUAL_FILE } from './edgeresidual.ts';
 import { SUPPORT_DOMAINS_FILE, writeSupportDomains } from './supportdomains.ts';
-import { type PaintingAllocationReading, EDGE_CONTRAST, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
+import { type PaintingAllocationReading, PAINTING_ALLOCATION_FILE, PAINTING_EDGE_COVERAGE_TRANSFER } from './paintingedges.ts';
 import { writeMaterialSources } from './cutmaterialio.ts';
-import { CUT_MATERIAL_SOURCES, materialLines } from './cutmaterial.ts';
+import { CUT_MATERIAL_SOURCES } from './cutmaterial.ts';
 import { applyTakenLayers } from './takelayers.ts';
 import { applyTakenRegions } from './takeregion.ts';
 import { bindOccluderPlates, occluderStageWarnings, readOccluderInputs } from './occluderstage.ts';
@@ -64,11 +64,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { makeOutDir } from './outputpaths.ts';
-import { assemble, type AssembleResult, capOwnershipLines, cutLines, edgeSplitLines, ERROR_LIMIT, type ExcludedCount, excludedLines, setExclusions, islandLines, setIslandSources, type IslandCount, hiddenLines, SINGLE_RUN_FACE_TAGS, singleRunHeadBox, softOcclusionLine, splitLines, type SplitCount, driftLine, limbLines, FIGURE_MASK_FILE, figureMaskLines, figuresLine, groundWarning, holeKindsLine, holeLines, measurePinholes, measureRecomposite, pinholeProblems, pinholesLine, type ProjectRule, recomposite, recompositeRecord, scenePhrase, sourceInRig, projectedStageFields, stageFields, uncoveredLine } from './assemble.ts';
-import { allocationClause, stageBClause, unboundedClause } from './automesh.ts';
-import { residualClause } from './autoenvelope.ts';
-import { type AutoMotionCase, motionClause } from './automotion.ts';
-import { finalVerdict, type MultiIntervalRow, readingText, type ReplayRow, roleReadings, rolesProblem, splitSchedule } from './autoreplay.ts';
+import { assemble, type AssembleResult, type ExcludedCount, setExclusions, setIslandSources, type IslandCount, singleRunHeadBox, type SplitCount, FIGURE_MASK_FILE, measurePinholes, measureRecomposite, pinholeProblems, type ProjectRule, recomposite, recompositeRecord, sourceInRig, projectedStageFields, stageFields } from './assemble.ts';
+import { type AutoMotionCase } from './automotion.ts';
+import { finalVerdict, type MultiIntervalRow, type ReplayRow, roleReadings, rolesProblem, splitSchedule } from './autoreplay.ts';
 import { inputFileRecord, type InputFileRecord, type CheckReport, type PackLine, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, type PackMode, parsePageSize, readCheckEnvironment, readWindBand, rigcRanClause, type RigcRunner } from './check.ts';
 import { type Cut, loadConfigAndAnimations, loadConfigWithBytes, loadEarlyConfig } from './config.ts';
 import { failLine, foldName, PartsError, type Problem, refuseIfAny } from './errors.ts';
@@ -76,26 +74,26 @@ import { editedConfigImages, editedRunImages, missingReceipts, readEditorReceipt
 import { untracedPartSources } from './partsource.ts';
 import { withAnimations } from './motion.ts';
 import { type PaletteError } from './palette.ts';
-import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, type PartRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, tagOf, writeParts } from './parts.ts';
+import { type AlternatePartsRecord, PAINTING_IN_RIG_FILE, FRONT_SUFFIX, type OccluderPlateRecord, partImageReference, depthImageReference, readParts, readPartsManifest, type RecompositeRecord, writeParts } from './parts.ts';
 import { encodePngBytes, readPng, writePng } from './raster/png.ts';
 import { verifyReplacementRecord } from './replaceparts.ts';
 import { type Mask, type Raster } from './raster/types.ts';
 import { pinholesRequired, readRequirements } from './requirements.ts';
 import { buildRig, DEFAULT_IDLE_KEYS, rebindRigMotion, rigJsonText, type RigOutput, type RigSpec, SETS_FILE } from './rig.ts';
-import { AUTHOR_NO_ROLE, isAuthorTag } from './tags.ts';
 import { BODY_TURN_ANIM } from './turn.ts';
 import { LAYOUT_FILE, layoutCompanion, refreshLimbLayout } from './limblayout.ts';
 import { type GateRun, gateThroughRigc, ctlRemedies, contourBodyTurnRemedies, type MotionGateRun, motionGates, withMotion, replaySearch, RIGC_MODEL_DOCUMENT, modelAt } from './build-gates.ts';
 import { checkStage } from './build-check.ts';
-import { strayClause, packLines, faceAxisLine, turnLine } from './build-lines.ts';
 import { leadInFrames, loopStage, type LeadInSeamReading, writeLoopSeamReceipt, runLoopStage } from './build-loop.ts';
 import { type AssembleWrapperReadings, measuredPartsRoute, readCaps, readRuns, readSource, sourceCoverSet, verifyUnderPlateMasks } from './build-sources.ts';
 import { frontOrdered, otherLimbsOf } from './build-subsets.ts';
 import { mergeAlternateInputs, remapAlternateDraw, selectAlternatePlan } from './build-alternate-plan.ts';
 import { placeAlternatePose, scaleAlternateTips } from './build-alternate-pose.ts';
 import { packedArtifactNames } from './build-artifact-names.ts';
-import { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
-import type { AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, RigStageInput } from './build-inputs.ts';
+import { packLines } from './build-lines.ts';
+import { assembleReportLines, authorPartLines } from './build-assemble-report.ts';
+import { rigOutputHintLines, rigReportLines } from './build-rig-lines.ts';
+import type { AssembleOutputs, AssembleStageInput, BuildInput, EmitFillMasksInput, Log, RigStageInput } from './build-inputs.ts';
 import { type BuildRequirements, buildRequirements, refuseUnnamedAssemblyRequirements } from './build-requirements.ts';
 
 export { type GateRun, REFERENCE_BUILD_ARGS, REFERENCE_BUILD_LABEL, gateThroughRigc, ctlRemedies, RIG_CONTOUR_BODY_TURN_WINDING, contourBodyTurnRemedies, type MotionGateRun, stimulusTexts, motionGates, withMotion, type ReplaySearchRun, replaySearch, RIGC_MODEL_DOCUMENT } from './build-gates.ts';
@@ -105,11 +103,9 @@ export { type LoopFormat, type LoopResult, LEAD_IN_ANIMATION, type LoopWindow, r
 export { type AssembleWrapperReadings, type BuildWrapperRole, readCaps, readRuns, readSource } from './build-sources.ts';
 export { frontOrdered } from './build-subsets.ts';
 export { driftShare, fringeLines, singleRunPadLine } from './build-assembly-lines.ts';
-export { type AlternateCliInput, type AssembleOutputs, type AssembleStageInput, type BuildInput, type EmitFillMasksInput, type RigStageInput, type CheckFlagInBuild, CHECK_FLAGS_IN_BUILD, suppliedCheckFlag } from './build-inputs.ts';
+export { type AlternateCliInput, type AssembleOutputs, type AssembleStageInput, type BuildInput, type EmitFillMasksInput, type Log, type RigStageInput, type CheckFlagInBuild, CHECK_FLAGS_IN_BUILD, suppliedCheckFlag } from './build-inputs.ts';
 export { type BuildRequirements, buildRequirements, refuseUnnamedAssemblyRequirements } from './build-requirements.ts';
-
-/** Where a stage's lines go. The commands hand it `console.log`; `build` hands it a prefixing wrapper. */
-export type Log = (line: string) => void;
+export { authorPartLines };
 
 // ---------------------------------------------------------------------------
 // assemble
@@ -117,16 +113,9 @@ export type Log = (line: string) => void;
 
 /** The error map's file name beside a recomposite: `recomposite_rig.png` -> `recomposite_error_rig.png`. */
 export const ERROR_MAP_FILE = 'recomposite_error_rig.png';
-const ASSEMBLE_YIELD_NOTHING = 'ASSEMBLE_YIELD_NOTHING';
 
-/**
- * One line per part whose layer the author made (issue #256), in draw order:
- * `  author-made: part "hand" (full:author:hand) — an author-made layer, …`.
- * No line when no part came from one, so a plan of See-through layers prints
- * what it printed before.
- */
-export function authorPartLines(parts: readonly PartRecord[]): string[] {
-  return parts.filter((p) => isAuthorTag(tagOf(p.from) ?? '')).map((p) => `  author-made: part "${p.name}" (${p.from}) — ${AUTHOR_NO_ROLE}`);
+function ownFlag<K extends keyof AssembleStageInput>(input: AssembleStageInput, key: K): AssembleStageInput[K] | undefined {
+  return Object.hasOwn(input, key) ? input[key] : undefined;
 }
 
 /**
@@ -326,14 +315,15 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     const altUnder = alt.cuts !== undefined ? readUnders(input.config, altCuts, { sourcePath: source, rigSize: result.parts.rig_size, cutsAt: `${alt.at}.cuts`, platesOut: altUnderPlates }) : altCuts.map(() => null);
     const altHeadBox = alt.head_box ?? (altRuns.single ? singleRunHeadBox(altSrc.width, altSrc.height, fields.resolution) : fields.headBox);
     // Issue #588: a subset set that names one limb side keeps, of a layer that holds more than one island, the one its joints fall on.
-    const originalIslands = alt.parts === undefined || input.setIslands === 'all' ? [] : setIslandSources(fields.limbs ?? {}, originalAltLimbs);
+    const originalIslands = alt.parts === undefined || ownFlag(input, 'setIslands') === 'all' ? [] : setIslandSources(fields.limbs ?? {}, originalAltLimbs);
     const altIslands = alternateLayerIslands(originalIslands, selectedLayers.groups);
     // Issue #609: the limbs of those layers the set does not carry — the other leg of a two-leg layer.
+    const setSplit = ownFlag(input, 'setSplit');
     const otherLimbs: Record<string, AssemblyLimb> =
-      input.setSplit === 'connectivity'
+      setSplit === 'connectivity'
         ? {}
         : Object.fromEntries(Object.entries(fields.limbs ?? {}).filter(([ln, l]) => !(ln in altLimbs) && l.segments.some((sg) => originalIslands.includes(sg.from))));
-    const pose = placeAlternatePose(alt, fields.bones, altLimbs, otherLimbs, altSkeleton, input.altPlacement);
+    const pose = placeAlternatePose(alt, fields.bones, altLimbs, otherLimbs, altSkeleton, ownFlag(input, 'altPlacement'));
     if ('problem' in pose) {
       altProblems.push(pose.problem);
       continue;
@@ -346,7 +336,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     }
     const { altTips } = tips;
     const altOthers = Object.keys(otherLimbs).length === 0 ? undefined : otherLimbsOf(otherLimbs, setPlaced, fields.bones ?? [], result.images, result.parts.rig_size, altSkeleton !== undefined ? 'skeleton' : alt.drawn !== undefined ? 'drawn' : 'none');
-    if (altOthers !== undefined && input.setSplit === 'whole-limb') altOthers.line = 'whole-limb';
+    if (altOthers !== undefined && setSplit === 'whole-limb') altOthers.line = 'whole-limb';
     // Issue #587: a subset set's limb part takes nothing a base part it does not replace covers at setup.
     const [exW, exH] = result.parts.rig_size;
     // Issue #664: a part the set draws on its front slot is drawn after its front slot's target, so only base parts
@@ -355,7 +345,7 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
     const altSegParts = Object.values(altLimbs).flatMap((l) => l.segments.map((sg) => sg.part));
     const replacedSet = new Set([...coveredSet, ...hidesSet]);
     const altExclude =
-      alt.parts === undefined || input.setExclusion === 'none'
+      alt.parts === undefined || ownFlag(input, 'setExclusion') === 'none'
         ? []
         : altFront.size === 0
           ? setExclusions(result.images, exW, exH, altSegParts, replacedSet)
@@ -386,9 +376,9 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
         allocationEvent: input.allocationEvent === undefined ? undefined : event => input.allocationEvent!(event, alt.name),
         source: altSrc,
         depth: cfg.depth, depthBase: configDir,
-        limbUnderCover: alt.parts !== undefined && input.setCover !== 'painting',
+        limbUnderCover: alt.parts !== undefined && ownFlag(input, 'setCover') !== 'painting',
         ...(altTips === undefined ? {} : { boneTips: altTips }),
-        capOwnership: input.setCapOwnership ?? 'target',
+        capOwnership: ownFlag(input, 'setCapOwnership') ?? 'target',
         full: altRuns.full,
         head: altRuns.head,
         visibility: altRuns.visibility,
@@ -597,12 +587,13 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   if (existsSync(allocationPath)) {
     try {
       const previous: unknown = JSON.parse(readFileSync(allocationPath, 'utf8'));
-      if (previous !== null && typeof previous === 'object' && 'spec' in previous &&
-          previous.spec === 'rig-parts-painting-allocation/1' && 'written_reports' in previous &&
-          Array.isArray(previous.written_reports)) {
-        previousAllocationFiles = previous.written_reports.filter((file): file is string =>
-          typeof file === 'string' && file.startsWith('painting_allocation.') &&
-          file.endsWith('.json') && basename(file) === file);
+      if (previous !== null && typeof previous === 'object' && !Array.isArray(previous) &&
+          Object.hasOwn(previous, 'spec') && (previous as { spec: unknown }).spec === 'rig-parts-painting-allocation/1' &&
+          Object.hasOwn(previous, 'written_reports') && Array.isArray((previous as { written_reports: unknown }).written_reports)) {
+        previousAllocationFiles = (previous as { written_reports: unknown[] }).written_reports.filter((file): file is string =>
+          typeof file === 'string' && file.isWellFormed() && !file.includes('\0') &&
+          !file.includes('/') && !file.includes('\\') &&
+          file.startsWith('painting_allocation.') && file.endsWith('.json') && basename(file) === file);
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
@@ -678,79 +669,10 @@ export function assembleStage(input: AssembleStageInput, outs: AssembleOutputs, 
   } else if (resolve(dirname(outs.partsJson)) !== resolve(dirname(outs.recomposite))) {
     rmSync(join(dirname(outs.partsJson), FIGURE_MASK_FILE), { force: true });
   }
-  const [W, H] = result.parts.rig_size;
-  log(`rig-parts assemble: ${result.images.length} part(s) on a ${W}x${H} rig (${result.parts.scale_rig_per_source} rig px per source px), seam rule ${result.seamRule}, projection rule ${result.projectRule}`);
-  // Issue #996: a ground declared or defaulted plain whose border ring is not one colour, under project: visible only.
-  const groundWarn = groundWarning(result.groundShare, fields.ground, result.projectRule);
-  if (groundWarn !== null) log(`  WARN  ${groundWarn.code}: ${groundWarn.object} — ${groundWarn.detail}`);
-  // Issue #953: what the painting's edges resolved, under the visible rule only.
-  if (result.paintingEdges !== undefined) {
-    const e = result.paintingEdges;
-    log(`painting edges: ${e.resolved} edge px resolved from the painting (${e.unseparated} against the two reference colours where the window's far sides overlap), ${e.changed} part px changed; left as they were: ${e.skipped.cover} under a part the two-layer model does not carry, ${e.skipped.contrast} where the painting draws no edge (contrast below ${EDGE_CONTRAST}), ${e.skipped.locked} kept, feathered, a patch or a turn's moving pair, ${e.skipped.noBehind} with no behind pixel in the window; ${e.skipped.pieces} part px not written so a part's art keeps its pieces`);
-    const a = e.allocation;
-    log(`painting owner: ${a.supplier}; ${a.fallbackHeld} clean-fallback part px held by piece preservation`);
-    log(`${PAINTING_EDGE_COVERAGE_TRANSFER}: ${a.coverageTransfers.reduce((n, row) => n + row.pixels.count, 0)} native rig px; membership in ${PAINTING_ALLOCATION_FILE}`);
-    for (const [reason, px] of Object.entries(a.refused)) log(`  painting owner refused: ${reason}, ${px} edge px`);
-    for (const fault of a.lineage) log(`  painting receiver refused: "${fault.receiver}", ${fault.reason}; one declared raw-plan ancestor is required`);
-    // Issue #996: under a declared busy ground, what the two ground rules left.
-    if (fields.ground === 'busy') log(`  busy ground (assemble.ground): ${e.skipped.mix} behind-side px left that are not a mix of the two reference colours, ${e.skipped.support} part px not raised outside the part's own support`);
-  }
-  if (result.edgeResiduals !== undefined) for (const line of edgeResidualLines(result.edgeResiduals)) log(line);
-  // Issue #359: one run, said, so a reader of the lines knows no head run was placed.
-  if (runs.single) log(`  one run: ${input.full} holds the face (${SINGLE_RUN_FACE_TAGS.join(', ')}), so no head run is read; every part comes from the full run`);
-  // Issue #366: a file that is not the resolution square was padded to it; said, with where parts.json records it. None for a square file.
-  const pad = result.parts.single_run_pad;
-  if (pad !== undefined) log(singleRunPadLine(input.full, pad));
-  for (const p of result.parts.parts) {
-    const underfillSuffix = p.from === 'head:face' && (result.headFaceUnderfillPx ?? 0) > 0 ? ` underfill=${result.headFaceUnderfillPx}px(full:face)` : '';
-    log(
-      `  ${p.name.padEnd(11)} ${p.from.padEnd(16)} ${`${p.w}x${p.h}`.padEnd(9)} @${String(p.x).padStart(4)},${String(p.y).padStart(4)} ` +
-        `op=${String(p.opaque_px).padStart(6)} vis=${String(p.visible_px).padStart(6)} src=${String(p.source_px_taken).padStart(6)}/${String(p.projected_core_px).padStart(6)} ` +
-        `unproj=${String(p.visible_not_projected_px).padStart(5)} drift=${String(p.refused_drift_px).padStart(5)} ${driftShare(p.refused_drift_px, p.projected_core_px)} merged=${p.merged_px} seam=${p.seam_override_px}${underfillSuffix}`,
-    );
-  }
-  for (const line of provenanceLines(result.parts.parts)) log(line);
-  for (const line of editedPartFrontColourLines(result.editedPartFrontColours ?? [], ERROR_LIMIT)) log(line);
-  for (const line of ownershipLines(result.parts.cut_ownership ?? [])) log(line);
-  for (const alt of altBuilt) for (const line of [...provenanceLines(alt.record.records), ...ownershipLines(alt.record.cut_ownership ?? [])]) log(`  set "${alt.record.name}" ${line.trimStart()}`);
-  // Issue #256: one line per part from an author-made layer, so it never reads as See-through's. None without one.
-  for (const l of authorPartLines(result.parts.parts)) log(l);
-  for (const l of edgeSplitLines(result.edgeSplits)) log(l);
-  // One line per plan part an assemble.cuts entry cut, before the fringe lines: the cut is made first. None without cuts.
-  for (const l of cutLines(result.cuts)) log(l);
-  if (materialAsked) for (const line of materialLines({ status: 'SKIP', rows: result.cutMaterial, reason: 'assemble source readings only; check --requirements judges declared joint material' })) log(`  ${line}`);
-  // Issue #349: one line per part a limb took, and one per joint with its cap's pixels. None without limbs.
-  for (const l of limbLines(result.limbs)) log(l);
-  for (const l of fringeLines(result.parts.parts)) log(l);
-  // Issue #359: one line per hidden-art layer and what read it. None without one.
-  for (const l of hiddenLines(result.hidden)) log(l);
-  const total = (k: 'opaque_px' | 'visible_px' | 'occluded_px' | 'source_px_taken' | 'visible_not_projected_px'): number => result.parts.parts.reduce((a, p) => a + (p[k] ?? 0), 0);
-  const [op, vis, occ, taken, unproj] = (['opaque_px', 'visible_px', 'occluded_px', 'source_px_taken', 'visible_not_projected_px'] as const).map(total);
-  const pct = (n: number): string => `${((100 * n) / op).toFixed(1)}%`;
-  log(
-    `  pixels: opaque ${op} = visible ${vis} + occluded ${occ} (${pct(occ)}); taken from the painting ${taken} (${pct(taken)}); ` +
-      `visible but not projected ${unproj} (${pct(unproj)})`,
-  );
-  const ghosts = Object.values(result.parts.ghost_px).reduce((a, b) => a + b, 0);
-  log(`  ghost px removed: ${ghosts} over ${Object.keys(result.parts.ghost_px).length} layer(s)`);
-  const scene = result.parts.scene === undefined ? null : scenePhrase(result.parts.scene, W * H);
-  log(figuresLine(result.figures, scene));
-  for (const l of holeLines(result.figures, scene)) log(l);
-  if (result.figures.uncoveredErrorPx > 0) log(holeKindsLine(result.holeKinds, scene));
-  for (const u of result.uncovered) log(uncoveredLine(u, scene));
-  if (result.figureMask !== undefined) for (const l of figureMaskLines(result.figureMask, scene)) log(l);
-  log(pinholesLine(pinholes, altBuilt.map((b) => b.record.name)));
-  for (const d of result.drift) log(driftLine(d));
-  for (const part of scopedYield) {
-    if (!yieldedParts.has(part)) log(`${ASSEMBLE_YIELD_NOTHING}: part ${JSON.stringify(part)} — no eligible projection refusal to yield in the base or alternate sets`);
-  }
-  for (const d of result.softOcclusion ?? []) log(softOcclusionLine(d));
-  for (const line of result.cropClipped ?? []) log(line);
-  // Issue #588: per subset set, one line per limb part cut from a layer of more than one island, then (issue #587) one
-  // per limb part and base part over it that took a pixel. None otherwise.
-  // Issue #609: then one per limb part cut from a layer of one island that also holds a limb the set does not carry.
-  for (const b of altBuilt) for (const l of [...islandLines(b.record.name, b.islands), ...splitLines(b.record.name, b.splits), ...capOwnershipLines(b.record.name, b.capSplits), ...excludedLines(b.record.name, b.excluded)]) log(l);
-  log(`wrote ${outs.partsJson}, ${result.images.length} PNG(s) in ${outs.partsDir}, ${outs.recomposite}, ${outs.errorMap} (uncovered error px red, covered error px blue, the painting grey)${figurePath === null ? '' : `, ${figurePath} (the figure, white, the recomposite was read inside)`}`);
+  for (const line of assembleReportLines({
+    result, input, outs, ground: fields.ground, singleRun: runs.single,
+    materialAsked, pinholes, altBuilt, scopedYield, yieldedParts, figurePath,
+  })) log(line);
   return result;
 }
 
@@ -874,97 +796,12 @@ export function rigStage(input: RigStageInput, rigc: RigcRunner, scratch: string
     });
   }
   const red = gate.filter((g) => g.status !== 0);
-  log(`rig-parts rig: ${cfg.key}, rig ${parts.rig_size[0]}x${parts.rig_size[1]}, ${parts.parts.length} part(s)`);
-  let vertices = 0;
-  for (const m of rig.meshReport) {
-    vertices += m.vertices;
-    const head = `  mesh ${m.part.padEnd(12)} v=${String(m.vertices).padStart(4)} t=${String(m.triangles).padStart(4)} hull=${String(m.hull).padStart(3)} `;
-    const infl = `bones=${m.bones.length} infl max ${m.max_influences} mean ${m.mean_influences.toFixed(2)} cover ${m.art_coverage.toFixed(5)}`;
-    if ('mode' in m && m.mode === 'auto') {
-      const s = m.source.counts;
-      const r = m.result.counts;
-      const t = m.termination;
-      const tried = t.reason === 'no-further-valid-reduction' || t.reason === 'budget-exhausted' || t.reason === 'replayed-to-accepted-step' ? ` after ${t.candidatesTried} candidate(s)` : '';
-      const worst = m.worst_residual === null ? 'none declared' : `${m.worst_residual.code}${m.worst_residual.region === null ? '' : `[${m.worst_residual.region}]`} ${m.worst_residual.value} ${m.worst_residual.bound?.op} ${m.worst_residual.bound?.value}`;
-      const from = s === null ? 'unread' : `${s.boundaryVertices}+${s.interiorVertices}`;
-      const run = motion.find((x) => x.part === m.part);
-      const moved = run === undefined ? 'motion not compared (the gate is red)' : run.report !== null ? motionClause(run.report) : `motion not compared (${run.notCompared ?? 'refused'})`;
-      const rp = replays.get(m.part);
-      const replayed =
-        rp === undefined || run?.report === null || run === undefined
-          ? ''
-          : `; replayed to accepted step ${rp.chosen_step} of ${rp.accepted_steps} after ${rp.replays} replay(s); selection ${readingText(rp.selection, roleReadings(run.report).bound)}; held out ${readingText(rp.held_out, roleReadings(run.report).bound)}`;
-      log(`${head}auto ${from} -> ${r.boundaryVertices}+${r.interiorVertices} (hull+interior) bindings ${r.bindings} ${infl} ${t.reason}${tried}; worst ${worst}${unboundedClause(m.residuals, m.settings.targets.artFit)}${allocationClause(m.residuals)}${stageBClause(m.settings, m.result)}${residualClause(m.skinning_residual)}${strayClause(m.stray_cleared)}; ${moved}${replayed}`);
-    } else if ('mode' in m && m.mode === 'explicit') {
-      log(`${head}explicit ${infl} image sha256 ${m.image_sha256} region sha256 ${m.region_sha256}`);
-    } else if ('mode' in m && m.mode === 'influence') {
-      // issue #378: rig-c's segments lattice and pull, the figures its own build prints for the generator (AUTHORING §3.4.7).
-      const i = m.influence;
-      const l = m.lattice;
-      log(`${head}influence cell=${i.cell} radius=${i.radius} ${i.shape} ${i.across ? 'across entries' : 'within the nearest entry'} max ${i.max} ${infl}`);
-      log(`        reach      farthest vertex ${m.reach.farthest}px from its nearest link "${m.reach.nearest}" at (${m.reach.at.join(', ')}), radius ${i.radius}px: ${m.reach.capped} of ${m.vertices} vertices had more links in reach than max (widest ${m.reach.widest})`);
-      log(`        lattice    cell ${i.cell}px, ${l.cols}x${l.rows} cells, ${l.artCells} with art, ${l.keptCells} kept${l.islands > 1 ? ` (${l.islands} island(s) joined into one outline)` : ''}`);
-    } else if ('mode' in m) {
-      const c = m.contour;
-      const stray = c.strayIslands === 0 ? '' : ` left out ${c.strayIslands} island(s), ${c.strayPixels} px`;
-      const regions = m.regions.map((rg) => ` region ${rg.name}->${rg.bone} reaches ${rg.reached} (${rg.whole} whole)`).join('');
-      log(`${head}contour tol=${m.params.tolerance} margin=${m.params.margin} spacing=${m.params.spacing}${m.params.maxEdge === undefined ? '' : ` maxEdge=${m.params.maxEdge} (outline +${c.outlineCut ?? 0})`} ${infl} overshoot ${c.overshoot} min angle ${c.smallestAngle.value}${stray}${regions}`);
-    } else {
-      // issue #303: only beside a declared stray, so a lattice line without one reads as it always did.
-      const stray = m.stray_cleared === undefined ? '' : ` stray ${m.stray} left out ${m.stray_cleared.islands} island(s), ${m.stray_cleared.pixels} of ${m.stray_cleared.art_pixels} art px`;
-      log(`${head}grid=${m.grid} ${infl} loop passes ${rig.loopPasses[m.part]}${stray}`);
-    }
-    for (const band of m.coupled_turn_bands ?? []) {
-      const target = `${band.slot ?? m.part}/${band.attachment ?? m.part}`;
-      log(`  RIG_TURN_COUPLED_BAND: "${target}" region "${band.region}" ${band.outcome}, ${band.vertices_adjusted} adjusted vertices, largest share change ${band.largest_share_change}`);
-      for (const tuple of band.triggering_tuples) log(`    mesh triggering tuple: ${tuple.map(({ slider, value }) => `${slider}=${value}`).join(', ')}`);
-    }
-  }
-  const regions = rig.rig.slots.length - rig.meshReport.length;
-  const tracks = rig.motion.animations.idle.tracks;
-  const keys = tracks.reduce((n, t) => n + t.keys.length, 0);
-  log(
-    `  bones ${rig.rig.bones.length} (${rig.controls.length} control) slots ${rig.rig.slots.length} meshes ${rig.meshReport.length} regions ${regions} vertices ${vertices}; idle ${rig.motion.animations.idle.duration} s, ${tracks.length} track(s), ${keys} key(s)`,
-  );
   const importedClipNames = from === null ? [] : Object.keys(from.table);
-  if (from !== null) log(`  animations beside the idle, from ${from.file} as written: ${importedClipNames.join(', ') || 'none'}`);
-  log(faceAxisLine(rig.faceAxis));
-  if (rig.turn !== null) log(turnLine(rig.turn));
-  for (const w of rig.turnWarnings ?? []) log(`  WARN  ${w.code}: ${w.object} — ${w.detail}`);
-  log(
-    rig.idleKeys === 'ctl'
-      ? `  idle keys ctl: ${rig.meshKeyed.length} mesh-driving bone(s) keyed by the idle, each keyed through a same-origin <bone>_ctl parent`
-      : `  idle keys direct: ${rig.meshKeyed.length} mesh-driving bone(s) keyed in place, ${rig.rig.invariants === undefined ? 'so no invariants.idleDrivesMeshes is declared (it would switch nothing off)' : 'invariants.idleDrivesMeshes declared'}`,
-  );
-  for (const g of firstGate) {
-    log(`  rigc ${g.label}: exit ${g.status}`);
-    for (const l of g.lines) log(`    ${l.trim()}`);
-  }
-  for (const r of firstMotion) {
-    if (r.candidate !== undefined) {
-      log(`  rigc ${r.candidate.label}, candidate "${r.part}" with its declared stimulus: exit ${r.candidate.status}`);
-      for (const l of r.candidate.lines) log(`    ${l.trim()}`);
-    }
-    if (r.reference === null) continue;
-    log(`  rigc ${r.reference.label}, reference "${r.part}" (its unreduced source mesh): exit ${r.reference.status}`);
-    for (const l of r.reference.lines) log(`    ${l.trim()}`);
-  }
-  for (const s of searches) for (const l of s.lines) log(`  ${l}`);
-  if (finalGate !== null) {
-    for (const g of finalGate) {
-      log(`  rigc ${g.label}, the rig with its replayed step(s): exit ${g.status}`);
-      for (const l of g.lines) log(`    ${l.trim()}`);
-    }
-    for (const r of finalMotion) {
-      if (r.candidate !== undefined) {
-        log(`  rigc ${r.candidate.label}, candidate "${r.part}" with its declared stimulus and replayed step(s): exit ${r.candidate.status}`);
-        for (const l of r.candidate.lines) log(`    ${l.trim()}`);
-      }
-      if (r.reference === null) continue;
-      log(`  rigc ${r.reference.label}, reference "${r.part}" against the rig with its replayed step(s): exit ${r.reference.status}`);
-      for (const l of r.reference.lines) log(`    ${l.trim()}`);
-    }
-  }
+  for (const line of rigReportLines({
+    cfgKey: cfg.key, rigSize: parts.rig_size, partCount: parts.parts.length, rig,
+    fromFile: from === null ? null : from.file, importedClipNames, motion, replays,
+    firstGate, firstMotion, searches, finalGate, finalMotion,
+  })) log(line);
   if (red.length > 0) {
     const problems: Problem[] = red.map((g) => ({
       code: 'RIG_RIGC_GREEN',
@@ -987,13 +824,7 @@ export function rigStage(input: RigStageInput, rigc: RigcRunner, scratch: string
   for (const [file, img] of rig.images) writePng(join(input.out, 'images', file), img);
   for (const [file, text] of texts) writeFileSync(join(input.out, file), text);
   if (layout !== undefined) writeFileSync(join(input.out, LAYOUT_FILE), rigJsonText(layout));
-  if (importedClipNames.length > 0 || Object.keys(rig.motion.animations).some(name => name !== 'idle')) {
-    log('  Side clips have not been measured for texture stretch. Run rig-parts check --clip-stretch <scene.json> to measure them.');
-  }
-  if (rig.rig.constraints?.some(constraint => constraint.type === 'slider') === true) {
-    log('  Slider dial ranges have not been measured for texture stretch. Run rig-parts check on this rig or rig-parts check --clip-stretch <scene.json>.');
-  }
-  log(`rig-parts rig: wrote ${join(input.out, 'rig.json')}, motion.json, mesh_report.json and ${rig.images.length} image(s) under ${join(input.out, 'images')}`);
+  for (const line of rigOutputHintLines(rig, input.out, importedClipNames)) log(line);
   return rig;
 }
 
@@ -1045,8 +876,10 @@ function resetBuildOutput(out: string): void {
 function declaresEditedParts(path: string): boolean {
   try {
     const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    return raw !== null && typeof raw === 'object' && 'assemble' in raw &&
-      raw.assemble !== null && typeof raw.assemble === 'object' && 'edited_parts' in raw.assemble;
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, 'assemble') &&
+      (raw as { assemble: unknown }).assemble !== null && typeof (raw as { assemble: unknown }).assemble === 'object' &&
+      !Array.isArray((raw as { assemble: unknown }).assemble) &&
+      Object.hasOwn((raw as { assemble: object }).assemble, 'edited_parts');
   } catch { return false; }
 }
 
@@ -1070,7 +903,8 @@ export const RIGC_RUN_STAMP = 'run.json';
 /** The skeleton, atlas and packed pages, each refused by name when absent or shared. */
 export function artifactPaths(buildDir: string, pack: readonly PackLine[]): string[] {
   const files = new Map<string, string>();
-  if (statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()) {
+  if (typeof buildDir === 'string' && buildDir.length > 0 && !buildDir.includes('\0') &&
+      statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const name of readdirSync(buildDir)) {
       const path = join(buildDir, name);
       const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
@@ -1099,6 +933,9 @@ export function build(input: BuildInput, run: BuildRunners, log: Log): BuildResu
     return { stoppedAt: stage, check, artifact: [] };
   };
   const out = input.out;
+  if (typeof out !== 'string' || out.length === 0 || out.includes('\0')) {
+    return refused('assemble', new PartsError([{ code: 'BUILD_ARTIFACT_PRESENT', object: 'build --out', detail: 'is empty or contains a NUL byte; a valid output directory path is required' }]));
+  }
   const deferReset = declaresEditedParts(input.config);
   if (!deferReset) resetBuildOutput(out);
   // The idle-keys value is named only when it is not the default, so a build without the flag, or with the default, prints the line it printed before issue #95.
@@ -1123,7 +960,8 @@ export function build(input: BuildInput, run: BuildRunners, log: Log): BuildResu
     const loaded = loadConfigWithBytes(input.config);
     assemblyRules = effectiveAssemblyRules(loaded.config.assemble, input);
     const { seam, project } = assemblyRules;
-    log(`rig-parts build: ${input.config} -> ${out}, seam rule ${seam}, projection rule ${project}, page edges ${input.pageEdges}, pack shape ${input.packShape ?? DEFAULT_PACK_SHAPE}${idleKeys === DEFAULT_IDLE_KEYS ? '' : `, idle keys ${idleKeys}`}${input.loop ? `, with the idle loop${input.leadIn === undefined ? '' : ` after a lead-in of ${input.leadIn} period(s)`}` : ''}`);
+    const leadIn = Object.hasOwn(input, 'leadIn') ? input.leadIn : undefined;
+    log(`rig-parts build: ${input.config} -> ${out}, seam rule ${seam}, projection rule ${project}, page edges ${input.pageEdges}, pack shape ${input.packShape ?? DEFAULT_PACK_SHAPE}${idleKeys === DEFAULT_IDLE_KEYS ? '' : `, idle keys ${idleKeys}`}${input.loop ? `, with the idle loop${leadIn === undefined ? '' : ` after a lead-in of ${leadIn} period(s)`}` : ''}`);
     configRecord = inputFileRecord(loaded.bytes, input.config);
     req = buildRequirements(input.requirements, loaded.config.requirements, input.config);
     // The same for the requirements file's own shape; its names resolve against the rig, in the check, before it builds.

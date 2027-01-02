@@ -15,7 +15,7 @@ import { type Mask } from './raster/types.ts';
 import { summaryText } from './requirements.ts';
 import { packLines, judgementLine, foldsLines, levelLines, limbCheckLines, sweepCheckLines, motionSeamLines, clothLines, requirementText, checkWrote } from './build-lines.ts';
 import { loopCheckLine } from './build-loop.ts';
-import { type Log } from './build.ts';
+import { type Log } from './build-inputs.ts';
 
 export interface CheckStageInput {
   assemblyRules?: AssemblyRules;

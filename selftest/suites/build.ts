@@ -22,7 +22,7 @@ import {
 import { scaleAlternateSkeleton } from '../../src/build-alternate-pose.ts';
 import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
 import type { AutoMotionCase } from '../../src/automotion.ts';
-import { artifactPaths, assembleStage, readUnders, type AlternateCliInput, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP, withMotion, type MotionGateRun } from '../../src/build.ts';
+import { artifactPaths, assembleStage, build, readUnders, type AlternateCliInput, BUILD_OWNS, checkStage, RIGC_MODEL_DOCUMENT, RIGC_RUN_STAMP, withMotion, type MotionGateRun } from '../../src/build.ts';
 import type { AutoMeshReport } from '../../src/rig.ts';
 import { assemble, sourceInRig } from '../../src/assemble.ts';
 import {
@@ -890,6 +890,17 @@ export function runBuildSuite({
       dir, shortsConfig, shortsPainting, shortsLayer, writeFittedShorts, runBuildCli, buildArgs,
       readJsonFile, baseNames, digest, say, refusals,
     });
+    const emptyArtErr = refusals(() => artifactPaths('', []));
+    const nulArtErr = refusals(() => artifactPaths('bad\0dir', []));
+    const noRun = { rig: () => ({ status: 1, out: '' }), check: () => ({ status: 1, out: '' }), checkBin: 'rigc', scratch: join(dir, 'unused-scratch') };
+    const emptyOutRes = build({ source: '', full: '', head: null, config: '', out: '', pageEdges: 'free', loop: false }, noRun, () => {});
+    const nulOutRes = build({ source: '', full: '', head: null, config: '', out: 'bad\0out', pageEdges: 'free', loop: false }, noRun, () => {});
+    say('BU1907_EMPTY_OR_NUL_BUILD_PATHS_REFUSED_CLEANLY',
+      (emptyArtErr?.problems.some(p => p.code === 'BUILD_ARTIFACT_PRESENT') ?? false) &&
+        (nulArtErr?.problems.some(p => p.code === 'BUILD_ARTIFACT_PRESENT') ?? false) &&
+        emptyOutRes.stoppedAt === 'assemble' && nulOutRes.stoppedAt === 'assemble',
+      `artifact empty=${emptyArtErr?.problems.map(p => p.code).join(',')} nul=${nulArtErr?.problems.map(p => p.code).join(',')}; build empty=${emptyOutRes.stoppedAt} nul=${nulOutRes.stoppedAt}`,
+      'empty or NUL buildDir/out paths must be refused as PartsError rather than reaching fs syscalls');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

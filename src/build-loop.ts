@@ -8,7 +8,7 @@ import { encodeGif } from './gif.ts';
 import { type PaletteError } from './palette.ts';
 import { type Raster } from './raster/types.ts';
 import { rigJsonText } from './rig.ts';
-import { type Log } from './build.ts';
+import { type Log } from './build-inputs.ts';
 
 function sameRgba(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
   if (a.length !== b.length) return false;

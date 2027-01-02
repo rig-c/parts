@@ -110,31 +110,30 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type Viewport } from '@rig-c/core/render-shared';
-import { NotAPngError } from '@rig-c/core/png';
 import { checkStage, gateThroughRigc, type Log } from './build.ts';
 import { barsSummary, type CheckReport, COMPOSE_PREVIEW_LOOP_SEAM_DETAIL, DEFAULT_PACK_SHAPE, DEFAULT_PAGE_EDGES, IDLE_FPS, LOOP_SEAM_BAR_UNMET, type LoopSeamRequest, MOTION_SEAM_LINE, type PackMode, parsePageSize, type RigcRunner } from './check.ts';
 import { COMPOSE_SEAMS_CORE, COMPOSE_SEAMS_DIR, COMPOSE_SEAMS_OFF, type ComposeSeamRequest, writeComposeSeams } from './compose-seams.ts';
 import { CONSTRAINT_BONE_FIELDS, ROOT_BONE } from './config.ts';
 import { failLine, PartsError, type Problem, refuseIfAny } from './errors.ts';
-import { physicsOnlyClips } from './physics-clips.ts';
 import { missingReceipts, readEditorReceipts } from './editreceipt.ts';
 import { type MotionSpec } from './motion.ts';
 import { decodePngBytes } from './raster/png.ts';
-import { RasterError } from './raster/types.ts';
 import { clearComposeRun, COMPOSE_RUN_FILE, COMPOSE_RUN_SPEC, type ComposeRun } from './runstamp.ts';
 import { readRequirements, type RequirementsFile } from './requirements.ts';
 import { OFFSET_PLACES, rigJsonText, type RigSpec } from './rig.ts';
 import { FORCE_PHYSICS_TRACK_PROPERTIES, UNSCALED_PHYSICS_TRACK_PROPERTIES, isSceneBoneProperty, mergeSceneAnimations, repeatSceneAnimations, resolveSceneCamera, sceneBoneContext, sceneClipLoopProblems, sceneDrivenTakes, sceneRepeatCurveProblems, sceneRepeatSourceLoopProblems, type ResolvedSceneCamera, type SceneAnimations, type SceneChannelAudit, type SceneDrivenTake, type ScenePlacementPivot } from './sceneclips.ts';
 import type { SceneRepeatSeam } from './scenerepeat.ts';
 import { SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, type Provenance, prefixed, imageName, plateImageName, type SceneFile, acceptProblems, loadScene, PLACEMENT_BONE, isRecord, show, type SceneSource, readSceneSource, parseScene } from './scene-input.ts';
-import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, type SceneAnimation, animationsOf } from './scene-character.ts';
+import { type ForwardedCharacterExceptions, type CharacterBuild, readCharacterBuild, animationsOf } from './scene-character.ts';
 import { rootShift, scaleProblems, scaledConstraint, scaledStop, sceneStage, describePlacement, calculatePlacement, scaledTrack, scaledBy, sliderInputIsLength } from './scene-transform.ts';
 import { type SceneCameraReport, cameraViewport } from './scene-camera.ts';
-import { WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, type WithIdleDurationData, compareRepeatDurations, searchIdleRepeats, idleRepeatAdvice } from './scene-idle.ts';
 import { type CameraEvidence, CAMERA_MODEL, cameraProblem, packedFileHash, measureSceneCamera } from './scene-camera-audit.ts';
 import { checkRequirementPrefixes, findUnprefixedNames } from './scene-names.ts';
 import { composeSceneMotion } from './scene-compose-motion.ts';
 import { composeSceneRig } from './scene-compose-rig.ts';
+import { validateScenePlates } from './scene-plates.ts';
+import { resolveSceneClock } from './scene-clock.ts';
+import { resolveSceneOrder } from './scene-order.ts';
 
 export { SCENE_SPEC, SCENE_REPORT_SPEC, SCENE_CAMERA_REPORT_SPEC, SCENE_REPORT_FILE, COMPOSE_REFUSAL_SPEC, COMPOSE_REFUSAL_FILE, PREFIX_SEP, IMAGE_SEP, PLATE, PLATE_IMAGE, PROVENANCES, type Provenance, prefixed, imageName, type SceneCharacter, type ScenePlate, type NamedScenePlate, plateImageName, type SceneFile, idProblem, acceptProblems, loadScene } from './scene-input.ts';
 export { type ForwardedCharacterExceptions, type CharacterBuild, checkBarsFailed, readCharacterBuild } from './scene-character.ts';
@@ -249,26 +248,42 @@ function compositionFields(scene: SceneFile): Problem[] {
       invalid(`scene.order[${i}]`, 'requires an explicit character id or prefixed slot name');
     }
   }
+  if (!Object.hasOwn(scene, 'plate')) {
+    problems.push({ code: 'SCENE_FIELD_PRESENT', object: 'scene.plate', detail: 'is absent or inherited; a plate object or null is required' });
+  }
   if (!Object.hasOwn(scene, 'characters') || !Array.isArray(scene.characters) || scene.characters.length === 0) {
     invalid('scene.characters', 'requires its own nonempty list of characters');
-  } else for (let i = 0; i < scene.characters.length; i++) {
-    const c = scene.characters[i];
-    const where = `scene.characters[${i}]`;
-    if (!Object.hasOwn(scene.characters, i) || !isRecord(c)) {
-      invalid(where, 'requires an explicit character');
-      continue;
-    }
-    const { offset } = c;
-    if (!Object.hasOwn(c, 'offset') || !Array.isArray(offset) || offset.length !== 2 ||
-      !Object.hasOwn(offset, 0) || !Object.hasOwn(offset, 1) || typeof offset[0] !== 'number' || typeof offset[1] !== 'number') {
-      invalid(`${where}.offset`, 'requires an explicit [x, y] of two finite numbers in canvas pixels');
-    }
-    if (!Object.hasOwn(c, 'scale') || typeof c.scale !== 'number') {
-      invalid(`${where}.scale`, 'requires its own positive finite number');
+  } else {
+    const seenIds = new Map<string, number>();
+    for (let i = 0; i < scene.characters.length; i++) {
+      const c = scene.characters[i];
+      const where = `scene.characters[${i}]`;
+      if (!Object.hasOwn(scene.characters, i) || !isRecord(c)) {
+        invalid(where, 'requires an explicit character');
+        continue;
+      }
+      if (!Object.hasOwn(c, 'id') || typeof c.id !== 'string' || c.id === '') {
+        invalid(`${where}.id`, 'requires its own non-empty character id string');
+      } else {
+        const first = seenIds.get(c.id);
+        if (first !== undefined) {
+          problems.push({ code: 'SCENE_ID_UNIQUE', object: `${where}.id`, detail: `is "${c.id}", the id of scene.characters[${first}] too; an id is the prefix that keeps a name to one character, so each must be unique` });
+        } else {
+          seenIds.set(c.id, i);
+        }
+      }
+      const { offset } = c;
+      if (!Object.hasOwn(c, 'offset') || !Array.isArray(offset) || offset.length !== 2 ||
+        !Object.hasOwn(offset, 0) || !Object.hasOwn(offset, 1) || typeof offset[0] !== 'number' || typeof offset[1] !== 'number') {
+        invalid(`${where}.offset`, 'requires an explicit [x, y] of two finite numbers in canvas pixels');
+      }
+      if (!Object.hasOwn(c, 'scale') || typeof c.scale !== 'number') {
+        invalid(`${where}.scale`, 'requires its own positive finite number');
+      }
     }
   }
-  if (scene.plates !== undefined) {
-    if (!Object.hasOwn(scene, 'plates') || !Array.isArray(scene.plates)) {
+  if (Object.hasOwn(scene, 'plates') && scene.plates !== undefined) {
+    if (!Array.isArray(scene.plates)) {
       invalid('scene.plates', 'requires its own list of named plates');
     } else for (let i = 0; i < scene.plates.length; i++) {
       if (!Object.hasOwn(scene.plates, i) || !isRecord(scene.plates[i])) {
@@ -334,162 +349,22 @@ export function composeScene(
   });
 
   // ---- the plate ----------------------------------------------------------
-  if (scene.plate !== null && plate !== null && (plate.width !== canvas.width || plate.height !== canvas.height)) {
-    fail('SCENE_PLATE_SIZE', `scene.plate.image (${scene.plate.image})`, `is ${plate.width}x${plate.height}; the canvas's size, ${canvas.width}x${canvas.height}, is required — the plate is drawn at canvas (0, 0) and is never scaled`);
-  }
-
-  const layers = scene.plates ?? [];
-  const layerNames = new Set(layers.map(p => p.name));
-  if (scene.camera !== undefined && !(scene.camera.backdrop === PLATE ? scene.plate !== null : layerNames.has(scene.camera.backdrop))) {
-    fail('SCENE_CAMERA_BACKDROP', 'scene.camera.backdrop', `selects ${show(scene.camera.backdrop)}; the legacy plate or a declared named plate is required`);
-  }
+  const hasLegacyPlate = Object.hasOwn(scene, 'plate') && scene.plate !== null;
+  const layers = Object.hasOwn(scene, 'plates') && scene.plates !== undefined ? scene.plates : [];
+  const layerNames = new Set(layers.flatMap((p) => Object.hasOwn(p, 'name') && typeof p.name === 'string' ? [p.name] : []));
   const reserved = new Set([ROOT_BONE, PLATE, 'idle', ...ids, ...generatedBones, ...ready.flatMap(b => [
     ...b.rig.bones.map(x => prefixed(b.id, x.name)),
     ...b.rig.slots.map(x => prefixed(b.id, x.name)),
     ...Object.keys(b.motion.animations).map(n => prefixed(b.id, n)),
   ])]);
-  const refusedLayerNames = new Set<string>();
-  layers.forEach((p, i) => {
-    const where = `scene.plates[${i}] (${show(p.name)})`;
-    if (reserved.has(p.name)) {
-      refusedLayerNames.add(p.name);
-      fail('SCENE_PLATE_NAME_FREE', `${where}.name`, `is ${show(p.name)}, reserved by the shared root, legacy plate, character id, bone, slot or animation; a distinct name is required`);
-    }
-    if (layers.findIndex(q => q.name === p.name) !== i) {
-      refusedLayerNames.add(p.name);
-      fail('SCENE_PLATE_NAME_UNIQUE', `${where}.name`, `is ${show(p.name)}, already declared; every plate has one name`);
-    }
-    const { at } = p;
-    if (!(Object.hasOwn(p, 'at') && Array.isArray(at) && at.length === 2 &&
-      Object.hasOwn(at, 0) && Object.hasOwn(at, 1) && Number.isInteger(at[0]) && Number.isInteger(at[1]))) {
-      fail('SCENE_PLATE_AT', `${where}.at`, `is ${show(at)}; two finite integers of canvas pixels locating the image top-left are required`);
-    }
-    const img = Object.hasOwn(plateLayers, i) ? plateLayers[i] : undefined;
-    if (img === undefined || img === null) {
-      fail('SCENE_PLATE_PRESENT', `${where}.image`, 'has no decoded PNG; an image with its own dimensions is required');
-      return;
-    }
-    let raster: ReturnType<typeof decodePngBytes>;
-    try {
-      raster = decodePngBytes(img.bytes, `${where}.image`);
-    } catch (err) {
-      if (!(err instanceof NotAPngError) && !(err instanceof RasterError)) throw err;
-      fail('SCENE_PLATE_PRESENT', `${where}.image`, `${err.message}; a PNG is required`);
-      return;
-    }
-    if (raster.width !== img.width || raster.height !== img.height) fail('SCENE_PLATE_SIZE', `${where}.image`, `decoded ${raster.width}x${raster.height}, declared ${img.width}x${img.height}; the image dimensions must agree`);
-    const transparent = raster.data.some((v, k) => k % 4 === 3 && v < 255);
-    if (!transparent) {
-      if (p.opaque_backdrop !== true) fail('SCENE_PLATE_ALPHA', `${where}.image`, `is opaque in every texel; a layer must use alpha below 255 unless this layer explicitly declares opaque_backdrop: true; A19_OVERLAY_PNGS_HAVE_ALPHA remains enabled`);
-      // Core 3.8.0 a19.ts:38-39,64-69: no named rig-spec base plate;
-      // both attachment dimensions must meet the stage, which sceneStage makes the canvas.
-      else if (img.width < stage.width || img.height < stage.height) fail('SCENE_PLATE_BACKDROP_SIZE', `${where}.image`, `is an opaque backdrop of ${img.width}x${img.height}; width >= ${stage.width} and height >= ${stage.height} (the ${canvas.width}x${canvas.height} canvas stage) are required by rigc A19's size inference; use transparency or a sufficiently sized backdrop`);
-    }
+  const refusedLayerNames = validateScenePlates({
+    scene, plate, hasLegacyPlate, layers, layerNames, plateLayers, stage, reserved, plateToken: PLATE, fail,
   });
 
   // ---- one rig_scale, one scene idle clock ---------------------------------
-  const scales = ready.map((b) => `"${b.id}" ${b.rigScale}`);
-  if (new Set(ready.map((b) => b.rigScale)).size > 1) {
-    fail('SCENE_RIG_SCALE_AGREES', 'scene.characters', `were built at assemble.rig_scale ${scales.join(', ')} (parts.json's scale_rig_per_source); one rig_scale is required — offsets are canvas px and a character's rig px are canvas px at scale 1, and a character's scale (characters[].scale) sizes it on the canvas but does not make two rig_scales one`);
-  }
-  const durations = ready.map((b) => b.motion.animations.idle.duration);
-  const hasRepeats = scene.characters.some(c => c.idle_repeats !== undefined);
-  const clip = scene.animations?.idle;
-  const idleDuration = hasRepeats ? clip?.duration ?? 0 : durations[0];
-  const sceneIdleRepeat = scene.repeats !== undefined && Object.hasOwn(scene.repeats, 'idle') ? scene.repeats.idle : undefined;
-  const sceneIdleClock = sceneIdleRepeat === undefined ? 'scene.animations.idle.duration' : `scene.animations.idle.duration for scene.repeats["idle"]: ${sceneIdleRepeat}`;
-  const idleClockFields: string[] = [];
-  const importedIdleMismatches: Array<{ field: string; found: number; problem: Problem }> = [];
-  if (hasRepeats) scene.characters.forEach((c, i) => {
-    if (clip === undefined) {
-      if (c.idle_repeats !== undefined) fail('SCENE_REPEAT_IDLE_REQUIRED', 'scene.animations.idle', `is absent for character ${show(c.id)} with idle_repeats ${c.idle_repeats}. Declare the scene idle and its duration`);
-      return;
-    }
-    const idle = byId.get(c.id)?.motion.animations.idle;
-    if (idle === undefined) return;
-    const count = c.idle_repeats ?? 1;
-    const period = idle.duration;
-    const field = `scene.characters[${i}].idle_repeats`;
-    if (c.idle_repeats !== undefined) idleClockFields.push(`${field} for character ${show(c.id)} implies ${count * period} s (${count} × ${period} s)`);
-    if (!Number.isFinite(period) || period <= 0 || !Number.isFinite(idleDuration) || idleDuration <= 0 || compareRepeatDurations(idleDuration, count * period) !== 0) {
-      const problem = { code: 'SCENE_REPEAT_DURATION', object: 'scene.animations.idle.duration',
-        detail: `is ${idleDuration} s for character ${show(c.id)}. Its ${period} s idle repeated ${count} times requires exactly ${count * period} s (tolerance 0 s)` };
-      problems.push(problem);
-      importedIdleMismatches.push({ field, found: count * period, problem });
-    }
-    if (c.idle_repeats !== undefined && idle.loop !== true) {
-      fail('SCENE_REPEAT_SOURCE_LOOP_CLOSES', `scene.characters[${i}] motion.json animations.idle`, `loop is ${show(idle.loop)}; repeating requires a closed source idle with loop: true`);
-    }
+  const { idleDuration, sceneIdleRepeat, idleClockFields, foldedClips } = resolveSceneClock({
+    scene, ready, byId, problems, fail,
   });
-  else if (new Set(durations).size > 1) {
-    fail('SCENE_DURATION_AGREES', 'scene.characters', `have idles of ${ready.map((b, i) => `"${b.id}" ${durations[i]} s`).join(', ')}; one idle holds every character's tracks, so one duration is required — rebuild with one motion.duration`);
-  }
-
-  const foldedClips = new Map<string, Map<string, SceneAnimation>>();
-  const withIdleClockFields: string[] = [];
-  for (const [i, c] of scene.characters.entries()) {
-    const character = `scene.characters[${i}]`;
-    const declarations = c.with_idle ?? {};
-    if (c.scale !== 1 && Object.values(declarations).some(count => typeof count === 'number')) {
-      fail('SCENE_SCALE_EXACT', `${character}.with_idle`, `character ${show(c.id)} has scale ${c.scale}. with_idle applies at scale 1 only`);
-    }
-    const b = byId.get(c.id);
-    if (b === undefined) continue;
-    const animations = animationsOf(b.motion);
-    const physicsClips = new Map(physicsOnlyClips(b.motion).map(row => [row.name, row]));
-    const clips = new Map<string, SceneAnimation>();
-    for (const { name, constraints } of physicsClips.values()) {
-      if (!Object.hasOwn(declarations, name)) {
-        const count = constraints.length;
-        const advice = c.scale === 1
-          ? 'Declare its whole-period repeat count to carry it into idle or false to play idle without it'
-          : `At scale ${c.scale}, declare false to play idle without it. A repeat count applies at scale 1 only`;
-        fail('SCENE_PHYSICS_CLIP_DECLARED', `${character}.with_idle[${JSON.stringify(name)}]`,
-          `character ${show(c.id)} carries physics-only clip ${show(name)} keying ${count} physics constraint${count === 1 ? '' : 's'}. ${advice}`);
-      }
-    }
-    for (const [name, count] of Object.entries(declarations)) {
-      const object = `${character}.with_idle[${JSON.stringify(name)}]`;
-      const source = name !== 'idle' && Object.hasOwn(animations, name) ? animations[name] : undefined;
-      const physicsClip = physicsClips.get(name);
-      if (source === undefined || physicsClip === undefined) {
-        fail('SCENE_PHYSICS_CLIP_ONLY', object, `character ${show(c.id)} ${source === undefined ? 'has no clip beside idle named' : 'has a clip with other timelines or no physics keys named'} ${show(name)}. Name a clip beside idle with only physics-constraint tracks`);
-        continue;
-      }
-      if (count === false || c.scale !== 1) continue;
-      const period = physicsClip.duration;
-      const foldedDuration = count * period;
-      if (Number.isFinite(foldedDuration)) withIdleClockFields.push(`${object} for character ${show(c.id)} implies ${foldedDuration} s (${count} × ${period} s)`);
-      const sourceIdle = animations.idle.duration;
-      if (!Number.isFinite(foldedDuration) || foldedDuration <= 0 || compareRepeatDurations(idleDuration, foldedDuration) !== 0) {
-        const idleField = c.idle_repeats === undefined ? `character ${show(c.id)}'s source idle` : `${character}.idle_repeats: ${c.idle_repeats} (implies ${c.idle_repeats * sourceIdle} s)`;
-        const sceneField = clip === undefined ? '' : ` ${sceneIdleClock} declares ${clip.duration} s.`;
-        const data: WithIdleDurationData = {
-          idle_period: sourceIdle,
-          clip_period: period,
-          search: { limit: WITH_IDLE_DIAGNOSTIC_COPY_LIMIT, result: searchIdleRepeats(sourceIdle, period) },
-        };
-        const advice = idleRepeatAdvice(name, data, sceneIdleRepeat === undefined && clip?.duration === sourceIdle);
-        const problem: Problem & { data: WithIdleDurationData } = {
-          code: 'SCENE_WITH_IDLE_DURATION', object,
-          detail: `character ${show(c.id)} clip ${show(name)} at ${count} × ${period} s implies ${foldedDuration} s. The played idle is ${idleDuration} s with ${idleField}.${sceneField} ${advice}`,
-          data,
-        };
-        problems.push(problem);
-        continue;
-      }
-      clips.set(name, source);
-    }
-    foldedClips.set(c.id, clips);
-  }
-  for (const mismatch of importedIdleMismatches) {
-    const opts = [
-      ...(sceneIdleRepeat === undefined ? [] : [`${sceneIdleClock} declares ${idleDuration} s`]),
-      ...withIdleClockFields,
-    ];
-    if (opts.length > 0) mismatch.problem.detail += `. ${mismatch.field} implies ${mismatch.found} s. ${opts.join('. ')}.`;
-  }
-  idleClockFields.push(...withIdleClockFields);
 
   // ---- placed bounds --------------------------------------------------------
   const rows: SceneCharacterReport[] = [];
@@ -502,10 +377,10 @@ export function composeScene(
     const where = `scene.characters[${i}] "${c.id}"`;
     const placement = describePlacement(c, b.artBox, bounds);
     let clippedBounds: SceneCharacterReport['clipped_bounds'];
-    if (c.canvas_clip === true) {
-      if (placed.clip === 'nonfinite') {
-        problems.push(placed.problem);
-      } else if (placed.clip === 'unused') {
+    if (placed.clip === 'nonfinite') {
+      problems.push(placed.problem);
+    } else if (c.canvas_clip === true) {
+      if (placed.clip === 'unused') {
         fail('SCENE_CHARACTER_CLIP_UNUSED', where, `${placement}, entirely within the ${canvas.width}x${canvas.height} canvas; canvas_clip requires overflow past at least one edge`);
       } else if (placed.clip === 'empty') {
         fail('SCENE_CHARACTER_CLIP_EMPTY', where, `${placement}; canvas_clip requires positive intersection width and height on the ${canvas.width}x${canvas.height} canvas`);
@@ -550,65 +425,9 @@ export function composeScene(
   });
 
   // ---- the order ------------------------------------------------------------
-  const slotsOf = new Map(ready.map((b) => [b.id, b.rig.slots.map((s) => s.name)]));
-  const explicit = new Map<string, number>();
-  const idAt = new Map<string, number>();
-  const layerAt = new Map<string, number>();
-  scene.order.forEach((e, i) => {
-    const at = `scene.order[${i}]`;
-    const isCharOrSlot = ids.includes(e) || (e.includes(PREFIX_SEP) && ids.includes(e.slice(0, e.indexOf(PREFIX_SEP))));
-    if (layerNames.has(e) && !(refusedLayerNames.has(e) && isCharOrSlot)) {
-      const first = layerAt.get(e);
-      if (first !== undefined) fail('SCENE_ORDER_ONCE', at, `names the plate ${show(e)} again (first at scene.order[${first}]); every plate slot is drawn exactly once`);
-      else layerAt.set(e, i);
-      return;
-    }
-    const cut = e.indexOf(PREFIX_SEP);
-    if (cut < 0) {
-      if (!ids.includes(e)) {
-        fail('SCENE_ORDER_RESOLVES', at, `is "${e}", which names no character; the ids are ${ids.map((x) => `"${x}"`).join(', ')}, and a slot is written "<id>${PREFIX_SEP}<slot>"`);
-        return;
-      }
-      const first = idAt.get(e);
-      if (first !== undefined) fail('SCENE_ORDER_ONCE', at, `names the character "${e}" again (first at scene.order[${first}]); its slots would be drawn twice — each slot is drawn exactly once`);
-      else idAt.set(e, i);
-      return;
-    }
-    const id = e.slice(0, cut);
-    const slot = e.slice(cut + 1);
-    if (!ids.includes(id)) {
-      fail('SCENE_ORDER_RESOLVES', at, `is "${e}", whose id "${id}" names no character; the ids are ${ids.map((x) => `"${x}"`).join(', ')}`);
-      return;
-    }
-    const own = slotsOf.get(id);
-    if (own === undefined) return;
-    if (!own.includes(slot)) {
-      if (layerNames.has(e) && generatedBones.has(e)) return; // The plate collision already names this entry.
-      fail('SCENE_ORDER_RESOLVES', at, `is "${e}"; character "${id}" has no slot "${slot}" — its slots are ${own.map((s) => `"${s}"`).join(', ')}`);
-      return;
-    }
-    const first = explicit.get(e);
-    if (first !== undefined) fail('SCENE_ORDER_ONCE', at, `names the slot "${e}" again (first at scene.order[${first}]); each slot is drawn exactly once`);
-    else explicit.set(e, i);
+  const { slotsOf, drawn } = resolveSceneOrder({
+    order: scene.order, ids, ready, layers, layerNames, refusedLayerNames, generatedBones, fail,
   });
-  for (const id of ids) {
-    const own = slotsOf.get(id);
-    if (own === undefined || idAt.has(id)) continue;
-    const missing = own.filter((s) => !explicit.has(prefixed(id, s)));
-    if (missing.length > 0) {
-      fail('SCENE_ORDER_COMPLETE', `scene.order (character "${id}")`, `names ${missing.length} of the ${own.length} slot(s) of "${id}" nowhere: ${missing.map((s) => `"${prefixed(id, s)}"`).join(', ')}; every slot is drawn exactly once — name "${id}" (its remaining slots, in its own order) or each slot`);
-    }
-  }
-  for (const p of layers) if (!refusedLayerNames.has(p.name) && !layerAt.has(p.name)) fail('SCENE_ORDER_COMPLETE', 'scene.order', `names plate ${show(p.name)} nowhere; every plate slot is drawn exactly once`);
-  const drawn: string[] = [];
-  for (const e of scene.order) {
-    if (layerNames.has(e)) { drawn.push(e); continue; }
-    if (e.includes(PREFIX_SEP)) {
-      if (explicit.has(e)) drawn.push(e);
-      continue;
-    }
-    for (const s of slotsOf.get(e) ?? []) if (!explicit.has(prefixed(e, s))) drawn.push(prefixed(e, s));
-  }
 
   // ---- names: within a character, every name its own ------------------------
   const bonesOf = new Map(ready.map((b) => [b.id, new Set(b.rig.bones.map((x) => x.name))]));
@@ -664,30 +483,43 @@ export function composeScene(
     }
   }
   for (const b of ready) {
-    (b.rig.constraints ?? []).forEach((con, k) => {
-      const type = con.type as keyof typeof CONSTRAINT_BONE_FIELDS;
+    const constraints = b.rig.constraints ?? [];
+    for (let k = 0; k < constraints.length; k++) {
+      if (!Object.hasOwn(constraints, k) || !isRecord(constraints[k])) continue;
+      const con = constraints[k];
+      const type = Object.hasOwn(con, 'type') && typeof con.type === 'string' && Object.hasOwn(CONSTRAINT_BONE_FIELDS, con.type)
+        ? con.type as keyof typeof CONSTRAINT_BONE_FIELDS : undefined;
       const where = `character "${b.id}" rig.json constraints[${k}] (${String(con.type)} "${String(con.name)}")`;
-      for (const [field, arity] of CONSTRAINT_BONE_FIELDS[type] ?? []) {
-        if (!(field in con)) continue;
+      if (type !== undefined) for (const [field, arity] of CONSTRAINT_BONE_FIELDS[type]) {
+        if (!Object.hasOwn(con, field)) continue;
         const v = con[field];
         if (arity === 'one') ownBone(b.id, v, `${where}.${field}`);
         else if (Array.isArray(v)) v.forEach((n, j) => ownBone(b.id, n, `${where}.${field}[${j}]`));
         else ownBone(b.id, v, `${where}.${field}`);
       }
-      if (type === 'path' && typeof con.slot === 'string' && !(slotsOf.get(b.id) ?? []).includes(con.slot)) {
+      if (type === 'path' && Object.hasOwn(con, 'slot') && typeof con.slot === 'string' && !(slotsOf.get(b.id) ?? []).includes(con.slot)) {
         fail('SCENE_NAME_RESOLVES', `${where}.slot`, `names the slot "${con.slot}", which character "${b.id}" does not declare`);
       }
-    });
-    (b.rig.stops ?? []).forEach((st, k) => {
+    }
+    const stops = b.rig.stops ?? [];
+    for (let k = 0; k < stops.length; k++) {
+      if (!Object.hasOwn(stops, k) || !isRecord(stops[k])) continue;
+      const st = stops[k];
       const where = `character "${b.id}" rig.json stops[${k}] (stop "${String(st.chain)}")`;
       st.links.forEach((n, j) => ownBone(b.id, n, `${where}.links[${j}]`));
       ownBone(b.id, st.against, `${where}.against`);
-    });
-    for (const [k, d] of (b.rig.invariants?.detached ?? []).entries()) {
+    }
+    const detached = b.rig.invariants?.detached ?? [];
+    for (let k = 0; k < detached.length; k++) {
+      if (!Object.hasOwn(detached, k) || !isRecord(detached[k])) continue;
+      const d = detached[k];
       ownBone(b.id, d.bone, `character "${b.id}" rig.json invariants.detached[${k}].bone`);
       ownBone(b.id, d.notUnder, `character "${b.id}" rig.json invariants.detached[${k}].notUnder`);
     }
-    for (const [k, ax] of (b.rig.invariants?.axes ?? []).entries()) {
+    const axes = b.rig.invariants?.axes ?? [];
+    for (let k = 0; k < axes.length; k++) {
+      if (!Object.hasOwn(axes, k) || !isRecord(axes[k])) continue;
+      const ax = axes[k];
       ax.through.forEach((n, j) => ownBone(b.id, n, `character "${b.id}" rig.json invariants.axes[${k}].through[${j}]`));
       ax.bones.forEach((n, j) => ownBone(b.id, n, `character "${b.id}" rig.json invariants.axes[${k}].bones[${j}]`));
     }
@@ -770,7 +602,7 @@ export function composeScene(
 
   // ---- image names ------------------------------------------------------------
   const taken = new Map<string, string>();
-  if (scene.plate !== null) taken.set(PLATE_IMAGE, 'the plate');
+  if (hasLegacyPlate) taken.set(PLATE_IMAGE, 'the plate');
   layers.forEach((p, i) => taken.set(plateImageName(i), `plate ${show(p.name)}`));
   for (const b of ready) {
     for (const [file] of b.images) {
@@ -780,7 +612,7 @@ export function composeScene(
       else taken.set(n, `character "${b.id}" image "${file}"`);
     }
   }
-  if (requirements !== null) problems.push(...requirementPrefixProblems(requirements, ready, scene.plate !== null, [...layerNames]));
+  if (requirements !== null) problems.push(...requirementPrefixProblems(requirements, ready, hasLegacyPlate, [...layerNames]));
   refuseIfAny(problems);
 
   // Preserve findings from the placement and order passes before refusing
@@ -796,8 +628,8 @@ export function composeScene(
     if (!Number.isFinite(c.scale) || c.scale <= 0) fail('SCENE_FIELD_TYPE', `${where}.scale`, `is ${c.scale}; a positive finite number is required`);
     if (!byId.has(c.id)) fail('SCENE_BUILD_PRESENT', where, `has no loaded build for character ${show(c.id)}; a character build is required`);
   });
-  if (scene.plate !== null && plate === null) {
-    fail('SCENE_PLATE_PRESENT', `scene.plate.image (${scene.plate.image})`, 'has no decoded PNG; a PNG of the canvas size is required');
+  if (hasLegacyPlate && plate === null) {
+    fail('SCENE_PLATE_PRESENT', `scene.plate.image (${scene.plate!.image})`, 'has no decoded PNG; a PNG of the canvas size is required');
   }
   refuseIfAny(problems);
 
@@ -867,7 +699,7 @@ export function composeScene(
     canvas: { ...canvas },
     rig_name: name,
     pack_mode: { page_edges: mode.pageEdges, pack_shape: mode.packShape, ...(pageSize === undefined ? {} : { page_size: pageSize }) },
-    plate: scene.plate === null || plate === null ? null : { image: scene.plate.image, provenance: scene.plate.provenance, note: scene.plate.note, bone: PLATE, slot: PLATE, size: [plate.width, plate.height], sha256: createHash('sha256').update(plate.bytes).digest('hex'), judged_by: 'nothing' },
+    plate: !hasLegacyPlate || plate === null ? null : { image: scene.plate!.image, provenance: scene.plate!.provenance, note: scene.plate!.note, bone: PLATE, slot: PLATE, size: [plate.width, plate.height], sha256: createHash('sha256').update(plate.bytes).digest('hex'), judged_by: 'nothing' },
     ...(scene.plates === undefined ? {} : { plates: layers.map((p, i) => {
       const img = plateLayers[i] as PlateImage;
       return { name: p.name, image: p.image, provenance: p.provenance, note: p.note, at: [...p.at] as [number, number], opaque_backdrop: p.opaque_backdrop === true, bone: p.name, slot: p.name, size: [img.width, img.height] as [number, number], sha256: createHash('sha256').update(img.bytes).digest('hex'), judged_by: 'nothing' as const };
