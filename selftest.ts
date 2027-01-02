@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { blankRigcRunClock, RIGC_RENDER_RUN_FILE } from './fixtures/rigc_run_clock.ts';
 import './tools/check_row_guard.ts';
 import { validationContractControls } from './fixtures/validation_contract.ts';
 import { validationPinholeView } from './fixtures/validation_pinholes.ts';
@@ -86,6 +85,98 @@ import {
 import { sourceCaseNames } from './scripts/selftest_prefixes.ts';
 import { counter, reportMeasuredCase, section, setSuiteRigcIdentityForReport } from './selftest/support.ts';
 import { newTemp } from './selftest/temp.ts';
+import {
+  caseName,
+  casePrefix,
+  casePrefixFaults,
+  gutterWord,
+  isSectionHeader,
+  longLineFaults,
+  PRINTED_LINE_LIMIT,
+  QUIET_GUTTER,
+  RunTally,
+  type SuiteBlock,
+  VERDICT_GUTTER,
+} from './selftest/tally.ts';
+import {
+  buildReportForwardProblem,
+  CHECK_SKIP_REASONS,
+  type CheckBarId,
+  checkBarIs,
+  checkBarOutcomes,
+  checkBuildMatchesModel,
+  checkLegacyProjection,
+  checkOutcomeFaults,
+  checkRequirementStatuses,
+  failLine,
+  failedCheckBars,
+  isDriveRecord,
+  lineStatus,
+  onlyFailedCheckBar,
+  plantedFeetRecipeFixture,
+  readJsonFile,
+  reportCheckBarPlant,
+  shippedLoopSeamFaults,
+} from './selftest/check-contracts.ts';
+import {
+  foldDocLineFaults,
+  OLD_README_PASTE_LINE,
+  seamDocBullet,
+  seamDocFaults,
+  seamExampleFaults,
+} from './selftest/doc-faults.ts';
+import {
+  buildSummaryJson,
+  CORPUS_FLAG,
+  MERGE_FLAG,
+  ONLY_FLAG,
+  partialVerdict,
+  readOnlyList,
+  readRunArgs,
+  RECORD_FLAG,
+  refuseArgs,
+  RUN_FLAGS,
+    SELFTEST_USAGE_EXIT,
+  type SelftestSummaryJson,
+  SHARD_FLAG,
+  SUMMARY_JSON_FLAG,
+  SUMMARY_JSON_SPEC,
+  SUMMARY_JSON_TOOL,
+          writeSummaryJson,
+} from './selftest/run-args.ts';
+import {
+  autoRigConfig,
+  basisMismatch,
+  checkSideDrift,
+  cliSurface,
+  clothMask,
+  compiledSlots,
+  contourCloth,
+  contourRigConfig,
+  filesUnder,
+  hazeLayer,
+  layerSetMismatch,
+  meshStatsDiffs,
+    type MotionStageRun,
+  paintedLayer,
+  placementRow,
+  planMismatch,
+  readOr,
+  REMESH_GRID_REQUEST,
+  revisionArchiveMoves,
+  revisionRowsAgree,
+  sameVertices,
+  scanText,
+  sceneBarLines,
+  sceneUnrenamed,
+  sortedUnique,
+  treeDiff,
+  treeDigest,
+  treeProductFiles,
+  vertexText,
+  withLayer,
+  withoutAssemblyConfig,
+} from './selftest/suite-helpers.ts';
 import { runComponentsSuite } from './selftest/suites/raster-components.ts';
 import { runMorphSuite } from './selftest/suites/raster-morph.ts';
 import { runBlurSuite } from './selftest/suites/raster-blur.ts';
@@ -97,7 +188,6 @@ import { runPngSuite } from './selftest/suites/png.ts';
 import { selftestCliArgs } from './fixtures/check_options.ts';
 import { runWaistSuite } from './selftest/suites/waist.ts';
 import { runCorePointerSuite } from './selftest/suites/core-pointer.ts';
-import { BUILD_RUN_FILE, CHECK_RUN_FILE } from './src/runstamp.ts';
 /**
  * rig-parts selftest — proof that every gate here can go RED.
  *
@@ -182,251 +272,49 @@ import { BUILD_RUN_FILE, CHECK_RUN_FILE } from './src/runstamp.ts';
  * written before the rename keeps working.
  */
 import { mock } from 'bun:test';
-import fs, { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,  symlinkSync, writeFileSync } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runChainInheritSuite } from './selftest/suites/chain-inherit.ts';
 import { runSubsetCoverSuite } from './selftest/suites/subset-cover.ts';
 import { runFootOwnershipSuite } from './selftest/suites/foot-ownership.ts';
-import { assembleStage, foldsLines, RIGC_MODEL_DOCUMENT, rigStage } from './src/build.ts';
+import { assembleStage,  RIGC_MODEL_DOCUMENT, rigStage } from './src/build.ts';
 import { writeCheckRig as originalWriteCheckRig } from './fixtures/checkrig.ts';
 import { CLOTH_PARTS, CLOTH_RIG, clothRecipe } from './fixtures/cloth.ts';
 import { type ProposeFixturePart, writeProposeFixture as originalWriteProposeFixture } from './fixtures/propose.ts';
 // The runtime's own posing, for the one control that measures where a mesh's pixels go (PR14): a second opinion about a weighted vertex is what a measurement must not carry.
 import { writePsdFixture as originalWritePsdFixture, writeWrapperFixture as originalWriteWrapperFixture } from './fixtures/synthetic.ts';
-import { type AssembleInput, DEFAULT_PROJECT_RULE, drawOrder, type LimbPart, limbOrder, stageFields } from './src/assemble.ts';
-import { barsNotMet, BUILD_REPORT_FILE, DEFAULT_PACK_MODE, FOLD_LINE, type FoldsLine, GEOMETRY_FILE, JUDGEMENT_LINES, packageRigc, packedBuildArgs, REPORTED_LINES, rigcIdentity, type RigcRunner, type RigcSpawn, SEAM_PX_BAR, SEAM_PX_LEVEL } from './src/check.ts';
+import { type AssembleInput, DEFAULT_PROJECT_RULE,   stageFields } from './src/assemble.ts';
+import {  DEFAULT_PACK_MODE,   GEOMETRY_FILE,  packageRigc, packedBuildArgs,  rigcIdentity, type RigcRunner, type RigcSpawn,   } from './src/check.ts';
 import { IDLE_FPS } from './src/motion.ts';
-import { ANIMATIONS_FROM_SPEC, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences, type Cut, type Limb, loadConfig, type Patch, type PlanEntry, parseConfig } from './src/config.ts';
-import { blocks } from './fixtures/contour.ts';
-import { type AlphaMask } from '@rig-c/core/mesh';
+import { ANIMATIONS_FROM_SPEC, type BoneEntry, type CharacterConfig, type ConfigConstraint, configFileReferences,   loadConfig,   parseConfig } from './src/config.ts';
 import { deflate9 } from '@rig-c/core/plate';
 import { syntheticPolicy } from './fixtures/automesh.ts';
 import { withPolicyMotion } from './fixtures/automotion.ts';
 import { type AutoMotionCase } from './src/automotion.ts';
 import { PartsError } from './src/errors.ts';
-import { type Layer, type LayerSet, readWrapperLayers } from './src/layers.ts';
-import { PAINTING_RUN, type PartsFile, readFrom as originalReadFrom, readParts } from './src/parts.ts';
-import { newRaster, type Raster, readPng } from './src/raster/index.ts';
-import { type BoneBasis, PartSet, type Placement, type Proposal, propose, gridNote, figureGrid, partGrid, readPartSet as originalReadPartSet, DEFAULT_GRID_RULE, PROPOSAL_CONFIG_SECTIONS } from './src/propose.ts';
+import {   readWrapperLayers } from './src/layers.ts';
+import {   readFrom as originalReadFrom, readParts } from './src/parts.ts';
+import {  type Raster, readPng } from './src/raster/index.ts';
+import {  PartSet,  type Proposal, propose, gridNote, figureGrid, partGrid, readPartSet as originalReadPartSet, DEFAULT_GRID_RULE, PROPOSAL_CONFIG_SECTIONS } from './src/propose.ts';
 import { parseKeypoints, type RigJoints, toRigJoints } from './src/keypoints.ts';
 import { type PoseName, POSES } from './fixtures/poses.ts';
 import { rigConfig, rigImages, rigParts, writeRigFixture as originalWriteRigFixture } from './fixtures/rig.ts';
 import { buildRig as originalBuildRig, type MeshReport, rigJsonText, type RigSpec } from './src/rig.ts';
-import { composeFromFiles, IMAGE_SEP, PREFIX_SEP, unprefixedNames } from './src/scene.ts';
+import { composeFromFiles,   unprefixedNames } from './src/scene.ts';
 import { sceneText } from './fixtures/scene.ts';
 import { dustOf, figureRules, jsonValueSpan } from './src/meshdraft.ts';
-import { type CheckSide, PROVENANCE_FILE } from './src/remesh.ts';
-import { RETUNE_FILE } from './src/retune.ts';
-import { DRAFT_COARSE_GRID, DRAFT_COSTLY_GRID, draftConfig, writeDraftFixture } from './fixtures/meshdraft.ts';
+import { DRAFT_COARSE_GRID,  draftConfig, writeDraftFixture } from './fixtures/meshdraft.ts';
 import { scaledPoints } from './src/skeleton.ts';
-import { readTag, type TagReading } from './src/tags.ts';
 
 const ROOT = import.meta.dir;
 
 // ---------------------------------------------------------------------------
-// the run's tally of itself
+// printing a case
 // ---------------------------------------------------------------------------
-
-/**
- * The gutter words a case line reports under. `PASS` and `FAIL` are a case
- * that looked at something; `SKIP` and `INFO` are a suite saying it did not
- * run, which is a HOLE and never a pass, so they are seen and not counted.
- * Anything else at a two-space indent is refused by `tallyFaults`: a scanner
- * that stops recognising case lines goes quiet, not red, unless it refuses
- * what it does not know.
- */
-const VERDICT_GUTTER: readonly string[] = ['PASS', 'FAIL'];
-const QUIET_GUTTER: readonly string[] = ['SKIP', 'INFO'];
-const FAIL_GUTTER = 'FAIL';
-
-function gutterWord(line: string): string | null {
-  const match = /^ {2}([A-Z]+)(?: |$)/.exec(line);
-  return match === null ? null : match[1];
-}
-
-function caseName(line: string): string | null {
-  const match = /^ {2}[A-Z]+ {2}(\S+)/.exec(line);
-  return match === null ? null : match[1].replace(/:$/, '');
-}
-
-/** A case name's prefix (issue #516): the capitals before its first digit, `IF` of `IF01_…`; null for a name with no number after its capitals (`SUITE_CRASHED[…]`). */
-function casePrefix(name: string): string | null {
-  const m = /^([A-Z]+)\d/.exec(name);
-  return m === null ? null : m[1];
-}
-
-function isSectionHeader(line: string): boolean {
-  return /^── .+ ──$/.test(line);
-}
-
-interface SuiteSkip {
-  name: string;
-  reason: string;
-  hole: boolean;
-}
-
-function parseSkipLine(line: string, suiteKey: string): SuiteSkip {
-  const body = line.replace(/^ {2}SKIP */, '').trim();
-  const m = /^([A-Za-z0-9_-]+): (.*)$/.exec(body);
-  if (m !== null && (m[1] === suiteKey || casePrefix(m[1]) !== null)) {
-    return { name: m[1], reason: m[2], hole: false };
-  }
-  return { name: suiteKey, reason: body, hole: false };
-}
-
-interface SuiteBlock {
-  key: string;
-  ran: boolean;
-  controls: number;
-  quiet: number;
-  headers: number;
-  fails: number;
-  /** The failure count the suite handed back; a suite that did not run hands back none and failed nothing. */
-  returned: number;
-  names: readonly string[];
-  skips: readonly SuiteSkip[];
-}
-
-/**
- * The longest line, in UTF-8 bytes, a run may print to stdout (issue #977). The v2.4.0 release log read through
- * `gh run view --log` (gh 2.65.0) stopped at AL09's 108,398-byte detail line in both release runs — every line after it,
- * the run-tally suite, the peak and the green summary, then npm's own refusal, was missing from what gh printed, while
- * the job's log (`gh api repos/<repo>/actions/jobs/<id>/logs`) held all of it. gh had read past a 20,564-byte line in the
- * same step. [Inference] gh splits a log with Go's `bufio.Scanner`, whose default token limit is 64 KiB, and stops
- * without an error at a longer line. Half of that leaves room for the prefixes a log reader adds to every line.
- */
-const PRINTED_LINE_LIMIT = 32 * 1024;
-
-/** One line over {@link PRINTED_LINE_LIMIT}: the suite printing it, the last case named before it, and its size. */
-interface LongLine {
-  key: string;
-  after: string;
-  bytes: number;
-}
-
-/** Where a run printed a line no log reader can be trusted to read past (issue #977). Empty is agreement. */
-function longLineFaults(lines: readonly LongLine[]): string[] {
-  return lines.map(
-    (l) =>
-      `the suite "${l.key || '(none)'}" printed a ${l.bytes}-byte line${l.after === '' ? '' : ` after ${l.after}`}, over the ${PRINTED_LINE_LIMIT}-byte limit; a log reader that stops at a long line (gh run view --log stopped at one of 108,398 bytes in release run 41621926246) drops every line after it, the verdict included, so shorten what that case prints`,
-  );
-}
-
-class RunTally {
-  readonly blocks: SuiteBlock[] = [];
-  readonly gutter = new Map<string, number>();
-  /** Every printed line over {@link PRINTED_LINE_LIMIT} bytes (issue #977). */
-  readonly longLines: LongLine[] = [];
-  private lastCase = '';
-  private readonly named: string[] = [];
-  private readonly skipped: SuiteSkip[] = [];
-  private activeKey = '';
-  private activeSkipStart = 0;
-  private controlLines = 0;
-  private failLines = 0;
-  private quietLines = 0;
-  private headerLines = 0;
-
-  /** Count what one `console.log` printed, line by line. */
-  observe(printed: string): void {
-    for (const line of printed.split('\n')) {
-      // A UTF-8 byte count is at most three per UTF-16 unit, so only a line this long can be over the limit.
-      if (line.length * 3 > PRINTED_LINE_LIMIT) {
-        const bytes = Buffer.byteLength(line, 'utf8');
-        if (bytes > PRINTED_LINE_LIMIT) this.longLines.push({ key: this.activeKey, after: this.lastCase, bytes });
-      }
-      if (isSectionHeader(line)) {
-        this.headerLines++;
-        continue;
-      }
-      const word = gutterWord(line);
-      if (word === null) {
-        if (line.includes('This is a HOLE in this run') && this.skipped.length > this.activeSkipStart) {
-          this.skipped[this.skipped.length - 1].hole = true;
-        }
-        continue;
-      }
-      this.gutter.set(word, (this.gutter.get(word) ?? 0) + 1);
-      if (VERDICT_GUTTER.includes(word)) {
-        this.controlLines++;
-        const name = caseName(line);
-        if (name !== null) {
-          this.named.push(name);
-          this.lastCase = name;
-        }
-        if (word === FAIL_GUTTER) this.failLines++;
-      } else if (QUIET_GUTTER.includes(word)) {
-        this.quietLines++;
-        if (word === 'SKIP') this.skipped.push(parseSkipLine(line, this.activeKey));
-      }
-    }
-  }
-
-  /** Run one suite. It hands back its failure count, or `null` to say it had nothing to measure. */
-  of(key: string, suite: () => number | null): number | null {
-    const controls = this.controlLines;
-    const quiet = this.quietLines;
-    const headers = this.headerLines;
-    const fails = this.failLines;
-    const named = this.named.length;
-    const skipStart = this.skipped.length;
-    const prevKey = this.activeKey;
-    const prevSkipStart = this.activeSkipStart;
-    this.activeKey = key;
-    this.activeSkipStart = skipStart;
-    // A suite that throws is a named FAIL, not a stack trace that ends the run:
-    // the crash is printed as a case line so the floor and the verdict see it.
-    let value: number | null;
-    try {
-      value = suite();
-    } catch (err) {
-      console.log(`  FAIL  SUITE_CRASHED[${key}]: ${(err as Error).stack ?? String(err)}`);
-      value = (this.failLines - fails);
-    } finally {
-      this.activeKey = prevKey;
-      this.activeSkipStart = prevSkipStart;
-    }
-    const ran = value !== null;
-    const skips = this.skipped.slice(skipStart).map((s) => ({
-      name: s.name || key,
-      reason: s.reason,
-      hole: s.hole || (!ran && !s.reason.startsWith('not run — ')),
-    }));
-    this.blocks.push({
-      key,
-      ran,
-      controls: this.controlLines - controls,
-      quiet: this.quietLines - quiet,
-      headers: this.headerLines - headers,
-      fails: this.failLines - fails,
-      returned: value ?? 0,
-      names: this.named.slice(named),
-      skips,
-    });
-    return value;
-  }
-
-  get total(): number {
-    return this.controlLines;
-  }
-
-  get failures(): number {
-    return this.blocks.reduce((sum, b) => sum + b.returned, 0);
-  }
-
-  /** What the summary may say about one suite. Throws rather than print a number nobody produced. */
-  countOf(key: string): number {
-    const block = this.blocks.find((b) => b.key === key);
-    if (block === undefined) throw new Error(`selftest summary: no suite ran under the key "${key}"`);
-    if (block.controls === 0) throw new Error(`selftest summary: the suite "${key}" printed no case line`);
-    return block.controls;
-  }
-}
 
 /** Everything that makes a run unable to account for itself. Empty means the counts can be trusted. */
 function tallyFaults(blocks: readonly SuiteBlock[], gutter: ReadonlyMap<string, number>, controls: number): string[] {
@@ -464,30 +352,6 @@ function tallyFaults(blocks: readonly SuiteBlock[], gutter: ReadonlyMap<string, 
   if (summed !== controls) faults.push(`${controls - summed} case line(s) were printed outside every tallied suite`);
   return faults;
 }
-
-/** Shared by the live tally and the pre-check's static supplement. */
-function casePrefixFaults(blocks: readonly Pick<SuiteBlock, 'key' | 'names'>[]): string[] {
-  const faults: string[] = [];
-  const owners = new Map<string, Map<string, string>>();
-  for (const b of blocks) {
-    for (const n of b.names) {
-      const p = casePrefix(n);
-      if (p === null) continue;
-      const by = owners.get(p) ?? new Map<string, string>();
-      if (!by.has(b.key)) by.set(b.key, n);
-      owners.set(p, by);
-    }
-  }
-  for (const [p, by] of owners) {
-    if (by.size < 2) continue;
-    faults.push(`the case prefix "${p}" is printed by ${by.size} suites — ${[...by].map(([k, n]) => `${k} (first ${n.split('_')[0]})`).join(', ')}; one prefix belongs to one suite, so rename the cases of every suite but one`);
-  }
-  return faults;
-}
-
-// ---------------------------------------------------------------------------
-// printing a case
-// ---------------------------------------------------------------------------
 
 const writeWrapperFixture = (...args: Parameters<typeof originalWriteWrapperFixture>): ReturnType<typeof originalWriteWrapperFixture> =>
   measurePhase('fixture', 'writeWrapperFixture', () => originalWriteWrapperFixture(...args));
@@ -840,19 +704,6 @@ function rigCfg(edit: (c: Record<string, unknown>) => void = () => {}): Characte
   return parseConfig(c);
 }
 
-function filesUnder(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (d: string): void => {
-    for (const e of readdirSync(d).sort()) {
-      const p = join(d, e);
-      if (statSync(p).isDirectory()) walk(p);
-      else out.push(relative(dir, p));
-    }
-  };
-  if (existsSync(dir)) walk(dir);
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // turned chains (issue #73): the setup pose's world, and the render against the flat form
 // ---------------------------------------------------------------------------
@@ -1060,239 +911,6 @@ function runProposeCorpusSuite(): number | null {
   return runProposeCorpusSuiteImpl(ROOT, validationHole);
 }
 
-function readJsonFile(path: string): Record<string, unknown> | null {
-  return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>) : null;
-}
-
-// The signed wire contract, independent of the producer's classifier and legacy reader.
-const CHECK_SKIP_REASONS = {
-  gate: [],
-  loop: ['no-idle', 'physics-omitted'],
-  seam: ['no-parts'],
-  BREATH_VISIBLE: ['no-idle', 'no-parts', 'no-eligible-region', 'no-reading'],
-  BLINK_NO_HOLE: ['no-idle', 'no-parts', 'no-eye-parts', 'no-blink-track', 'no-reading'],
-  CHAIN_LAG: ['no-idle', 'no-comparable-tracks'],
-  TIP_OVER_ROOT: ['no-idle', 'no-parts', 'no-swing-parts', 'below-travel-floor', 'no-reading'],
-  STILL_REGIONS_DARK: ['no-idle', 'no-parts', 'no-eligible-region', 'no-reading'],
-  TEXTURE_STRETCH: ['no-idle', 'no-reading', 'no-meshes', 'no-visible-meshes'],
-  ANIMATIONS_DO_NOT_FOLD: ['no-animation'],
-  FEET_STAY_LEVEL: ['no-animation', 'no-parts', 'no-hanging-footwear', 'no-posed-footwear'],
-  STRESS_OFF_CHAIN: ['no-idle', 'no-parts', 'no-handwear', 'no-readable-binding'],
-  LIMB_ONE_BONE: ['no-parts', 'no-limb-segments'],
-  SEAM_OVER_RANGE: ['no-parts', 'no-joint-range'],
-  ART_JOINT_DISTANCE: ['undeclared', 'no-limit'],
-  CUT_JOINT_MATERIAL: ['undeclared'],
-  SETUP_MATCHES_PAINTING: ['undeclared', 'no-limit'],
-  BOUNDARY_COLOUR_STEP: ['undeclared'],
-  BEHIND_PART_SEAMS: ['undeclared', 'no-complete-threshold-reading'],
-  SEAM_OVER_MOTION: ['no-parts', 'no-root-gate', 'no-animation', 'no-complete-root-reading'],
-} as const satisfies Record<string, readonly string[]>;
-type CheckBarId = keyof typeof CHECK_SKIP_REASONS;
-
-function checkBarOutcomes(fig: Record<string, unknown> | null): Record<string, unknown> {
-  return isDriveRecord(fig?.bar_outcomes) ? fig.bar_outcomes : {};
-}
-
-function checkBarIs<Id extends CheckBarId>(fig: Record<string, unknown> | null, id: Id, wanted: 'PASS' | 'FAIL' | (typeof CHECK_SKIP_REASONS)[Id][number]): boolean {
-  const outcome = wanted === 'PASS' || wanted === 'FAIL' ? { status: wanted } : { status: 'SKIP', reason: wanted };
-  return JSON.stringify(checkBarOutcomes(fig)[id]) === JSON.stringify(outcome);
-}
-
-/** Compare the reported Core object and its endpoints to the take shipped by check or compose. */
-function shippedLoopSeamFaults(checkDir: string, fig: Record<string, unknown> | null, cap: number): string[] {
-  const idleDir = join(checkDir, 'idle_frames');
-  const frames = readJsonFile(join(idleDir, 'frames.json'));
-  const sets: unknown[] = Array.isArray(frames?.sets) ? frames.sets : [];
-  const [set] = sets;
-  if (sets.length !== 1 || !isDriveRecord(set) || typeof set.dir !== 'string') return ['missing shipped idle set'];
-  const seam = fig?.loop_seam;
-  if (!isDriveRecord(seam)) return ['missing check.json loop_seam'];
-  const core = readJsonFile(join(idleDir, set.dir, 'loop-seam.json'));
-  const faults: string[] = [];
-  if (JSON.stringify(seam) !== JSON.stringify(core)) faults.push('differs from shipped Core report');
-  const expectedLastIndex =
-    typeof seam.period === 'number' && Number.isFinite(seam.period) && seam.period > 0 ? Math.round(seam.period * IDLE_FPS) : -1;
-  if (seam.spec !== 'rigc-loop-seam/1' || seam.status !== 'met' || seam.animation !== 'idle' || set.animation !== 'idle' ||
-      seam.fps !== IDLE_FPS || seam.fps !== set.fps || typeof seam.period !== 'number' || !Number.isFinite(seam.period) || seam.period <= 0 ||
-      !Number.isSafeInteger(expectedLastIndex) || set.sampled !== expectedLastIndex + 1 || set.duration !== expectedLastIndex * (1 / IDLE_FPS) ||
-      JSON.stringify(seam.viewport) !== JSON.stringify(frames?.viewport)) faults.push('schema, verdict or take identity');
-  const bar = seam.bar;
-  if (!isDriveRecord(bar) || bar.channelDelta !== 255 || bar.pixelsAbove !== 0 || seam.cap !== cap) faults.push('declared bar or cap');
-  const series: unknown[] = Array.isArray(seam.series) ? seam.series : [];
-  const [row] = series;
-  if (series.length !== 1 || !isDriveRecord(row) || seam.warmup !== 0 || row.warmup !== 0 ||
-      seam.pixelsAbove !== 0 || row.pixelsAbove !== 0 || seam.differingPixels !== row.differingPixels ||
-      seam.maxChannelDelta !== row.maxChannelDelta) faults.push('first passing warm-up or series');
-  for (const [name, filename, time] of [['first', 'f0000.png', 0], ['wrap', 'loop-wrap.png', seam.period]] as const) {
-    const endpoint = seam[name];
-    const filenameOnDisk = join(idleDir, set.dir, filename);
-    if (!isDriveRecord(endpoint) || endpoint.path !== `${set.dir}/${filename}` || endpoint.time !== time ||
-        (name === 'wrap' && endpoint.encoding !== 'png') || !existsSync(filenameOnDisk) ||
-        endpoint.sha256 !== createHash('sha256').update(readFileSync(filenameOnDisk)).digest('hex')) faults.push(`${name} path, time or SHA-256`);
-  }
-  return faults;
-}
-
-function failedCheckBars(fig: Record<string, unknown> | null): string[] {
-  return Object.entries(checkBarOutcomes(fig)).filter(([, outcome]) => isDriveRecord(outcome) && outcome.status === 'FAIL').map(([id]) => id);
-}
-
-function checkRequirementStatuses(fig: Record<string, unknown> | null): Record<string, unknown> {
-  const requirements = fig?.requirements;
-  if (!isDriveRecord(requirements) || !isDriveRecord(requirements.lines)) return {};
-  return Object.fromEntries(Object.entries(requirements.lines).map(([id, line]) => [id, isDriveRecord(line) ? line.status : undefined]));
-}
-
-function checkBuildMatchesModel(reportPath: string, modelPath: string): boolean {
-  const fig = readJsonFile(reportPath);
-  if (!isDriveRecord(fig?.build) || typeof fig.build.model_sha256 !== 'string' || !existsSync(modelPath)) return false;
-  return fig.build.model_sha256 === createHash('sha256').update(readFileSync(modelPath)).digest('hex');
-}
-
-function buildReportForwardProblem(checkOut: string, rigDir: string): string | null {
-  const reportPath = join(checkOut, BUILD_REPORT_FILE);
-  if (!existsSync(reportPath)) return `BUILD_REPORT_FORWARD: ${reportPath} — file does not exist; rigc build --report ${BUILD_REPORT_FILE} is required`;
-  const report = readJsonFile(reportPath);
-  if (report?.spec !== 'build-report/1' || report.command !== 'build') {
-    return `BUILD_REPORT_FORWARD: ${reportPath} — spec=${JSON.stringify(report?.spec)} command=${JSON.stringify(report?.command)}; spec "build-report/1" and command "build" are required`;
-  }
-  const gates = Array.isArray(report.gates) ? report.gates.filter(isDriveRecord) : [];
-  if (gates.length !== 2 || !gates.every((g) => Array.isArray(g.passed) && g.passed.length > 0 && Array.isArray(g.failures) && g.failures.length === 0)) {
-    return `BUILD_REPORT_FORWARD: ${reportPath} gates[] — ${gates.length} gate(s) (${gates.map((g) => `passed=${Array.isArray(g.passed) ? g.passed.length : 'invalid'},failures=${Array.isArray(g.failures) ? g.failures.length : 'invalid'}`).join('; ')}); 2 passing gates (compile and packed) are required`;
-  }
-  if (!Array.isArray(report.pack) || report.pack.length === 0) {
-    return `BUILD_REPORT_FORWARD: ${reportPath} pack[] — non-empty packed page list is required`;
-  }
-  const reportSha = createHash('sha256').update(readFileSync(reportPath)).digest('hex');
-  const runPath = join(checkOut, 'build', 'run.json');
-  if (!existsSync(runPath)) return `BUILD_REPORT_FORWARD: ${runPath} — file does not exist`;
-  const run = readJsonFile(runPath);
-  if (run?.spec !== 'rigc-run/1' || run.command !== 'build') {
-    return `BUILD_REPORT_FORWARD: ${runPath} — spec=${JSON.stringify(run?.spec)} command=${JSON.stringify(run?.command)}; spec "rigc-run/1" and command "build" are required`;
-  }
-  const inputs = Array.isArray(run.inputs) ? run.inputs.filter(isDriveRecord) : [];
-  const rigSha = createHash('sha256').update(readFileSync(join(rigDir, 'rig.json'))).digest('hex');
-  const motionSha = createHash('sha256').update(readFileSync(join(rigDir, 'motion.json'))).digest('hex');
-  const rigEntry = inputs.find((entry) => entry.role === 'rig');
-  const motionEntry = inputs.find((entry) => entry.role === 'motion');
-  if (rigEntry?.sha256 !== rigSha || motionEntry?.sha256 !== motionSha) {
-    return `BUILD_REPORT_FORWARD: ${runPath} inputs[] — rig=${String(rigEntry?.sha256)} motion=${String(motionEntry?.sha256)}; expected rig=${rigSha} motion=${motionSha}`;
-  }
-  const outputs = Array.isArray(run.outputs) ? run.outputs.filter(isDriveRecord) : [];
-  const reportOut = outputs.find((entry) => entry.path === `../${BUILD_REPORT_FILE}`);
-  if (reportOut === undefined) {
-    return `BUILD_REPORT_FORWARD: ${runPath} outputs[] — lacks ../${BUILD_REPORT_FILE}; --report was not forwarded to rigc build`;
-  }
-  if (reportOut.sha256 !== reportSha) {
-    return `BUILD_REPORT_FORWARD: ${runPath} outputs[../${BUILD_REPORT_FILE}].sha256 — ${String(reportOut.sha256)} found; ${reportSha} on disk is required`;
-  }
-  return null;
-}
-
-function checkOutcomeFaults(fig: Record<string, unknown> | null): string[] {
-  if (fig === null) return ['missing completed report'];
-  const faults: string[] = [];
-  const keys = Object.keys(fig);
-  if (fig.spec !== 'rig-parts-check/1' || keys.slice(0, 3).join(',') !== 'spec,bar_outcomes,build' || keys.at(-1) !== 'PASS') faults.push('version or top-level order');
-  if (!isDriveRecord(fig.build) || Object.keys(fig.build).join(',') !== 'model_sha256' || typeof fig.build.model_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(fig.build.model_sha256)) faults.push('build.model_sha256');
-  const bars = checkBarOutcomes(fig);
-  if (Object.keys(bars).join(',') !== Object.keys(CHECK_SKIP_REASONS).join(',')) faults.push('bar ids or order');
-  for (const [id, reasons] of Object.entries(CHECK_SKIP_REASONS)) {
-    const outcome = bars[id];
-    if (!isDriveRecord(outcome)) { faults.push(`${id}: missing outcome`); continue; }
-    const fields = Object.keys(outcome).join(',');
-    const allowed: readonly string[] = reasons;
-    if (outcome.status === 'SKIP' && fields === 'status,reason' && typeof outcome.reason === 'string' && allowed.includes(outcome.reason)) continue;
-    if ((outcome.status === 'PASS' || outcome.status === 'FAIL') && fields === 'status') continue;
-    faults.push(`${id}: ${JSON.stringify(outcome)}`);
-  }
-  const statuses = Object.values(checkRequirementStatuses(fig));
-  if (statuses.some(status => status !== 'PASS' && status !== 'FAIL' && status !== 'NOT MEASURABLE')) faults.push('requirement status');
-  const passes = failedCheckBars(fig).length === 0 && statuses.every(status => status === 'PASS');
-  if (fig.PASS !== passes) faults.push('overall verdict');
-  return faults;
-}
-
-function onlyFailedCheckBar(fig: Record<string, unknown> | null, id: CheckBarId): boolean {
-  return fig?.PASS === false && failedCheckBars(fig).join(',') === id &&
-    Object.values(checkRequirementStatuses(fig)).every(status => status === 'PASS');
-}
-
-function reportCheckBarPlant<Id extends CheckBarId>(
-  say: FixtureCaseReporter, name: string, id: Id, failed: string, control: string, expected: 'PASS' | (typeof CHECK_SKIP_REASONS)[Id][number],
-): void {
-  const red = readJsonFile(failed);
-  const green = readJsonFile(control);
-  say(name, onlyFailedCheckBar(red, id) && checkBarIs(green, id, expected) && green?.PASS === true,
-    JSON.stringify({ control: checkBarOutcomes(green)[id], failed: failedCheckBars(red) }),
-    'Compare the completed reports from the existing positive control and the isolated bar defect.');
-}
-
-function checkLegacyProjection(fig: Record<string, unknown>): Record<string, unknown> {
-  const { spec: _spec, bar_outcomes: _outcomes, build: _build, ...legacy } = fig;
-  return legacy;
-}
-
-/** A judgement line's status in a check.json read back, or null. */
-function lineStatus(fig: Record<string, unknown> | null, name: string): string | null {
-  const l = fig?.[name];
-  return typeof l === 'object' && l !== null && 'status' in l ? String((l as { status: unknown }).status) : null;
-}
-
-function failLine(out: string, code: string): string | null {
-  return out.split('\n').find((l) => l.startsWith(`  FAIL  ${code}`)) ?? null;
-}
-
-/** The public synthetic recipe CK540 builds; TY21 holds the guide's parsed payloads to these values. */
-function plantedFeetRecipeFixture(): [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>] {
-  return [
-    {
-      "bones": [
-        { "name": "hip", "parent": "root", "at": [41, 4] },
-        { "chain": "leg_r", "parent": "hip", "points": [[34, 6], [34, 28]], "tip": [34, 50] },
-        { "chain": "leg_l", "parent": "hip", "points": [[48, 6], [48, 28]], "tip": [48, 50] },
-        { "name": "foot_r", "parent": "root", "at": [34, 50] },
-        { "name": "foot_l", "parent": "root", "at": [48, 50] }
-      ],
-      "constraints": [
-        { "type": "ik", "name": "leg_r_ik", "bones": ["leg_r0", "leg_r1"], "target": "foot_r", "bendPositive": true },
-        { "type": "ik", "name": "leg_l_ik", "bones": ["leg_l0", "leg_l1"], "target": "foot_l", "bendPositive": false }
-      ],
-      "meshes": {
-        "legwear": { "contour": { "tolerance": 1, "margin": 1, "spacing": 4, "maxEdge": 4 }, "r": 4, "segments": ["leg_r", "leg_l"] }
-      },
-      "regions": { "shoes": "root" },
-      "motion": {
-        "duration": 1,
-        "tracks": [{ "bone": "hip", "prop": "translatey", "amp": 0.5, "period": 1, "phase": 0, "base": 0.5 }],
-        "animations_from": "dance.json"
-      },
-      "requirements": "feet.json"
-    },
-    {
-      "spec": "rigc-motion/1",
-      "animations": {
-        "dance": {
-          "duration": 4,
-          "loop": true,
-          "tracks": [
-            { "bone": "hip", "property": "translatex", "keys": [{ "t": 0, "v": [0] }, { "t": 1, "v": [3] }, { "t": 2, "v": [0] }, { "t": 3, "v": [-3] }, { "t": 4, "v": [0] }] },
-            { "bone": "hip", "property": "translatey", "keys": [{ "t": 0, "v": [0] }, { "t": 0.5, "v": [-3] }, { "t": 1, "v": [0] }, { "t": 1.5, "v": [-3] }, { "t": 2, "v": [0] }, { "t": 2.5, "v": [-3] }, { "t": 3, "v": [0] }, { "t": 3.5, "v": [-3] }, { "t": 4, "v": [0] }] }
-          ]
-        }
-      }
-    },
-    {
-      "spec": "spine-parts-requirements/1",
-      "fps": 12,
-      "requirements": [
-        { "name": "RIGHT_ANKLE_STAYS", "kind": "contact", "animation": "dance", "bone": "leg_r1", "point": "tip", "target": { "stage": [34, 50] }, "within_px": 0.5 },
-        { "name": "LEFT_ANKLE_STAYS", "kind": "contact", "animation": "dance", "bone": "leg_l1", "point": "tip", "target": { "stage": [48, 50] }, "within_px": 0.5 }
-      ]
-    }
-  ];
-}
-
 /** One bone's world transform, or one slot's posed vertices, as rigc's `render --geometry` writes them. */
 export interface RiderPose {
   bones: Array<{ name: string; a: number; b: number; c: number; d: number; worldX: number; worldY: number }>;
@@ -1483,11 +1101,6 @@ function expectedContourProposal(ex: string, P: PartSet): Proposal {
   return { ...original, meshes, notes };
 }
 
-function isDriveRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-/** Native composition over the actual gated sample, with namespace/order defects. */
 export function runValidationScenePlants(build: ValidationBuild, dir: string, say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   mkdirSync(dir, { recursive: true });
   const [w, h] = readParts(join(build.out, 'parts.json')).rig_size;
@@ -1592,7 +1205,6 @@ export function runValidationChainProfile(variant: ValidationVariant): number | 
   unitPart = variant;
   try { return runChainSuite(); } finally { unitPart = previous; }
 }
-
 /**
  * Issue #375: every sentence in `text` that tells an author to copy or paste
  * proposal sections into the config — `copy` or `paste`, then within 240
@@ -1612,85 +1224,6 @@ function pasteSites(text: string): Array<{ line: number; names: string[] }> {
   return sites;
 }
 
-/** The README's paste line before issue #375, verbatim: four sections, no `limbs`. RL04 plants it. */
-const OLD_README_PASTE_LINE = '#       correct it, copy bones/meshes/regions/motion into config.json';
-
-/**
- * Issue #568: every `ANIMATIONS_DO_NOT_FOLD` head line a tracked Markdown file
- * quotes (CHANGELOG.md is history and is not read), against the line
- * {@link foldsLines} — the console's own formatter — prints for the same
- * figures: status, animations, rate, physics constraints, counts. A quoted
- * line that names a folding mesh is not rebuilt (its rows are rigc's words) and
- * is a fault, as is one this reader cannot take apart. Returns how many lines
- * were read and one sentence per fault.
- */
-function foldDocLineFaults(docs: ReadonlyArray<readonly [string, string]>): { read: number; faults: string[] } {
-  const head = new RegExp(`^${FOLD_LINE}: (PASS|FAIL) — (\\d+) animation\\(s\\) read by rigc render --folds at (\\d+) fps(.*?) \\(([^()]*)\\): (\\d+) folding mesh\\(es\\), (\\d+) not declared in may_fold \\(<= (\\d+)\\)$`);
-  const faults: string[] = [];
-  let read = 0;
-  for (const [f, t] of docs) {
-    if (!f.endsWith('.md') || f === 'CHANGELOG.md') continue;
-    t.split('\n').forEach((raw, i) => {
-      const at = raw.indexOf(`${FOLD_LINE}: `);
-      if (at === -1 || !/^(PASS|FAIL) — /.test(raw.slice(at + FOLD_LINE.length + 2))) return;
-      read += 1;
-      const quoted = raw.slice(at).trimEnd();
-      const m = head.exec(quoted);
-      if (m === null) {
-        faults.push(`${f}:${i + 1} quotes a ${FOLD_LINE} line this reader cannot take apart: ${quoted}`);
-        return;
-      }
-      const physics = /^, with its (\d+) physics constraint\(s\) on and off$/.exec(m[4]);
-      const line: FoldsLine = {
-        status: m[1] === 'PASS' ? 'PASS' : 'FAIL',
-        animations: m[5].split(', '),
-        fps: Number(m[3]),
-        physics_left_out: m[4] === '' ? 0 : physics === null ? -1 : Number(physics[1]),
-        folding: [],
-        folding_undeclared: Number(m[7]),
-        declared_not_folding: [],
-        bar: Number(m[8]),
-      };
-      if (Number(m[6]) !== 0) faults.push(`${f}:${i + 1} quotes ${m[6]} folding mesh(es); a quoted line with rows is not rebuilt`);
-      else if (line.physics_left_out === -1) faults.push(`${f}:${i + 1} says "${m[4].slice(2)}" where the line says how many physics constraints it read on and off: ${quoted}`);
-      else if (foldsLines(line)[0] !== quoted) faults.push(`${f}:${i + 1} quotes "${quoted}"; the console prints "${foldsLines(line)[0]}" for the same figures`);
-    });
-  }
-  return { read, faults };
-}
-
-/** The seam bullet and its actual line in a supplied document (issue #640). */
-function seamDocBullet(text: string): { text: string; line: number } {
-  const at = text.indexOf('- **seam**: the setup-pose render against the flat composite');
-  const end = at < 0 ? -1 : text.indexOf('\n- **loop**', at);
-  return { text: at < 0 ? '' : text.slice(at, end < 0 ? undefined : end), line: at < 0 ? 1 : text.slice(0, at).split('\n').length };
-}
-
-/** CK99/CK108 hold this reader on generated input; TY21 supplies the real guide. */
-function seamDocFaults(file: string, text: string): string[] {
-  const bullet = seamDocBullet(text);
-  const words = ['--seam-pairs', 'seam_pairs', 'check/seam/', 'differing_copies_px', '**not**', 'excluded', 'setup-pose still', `at most ${SEAM_PX_BAR} **rig** pixels over ${SEAM_PX_LEVEL}`, '`seam_frame_scale`'];
-  const countLine = bullet.text.split('\n').findIndex((line) => line.includes('at most') && line.includes('pixels over'));
-  const faultLine = bullet.line + Math.max(0, countLine);
-  const faults = words.every((word) => bullet.text.includes(word)) ? [] : [`${file}:${faultLine} stale seam bar: must name its still, pair counts/picture, counted band and rig-pixel scale`];
-  const lines = text.split('\n'), pair = lines.findIndex((line) => line.includes('Each pair is a console line `seam pair'));
-  if (pair < 0 || !lines.slice(pair, pair + 4).join('\n').includes('**magenta = a counted pixel**')) faults.push(`${file}:${pair < 0 ? 1 : pair + 1} seam pair legend must say magenta = a counted pixel beside its console line`);
-  return faults;
-}
-
-/** CK106 holds this reader on a generated check file; TY22 supplies tracked example records. */
-function seamExampleFaults(file: string, text: string): string[] {
-  const lines = text.split('\n'), scaleLine = lines.findIndex((line) => /"seam_frame_scale[^"\s]*"\s*:/.test(line));
-  const line = scaleLine < 0 ? Math.max(1, lines.findIndex((row) => row.includes('"seam_mean"')) + 1) : scaleLine + 1;
-  let f: Record<string, unknown>;
-  try { f = JSON.parse(text) as Record<string, unknown>; } catch { return [`${file}:1 check record is not JSON`]; }
-  if (f === null || typeof f !== 'object' || Array.isArray(f)) return [`${file}:1 check record must be an object`];
-  const scale = f.seam_frame_scale, count = f.seam_px_over_40, keys = Object.keys(f), at = keys.indexOf('seam_mean');
-  return f.PASS === true && typeof scale === 'number' && Math.abs(scale - 1) < 0.1 && typeof count === 'number' && count <= SEAM_PX_BAR && barsNotMet(f).length === 0 &&
-    keys.slice(at, at + 4).join(',') === 'seam_mean,seam_px_over_40,seam_px_over_80,seam_frame_scale' ? []
-    : [`${file}:${line} stale seam verdict: PASS, near-one seam_frame_scale after the three seam figures, and green rig/frame-pixel bars are required`];
-}
-
 function fixtureInput(dir: string, painting = 'painting.png'): Omit<AssembleInput, 'seamRule'> {
   return {
     source: readPng(join(dir, painting)),
@@ -1699,11 +1232,6 @@ function fixtureInput(dir: string, painting = 'painting.png'): Omit<AssembleInpu
     ...stageFields(loadConfig(join(dir, 'config.json'))),
     projectRule: DEFAULT_PROJECT_RULE,
   };
-}
-
-/** Preserve the original manifest bytes in comparisons predating the optional reading. */
-function withoutAssemblyConfig(text: string): string {
-  return text.replace(/^  "assembly_config": \{\n[\s\S]*?^  \},\n/m, '');
 }
 
 export function runAssemblyConfigControls(dir: string, say: FixtureCaseReporter): void {
@@ -1740,40 +1268,6 @@ export type AssembleSuiteDependencies = {
 // ---------------------------------------------------------------------------
 // the control skeleton, the See-through inputs, the prompt, the ComfyUI adapter
 // ---------------------------------------------------------------------------
-
-/**
- * A layer of `w x h` at (`left`, `top`), each pixel given by `fill(i)` in raster
- * order (null = transparent). The plausibility controls build their layers in
- * memory so every count below is the loop bound that made it.
- */
-function paintedLayer(name: string, box: [number, number, number, number], fill: (i: number) => [number, number, number, number] | null, drawOrder = 0): Layer {
-  const [left, top, w, h] = box;
-  const pixels = newRaster(w, h);
-  let opaquePx = 0;
-  for (let i = 0; i < w * h; i++) {
-    const v = fill(i);
-    if (v === null) continue;
-    pixels.data.set(v, i * 4);
-    if (v[3] > 8) opaquePx++;
-  }
-  return { name, tag: readTag(name) as TagReading, file: null, pixels, left, top, right: left + w, bottom: top + h, depth: null, drawOrder, opaquePx };
-}
-
-/** `set` with `layer` in place of the layer of the same name, or put furthest back when there is none. */
-function withLayer(set: LayerSet, layer: Layer): LayerSet {
-  const at = set.layers.findIndex((l) => l.name === layer.name);
-  const layers = at >= 0 ? set.layers.map((l, i) => (i === at ? { ...layer, depth: l.depth, drawOrder: l.drawOrder } : l)) : [layer, ...set.layers.map((l) => ({ ...l, drawOrder: l.drawOrder + 1 }))];
-  return { ...set, layers };
-}
-
-/**
- * The haze the issue describes, as a planted layer: near-white (245), four in
- * five pixels at alpha 40 and every fifth at alpha 200, over the first `n`
- * pixels of a `side x side` canvas in raster order.
- */
-function hazeLayer(name: string, side: number, n: number): Layer {
-  return paintedLayer(name, [0, 0, side, side], (i) => (i >= n ? null : [245, 245, 245, i % 5 === 0 ? 200 : 40]));
-}
 
 function runPlausibilitySuite(): number {
   return runPlausibilitySuiteImpl(fixtureInput, paintedLayer, withLayer, hazeLayer, refusals, runCli);
@@ -1881,48 +1375,6 @@ function runPromptSuite(): number {
   return runPromptSuiteImpl(ROOT);
 }
 
-/** Inventory for byte parity. Render receipts sit beside frames.json under build's check/. */
-function treeProductFiles(dir: string): string[] {
-  const files = filesUnder(dir);
-  const paths = new Set(files);
-  return files.filter(file => {
-    // Issue #1541: Parts' stage records measure the run and are checked by tools/check_run_record.ts.
-    if (file === BUILD_RUN_FILE || file === CHECK_RUN_FILE) return false;
-    return !(file.startsWith(`check${sep}`) && basename(file) === RIGC_RENDER_RUN_FILE &&
-      paths.has(join(dirname(file), 'frames.json')));
-  });
-}
-
-/**
- * Compare the output inventories and bytes, blanking the two clocks in rigc's
- * build run stamp before applying the caller's normaliser. Each difference
- * names the relative path. An empty first inventory is also a difference.
- */
-function treeDiff(a: string, b: string, normalise: (bytes: Buffer, file: string) => Buffer = (bytes) => bytes): string[] {
-  const out: string[] = [];
-  const fa = treeProductFiles(a);
-  const fb = treeProductFiles(b);
-  if (fa.length === 0) out.push(`${a} holds nothing`);
-  for (const f of [...new Set([...fa, ...fb])].sort()) {
-    if (!fa.includes(f) || !fb.includes(f)) {
-      out.push(`${f}: only under ${fa.includes(f) ? a : b}`);
-      continue;
-    }
-    const x = normalise(blankRigcRunClock(readFileSync(join(a, f)), f), f);
-    const y = normalise(blankRigcRunClock(readFileSync(join(b, f)), f), f);
-    if (x.equals(y)) continue;
-    let at = 0;
-    while (at < x.length && at < y.length && x[at] === y[at]) at++;
-    out.push(`${f}: differs from byte ${at} (${JSON.stringify(x.subarray(at, at + 24).toString('latin1'))} vs ${JSON.stringify(y.subarray(at, at + 24).toString('latin1'))})`);
-  }
-  return out;
-}
-
-/** A file's text, or "" when it is absent. */
-function readOr(path: string): string {
-  return existsSync(path) ? readFileSync(path, 'utf8') : '';
-}
-
 function runComfySuite(): number {
   return runComfySuiteImpl(ROOT, failLine, readJsonFile, runCli, readOr, treeDiff);
 }
@@ -1955,63 +1407,6 @@ function corpusDir(): string | null {
     process.exit(2);
   }
   return named;
-}
-
-/**
- * Where what the readers saw disagrees with what the reference's parts.json
- * records. `seen` is every `<run>:<layer name>` the wrapper reader returned for
- * the example's two runs. The reference assembler writes a `ghost_px` entry for
- * every layer it read, so its keys are the layer set it saw, and every part's
- * `from` must be one of them — but a part cut from the painting
- * (`painting:<name>`, an `assemble.patches` entry), which no layer holds;
- * `planMismatch` places those against the config's patches. Empty means the
- * two agree.
- */
-function layerSetMismatch(seen: ReadonlySet<string>, expected: PartsFile): string[] {
-  const out: string[] = [];
-  const recorded = new Set(Object.keys(expected.ghost_px));
-  const onlySeen = [...seen].filter((k) => !recorded.has(k)).sort();
-  const onlyRecorded = [...recorded].filter((k) => !seen.has(k)).sort();
-  if (onlySeen.length > 0) out.push(`read here but absent from ghost_px: ${onlySeen.join(', ')}`);
-  if (onlyRecorded.length > 0) out.push(`in ghost_px but not read here: ${onlyRecorded.join(', ')}`);
-  const unsourced = expected.parts.filter((p) => !seen.has(p.from) && !p.from.startsWith(`${PAINTING_RUN}:`)).map((p) => `${p.name} <- ${p.from}`);
-  if (unsourced.length > 0) out.push(`parts whose from is no layer read here: ${unsourced.join(', ')}`);
-  return out;
-}
-
-/**
- * Where a config's plan, patches and cuts disagree with the expected parts
- * list: same names, same `<run>:<tag>` (a patch's is `painting:<name>`, a
- * cut's piece its from part's), in the order the stage draws them
- * (`drawOrder`: "back" patches and cuts, each plan part after the patches and
- * cuts drawn before it, "front" patches and cuts). With neither that is the plan.
- * With `limbs` (issue #372: wind's), the order is the stage's `limbOrder`: each
- * part a limb takes leaves it, and the limb's segments, each `<run>:<tag>` of
- * the part it takes, stand where its first segment's part stood.
- */
-function planMismatch(plan: ReadonlyArray<readonly [string, string, string]>, expected: PartsFile, patches: readonly Patch[] = [], cuts: readonly Cut[] = [], limbs: Readonly<Record<string, Limb>> = {}): string[] {
-  const limbParts: LimbPart[] = Object.entries(limbs).flatMap(([l, limb]) =>
-    limb.segments.map((sg, k) => ({ limb: l, segment: k, part: sg.part, of: sg.from, record: { name: l, segment: k, of: sg.from, bone: sg.bone } })),
-  );
-  const order = limbOrder(drawOrder(plan.map(([name]) => name), patches, cuts), plan as PlanEntry[], cuts, limbParts);
-  const want = order.map((d) => {
-    if ('limb' in d) {
-      const from = plan.find(([name]) => name === limbParts[d.limb].of);
-      return `${limbParts[d.limb].part}=${from === undefined ? '?' : `${from[1]}:${from[2]}`}`;
-    }
-    if ('plan' in d) return `${plan[d.plan][0]}=${plan[d.plan][1]}:${plan[d.plan][2]}`;
-    if ('cut' in d) {
-      const from = plan.find(([name]) => name === cuts[d.cut].from);
-      return `${cuts[d.cut].into}=${from === undefined ? '?' : `${from[1]}:${from[2]}`}`;
-    }
-    return `${patches[d.patch].name}=${PAINTING_RUN}:${patches[d.patch].name}`;
-  });
-  const got = expected.parts.map((p) => `${p.name}=${p.from}`);
-  if (want.join('|') === got.join('|')) return [];
-  const at = want.findIndex((w, i) => w !== got[i]);
-  const i = at === -1 ? Math.min(want.length, got.length) : at;
-  const what = patches.length === 0 ? `plan has ${want.length} part(s)` : `plan and patches have ${want.length} part(s) (${patches.length} patch(es))`;
-  return [`${what}, parts.json ${got.length}; first difference at [${i}]: plan ${want[i] ?? 'ends'}, parts.json ${got[i] ?? 'ends'}`];
 }
 
 function validationProbeDeps() {
@@ -2068,15 +1463,6 @@ export type StructureSuiteDependencies = {
   writeProposeFixture: typeof writeProposeFixture;
 };
 
-function scanText(files: ReadonlyArray<readonly [string, string]>, test: (text: string) => string | null): string[] {
-  const hits: string[] = [];
-  for (const [name, text] of files) {
-    const hit = test(text);
-    if (hit !== null) hits.push(`${name}: ${hit}`);
-  }
-  return hits;
-}
-
 // ▼▼▼ FORBIDDEN NAMES — the one place in this repository these words may appear ▼▼▼
 //
 // Character names from the private reference corpus. They must never appear in
@@ -2095,38 +1481,10 @@ const SPINE_CORE = '@esotericsoftware/spine-core';
 /** The upstream compiler's canonical npm name; the command remains `rigc`. */
 const RIGC_PACKAGE = '@rig-c/core';
 
-/** A placement as one comparable string: kind, the names it reads, its constants and its fallback. */
-function placementRow(p: Placement | null): string {
-  if (p === null) return 'none';
-  return `${p.kind} parts=${p.parts.join('|')} joints=${p.joints.map((j) => `${j.name}:${j.state}:${j.listed}:${j.score}`).join('|')} bones=${p.bones.join('|')} frame=${p.frame.join('|')} k=${p.constants.map((c) => `${c.name}=${c.value}`).join('|')} fb=${p.fallback ?? '-'}`;
-}
-
-/** The rows of a want table that a record set does not match, each saying what it found. */
-function basisMismatch(records: readonly BoneBasis[], want: Record<string, [string, string]>): string[] {
-  const wrong: string[] = [];
-  for (const [bone, [o, t]] of Object.entries(want)) {
-    const r = records.find((b) => b.bone === bone);
-    if (r === undefined) wrong.push(`${bone}: no record`);
-    else {
-      if (!placementRow(r.origin).startsWith(o)) wrong.push(`${bone} origin ${placementRow(r.origin)} (want ${o}…)`);
-      if (!placementRow(r.tip).startsWith(t)) wrong.push(`${bone} tip ${placementRow(r.tip)} (want ${t}…)`);
-    }
-  }
-  return wrong;
-}
-
 function runDiagnosticsSuite(): number {
   return runDiagnosticsSuiteImpl({
     ROOT, basisMismatch, codes, placementRow, poseJoints, proposalConfig, readPartSet, refusals, runCli, temp, writeProposeFixture,
   });
-}
-
-function sameVertices(got: ReadonlyArray<readonly [number, number]>, want: ReadonlyArray<readonly [number, number]>): boolean {
-  return got.length === want.length && got.every((v, i) => v[0] === want[i][0] && v[1] === want[i][1]);
-}
-
-function vertexText(vs: ReadonlyArray<readonly [number, number]>): string {
-  return vs.map(([x, y]) => `(${x},${y})`).join(' ');
 }
 
 function runContourSuite(): number {
@@ -2149,35 +1507,6 @@ export type ContourSuiteDependencies = {
 // the contour mode wired: config, local weights, the rig stage, the comparison's definitions (issue #84, step 2)
 // ---------------------------------------------------------------------------
 
-/**
- * The rig fixture (fixtures/rig.ts) with `cloth` as a contour mesh and one
- * circle region on a bone `soft` at rig (18, 14), parent `body`. By hand:
- * `cloth` is 16x8 at rig (10, 10); padded by 4 it is 24x16 with top-left at
- * rig (6, 6), its art at padded x 4..19, y 4..11. Tolerance 0 and margin 1
- * give the outline `blockOutline(4, 4, 16, 8)` padded (fixtures/contour.ts):
- * the block one pixel larger on every side less its four corner pixels, 12
- * vertices from (4, 3) — rig (10, 9) first. The region (rig (18, 14), r 2, band 2) is padded
- * (12, 8): its spacing-1 grid holds the centre itself, and (12, 11), 3 px
- * below it — g = 1 − (3 − 2)/2 = 0.5.
- */
-function contourRigConfig(edit: (c: Record<string, unknown>) => void = () => {}): Record<string, unknown> {
-  const c = rigConfig();
-  (c.bones as unknown[]).push({ name: 'soft', parent: 'body', at: [18, 14] });
-  c.meshes = {
-    cloth: {
-      contour: { tolerance: 0, margin: 1, spacing: 4, 'x-why': { by: 'selftest' }, regions: [{ name: 'pinch', shape: 'circle', cx: 18, cy: 14, r: 2, spacing: 1, band: 2, bone: 'soft', 'x-seen': 1 }] },
-      r: 8,
-      segments: ['hem'],
-    },
-  };
-  edit(c);
-  return c;
-}
-
-function contourCloth(c: Record<string, unknown>): Record<string, unknown> {
-  return (c.meshes as Record<string, Record<string, unknown>>).cloth.contour as Record<string, unknown>;
-}
-
 function runContourWiringSuite(): number {
   return runContourWiringSuiteImpl({
     buildArgs, buildRig, codes, contourCloth, contourRigConfig, lastLines, refusals, rigCfg, runCli, temp,
@@ -2197,16 +1526,6 @@ export type ContourWiringSuiteDependencies = {
   temp: typeof temp;
 };
 
-const sortedUnique = (xs: Iterable<string>): string[] => [...new Set(xs)].sort();
-
-/** What `cli.ts` exposes: the commands `main` dispatches and the ones `LATER` registers, and every flag it spells as a quoted literal. */
-function cliSurface(cli: string): { commands: string[]; flags: string[] } {
-  const dispatched = [...cli.matchAll(/if \(command === '([a-z][a-z-]*)'\) return cmd/g)].map((m) => m[1]);
-  const later = /const LATER\b[^=]*=\s*\[([\s\S]*?)\];/.exec(cli);
-  const registered = later === null ? [] : [...later[1].matchAll(/\[\s*'([a-z][a-z-]*)'/g)].map((m) => m[1]);
-  return { commands: sortedUnique([...dispatched, ...registered]), flags: sortedUnique([...cli.matchAll(/'(--[a-z0-9][a-z0-9-]*)'/g)].map((m) => m[1])) };
-}
-
 // ---------------------------------------------------------------------------
 // the run
 // ---------------------------------------------------------------------------
@@ -2215,48 +1534,6 @@ function cliSurface(cli: string): { commands: string[]; flags: string[] } {
 // scene: several finished builds composed into one rig (issue #74)
 // ---------------------------------------------------------------------------
 
-/**
- * A value with one character's composed names taken back to its build's:
- * `<id>:x` and `<id>.x` to `x`, and the rig's name (the id, alone in a
- * one-character scene) to the build's. With `dropPath`, for a compiled
- * skeleton: the `path` Spine writes because an attachment's name (`<id>:x`)
- * and its region's (`<id>.x`) differ is dropped where it names the
- * attachment's own region — the one byte class a one-character composition
- * adds, because a region name cannot hold `:` (see `src/scene.ts`).
- */
-function sceneUnrenamed(v: unknown, id: string, rigName: string, dropPath: boolean, key = ''): unknown {
-  if (typeof v === 'string') {
-    if (v === id) return rigName;
-    if (v.startsWith(`${id}${PREFIX_SEP}`) || v.startsWith(`${id}${IMAGE_SEP}`)) return v.slice(id.length + 1);
-    // An image named inside a path (the model document's loose page, `../../rig/images/<id>.<file>`).
-    return v.split(`/${id}${IMAGE_SEP}`).join('/');
-  }
-  if (Array.isArray(v)) return v.map((x) => sceneUnrenamed(x, id, rigName, dropPath));
-  if (typeof v === 'object' && v !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) {
-      const kk = sceneUnrenamed(k, id, rigName, false) as string;
-      out[kk] = sceneUnrenamed(x, id, rigName, dropPath, kk);
-    }
-    if (dropPath && typeof out.path === 'string' && out.path === key) delete out.path;
-    return out;
-  }
-  return v;
-}
-
-/** Every bar of a composed rig's check, as its console line and check.json say: measured with its status, or SKIP with the reason. */
-function sceneBarLines(out: string, checkDir: string): string {
-  const fig = readJsonFile(join(checkDir, 'check.json'));
-  if (fig === null) return 'no check.json';
-  const reason = (name: string): string => {
-    const l = fig[name] as { status?: string; reason?: string } | undefined;
-    if (l?.status === 'SKIP') return `SKIP (${String(l.reason).split(',')[0].split(':')[0]})`;
-    return String(l?.status ?? 'absent');
-  };
-  const summary = out.split('\n').find((l) => l.startsWith('[check] check: ')) ?? 'no summary line';
-  return `gate ${fig.gate_spine_html_green === true ? 'green' : 'RED'}; loop max |d| ${fig.loop_max_diff ?? 'SKIP'}; seam ${fig.seam_mean === null ? 'SKIP (no parts.json)' : fig.seam_mean}; ${[...JUDGEMENT_LINES, ...REPORTED_LINES].map((n) => `${n} ${reason(n)}`).join(', ')}; "${summary.replace('[check] ', '')}"`;
-}
-
 /** Stated directly in Core so the address census can also exercise a sequence and an event. */
 export function runSceneAddressControls(dir: string, say: FixtureCaseReporter): void {
   runSceneAddressControlsImpl(dir, say);
@@ -2264,12 +1541,6 @@ export function runSceneAddressControls(dir: string, say: FixtureCaseReporter): 
 
 export function runSceneOwnershipControls(dir: string, say: FixtureCaseReporter): void {
   runSceneOwnershipControlsImpl(dir, say, { lastLines, readJsonFile, refusals, runCli });
-}
-
-/** The slot names a compiled skeleton.json draws, in its order. */
-function compiledSlots(buildDir: string): string[] {
-  const sk = readJsonFile(join(buildDir, 'skeleton.json'));
-  return ((sk?.slots as Array<{ name: string }> | undefined) ?? []).map((s) => s.name);
 }
 
 /** The issue #1498 controls also run independently of the larger scene suite. */
@@ -2360,36 +1631,6 @@ export type MeshDraftSuiteDependencies = {
 // mesh-stats (issue #566)
 // ---------------------------------------------------------------------------
 
-/** One `mesh-stats:` mesh line read back: part, mode, vertices, triangles; null when the line is not one. */
-function meshStatsLineOf(line: string): { part: string; mode: string; vertices: number; triangles: number } | null {
-  const m = /^mesh-stats: (\S+) — (\S+) (\d+) vertices, (\d+) triangles/.exec(line.trim());
-  return m === null ? null : { part: m[1], mode: m[2], vertices: Number(m[3]), triangles: Number(m[4]) };
-}
-
-/** Where `mesh-stats`' printed lines and a mesh report disagree, field by field, in order; the total line too. Empty means they agree. */
-function meshStatsDiffs(out: string, report: ReadonlyArray<{ part: string; vertices: number; triangles: number; mode?: string }>): string[] {
-  const lines = out.trim().split('\n').filter((l) => l.startsWith('mesh-stats: '));
-  const rows = lines.map(meshStatsLineOf).filter((r) => r !== null);
-  const diffs: string[] = [];
-  if (rows.length !== report.length) diffs.push(`${rows.length} mesh line(s), the report holds ${report.length} row(s)`);
-  report.forEach((r, i) => {
-    const got = rows[i];
-    if (got === undefined) return;
-    for (const [k, want, have] of [
-      ['part', r.part, got.part],
-      ['mode', r.mode ?? 'lattice', got.mode],
-      ['vertices', r.vertices, got.vertices],
-      ['triangles', r.triangles, got.triangles],
-    ] as const) {
-      if (want !== have) diffs.push(`row ${i} ${k}: printed ${have}, report ${want}`);
-    }
-  });
-  const total = report.reduce((n, r) => n + r.triangles, 0);
-  const want = `mesh-stats: total ${total} triangles over ${report.length} mesh(es)`;
-  if (lines[lines.length - 1] !== want) diffs.push(`last line "${lines[lines.length - 1] ?? ''}", the report's total is "${want}"`);
-  return diffs;
-}
-
 function runMeshStatsSuite(): number | null {
   // Pass the shared probe directly so the source census follows its literal cases.
   return runMeshStatsSuiteImpl(
@@ -2427,91 +1668,6 @@ export type InfluenceSuiteDependencies = {
 // ---------------------------------------------------------------------------
 // remesh (issue #495)
 // ---------------------------------------------------------------------------
-
-/** The remesh suite's grid request: the strip's lattice at 12 instead of the fixture's 10 (fixtures/meshdraft.ts). */
-const REMESH_GRID_REQUEST = { grid: DRAFT_COSTLY_GRID, r: 8, segments: ['tail'] };
-
-/** Every file under `root` with its SHA-256, as one string: equal strings are equal trees. */
-function treeDigest(root: string): string {
-  if (!existsSync(root)) return 'absent';
-  const out: string[] = [];
-  const walk = (d: string): void => {
-    for (const n of readdirSync(d).sort()) {
-      const p = join(d, n);
-      if (statSync(p).isDirectory()) walk(p);
-      else out.push(`${p.slice(root.length + 1)} ${createHash('sha256').update(readFileSync(p)).digest('hex')}`);
-    }
-  };
-  walk(root);
-  return out.join('\n');
-}
-
-/** Independent reader: only an exact content-addressed copy of an input root record is an allowed new archive. */
-function revisionArchiveMoves(a: Map<string, string>, b: Map<string, string>, replacing: string, moved: string[]): Set<string> {
-  const allowed = new Set<string>();
-  for (const source of [PROVENANCE_FILE, RETUNE_FILE]) {
-    const hash = a.get(source);
-    if (hash === undefined) continue;
-    const path = `provenance/${source.slice(0, -5)}-${hash}.json`;
-    if (b.get(path) !== hash) moved.push(`parent ${source} not recoverable at ${path}`);
-    else allowed.add(path);
-  }
-  if (!b.has(replacing)) moved.push(replacing);
-  return allowed;
-}
-
-/** Read the written tree independently of the production hash-row and ancestry helpers. */
-function revisionRowsAgree(dir: string, file: string, parentDir: string): boolean {
-  if (!existsSync(join(dir, file))) return false;
-  const record = readJsonFile(join(dir, file)) as { revision: Array<{ path: string; bytes: number; sha256: string }>; input: { provenance?: Array<{ source: string; path: string; bytes: number; sha256: string }> } };
-  const rows = treeDigest(dir).split('\n').map((line) => {
-    const [path, sha256] = line.split(' ');
-    return { path, bytes: statSync(join(dir, path)).size, sha256 };
-  }).filter((row) => row.path !== file);
-  const parents = [PROVENANCE_FILE, RETUNE_FILE].filter((source) => existsSync(join(parentDir, source)));
-  return JSON.stringify(rows) === JSON.stringify(record.revision) && parents.every((source) => {
-    const bytes = readFileSync(join(parentDir, source));
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const row = record.input.provenance?.find((p) => p.source === source);
-    return row !== undefined && row.sha256 === sha256 && row.bytes === bytes.length && existsSync(join(dir, row.path)) && readFileSync(join(dir, row.path)).equals(bytes);
-  });
-}
-
-/**
- * Issue #541, read from the far side: what one side of a provenance's check block carries against a separate `check`
- * run on the same revision — the run's printed `check:` line, compared whole, and its `check.json` by the suite's own
- * reading of the file, key by key in the file's order (a block with a `status` key gives that status; the three bars
- * with figures and no status — `gate_spine_html_green`, `loop_max_diff`, `seam_mean` — are read as `barsNotMet` reads
- * the file, a null figure being a SKIP). One sentence per difference: the first differing character of the line, then
- * each key whose status or place differs.
- */
-function checkSideDrift(side: Pick<CheckSide, 'line' | 'status'>, stdout: string, checkJson: unknown): string[] {
-  const out: string[] = [];
-  const printed = stdout.split('\n').filter((l) => l.startsWith('check: '));
-  if (printed.length !== 1) out.push(`the check run printed ${printed.length} "check: " line(s); one is required`);
-  else if (side.line !== printed[0]) {
-    let i = 0;
-    while (i < side.line.length && side.line[i] === printed[0][i]) i++;
-    out.push(`line: first difference at character ${i} — carried ${JSON.stringify(side.line.slice(i, i + 40))}, printed ${JSON.stringify(printed[0].slice(i, i + 40))}`);
-  }
-  if (typeof checkJson !== 'object' || checkJson === null || Array.isArray(checkJson)) return [...out, 'the check run wrote no check.json object'];
-  const fig = checkJson as Record<string, unknown>;
-  const notMet = barsNotMet(fig);
-  const read = (bar: string, v: unknown): string => (v === null ? 'SKIP' : notMet.includes(bar) ? 'FAIL' : 'PASS');
-  const loopUnmeasured = (v: unknown): boolean => v === null || (Array.isArray(fig.loop_physics) && fig.loop_physics.length > 0 && !notMet.includes('loop'));
-  const want: Array<[string, string]> = [];
-  for (const [k, v] of Object.entries(fig)) {
-    if (k === 'gate_spine_html_green') want.push(['gate', v === true ? 'PASS' : 'FAIL']);
-    else if (k === 'loop_max_diff') want.push(['loop', loopUnmeasured(v) ? 'SKIP' : read('loop', v)]);
-    else if (k === 'seam_mean') want.push(['seam', read('seam', v)]);
-    else if (typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as { status?: unknown }).status === 'string') want.push([k, String((v as { status: string }).status)]);
-  }
-  const got = Object.entries(side.status);
-  for (const [k, s] of want) if (side.status[k] !== s) out.push(`status ${k}: carried ${side.status[k] ?? 'absent'}, check.json ${s}`);
-  for (const [k] of got) if (!want.some(([w]) => w === k)) out.push(`status ${k}: carried ${side.status[k]}, check.json has no such block`);
-  if (out.length === 0 && got.map(([k]) => k).join() !== want.map(([k]) => k).join()) out.push(`status order: carried ${got.map(([k]) => k).join(',')}, check.json ${want.map(([k]) => k).join(',')}`);
-  return out;
-}
 
 function runRemeshSuite(): number {
   return runRemeshSuiteImpl({
@@ -2561,24 +1717,6 @@ export type RetuneSuiteDependencies = {
 // the automatic mesh mode (issue #126, item 2)
 // ---------------------------------------------------------------------------
 
-/** The rig fixture with `cloth` in the automatic mode under the synthetic policy (fixtures/automesh.ts), edited. */
-function autoRigConfig(edit: (c: Record<string, unknown>, auto: Record<string, unknown>) => void = () => {}): Record<string, unknown> {
-  const c = rigConfig();
-  (c.bones as unknown[]).push({ name: 'soft', parent: 'body', at: [18, 14] });
-  const auto = JSON.parse(JSON.stringify(withPolicyMotion(syntheticPolicy(4)))) as Record<string, unknown>;
-  auto['x-why'] = { by: 'selftest' };
-  c.meshes = { cloth: { auto, r: 8, segments: ['hem'] } };
-  edit(c, auto);
-  return c;
-}
-
-/** The fixture's cloth, padded as the rig stage pads it: a 16x8 opaque block at (4, 4) in 24x16 (fixtures/rig.ts). */
-function clothMask(edit?: (alpha: Uint8Array) => void): AlphaMask {
-  const m = blocks(24, 16, [[4, 4, 16, 8]]);
-  edit?.(m.alpha);
-  return m;
-}
-
 function runAutoMeshSuite(): number {
   return runAutoMeshSuiteImpl({
     autoRigConfig, buildRig, clothMask, contourRigConfig, motionStage, refusals, ROOT, sameVertices,
@@ -2624,18 +1762,6 @@ export type AutoMeshExamplesSuiteDependencies = {
 // ---------------------------------------------------------------------------
 // the automatic mesh mode's motion gate (issue #126, item 3)
 // ---------------------------------------------------------------------------
-
-/** One rig stage run of the motion suite: the refusal (null on green), the printed lines, what the runner saw, and the out directory. */
-export interface MotionStageRun {
-  e: PartsError | null;
-  log: string[];
-  /** Every rigc `build` call in order: its rig.json text and, when green, the model document it wrote (after any plant). */
-  builds: Array<{ rig: string; model: string | null }>;
-  /** Every rigc call's first argument, in order. */
-  calls: string[];
-  out: string;
-  rows: MeshReport[];
-}
 
 /**
  * The rig stage over the auto fixture through the installed rigc, with an optional plant: `plant(call, doc, reference)`
@@ -2965,9 +2091,14 @@ const MOVED_SUITE_FILES = {
 } as const satisfies { readonly [Key in MovedSuiteKey]: `selftest/suites/${Key}.ts` };
 // Static prefix discovery follows named imports only through supplied sources.
 const SELFTEST_MODULE_FILES = [
+  'selftest/check-contracts.ts',
+  'selftest/doc-faults.ts',
   'selftest/peak.ts',
-  'selftest/support.ts',
   'selftest/raster-fixtures.ts',
+  'selftest/run-args.ts',
+  'selftest/suite-helpers.ts',
+  'selftest/support.ts',
+  'selftest/tally.ts',
   'selftest/temp.ts',
   ...Object.values(MOVED_SUITE_FILES),
   'selftest/suites/assemble-config.ts',
@@ -3549,22 +2680,6 @@ function replayUnits(key: string, units: readonly string[], runs: ReadonlyArray<
   return counts.reduce((sum, v) => sum + v, 0);
 }
 
-/** The arguments that run one shard of the units and write its record, and that merge every shard's record into one run (issue #395). */
-const SHARD_FLAG = '--shard';
-const RECORD_FLAG = '--record';
-const MERGE_FLAG = '--merge';
-
-/** `--only <suite>[,<suite>…]` (issue #500): a PARTIAL run of the named suites, which exits 2 when green and is never a verdict. */
-const ONLY_FLAG = '--only';
-/** EX_USAGE distinguishes refused arguments from a green partial run (2) and a red run (1). */
-const SELFTEST_USAGE_EXIT = 64;
-const CORPUS_FLAG = '--corpus';
-
-/** `--summary-json <file>` (issue #725): write a machine-readable summary derived from the same RunTally that prints the console summary. */
-const SUMMARY_JSON_FLAG = '--summary-json';
-const SUMMARY_JSON_SPEC = 'rig-selftest-summary/1';
-const SUMMARY_JSON_TOOL = 'rig-parts';
-
 /** Always included beside a lane's targeted suites; derivation: CONTRIBUTING.md. */
 const PRE_SUITES: readonly string[] = ['assemble-examples', 'tree', 'chain', 'run-tally'];
 const PRE_WORKER_FLAG = '--pre-worker';
@@ -3657,218 +2772,6 @@ async function preMain(argv: readonly string[]): Promise<void> {
   for (const fault of faults) console.error(`selftest:pre: INCOMPLETE ${fault}`);
   console.log(`selftest:pre: ${code === 0 ? 'PASS' : code === 1 ? 'FAIL' : 'INCOMPLETE'} — ${tally.total} case lines in fixed minimum forms only; full forms and full-tree verdict: PR CI.`);
   process.exitCode = code;
-}
-
-type SummarySuiteStatus = 'pass' | 'fail' | 'hole' | 'skipped';
-
-interface SummarySuiteEntry {
-  suite: string;
-  ran: boolean;
-  controls: number;
-  passed: number;
-  failed: number;
-  skipped: number;
-  status: SummarySuiteStatus;
-  reason: string | null;
-}
-
-interface SummarySkipEntry {
-  suite: string;
-  name: string;
-  reason: string;
-  hole: boolean;
-}
-
-interface SummaryHoleEntry {
-  suite: string;
-  name: string;
-  reason: string;
-}
-
-interface SelftestSummaryJson {
-  spec: string;
-  tool: string;
-  exit: 0 | 1 | 2;
-  partial: boolean;
-  only: string[] | null;
-  faults: string[];
-  totals: {
-    suites: number;
-    ran: number;
-    skipped_suites: number;
-    controls: number;
-    passed: number;
-    failed: number;
-    skipped: number;
-    holes: number;
-  };
-  suites: SummarySuiteEntry[];
-  skips: SummarySkipEntry[];
-  holes: SummaryHoleEntry[];
-}
-
-/**
- * Every flag the parent run reads, and the value it takes (issue #500). Each takes exactly one value, and nothing else
- * may stand on the command line: an unknown flag, a stray word, a flag given twice or one with no value is refused by
- * name before any suite starts. Until then the parent read the flags it knew and ignored the rest, so `--suite
- * assemble` and `--only tree` each ran every suite for the length of a whole run and said nothing about the word it had
- * dropped. `--suite-worker` is not here: it is the worker's own command line, which {@link workerMain} reads.
- */
-const RUN_FLAGS: ReadonlyArray<readonly [string, string]> = [
-  [CORPUS_FLAG, '<dir>'],
-  [SHARD_FLAG, '<name>'],
-  [RECORD_FLAG, '<file>'],
-  [MERGE_FLAG, '<dir>'],
-  [ONLY_FLAG, '<suite>[,<suite>…]'],
-  [SUMMARY_JSON_FLAG, '<file>'],
-];
-
-/** The flags, as the refusal lists them. */
-function runFlagsText(flags: ReadonlyArray<readonly [string, string]>): string {
-  return flags.map(([f, v]) => `${f} ${v}`).join(', ');
-}
-
-/**
- * The parent run's command line read against `flags` (issue #500): each flag's value, or every refusal it holds — a
- * flag that is not one of them, a word that follows no flag, a flag given twice, a flag with no value. Nothing is read
- * generously, because whatever a guess decided would decide which suites a verdict covers.
- */
-function readRunArgs(argv: readonly string[], flags: ReadonlyArray<readonly [string, string]>): Map<string, string> | string[] {
-  const values = new Map<string, string>();
-  const refusals: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    const known = flags.some(([f]) => f === token);
-    if (!known) {
-      refusals.push(token.startsWith('-') ? `${JSON.stringify(token)} is no flag of this run` : `${JSON.stringify(token)} follows no flag; this run takes no positional argument`);
-      continue;
-    }
-    const value = argv[i + 1];
-    if (value === undefined || value.trim() === '' || value.startsWith('--')) {
-      refusals.push(`${token} needs a value`);
-      continue;
-    }
-    i++;
-    if (values.has(token)) refusals.push(`${token} was given twice`);
-    else values.set(token, value);
-  }
-  return refusals.length > 0 ? refusals : values;
-}
-
-/**
- * The suites `--only` names (issue #500), or every refusal it holds: an empty name between its commas, a name given
- * twice, a name that is no suite of this run — which lists the suites, since the caller who misspelt one needs the
- * spelling. `suites` is the run's registry, {@link SUITES} and the tally's own suite, so no second list of names is kept
- * beside it.
- */
-function readOnlyList(value: string, suites: readonly string[]): Set<string> | string[] {
-  const seen = new Set<string>();
-  const refusals: string[] = [];
-  const unknown: string[] = [];
-  for (const name of value.split(',')) {
-    if (name === '') refusals.push(`${ONLY_FLAG} ${value} holds an empty name between its commas`);
-    else if (seen.has(name)) refusals.push(`${ONLY_FLAG} ${value} names the suite "${name}" twice`);
-    else if (!suites.includes(name)) unknown.push(name);
-    seen.add(name);
-  }
-  if (unknown.length > 0) refusals.push(`${ONLY_FLAG} names ${unknown.map((n) => `"${n}"`).join(', ')}, which ${unknown.length === 1 ? 'is no suite' : 'are no suites'} of this run; the suites are ${suites.join(', ')}`);
-  return refusals.length > 0 ? refusals : seen;
-}
-
-/** Print every refusal and exit EX_USAGE, before any suite has started. */
-function refuseArgs(refusals: readonly string[]): never {
-  for (const r of refusals) console.error(`selftest: ${r}`);
-  console.error(`selftest: the flags are ${runFlagsText(RUN_FLAGS)}; a run with none is the whole run`);
-  process.exit(SELFTEST_USAGE_EXIT);
-}
-
-/**
- * How a run with `--only` ends (issue #500), or null when it is not partial — no flag, or a flag naming every suite,
- * which is the whole run spelled longhand and ends like one. A partial run never prints the summary: green, its last
- * line says it was partial and names what it skipped, and it exits 2; red, it exits 1 as the whole run would, because
- * a red found in part is a red in the whole.
- */
-function partialVerdict(ran: readonly string[], skipped: readonly string[], cases: number, failures: number): { code: 1 | 2; err: string | null; out: string } | null {
-  if (skipped.length === 0) return null;
-  const out =
-    `rig-parts selftest: PARTIAL run (${ONLY_FLAG}) — not a verdict on the tree. ${ran.length} suite(s) ran [${ran.join(', ')}] over ${cases} case line(s); ` +
-    `${skipped.length} suite(s) were not run [${skipped.join(', ')}]. The full verdict belongs to PR CI's sharded run.`;
-  return failures > 0 ? { code: 1, err: `rig-parts selftest: ${failures} control(s) failed`, out } : { code: 2, err: null, out };
-}
-
-/** Build the machine-readable summary (issue #725) from the same {@link RunTally} that prints the console summary. */
-function buildSummaryJson(
-  tally: RunTally,
-  only: ReadonlySet<string> | null,
-  faults: readonly string[],
-  exit: 0 | 1 | 2,
-): SelftestSummaryJson {
-  const suites: SummarySuiteEntry[] = tally.blocks.map((b) => {
-    const passed = b.controls - b.fails;
-    const failed = b.fails;
-    const skipped = b.skips.length;
-    const status: SummarySuiteStatus =
-      b.fails > 0 || b.returned > 0
-        ? 'fail'
-        : b.ran
-          ? 'pass'
-          : b.skips.some((s) => s.hole)
-            ? 'hole'
-            : 'skipped';
-    const reason = b.ran ? null : (b.skips[0]?.reason ?? null);
-    return {
-      suite: b.key,
-      ran: b.ran,
-      controls: b.controls,
-      passed,
-      failed,
-      skipped,
-      status,
-      reason,
-    };
-  });
-  const skips: SummarySkipEntry[] = tally.blocks.flatMap((b) =>
-    b.skips.map((s) => ({
-      suite: b.key,
-      name: s.name,
-      reason: s.reason,
-      hole: s.hole,
-    })),
-  );
-  const holes: SummaryHoleEntry[] = skips
-    .filter((s) => s.hole)
-    .map(({ suite, name, reason }) => ({ suite, name, reason }));
-  const ranCount = suites.filter((s) => s.ran).length;
-  const skippedSuitesCount = suites.length - ranCount;
-  const passedTotal = suites.reduce((sum, s) => sum + s.passed, 0);
-  const failedTotal = suites.reduce((sum, s) => sum + s.failed, 0);
-  const partial = only !== null && suites.some((s) => !only.has(s.suite));
-  return {
-    spec: SUMMARY_JSON_SPEC,
-    tool: SUMMARY_JSON_TOOL,
-    exit,
-    partial,
-    only: only === null ? null : [...only],
-    faults: [...faults],
-    totals: {
-      suites: suites.length,
-      ran: ranCount,
-      skipped_suites: skippedSuitesCount,
-      controls: tally.total,
-      passed: passedTotal,
-      failed: failedTotal,
-      skipped: skips.length,
-      holes: holes.length,
-    },
-    suites,
-    skips,
-    holes,
-  };
-}
-
-function writeSummaryJson(path: string, doc: SelftestSummaryJson): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(doc, null, 2)}\n`);
 }
 
 function printGreenSummary(tally: RunTally, log: (line: string) => void = console.log): void {
@@ -4361,6 +3264,7 @@ export {
 };
 export type {
   CheckBarId,
+  MotionStageRun,
   SelftestRssRow,
   SelftestSummaryJson,
   ShardRecord,
