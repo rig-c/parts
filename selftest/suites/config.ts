@@ -20,7 +20,9 @@ import {
   CONFIG_SECTIONS, type ConfigSection, configFileReferences, loadConfig, loadConfigAndAnimations,
   loadEarlyConfig, parseConfig, parseEarlyConfig, parseProposalSections, turnMovingPartPair,
 } from '../../src/config.ts';
-import { Check } from '../../src/config-check.ts';
+import { Check, type Json } from '../../src/config-check.ts';
+import { poseBesideFile, readControlPose } from '../../src/config-files.ts';
+import { KEYPOINT_NAMES } from '../../src/skeleton.ts';
 import { checkFaceAnimationBand } from '../../src/config-turn.ts';
 import { PartsError } from '../../src/errors.ts';
 import { type readPartSet as originalReadPartSet } from '../../src/propose.ts';
@@ -2125,6 +2127,119 @@ function runConfigSuite(
   runArmSplitConfigControls(say, refusals, codes);
   runBustConfigControls(say, refusals, codes);
   runRequirementsConfigControls(say, temp, refusals, codes);
+
+  // Issue #1897 boundary controls: own-key, sparse-array, and absolute edited-part reference guards.
+  {
+    const dir1897 = temp('cf1897');
+    const poseFile = join(dir1897, 'pose.json');
+    const fullPoints = Object.fromEntries(KEYPOINT_NAMES.map((k) => [k, [1, 1]]));
+    const readPoseObj = (c: Check, at: string, raw: Json) => c.object(at, raw, ['width', 'height', 'points'], []);
+    const proto = Object.prototype as Record<string, unknown>;
+    const hadNose = Object.hasOwn(proto, 'nose');
+    const prevNose = proto.nose;
+    let inheritedRejected = false;
+    let sparseLatentNull = false;
+    let sparsePointTyped = false;
+    try {
+      const missingNose = { ...fullPoints };
+      delete missingNose.nose;
+      writeFileSync(poseFile, JSON.stringify({ width: 64, height: 64, points: missingNose }));
+      proto.nose = [1, 1];
+      const c1 = new Check();
+      readControlPose(c1, poseFile, [64, 64], readPoseObj);
+      inheritedRejected = c1.problems.some((p) => p.code === 'CONFIG_POSE_KEYPOINTS' && p.detail.includes('nose'));
+    } finally {
+      if (hadNose) proto.nose = prevNose;
+      else delete proto.nose;
+    }
+    const sparseLatent: unknown[] = [];
+    sparseLatent[1] = 64;
+    sparseLatent.length = 2;
+    writeFileSync(poseFile, JSON.stringify({ width: 64, height: 64, points: fullPoints }));
+    const c2 = new Check();
+    // With sparse latent rejected as null, a mismatched 32x32 pose file must NOT trigger CONFIG_POSE_CANVAS.
+    writeFileSync(poseFile, JSON.stringify({ width: 32, height: 32, points: fullPoints }));
+    poseBesideFile(c2, { control: { skeleton: 'pose.json' }, latent: sparseLatent } as Json, poseFile, readPoseObj);
+    sparseLatentNull = !c2.problems.some((p) => p.code === 'CONFIG_POSE_CANVAS');
+    const sparsePts = { ...fullPoints } as Record<string, unknown>;
+    const holePt: unknown[] = [];
+    holePt[1] = 10;
+    holePt.length = 2;
+    // Inject the sparse hole directly through a mocked object by checking via c.object reader returning the hole.
+    const c3 = new Check();
+    readControlPose(c3, poseFile, [32, 32], () => ({ width: 32, height: 32, points: { ...sparsePts, nose: holePt } } as unknown as Record<string, Json>));
+    sparsePointTyped = c3.problems.some((p) => p.code === 'CONFIG_FIELD_TYPE' && p.object.endsWith('.points.nose'));
+    say(
+      'CF1897_CONTROL_POSE_OWN_KEYPOINTS_AND_SPARSE_HOLES',
+      inheritedRejected && sparseLatentNull && sparsePointTyped,
+      `inherited nose rejected=${inheritedRejected}; sparse latent ignored=${sparseLatentNull}; sparse point CONFIG_FIELD_TYPE=${sparsePointTyped}`,
+      'issue #1897: readControlPose checks Object.hasOwn for keypoints and rejects sparse holes in latent and point tuples',
+    );
+
+    // configFileReferences skips inherited fields and sparse holes, and keeps absolute edited receipt file verbatim.
+    const prevAsm = proto.assemble;
+    const hadAsm = Object.hasOwn(proto, 'assemble');
+    let inheritedSkipped = false;
+    try {
+      proto.assemble = { occluders: [{ image: 'ghost.png' }], edited_parts: { dir: 'edits', receipts: [{ file: 'r.json' }] } };
+      inheritedSkipped = configFileReferences({}).length === 0;
+    } finally {
+      if (hadAsm) proto.assemble = prevAsm;
+      else delete proto.assemble;
+    }
+    const sparseOcc: unknown[] = [];
+    sparseOcc.length = 2;
+    sparseOcc[1] = { image: 'real.png' };
+    const sparseRec: unknown[] = [];
+    sparseRec.length = 2;
+    sparseRec[1] = { file: '/abs/receipt.json' };
+    const refs = configFileReferences({ assemble: { occluders: sparseOcc, edited_parts: { dir: 'edits', receipts: sparseRec } } });
+    const absKept = refs.length === 2 && refs[0].value === 'real.png' && refs[1].value === '/abs/receipt.json';
+    say(
+      'CF1897_CONFIG_FILE_REFS_OWN_SPARSE_AND_ABSOLUTE',
+      inheritedSkipped && absKept,
+      `inherited skipped=${inheritedSkipped}; refs=${JSON.stringify(refs.map((r) => [r.at, r.value]))}`,
+      'issue #1897: configFileReferences ignores inherited fields and sparse holes and avoids joining absolute receipt paths onto dir',
+    );
+
+    // proposal.notes sparse hole fails with CONFIG_FIELD_PRESENT.
+    const sparseNotes: unknown[] = [];
+    sparseNotes.length = 2;
+    sparseNotes[1] = 'ok';
+    const notesErr = refusals(() => parseProposalSections({ notes: sparseNotes } as unknown as Record<string, unknown>));
+    say(
+      'CF1897_PROPOSAL_NOTES_SPARSE_HOLE_REFUSED',
+      notesErr !== null && notesErr.problems.some((p) => p.code === 'CONFIG_FIELD_PRESENT' && p.object === 'proposal.notes[0]'),
+      `notes err=${codes(notesErr)}`,
+      'issue #1897: parseProposalSections uses eachDeclared on notes so sparse holes are refused instead of skipped',
+    );
+
+    // Inherited ground/project do not trigger requirements precheck in the assemble door.
+    const prevGround = proto.ground;
+    const hadGround = Object.hasOwn(proto, 'ground');
+    const prevProject = proto.project;
+    const hadProject = Object.hasOwn(proto, 'project');
+    let noInheritedReq = false;
+    try {
+      proto.ground = 'busy';
+      proto.project = 'visible';
+      const err = refusals(() => loadEarlyConfig(join(dir1897, 'missing-none.json'), 'assemble'));
+      // Directly exercise parseEarlyConfig without a disk path triggering file read.
+      const e2 = refusals(() => parseEarlyConfig({ assemble: {}, requirements: 'missing-reqs.json' }, 'assemble'));
+      noInheritedReq = err !== null && (e2 === null || !e2.problems.some((p) => p.code === 'CONFIG_FILE_PRESENT' && p.object === 'config.requirements'));
+    } finally {
+      if (hadGround) proto.ground = prevGround;
+      else delete proto.ground;
+      if (hadProject) proto.project = prevProject;
+      else delete proto.project;
+    }
+    say(
+      'CF1897_ASSEMBLE_DOOR_OWNS_GROUND_AND_PROJECT',
+      noInheritedReq,
+      `inherited ground/project did not trigger requirements check=${noInheritedReq}`,
+      'issue #1897: assemble door checks Object.hasOwn before reading ground/project for the requirements precheck',
+    );
+  }
   return bad();
 }
 
