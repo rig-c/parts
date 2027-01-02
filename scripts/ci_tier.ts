@@ -825,6 +825,7 @@ export const PATH_TO_SUITE_MAP: readonly MapRule[] = [
   { pattern: 'tools/check_neck_draft.ts', suites: ['layers-wrapper', 'rig', 'tree'], why: 'called by layers-wrapper and rig' },
   { pattern: 'tools/neck-propose.ts', suites: ['layers-wrapper', 'rig', 'propose', 'tree'], why: 'called by check_neck_draft and check_neck_bust' },
   { pattern: 'tools/check_occluders.ts', suites: ['assemble', 'comfy', 'tree'], why: 'called by assemble and comfy' },
+  { pattern: 'tools/occluder_checks_*.ts', suites: ['assemble', 'comfy', 'tree'], why: 'helper modules called by tools/check_occluders.ts' },
   { pattern: 'tools/check_outline_specks.ts', suites: ['editor-receipts', 'tree'], why: 'called by editor-receipts suite' },
   { pattern: 'tools/check_painting_allocation.ts', suites: ['assemble', 'tree'], why: 'called by assemble suite' },
   { pattern: 'tools/check_painting_edges.ts', suites: ['assemble', 'tree'], why: 'called by assemble suite' },
