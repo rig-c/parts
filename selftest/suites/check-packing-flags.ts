@@ -8,6 +8,8 @@ import { checkStage, rigStage } from '../../src/build.ts';
 import { CHECK_PARTS } from '../../fixtures/checkrig.ts';
 import {
   BUILD_REPORT_FILE,
+  checkBarOutcomes,
+  checkStatuses,
   DEFAULT_PACK_MODE,
   DEFAULT_PAGE_EDGES,
   findRigc,
@@ -19,14 +21,17 @@ import {
   parsePageSize,
   readCheckInputs,
   readGeometry,
+  requirementsFileRecord,
   requireRigcVersion,
   RIGC_GEOMETRY_VERSION,
   type RigcRunner,
   rigcRunnerAt,
   runCheck,
   stretchLine,
+  warningsClause,
 } from '../../src/check.ts';
 import { IDLE_FPS } from '../../src/motion.ts';
+import { requirementsNotPass } from '../../src/check-bars.ts';
 import { readParts, serializeParts } from '../../src/parts.ts';
 import { encodePngBytes, newRaster } from '../../src/raster/index.ts';
 import {
@@ -468,6 +473,52 @@ export function runCheckPackingFlagControls(
       badSizeRuns.every((b) => b.ok) && parsePageSize('1024') === 1024 && parsePageSize(1024) === 1024 && parsePageSize(undefined) === undefined,
       badSizeRuns.map((b) => `${b.summary} (${b.wantLine.trim()})`).join(' | '),
       'issue #1273: 0, -1, 1.5, "abc" and "" are each refused by name under PACK_PAGE_SIZE with the value found and the value required before any stage runs or writes',
+    );
+
+    // Issue #1903: own-key & malformed direct-input boundary controls for check-bars, check-outcomes, warningsClause, checkStatuses, and requirementsFileRecord.
+    const inheritedFig = Object.assign(Object.create({
+      loop_physics: [{ name: 'p' }],
+      loop_max_diff: 0,
+      seam_mean: 0,
+      ANIMATIONS_DO_NOT_FOLD: { status: 'PASS' },
+      requirements: { lines: { r: { status: 'FAIL' } } },
+    }), { gate_spine_html_green: true }) as Record<string, unknown>;
+    const outcomes1903 = checkBarOutcomes(inheritedFig, {});
+    const reqs1903 = requirementsNotPass(inheritedFig);
+    const reqArr1903 = requirementsNotPass({ requirements: { lines: [{ status: 'FAIL' }] } });
+    const badStatusFig = Object.assign(Object.create({ BREATH_VISIBLE: { status: 'PASS' } }), { gate_spine_html_green: true });
+    const statuses1903 = checkStatuses(badStatusFig as Parameters<typeof checkStatuses>[0]);
+    const sparseRows = new Array<{ status: 'PASS' | 'FAIL' | 'SKIP' }>(2);
+    sparseRows[0] = { status: 'PASS' };
+    const warn1903 = warningsClause({
+      motionSeam: { status: 'SKIP' } as Parameters<typeof warningsClause>[0]['motionSeam'],
+      cloth: { status: 'SKIP' } as Parameters<typeof warningsClause>[0]['cloth'],
+      figures: { slider_stretch: { rows: sparseRows } } as Parameters<typeof warningsClause>[0]['figures'],
+    });
+    const reqDir1903 = join(tmpdir(), `rig-parts-ck1903-${process.pid}`);
+    fs.mkdirSync(reqDir1903, { recursive: true });
+    let reqArrErr: ReturnType<typeof refusals> = null;
+    try {
+      const reqArrPath = join(reqDir1903, 'req-array.json');
+      writeFileSync(reqArrPath, '[]');
+      reqArrErr = refusals(() => requirementsFileRecord(reqArrPath, 'req-array.json'));
+    } finally {
+      rmSync(reqDir1903, { recursive: true, force: true });
+    }
+    say(
+      'CK1903_CHECK_BARS_STATUSES_AND_REQUIREMENTS_FILE_REJECT_INHERITED_OR_MALFORMED_INPUTS',
+      outcomes1903.loop.status === 'SKIP' &&
+        outcomes1903.loop.reason === 'no-idle' &&
+        outcomes1903.seam.status === 'SKIP' &&
+        outcomes1903.seam.reason === 'no-parts' &&
+        reqs1903.length === 0 &&
+        reqArr1903.length === 0 &&
+        statuses1903.BREATH_VISIBLE === undefined &&
+        warn1903.includes('1 PASS, 0 FAIL, 0 SKIP') &&
+        reqArrErr !== null &&
+        reqArrErr.problems[0]?.code === 'CHECK_INPUT_IS_JSON',
+      `loop=${JSON.stringify(outcomes1903.loop)} seam=${JSON.stringify(outcomes1903.seam)} reqs=${reqs1903.length}/${reqArr1903.length} status=${String(statuses1903.BREATH_VISIBLE)} warn="${warn1903}" reqArr=${reqArrErr?.problems[0]?.code ?? 'none'}`,
+      'issue #1903: own-key guards prevent inherited fields from fabricating check evidence, and malformed requirements/slider rows fail cleanly',
     );
 
 }

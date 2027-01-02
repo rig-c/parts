@@ -14,8 +14,18 @@ export function checkCuts(frame: Frame, plan: readonly PlanEntry[], patches: rea
   // Patches are checked against the rig before any pixel work, like the plan.
   const patchProblems: Problem[] = [];
   patches.forEach((q, i) => {
-    const [, , bx1, by1] = q.box;
-    if (bx1 > W || by1 > H) {
+    const b = q?.box;
+    const validBox = Array.isArray(b) && b.length === 4 && [0, 1, 2, 3].every((k) => Object.hasOwn(b, k) && typeof b[k] === 'number' && Number.isFinite(b[k]));
+    if (!validBox) {
+      patchProblems.push({
+        code: 'ASSEMBLE_PATCH_BOX_INSIDE',
+        object: `config.assemble.patches[${i}] (patch "${q?.name ?? ''}")`,
+        detail: `box is ${JSON.stringify(b)}; four finite coordinates inside the ${W}x${H} rig are required`,
+      });
+      return;
+    }
+    const [bx0, by0, bx1, by1] = b;
+    if (bx0 < 0 || by0 < 0 || bx1 <= bx0 || by1 <= by0 || bx1 > W || by1 > H) {
       patchProblems.push({
         code: 'ASSEMBLE_PATCH_BOX_INSIDE',
         object: `config.assemble.patches[${i}] (patch "${q.name}")`,
@@ -26,12 +36,30 @@ export function checkCuts(frame: Frame, plan: readonly PlanEntry[], patches: rea
   // Cuts too: a polygon past the rig is in some other space (source pixels,
   // most likely), and two cuts of one part that share a pixel would give it
   // to both. Every pair is named.
-  const cutMasks = cuts.map((q) => pixelsInPolygon(q.polygon, W, H));
+  const validPolys = cuts.map((q) => {
+    if (!Array.isArray(q.polygon) || q.polygon.length === 0) return false;
+    for (let k = 0; k < q.polygon.length; k++) {
+      if (!Object.hasOwn(q.polygon, k)) return false;
+      const pt = q.polygon[k];
+      if (!Array.isArray(pt) || pt.length !== 2 || !Object.hasOwn(pt, 0) || !Object.hasOwn(pt, 1)) return false;
+      if (typeof pt[0] !== 'number' || typeof pt[1] !== 'number' || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return false;
+    }
+    return true;
+  });
+  const cutMasks = cuts.map((q, i) => (validPolys[i] ? pixelsInPolygon(q.polygon, W, H) : { width: W, height: H, data: new Uint8Array(W * H) }));
   const supportDomains: SupportDomain[] = cuts.map((cut, i) => ({ part: cut.into,
     mask: { width: W, height: H, data: cutMasks[i].data.slice() },
     provenance: { kind: 'cut-polygon', entry: `config.assemble.cuts[${i}].polygon` } }));
   cuts.forEach((q, i) => {
-    const out = q.polygon.filter(([x, y]) => x > W || y > H);
+    if (!validPolys[i]) {
+      patchProblems.push({
+        code: 'ASSEMBLE_CUT_INSIDE',
+        object: `config.assemble.cuts[${i}] (part "${q.into}")`,
+        detail: `polygon contains a missing, sparse, or non-finite coordinate; finite [x, y] pairs inside the ${W}x${H} rig are required`,
+      });
+      return;
+    }
+    const out = q.polygon.filter(([x, y]) => x < 0 || y < 0 || x > W || y > H);
     if (out.length > 0) {
       patchProblems.push({
         code: 'ASSEMBLE_CUT_INSIDE',
@@ -86,11 +114,12 @@ export function checkCuts(frame: Frame, plan: readonly PlanEntry[], patches: rea
       return;
     }
     const box = underBox(q.polygon);
-    if (u.width !== box.w || u.height !== box.h) {
+    if (!Number.isSafeInteger(u.width) || !Number.isSafeInteger(u.height) || u.width !== box.w || u.height !== box.h ||
+        !(u.data instanceof Uint8ClampedArray) || u.data.length !== u.width * u.height * 4) {
       patchProblems.push({
         code: 'ASSEMBLE_UNDER_SIZE',
         object,
-        detail: `${showCutUnder(q.under)} is ${u.width}x${u.height}; the polygon's bounding box is ${box.w}x${box.h} at ${box.x0},${box.y0} (least and greatest polygon x and y, in rig pixels), and an image of exactly that size is required — its pixel (i, j) is rig pixel (${box.x0} + i, ${box.y0} + j)`,
+        detail: `${showCutUnder(q.under)} is ${u.width}x${u.height} with ${u.data?.length} bytes; the polygon's bounding box is ${box.w}x${box.h} at ${box.x0},${box.y0} (least and greatest polygon x and y, in rig pixels), and an image of exactly that size with four RGBA bytes per pixel is required — its pixel (i, j) is rig pixel (${box.x0} + i, ${box.y0} + j)`,
       });
     }
     const at = order0.findIndex((d) => 'cut' in d && d.cut === i);
