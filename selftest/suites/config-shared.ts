@@ -15,3 +15,9 @@ const build = (...args: Parameters<typeof originalBuild>): ReturnType<typeof ori
   measurePhase('producer', 'build', () => originalBuild(...args));
 
 export { type Temp, type Refusals, type Codes, type FixtureGeneration, type RunCli, type ProposalConfig, build };
+
+export const one75 = (e: PartsError | null, code: string, object: string, detail?: string): boolean =>
+  e !== null && e.problems.length === 1 && e.problems[0].code === code && e.problems[0].object === object && (detail === undefined || e.problems[0].detail.includes(detail));
+
+export const show75 = (e: PartsError | null): string =>
+  e === null ? 'loads' : e.problems.map((q) => `${q.code} ${q.object}: ${q.detail}`).join('; ');
