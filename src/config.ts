@@ -7,19 +7,18 @@ import type { TakeDeclaration } from './takeregion.ts';
 import { paintingExtensionProblems, type PaintingExtension } from './paintingextension.ts';
 import type { EdgeSplit } from './edgesplit.ts';
 import type { DepthConfig } from './depthsheets.ts';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
+import { dirname, posix, relative, resolve } from 'node:path';
 import { validateBones } from './config-bones.ts';
 import { validateCloth } from './config-cloth.ts';
 import { motionSeamProblems, type MotionSeamDeclaration } from './motionseams.ts';
-import { REQUIREMENTS_SPEC, type RequirementsFile } from './requirements.ts';
+import type { RequirementsFile } from './requirements.ts';
 import { setupPaintingFilePath } from './setuppainting.ts';
 import type { ClothRecipes } from './cloth.ts';
 import { type Problem, refuseIfAny } from './errors.ts';
 import type { EditorReceipts } from './editreceipt.ts';
-import { isSkeletonName, KEYPOINT_NAMES, type KeypointName, SKELETON_NAMES } from './skeleton.ts';
+import { isSkeletonName } from './skeleton.ts';
 import type { TurnSpec } from './turn.ts';
-import { isRecordKey, type Json, Check, show, isPlainObject } from './config-check.ts';
+import { eachDeclared, isRecordKey, type Json, Check, show, isPlainObject } from './config-check.ts';
 import {
   type RegionSpec,
   type Generation,
@@ -28,7 +27,6 @@ import {
   type BoneEntry,
   type MeshSpec,
   type Motion,
-  ANIMATIONS_FROM_SPEC,
   type AnimationsFrom,
   type ConfigConstraint,
   type ConfigStop,
@@ -47,9 +45,19 @@ import {
   checkTurn,
   checkContourBandCovers,
 } from './config-turn.ts';
-import { repeatedKeys } from './config-json.ts';
 import { rememberControlSkeleton, type ControlPose } from './config-control.ts';
-import { checkOccluderFiles, readConfigBytes, readConfigFile } from './config-files.ts';
+import {
+  checkOccluderFiles,
+  checkRequirementsFile,
+  editedPathAbsolute,
+  editedPathPrefix,
+  editedPathSegments,
+  poseBesideFile,
+  readAnimationsFromFile,
+  readConfigBytes,
+  readConfigFile,
+  relativeEditedFile,
+} from './config-files.ts';
 import {
   checkAssembleRules,
   checkHeadBox,
@@ -237,61 +245,43 @@ export interface ConfigFileReference {
   set: (value: string) => void;
 }
 
-/** Normalized POSIX segments; neither operand is resolved against the cwd. */
-function editedPathSegments(path: string): string[] {
-  return posix.normalize(path).split('/').filter(p => p !== '' && p !== '.');
-}
-
-function editedPathPrefix(from: readonly string[], to: readonly string[]): number {
-  let common = 0;
-  while (common < from.length && common < to.length && from[common] === to[common]) common++;
-  return common;
-}
-
-/** Same absolute forms the relative-only loader refuses, including Windows forms. */
-function editedPathAbsolute(path: string): boolean {
-  return isAbsolute(path) || /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path);
-}
-
-/** Relative segments for a target representable under dir, including rebased siblings. */
-function relativeEditedFile(dir: string, next: string): string {
-  const from = editedPathSegments(dir), to = editedPathSegments(next);
-  const common = editedPathPrefix(from, to);
-  return [...from.slice(common).map(() => '..'), ...to.slice(common)].join('/');
-}
-
 /** Enumerate loader and assemble file references, preserving invalid fields for their diagnostics. */
 export function configFileReferences(raw: unknown): ConfigFileReference[] {
   const out: ConfigFileReference[] = [];
   for (const field of Object.values(CONFIG_FILE_FIELDS)) {
     let parent = raw;
-    for (const key of field.path.slice(0, -1)) parent = isPlainObject(parent) ? parent[key] : undefined;
+    for (const key of field.path.slice(0, -1)) parent = isPlainObject(parent) && Object.hasOwn(parent, key) ? parent[key] : undefined;
     const key = field.path[field.path.length - 1];
-    if (!isPlainObject(parent)) continue;
+    if (!isPlainObject(parent) || !Object.hasOwn(parent, key)) continue;
     const value = parent[key];
     if (typeof value !== 'string' || value === '' || !field.isFile(value)) continue;
     const target = parent;
     out.push({ at: field.path.join('.'), value, set: (next) => { target[key] = next; } });
   }
   // Issue #1230 / #1237: each declared occluder's image and optional plate directory, array fields the single-path table above cannot name.
-  const assemble = isPlainObject(raw) ? raw.assemble : undefined;
-  const occluders = isPlainObject(assemble) && Array.isArray(assemble.occluders) ? assemble.occluders : [];
-  occluders.forEach((entry: unknown, i: number) => {
-    if (!isPlainObject(entry)) return;
-    if (typeof entry.image === 'string' && entry.image !== '') {
+  const assemble = isPlainObject(raw) && Object.hasOwn(raw, 'assemble') ? raw.assemble : undefined;
+  const occluders = isPlainObject(assemble) && Object.hasOwn(assemble, 'occluders') && Array.isArray(assemble.occluders) ? assemble.occluders : [];
+  for (let i = 0; i < occluders.length; i++) {
+    if (!Object.hasOwn(occluders, i)) continue;
+    const entry = occluders[i];
+    if (!isPlainObject(entry)) continue;
+    if (Object.hasOwn(entry, 'image') && typeof entry.image === 'string' && entry.image !== '') {
       out.push({ at: `assemble.occluders[${i}].image`, value: entry.image, set: (next) => { entry.image = next; } });
     }
-    if (typeof entry.plate === 'string' && entry.plate !== '') {
+    if (Object.hasOwn(entry, 'plate') && typeof entry.plate === 'string' && entry.plate !== '') {
       out.push({ at: `assemble.occluders[${i}].plate`, value: entry.plate, set: (next) => { entry.plate = next; } });
     }
-  });
+  }
   // Issue #1281: receipt files cover this directory without declaring a directory input.
-  const edited = isPlainObject(assemble) ? assemble.edited_parts : undefined;
-  if (isPlainObject(edited) && typeof edited.dir === 'string' && edited.dir !== '' && Array.isArray(edited.receipts)) {
+  const edited = isPlainObject(assemble) && Object.hasOwn(assemble, 'edited_parts') ? assemble.edited_parts : undefined;
+  if (isPlainObject(edited) && Object.hasOwn(edited, 'dir') && typeof edited.dir === 'string' && edited.dir !== '' && Object.hasOwn(edited, 'receipts') && Array.isArray(edited.receipts)) {
     const enumerationDir = edited.dir, receipts = edited.receipts;
-    receipts.forEach((entry: unknown, i: number) => {
-      if (!isPlainObject(entry) || typeof entry.file !== 'string' || entry.file === '') return;
-      out.push({ at: `assemble.edited_parts.receipts[${i}].file`, value: posix.join(enumerationDir, entry.file), set: (next) => {
+    for (let i = 0; i < receipts.length; i++) {
+      if (!Object.hasOwn(receipts, i)) continue;
+      const entry = receipts[i];
+      if (!isPlainObject(entry) || !Object.hasOwn(entry, 'file') || typeof entry.file !== 'string' || entry.file === '') continue;
+      const value = editedPathAbsolute(entry.file) ? entry.file : posix.join(enumerationDir, entry.file);
+      out.push({ at: `assemble.edited_parts.receipts[${i}].file`, value, set: (next) => {
         // Preserve invalid absolute targets for the existing relative-only loader refusal.
         if (editedPathAbsolute(next)) { entry.file = next; return; }
         // A previous setter from this enumeration may have rebased the shared dir.
@@ -313,7 +303,7 @@ export function configFileReferences(raw: unknown): ConfigFileReference[] {
         }
         entry.file = relativeEditedFile(dir, next);
       } });
-    });
+    }
   }
   return out;
 }
@@ -534,7 +524,13 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
         checkRequiredHiddenExtent(assemblySourceReaders, c, a, null);
         checkOccluders(assemblySourceReaders, c, a, null, base === null ? undefined : declarations => occluderFileProblems(declarations, base));
         if ('extend_painting' in a) checkPaintingExtensions(assemblySourceReaders, c, a.extend_painting);
-        if ('edge_splits' in a) checkEdgeSplits(assemblySourceReaders, c, a.edge_splits, Array.isArray(a.plan) ? new Set(a.plan.filter((r): r is Json[] => Array.isArray(r) && typeof r[0] === 'string').map(r => r[0] as string)) : null);
+        if ('edge_splits' in a) {
+          const planRows = Array.isArray(a.plan) ? (a.plan as Json[]) : null;
+          const planParts = planRows !== null
+            ? new Set(planRows.filter((r, i): r is Json[] => Object.hasOwn(planRows, i) && Array.isArray(r) && Object.hasOwn(r, 0) && typeof r[0] === 'string').map(r => r[0] as string))
+            : null;
+          checkEdgeSplits(assemblySourceReaders, c, a.edge_splits, planParts);
+        }
         if ('take' in a) checkTakeLayers(assemblySourceReaders, c, a.take, null, a);
         if ('editor_receipts' in a) checkEditorReceipts(assemblySourceReaders, c, a.editor_receipts);
         if ('edited_parts' in a) checkEditedParts(assemblySourceReaders, c, a.edited_parts, a.plan);
@@ -543,8 +539,10 @@ function parseEarlyConfigFrom(raw: Json, door: EarlyDoor, base: string | null, p
     }
   }
   if (door === 'assemble') {
-    const busyVisible = isPlainObject(t.assemble) && t.assemble.ground === 'busy' &&
-      (project ?? t.assemble.project ?? DEFAULT_PROJECT_RULE) === 'visible';
+    const ownGround = isPlainObject(t.assemble) && Object.hasOwn(t.assemble, 'ground') ? t.assemble.ground : undefined;
+    const ownProject = isPlainObject(t.assemble) && Object.hasOwn(t.assemble, 'project') ? t.assemble.project : undefined;
+    const busyVisible = ownGround === 'busy' &&
+      (project ?? ownProject ?? DEFAULT_PROJECT_RULE) === 'visible';
     if (busyVisible && 'requirements' in t && c.string('config.requirements', t.requirements) && base !== null) checkRequirementsFile(c, configFilePath('requirements', base, t.requirements) as string);
     if ('seethrough' in t) checkSeeThrough(c, t.seethrough);
     const made = 'assemble' in t ? checkAssemble(c, t.assemble, door) : { parts: [], patches: [], cuts: [] };
@@ -612,6 +610,9 @@ export function loadPaintConfig(path: string): { config: PaintConfig; pose: Cont
   return { config: config as PaintConfig, pose };
 }
 
+const readControlPoseObject = (c: Check, at: string, raw: Json) => c.object(at, raw, ['width', 'height', 'points'], []);
+const readAnimationsFromObject = (c: Check, at: string, raw: Json) => c.object(at, raw, [], ['spec', 'animations']);
+
 /** The pose file a checked `generation` block's control names, read relative to `base`; null for a built-in, an absent control, or a block already refused. */
 function poseBeside(c: Check, gen: Json, base: string): ControlPose | null {
   if (!isPlainObject(gen) || !isPlainObject(gen.control)) return null;
@@ -619,102 +620,7 @@ function poseBeside(c: Check, gen: Json, base: string): ControlPose | null {
   if (typeof skel !== 'string' || skel === '') return null;
   const file = configFilePath('skeleton', base, skel);
   if (file === null) return null;
-  const l = gen.latent;
-  const latent = Array.isArray(l) && l.length === 2 && l.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0) ? ([l[0], l[1]] as [number, number]) : null;
-  return readControlPose(c, file, latent);
-}
-
-/**
- * Read the pose file `generation.control.skeleton` names (issue #198), every
- * problem collected in `c`. The file is the built-ins' shape, stated by its
- * fields: `{"width": W, "height": H, "points": {"nose": [x, y], …}}` — the
- * canvas the points are in, which is `generation.latent` (the control image is
- * drawn at the latent size and the points are not scaled), and the 18 body-18
- * keypoints by name, each `[x, y]` in that canvas's pixels, x right, y down.
- *
- * - `CONFIG_FILE_PRESENT`: no such file, or one that cannot be read — the
- *   detail names the built-ins too, since a misspelt built-in lands here.
- * - `CONFIG_IS_JSON`: the text does not parse.
- * - `CONFIG_FIELD_TYPE` / `CONFIG_KEY_KNOWN` / `CONFIG_FIELD_PRESENT`: not an
- *   object; a key besides the three (and the annotation and record doors);
- *   one of the three absent; a size that is not a whole positive pixel count;
- *   a point that is not two finite numbers.
- * - `CONFIG_KEY_UNIQUE`: a key written twice (`JSON.parse` keeps the last).
- * - `CONFIG_POSE_CANVAS`: `width` x `height` is not `generation.latent`.
- * - `CONFIG_POSE_KEYPOINTS`: `points` holds another count than the 18, or a
- *   name that is not body-18; the found and required counts and the names.
- * - `CONFIG_POSE_IN_CANVAS`: a point outside `0 <= x <= width`, `0 <= y <=
- *   height` (continuous canvas coordinates, the edges inside, as
- *   `src/keypoints.ts` reads a joint), named with the canvas size.
- *
- * Returns the pose when this file added no problem, else null.
- */
-function readControlPose(c: Check, file: string, latent: [number, number] | null): ControlPose | null {
-  const field = 'config.generation.control.skeleton';
-  const shape = `${SKELETON_NAMES.map((n) => `"${n}"`).join(' or ')}, or a pose file {"width": W, "height": H, "points": {"nose": [x, y], …the 18 body-18 keypoints}} at a path relative to the config's directory, is required`;
-  if (!existsSync(file) || !statSync(file).isFile()) {
-    c.fail('CONFIG_FILE_PRESENT', field, `names ${file}, which is neither a built-in skeleton nor a file; ${shape}`);
-    return null;
-  }
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (err) {
-    c.fail('CONFIG_FILE_PRESENT', field, `names ${file}, which cannot be read: ${(err as Error).message}; ${shape}`);
-    return null;
-  }
-  let raw: Json;
-  try {
-    raw = JSON.parse(text);
-  } catch (err) {
-    c.fail('CONFIG_IS_JSON', `${field} (${file})`, `does not parse as JSON: ${(err as Error).message}`);
-    return null;
-  }
-  const before = c.problems.length;
-  const at = `${field} (${file})`;
-  for (const r of repeatedKeys(text)) {
-    c.fail('CONFIG_KEY_UNIQUE', `${at}${r.at === '' ? '' : `.${r.at}`}`, `names "${r.key}" ${r.count === 2 ? 'twice' : `${r.count} times`}; each key once is required — JSON keeps only the last, so every value but the last would be dropped without a word`);
-  }
-  const o = c.object(at, raw, ['width', 'height', 'points'], []);
-  if (o === null) return null;
-  const w = 'width' in o && c.int(`${at}.width`, o.width, 1) ? o.width : null;
-  const h = 'height' in o && c.int(`${at}.height`, o.height, 1) ? o.height : null;
-  if (w !== null && h !== null && latent !== null && (w !== latent[0] || h !== latent[1])) {
-    c.fail('CONFIG_POSE_CANVAS', at, `states a ${w}x${h} canvas; generation.latent's ${latent[0]}x${latent[1]} is required — the control image is drawn at the latent size and the points are read in its pixels, not scaled`);
-  }
-  const points = {} as Record<KeypointName, readonly [number, number]>;
-  if ('points' in o) {
-    const pts = o.points;
-    if (!isPlainObject(pts)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.points`, `is ${show(pts)}; an object of the 18 body-18 keypoints by name, each [x, y], is required`);
-    } else {
-      const names = Object.keys(pts);
-      const missing = KEYPOINT_NAMES.filter((k) => !(k in pts));
-      const unknown = names.filter((k) => !(KEYPOINT_NAMES as readonly string[]).includes(k));
-      if (missing.length > 0 || unknown.length > 0) {
-        c.fail(
-          'CONFIG_POSE_KEYPOINTS',
-          `${at}.points`,
-          `holds ${names.length} keypoint(s); the ${KEYPOINT_NAMES.length} body-18 keypoints are required, each once (${KEYPOINT_NAMES.join(', ')})${missing.length > 0 ? ` — missing: ${missing.join(', ')}` : ''}${unknown.length > 0 ? ` — not body-18: ${unknown.join(', ')}` : ''}`,
-        );
-      }
-      for (const k of KEYPOINT_NAMES) {
-        if (!(k in pts)) continue;
-        const v = pts[k];
-        if (!(Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n)))) {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.points.${k}`, `is ${show(v)}; a point [x, y] in canvas pixels is required`);
-          continue;
-        }
-        const [x, y] = v as [number, number];
-        if (w !== null && h !== null && !(x >= 0 && x <= w && y >= 0 && y <= h)) {
-          c.fail('CONFIG_POSE_IN_CANVAS', `${at}.points.${k}`, `is [${x}, ${y}]; a point inside the ${w}x${h} canvas is required, 0 <= x <= ${w} and 0 <= y <= ${h}`);
-        }
-        points[k] = [x, y];
-      }
-    }
-  }
-  if (c.problems.length > before) return null;
-  return { file, points };
+  return poseBesideFile(c, gen, file, readControlPoseObject);
 }
 
 /**
@@ -792,105 +698,9 @@ function parseConfigFrom(raw: Json, base: string | null): { config: CharacterCon
   return { config, animations };
 }
 
-/**
- * Issue #556: the file `config.requirements` names is on disk —
- * `CONFIG_FILE_PRESENT` otherwise, as `motion.animations_from`'s. Its shape is
- * the requirements reader's (`src/requirements.ts`), which `build` runs on it
- * before assemble, as on the flag's file.
- */
-function checkRequirementsFile(c: Check, file: string): void {
-  if (existsSync(file) && statSync(file).isFile()) return;
-  c.fail('CONFIG_FILE_PRESENT', 'config.requirements', `names ${file}, which is no such file; a ${REQUIREMENTS_SPEC} file, its path relative to the config's directory, is required`);
-}
-
-/**
- * Read the file `motion.animations_from` names (issue #183) and vouch for what
- * merging its animations beside the idle needs, every problem collected in `c`:
- *
- * - `CONFIG_FILE_PRESENT`: no such file, or a file that cannot be read. The
- *   line names the path as typed, the config's directory it was resolved
- *   against and what that gave (issue #569): the path is read beside the
- *   config, not in the working directory, and a reader who cannot see the
- *   disk needs all three to tell which was wrong.
- * - `CONFIG_IS_JSON`: the text does not parse.
- * - `CONFIG_FIELD_TYPE`: the file is not an object, its `spec` is not
- *   "rigc-motion/1", its `animations` is not an object, or an animation in it
- *   is not one. `CONFIG_KEY_KNOWN` / `CONFIG_FIELD_PRESENT`: a key besides
- *   `spec` and `animations` (and the annotation and record doors), or one of
- *   the two absent; an absent `spec` is told the line to write and the whole
- *   file's shape (issue #569), from {@link ANIMATIONS_FROM_SPEC}. rig-c's `easings`, `groups`, `setup`, `physics` and `mix`
- *   are refused rather than dropped: `motion.json`'s own are this package's,
- *   and a table read and not written would be a value lost without a word.
- * - `CONFIG_ANIMATION_NAME_FREE`: an animation named `idle`, the one the
- *   config's own `motion` writes.
- * - `CONFIG_KEY_UNIQUE`: a key written twice in one object of the file.
- *   `JSON.parse` keeps the last and drops the others silently, so the file's
- *   text is read for it ({@link repeatedKeys}).
- *
- * Returns the animations when this file added no problem, else null.
- */
 function readAnimationsFrom(c: Check, base: string, from: string): AnimationsFrom | null {
-  const field = 'config.motion.animations_from';
   const file = configFilePath('animations', base, from) as string;
-  const form = `{"spec": "${ANIMATIONS_FROM_SPEC}", "animations": {"<name>": {"duration": …, "tracks": [...]}}}`;
-  const shape = `a file in rig-c's motion-spec shape, ${form}, its path relative to the config's directory`;
-  const where = `names ${JSON.stringify(from)}, resolved against the config's directory ${base} (not the working directory) to ${file}`;
-  if (!existsSync(file) || !statSync(file).isFile()) {
-    c.fail('CONFIG_FILE_PRESENT', field, `${where}, which is no such file; ${shape} is required`);
-    return null;
-  }
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (err) {
-    c.fail('CONFIG_FILE_PRESENT', field, `${where}, which cannot be read: ${(err as Error).message}; ${shape} is required`);
-    return null;
-  }
-  let raw: Json;
-  try {
-    raw = JSON.parse(text);
-  } catch (err) {
-    c.fail('CONFIG_IS_JSON', `${field} (${file})`, `does not parse as JSON: ${(err as Error).message}`);
-    return null;
-  }
-  const before = c.problems.length;
-  const at = `${field} (${file})`;
-  if (!isPlainObject(raw)) {
-    c.fail('CONFIG_FIELD_TYPE', at, `is ${show(raw)}; ${shape} is required`);
-    return null;
-  }
-  for (const r of repeatedKeys(text)) {
-    c.fail(
-      'CONFIG_KEY_UNIQUE',
-      `${at}${r.at === '' ? '' : `.${r.at}`}`,
-      `names "${r.key}" ${r.count === 2 ? 'twice' : `${r.count} times`}; each key once is required — JSON keeps only the last, so ${r.at === 'animations' ? 'every animation of that name but the last' : 'every value but the last'} would be dropped without a word`,
-    );
-  }
-  // Both keys are required; `c.object` is given them as optional so an absent
-  // `spec` can be told the line to write, in the order `c.object` names them.
-  const o = c.object(at, raw, [], ['spec', 'animations']);
-  if (o !== null && !('spec' in o)) {
-    c.fail('CONFIG_FIELD_PRESENT', `${at}.spec`, `is absent and required: write "spec": "${ANIMATIONS_FROM_SPEC}" beside "animations", the motion-spec version motion.json states — the whole file is ${form}`);
-  }
-  if (o !== null && !('animations' in o)) c.fail('CONFIG_FIELD_PRESENT', `${at}.animations`, 'is absent and required');
-  if (o !== null && 'spec' in o && o.spec !== ANIMATIONS_FROM_SPEC) {
-    c.fail('CONFIG_FIELD_TYPE', `${at}.spec`, `is ${show(o.spec)}; "${ANIMATIONS_FROM_SPEC}" is required, the motion-spec version motion.json states`);
-  }
-  if (o !== null && 'animations' in o) {
-    if (!isPlainObject(o.animations)) {
-      c.fail('CONFIG_FIELD_TYPE', `${at}.animations`, `is ${show(o.animations)}; a table keyed by animation name is required, {"<name>": {"duration": …, "tracks": [...]}}`);
-    } else {
-      for (const [name, anim] of Object.entries(o.animations)) {
-        if (name === 'idle') {
-          c.fail('CONFIG_ANIMATION_NAME_FREE', `${at}.animations.idle`, 'is the idle, which config.motion writes; an animation beside it needs another name');
-        } else if (!isPlainObject(anim)) {
-          c.fail('CONFIG_FIELD_TYPE', `${at}.animations.${name}`, `is ${show(anim)}; an animation object in rig-c's motion-spec shape is required ({"duration": …, "tracks": [...]}, and what else rigc reads)`);
-        }
-      }
-    }
-  }
-  if (c.problems.length > before || o === null) return null;
-  return { file, table: o.animations as Record<string, unknown> };
+  return readAnimationsFromFile(c, base, from, file, readAnimationsFromObject);
 }
 
 /** The four sections `propose` drafts and a config carries: what a skeleton comparison reads of either. */
@@ -932,7 +742,7 @@ export function parseProposalSections(raw: Json): SkeletonSections & { limbs?: R
     if ('constraints' in top) checkConstraints(c, top.constraints, names.bones, names.parents);
     if ('stops' in top) checkStops(idleReaders, c, top.stops, names.bones, names.chains);
     if ('proposed_rig_scale' in top) c.number('config.proposed_rig_scale', top.proposed_rig_scale, 'positive');
-    if ('notes' in top && c.array('config.notes', top.notes, false)) (top.notes as Json[]).forEach((n, i) => c.string(`config.notes[${i}]`, n, false));
+    if ('notes' in top && c.array('config.notes', top.notes, false)) eachDeclared(c, 'config.notes', top.notes as Json[], (n, i) => c.string(`config.notes[${i}]`, n, false));
   }
   refuseIfAny(c.problems.map((p) => ({ ...p, object: p.object.replace(/^config\b/, 'proposal') })));
   return raw as SkeletonSections & { limbs?: Record<string, Limb>; constraints?: ConfigConstraint[]; stops?: ConfigStop[]; proposed_rig_scale?: number; motion_seams?: MotionSeamDeclaration[] };
